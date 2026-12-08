@@ -1,0 +1,201 @@
+/*
+ * herald design tokens - prototype copy.
+ * Source of truth for values is docs/design/system.md; the React app maps the
+ * same names into Tailwind v4 `@theme`. Light is the default; dark is a peer,
+ * selected with [data-theme="dark"] (or the OS preference when unset).
+ */
+
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(../fonts/inter-latin-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(../fonts/inter-latin-ext-wght-normal.woff2) format("woff2-variations");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(../fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(../fonts/ibm-plex-mono-latin-ext-400-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url(../fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url(../fonts/ibm-plex-mono-latin-ext-500-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+:root {
+  /* Type */
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-features: "cv05" 1, "cv08" 1; /* l with tail, I with serifs: addresses stay unambiguous */
+
+  --text-2xs: 11px;  --leading-2xs: 16px;
+  --text-xs: 12px;   --leading-xs: 16px;
+  --text-sm: 13px;   --leading-sm: 20px;
+  --text-md: 14px;   --leading-md: 20px;
+  --text-lg: 16px;   --leading-lg: 24px;
+  --text-xl: 20px;   --leading-xl: 28px;
+  --text-2xl: 24px;  --leading-2xl: 32px;
+  --text-3xl: 32px;  --leading-3xl: 40px;
+
+  /* Space (4 px grid) */
+  --space-0-5: 2px; --space-1: 4px; --space-1-5: 6px; --space-2: 8px; --space-2-5: 10px; --space-3: 12px;
+  --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+  --space-12: 48px; --space-16: 64px;
+
+  /* Radii - concentric: outer = inner + padding */
+  --radius-xs: 3px;   /* glyph-scale: kbd, mark squares */
+  --radius-sm: 4px;   /* chips, tags, inner controls */
+  --radius-md: 6px;   /* buttons, inputs */
+  --radius-lg: 8px;   /* panels, popovers, table frames */
+  --radius-xl: 12px;  /* dialogs, command palette */
+
+  /* Density */
+  --row-compact: 32px;
+  --row: 36px;
+  --row-comfortable: 44px;
+  --control-sm: 28px;
+  --control: 32px;
+  --control-lg: 40px;
+
+  /* Layout */
+  --sidebar-w: 232px;
+  --topbar-h: 44px;
+  --aside-w: 360px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --dur-instant: 80ms;
+  --dur-fast: 120ms;
+  --dur-base: 160ms;
+  --dur-slow: 220ms;
+
+  /* Brand (fixed, never themed) */
+  --brand-ink: #111111;
+  --brand-paper: #ffffff;
+
+  /* Light theme (default) */
+  color-scheme: light;
+  --bg: #ffffff;
+  --bg-sunken: #fafafa;
+  --bg-raised: #ffffff;
+  --bg-hover: #f4f4f4;
+  --bg-selected: #ededed;
+  --bg-inverse: #111111;
+  --fg: #111111;
+  --fg-muted: #5c5c5c;
+  --fg-subtle: #6b6b6b;
+  --fg-faint: #a3a3a3;   /* disabled + decorative only, never for information */
+  --fg-inverse: #ffffff;
+  --border: #e8e8e8;
+  --border-strong: #d4d4d4;
+  --ring: #111111;
+  --overlay: rgb(17 17 17 / 0.32);
+  --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 4px rgb(0 0 0 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.16);
+  --shadow-dialog: 0 0 0 1px rgb(0 0 0 / 0.06), 0 4px 8px rgb(0 0 0 / 0.04), 0 24px 64px -12px rgb(0 0 0 / 0.24);
+  --hatch: rgb(17 17 17 / 0.14);
+  --chart-base: #8f8f8f;   /* the expected outcome in charts: neutral, >= 3:1 */
+
+  /* Status hues: mark = glyphs, bars, chart fills (>= 3:1 on every surface);
+     text = status-colored words (>= 4.5:1 on every surface). */
+  --st-neutral: #858585;  --st-neutral-text: #5c5c5c;
+  --st-blue: #2d6be4;     --st-blue-text: #2256c2;
+  --st-green: #1a9651;    --st-green-text: #157540;
+  --st-amber: #b57800;    --st-amber-text: #8f5c08;
+  --st-red: #de3b30;      --st-red-text: #bf2b22;
+  --st-violet: #8e55e6;   --st-violet-text: #7140d0;
+  --tint-strength: 8%;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111111;
+    --bg-sunken: #0b0b0b;
+    --bg-raised: #181818;
+    --bg-hover: #1f1f1f;
+    --bg-selected: #262626;
+    --bg-inverse: #ededed;
+    --fg: #ededed;
+    --fg-muted: #a6a6a6;
+    --fg-subtle: #8c8c8c;
+    --fg-faint: #5e5e5e;
+    --fg-inverse: #111111;
+    --border: #262626;
+    --border-strong: #363636;
+    --ring: #ededed;
+    --overlay: rgb(0 0 0 / 0.6);
+    --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.7);
+    --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 64px -12px rgb(0 0 0 / 0.8);
+    --hatch: rgb(237 237 237 / 0.16);
+  --chart-base: #6b6b6b;
+    --st-neutral: #7d7d7d;  --st-neutral-text: #a6a6a6;
+    --st-blue: #5b97ff;     --st-blue-text: #86b1ff;
+    --st-green: #2bb56b;    --st-green-text: #5fd998;
+    --st-amber: #e9a23b;    --st-amber-text: #f0ba62;
+    --st-red: #ee5a4e;      --st-red-text: #ff8a80;
+    --st-violet: #9a78f0;   --st-violet-text: #c0a8ff;
+    --tint-strength: 14%;
+  }
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111111;
+  --bg-sunken: #0b0b0b;
+  --bg-raised: #181818;
+  --bg-hover: #1f1f1f;
+  --bg-selected: #262626;
+  --bg-inverse: #ededed;
+  --fg: #ededed;
+  --fg-muted: #a6a6a6;
+  --fg-subtle: #8c8c8c;
+  --fg-faint: #5e5e5e;
+  --fg-inverse: #111111;
+  --border: #262626;
+  --border-strong: #363636;
+  --ring: #ededed;
+  --overlay: rgb(0 0 0 / 0.6);
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.7);
+  --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 64px -12px rgb(0 0 0 / 0.8);
+  --hatch: rgb(237 237 237 / 0.16);
+  --chart-base: #6b6b6b;
+  --st-neutral: #7d7d7d;  --st-neutral-text: #a6a6a6;
+  --st-blue: #5b97ff;     --st-blue-text: #86b1ff;
+  --st-green: #2bb56b;    --st-green-text: #5fd998;
+  --st-amber: #e9a23b;    --st-amber-text: #f0ba62;
+  --st-red: #ee5a4e;      --st-red-text: #ff8a80;
+  --st-violet: #9a78f0;   --st-violet-text: #c0a8ff;
+  --tint-strength: 14%;
+}
