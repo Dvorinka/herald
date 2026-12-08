@@ -475,6 +475,6 @@ canvas.dither { display: block; color: var(--fg); }
 .peak::after { content: ""; position: absolute; left: -3px; bottom: -4px; width: 8px; height: 8px; border-radius: 50%; background: var(--bg); box-shadow: inset 0 0 0 2px var(--fg); }
 
 /* Quiet trumpet: the empty-state illustration, the mark at rest with its call not yet sounded */
-.quiet { position: relative; width: 168px; height: 88px; color: var(--fg-faint); }
-.quiet .herald-glyph { position: absolute; left: 0; top: 8px; width: 72px; height: 72px; margin: 0; color: var(--fg-subtle); }
-.quiet svg { position: absolute; left: 60px; top: 0; width: 108px; height: 88px; }
+.quiet-trumpet { position: relative; width: 168px; height: 88px; color: var(--fg-faint); }
+.quiet-trumpet .herald-glyph { position: absolute; left: 0; top: 8px; width: 72px; height: 72px; margin: 0; color: var(--fg-subtle); }
+.quiet-trumpet svg { position: absolute; left: 60px; top: 0; width: 108px; height: 88px; }
