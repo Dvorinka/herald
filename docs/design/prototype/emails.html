@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emails - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .newbar { display: flex; align-items: center; justify-content: center; gap: 8px; height: 30px; border-bottom: 1px solid var(--border); font-size: var(--text-xs); color: var(--fg-muted); background: var(--bg); cursor: pointer; }
+  .newbar:hover { color: var(--fg); background: var(--bg-hover); }
+  .search .q { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+  .search .caret { display: inline-block; width: 1.5px; height: 16px; background: var(--fg); }
+</style>
+</head>
+<body data-page="emails" data-crumbs="Emails">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="page-head">
+        <div>
+          <h1>Emails</h1>
+          <p class="sub">Every outbound message and where it is now. Newest first.</p>
+        </div>
+        <div class="actions">
+          <span class="live hide-sm">Live</span>
+          <button class="btn btn-secondary hide-sm" type="button" title="Copy the API request behind this view"><span data-i="terminal"></span>Copy as cURL</button>
+          <button class="btn btn-primary" type="button"><span data-i="send"></span>Send email</button>
+        </div>
+      </div>
+
+      <div class="filterbar">
+        <label class="input search">
+          <span data-i="search" data-cls="subtle"></span>
+          <span class="q"><span class="query-token"><i>domain:</i>mail.acme.test</span><span class="ph">Search id, address, subject, tag&hellip;</span></span>
+          <span class="kbd">/</span>
+        </label>
+        <div class="select hide-sm"><span data-i="calendar-clock" data-cls="subtle"></span>Last 24 hours <span data-i="chevron-down"></span></div>
+        <div class="select hide-sm"><span data-i="tag" data-cls="subtle"></span>Any tag <span data-i="chevron-down"></span></div>
+        <button class="chip chip-dashed hide-sm" type="button"><span data-i="plus" data-cls="i-sm"></span>Filter</button>
+      </div>
+
+      <div class="facets" role="group" aria-label="Status">
+        <button class="chip" type="button" aria-pressed="true">All <span class="n">12,482</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="delivered" data-mark-only></span>Delivered <span class="n">12,301</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="sent" data-mark-only></span>Sent <span class="n">41</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="queued" data-mark-only></span>Queued <span class="n">12</span></button>
+        <button class="chip hide-sm" type="button" aria-pressed="false"><span data-s="scheduled" data-mark-only></span>Scheduled <span class="n">340</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="delayed" data-mark-only></span>Delayed <span class="n">4</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="bounced" data-mark-only></span>Bounced <span class="n">118</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="complained" data-mark-only></span>Complained <span class="n">3</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="failed" data-mark-only></span>Failed <span class="n">2</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="suppressed" data-mark-only></span>Suppressed <span class="n">7</span></button>
+      </div>
+
+      <div class="table-wrap">
+        <div class="newbar"><span data-i="arrow-up" data-cls="i-sm"></span>3 new emails since you opened this view</div>
+        <table class="table table-stack" data-nav aria-label="Emails">
+          <colgroup>
+            <col style="width: 120px"><col style="width: 104px"><col style="width: 22%"><col><col style="width: 184px"><col style="width: 176px"><col style="width: 72px">
+          </colgroup>
+          <thead><tr><th>Status</th><th>Time</th><th>To</th><th>Subject</th><th>Tag</th><th>From</th><th>Provider</th></tr></thead>
+          <tbody>
+<tr data-href="email.html"><td><span data-s="sent"></span></td><td class="trunc" data-sm="end">18:42:07</td><td class="trunc">r.okafor@example.org</td><td class="trunc" data-sm="full"><span class="muted">Your receipt from Acme Billing</span></td><td data-sm="hide"><span class="tag">type=<b>receipt</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="queued"></span></td><td class="trunc" data-sm="end">18:42:06</td><td class="trunc">finance@customer.example</td><td class="trunc" data-sm="full"><span class="muted">Invoice INV-2026-0157 is ready</span></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0157</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">18:41:58</td><td class="trunc">h.svoboda@example.cz</td><td class="trunc" data-sm="full"><span class="muted">Reset your password</span></td><td data-sm="hide"><span class="tag">type=<b>auth</b></span></td><td class="trunc muted" data-sm="hide">no-reply@acme.test</td><td class="muted" data-sm="hide">SMTP</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">18:41:40</td><td class="trunc">ana.ruiz@example.com</td><td class="trunc" data-sm="full"><span class="muted">Your receipt from Acme Billing</span></td><td data-sm="hide"><span class="tag">type=<b>receipt</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delayed"></span></td><td class="trunc" data-sm="end">18:40:12</td><td class="trunc">ops@partner.example</td><td class="trunc" data-sm="full"><span class="muted">Weekly usage report</span></td><td data-sm="hide"><span class="tag">type=<b>report</b></span></td><td class="trunc muted" data-sm="hide">reports@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">18:39:51</td><td class="trunc">k.tanaka@example.net</td><td class="trunc" data-sm="full"><span class="muted">Payment received for INV-2026-0149</span></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0149</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="scheduled"></span></td><td class="trunc" data-sm="end">Dec 9, 18:00</td><td class="trunc">team@customer.example</td><td class="trunc" data-sm="full"><span class="muted">December product update</span></td><td data-sm="hide"><span class="tag">broadcast=<b>dec-update</b></span></td><td class="trunc muted" data-sm="hide">news@news.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">18:37:03</td><td class="trunc">li.wei@example.com</td><td class="trunc" data-sm="full"><span class="muted">Sign in to Acme Billing</span></td><td data-sm="hide"><span class="tag">type=<b>auth</b></span></td><td class="trunc muted" data-sm="hide">no-reply@acme.test</td><td class="muted" data-sm="hide">SMTP</td></tr>
+<tr data-href="email.html" aria-selected="true"><td><span data-s="bounced"></span></td><td class="trunc" data-sm="end">16:41:02</td><td class="trunc">jordan.lee@example.com</td><td class="trunc" data-sm="full"><span class="muted">Your invoice INV-2026-0142 is ready</span></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0142</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="bounced"></span></td><td class="trunc" data-sm="end">16:40:58</td><td class="trunc">m.ortega@example.net</td><td class="trunc" data-sm="full"><span class="muted">Your invoice INV-2026-0141 is ready</span></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0141</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">16:22:19</td><td class="trunc">s.novak@example.org</td><td class="trunc" data-sm="full"><span class="muted">Your receipt from Acme Billing</span></td><td data-sm="hide"><span class="tag">type=<b>receipt</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="complained"></span></td><td class="trunc" data-sm="end">15:58:44</td><td class="trunc">pat@customer.example</td><td class="trunc" data-sm="full"><span class="muted">Weekly usage report</span></td><td data-sm="hide"><span class="tag">type=<b>report</b></span></td><td class="trunc muted" data-sm="hide">reports@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">15:31:10</td><td class="trunc">e.moreau@example.fr</td><td class="trunc" data-sm="full"><span class="muted">Your invoice INV-2026-0139 is ready</span></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0139</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="suppressed"></span></td><td class="trunc" data-sm="end">13:58:44</td><td class="trunc">old-list@example.org</td><td class="trunc" data-sm="full"><span class="muted">Weekly usage report</span></td><td data-sm="hide"><span class="tag">type=<b>report</b></span></td><td class="trunc muted" data-sm="hide">reports@mail.acme.test</td><td class="muted" data-sm="hide"><span class="subtle">-</span></td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">13:12:30</td><td class="trunc">b.adeyemi@example.com</td><td class="trunc" data-sm="full"><span class="muted">Reset your password</span></td><td data-sm="hide"><span class="tag">type=<b>auth</b></span></td><td class="trunc muted" data-sm="hide">no-reply@acme.test</td><td class="muted" data-sm="hide">SMTP</td></tr>
+<tr data-href="email.html"><td><span data-s="failed"></span></td><td class="trunc" data-sm="end">09:40:00</td><td class="trunc">ops@acme.test</td><td class="trunc" data-sm="full"><span class="muted">Daily digest</span></td><td data-sm="hide"><span class="tag">type=<b>digest</b></span></td><td class="trunc muted" data-sm="hide">digest@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">09:22:51</td><td class="trunc">c.lindqvist@example.se</td><td class="trunc" data-sm="full"><span class="muted">Your receipt from Acme Billing</span></td><td data-sm="hide"><span class="tag">type=<b>receipt</b></span></td><td class="trunc muted" data-sm="hide">billing@mail.acme.test</td><td class="muted" data-sm="hide">SES</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td class="trunc" data-sm="end">09:02:14</td><td class="trunc">noor.haddad@example.com</td><td class="trunc" data-sm="full"><span class="muted">Sign in to Acme Billing</span></td><td data-sm="hide"><span class="tag">type=<b>auth</b></span></td><td class="trunc muted" data-sm="hide">no-reply@acme.test</td><td class="muted" data-sm="hide">SMTP</td></tr>
+          </tbody>
+        </table>
+        <div class="table-foot">
+          <span>18 of 12,482 &middot; <a class="link" href="#">Load 50 more</a></span>
+          <span class="keys hide-sm"><span><span class="kbd">J</span><span class="kbd">K</span> Move</span><span><span class="kbd">Enter</span> Open</span><span><span class="kbd">/</span> Search</span></span>
+        </div>
+      </div>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

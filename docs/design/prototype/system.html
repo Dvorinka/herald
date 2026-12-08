@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Design system - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  body { overflow: auto; }
+  .sheet { max-width: 1280px; margin: 0 auto; padding: var(--space-10) var(--space-8) var(--space-16); display: grid; gap: var(--space-10); }
+  .sheet > header { display: flex; align-items: center; gap: var(--space-3); }
+  .sheet > header img { width: 36px; height: 36px; }
+  .sheet > header h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
+  .sheet > header .actions { margin-left: auto; }
+  .sec { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-8); }
+  .sec > h2 { font-size: var(--text-md); }
+  .sec > h2 small { display: block; font-weight: 400; color: var(--fg-subtle); font-size: var(--text-xs); line-height: 18px; margin-top: 4px; }
+  .sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
+  .sw { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+  .sw .c { height: 44px; border-bottom: 1px solid var(--border); }
+  .sw .l { padding: var(--space-2) var(--space-3); font-size: var(--text-xs); line-height: 16px; }
+  .sw .l b { display: block; font-weight: 500; font-size: var(--text-sm); line-height: 18px; }
+  .sw .l span { color: var(--fg-subtle); font-family: var(--font-mono); font-size: 11px; }
+  .marks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+  .marks > div { padding: var(--space-3) var(--space-4); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); display: grid; gap: var(--space-2); align-content: start; }
+  .marks > div:nth-child(4n) { border-right: 0; }
+  .marks h3 { font-size: var(--text-xs); color: var(--fg-subtle); font-weight: 500; }
+  .marks .st { font-size: var(--text-sm); }
+  .marks .why { color: var(--fg-subtle); font-size: var(--text-xs); line-height: 16px; }
+  .type-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: baseline; gap: var(--space-4); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
+  .type-row .k { color: var(--fg-subtle); font-size: var(--text-xs); font-family: var(--font-mono); }
+  .demo-row { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
+  .states { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
+  .skel { height: 12px; border-radius: 3px; background: var(--bg-selected); }
+  .skel-row { display: grid; grid-template-columns: 90px 1fr 70px; gap: var(--space-3); align-items: center; height: 36px; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); }
+  .skel-row:last-child { border-bottom: 0; }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <header>
+    <img src="../../../assets/icon-badge.svg" alt="">
+    <h1>herald dashboard: design system</h1>
+    <div class="actions"><button class="btn btn-ghost btn-icon" type="button" data-theme-toggle aria-label="Toggle theme"><span data-i="sun" data-cls="i-light"></span><span data-i="moon" data-cls="i-dark"></span></button></div>
+  </header>
+
+  <section class="sec">
+    <h2>Status marks<small>Shape says the class of outcome, hue reinforces it, the label is always there. Readable in monochrome and for colour-blind readers.</small></h2>
+    <div class="marks">
+      <div><h3>In flight</h3><span data-s="queued"></span><span data-s="scheduled"></span><span data-s="sending"></span><span data-s="sent"></span><p class="why">Open ring family: not finished yet.</p></div>
+      <div><h3>Good outcome</h3><span data-s="delivered"></span><span data-s="received"></span><span data-s="verified"></span><span data-s="succeeded"></span><p class="why">Filled dot: done, as intended.</p></div>
+      <div><h3>Needs a look</h3><span data-s="delayed"></span><span data-s="soft-bounced"></span><span data-s="retrying"></span><span data-s="failing"></span><p class="why">Triangle: transient, still being retried.</p></div>
+      <div><h3>Rejected or failed</h3><span data-s="bounced"></span><span data-s="complained"></span><span data-s="failed"></span><span data-s="mismatch"></span><p class="why">Square: the recipient said no. Diamond: spam complaint. Cross: herald or the system gave up.</p></div>
+      <div><h3>Blocked on purpose</h3><span data-s="suppressed"></span><span data-s="disabled"></span><span data-s="revoked"></span><span data-s="dropped"></span><p class="why">Slashed ring: herald stopped it by rule.</p></div>
+      <div><h3>Waiting on you</h3><span data-s="pending"></span><span data-s="draft"></span><span data-s="paused"></span><p class="why">Dashed ring: nothing happens until someone acts.</p></div>
+      <div><h3>Text in status colour</h3><span class="hue-text h-red">550 5.1.1 user unknown</span><span class="hue-text h-amber">Disables in 4 d 21 h</span><span class="hue-text h-green">Verified 2 min ago</span><p class="why">Only for the one phrase that carries the status.</p></div>
+      <div><h3>Banner tints</h3><div class="banner h-red" style="padding: 8px 12px"><span data-s="failed" data-mark-only></span><div class="body">Failed</div></div><div class="banner h-amber" style="padding: 8px 12px"><span data-s="failing" data-mark-only></span><div class="body">Failing</div></div></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Neutrals<small>Ink and paper from the brand, plus greys. No tint, no hue.</small></h2>
+    <div class="sw-grid">
+      <div class="sw"><div class="c" style="background: var(--bg)"></div><div class="l"><b>bg</b><span>#FFFFFF / #111111</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--bg-sunken)"></div><div class="l"><b>bg-sunken</b><span>#FAFAFA / #0B0B0B</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--bg-hover)"></div><div class="l"><b>bg-hover</b><span>#F4F4F4 / #1F1F1F</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--bg-selected)"></div><div class="l"><b>bg-selected</b><span>#EDEDED / #262626</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--border-strong)"></div><div class="l"><b>border-strong</b><span>#D4D4D4 / #363636</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--fg-subtle)"></div><div class="l"><b>fg-subtle</b><span>#6B6B6B / #8C8C8C</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--fg-muted)"></div><div class="l"><b>fg-muted</b><span>#5C5C5C / #A6A6A6</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--fg)"></div><div class="l"><b>fg</b><span>#111111 / #EDEDED</span></div></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Status hues<small>Mark tone is at least 3:1 on every surface; text tone is at least 4.5:1. Values per theme in system.md.</small></h2>
+    <div class="sw-grid">
+      <div class="sw"><div class="c" style="background: var(--st-green)"></div><div class="l"><b>green</b><span class="hue-text h-green">delivered, verified</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--st-blue)"></div><div class="l"><b>blue</b><span class="hue-text h-blue">sending, sent</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--st-amber)"></div><div class="l"><b>amber</b><span class="hue-text h-amber">delayed, retrying</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--st-red)"></div><div class="l"><b>red</b><span class="hue-text h-red">bounced, failed</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--st-violet)"></div><div class="l"><b>violet</b><span class="hue-text h-violet">complained</span></div></div>
+      <div class="sw"><div class="c" style="background: var(--st-neutral)"></div><div class="l"><b>neutral</b><span class="hue-text h-neutral">queued, suppressed</span></div></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Type<small>Inter for interface text, IBM Plex Mono only for literal machine values.</small></h2>
+    <div>
+      <div class="type-row"><span class="k">3xl 32/40</span><span style="font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.021em">Every message, every event</span></div>
+      <div class="type-row"><span class="k">2xl 24/32</span><span style="font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.019em">Add these records at your DNS host</span></div>
+      <div class="type-row"><span class="k">xl 20/28</span><span style="font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.011em">Your invoice INV-2026-0142 is ready</span></div>
+      <div class="type-row"><span class="k">md 14/20</span><span style="font-size: 14px">Reprocess replays the message from the stored bytes.</span></div>
+      <div class="type-row"><span class="k">sm 13/20</span><span>jordan.lee@example.com, Il1 O0 rn m: the default size for tables and forms</span></div>
+      <div class="type-row"><span class="k">xs 12/16</span><span style="font-size: 12px; color: var(--fg-muted)">Checked 40 s ago, rechecking every minute while open</span></div>
+      <div class="type-row"><span class="k">mono 12/18</span><span class="mono" style="font-size: 12px">em_2xK9fQ7mRw4k  550 5.1.1  v=spf1 include:amazonses.com ~all</span></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Controls<small>One primary action per view. Primary is ink on paper, inverted in dark.</small></h2>
+    <div class="stack">
+      <div class="demo-row">
+        <button class="btn btn-primary" type="button"><span data-i="send"></span>Send email</button>
+        <button class="btn btn-secondary" type="button"><span data-i="rotate-cw"></span>Replay</button>
+        <button class="btn btn-ghost" type="button">Cancel</button>
+        <button class="btn btn-danger" type="button"><span data-i="trash-2"></span>Revoke key</button>
+        <button class="btn btn-primary" type="button" disabled>Continue</button>
+        <button class="btn btn-secondary btn-sm" type="button">Small</button>
+        <span class="kbd">G</span><span class="kbd">E</span><span class="kbd">Ctrl K</span>
+      </div>
+      <div class="demo-row">
+        <label class="input" style="width: 320px"><span data-i="search" data-cls="subtle"></span><span class="ph">Search id, address, subject&hellip;</span></label>
+        <div class="select" style="width: 180px">Last 24 hours<span data-i="chevron-down"></span></div>
+        <div class="seg" role="group"><button type="button" aria-pressed="true">Live</button><button type="button" aria-pressed="false">Test</button></div>
+        <span class="switch on" role="switch" aria-checked="true"></span><span class="switch" role="switch" aria-checked="false"></span>
+      </div>
+      <div class="demo-row">
+        <button class="chip" type="button" aria-pressed="true">All <span class="n">12,482</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="bounced" data-mark-only></span>Bounced <span class="n">118</span></button>
+        <button class="chip chip-dashed" type="button"><span data-i="plus" data-cls="i-sm"></span>Filter</button>
+        <span class="tag">invoice=<b>INV-2026-0142</b></span>
+        <span class="pill">Owner</span>
+        <span class="mono">em_2xK9fQ7mRw4k</span><button type="button" data-copy="em_2xK9fQ7mRw4k" aria-label="Copy"></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Empty, loading, error<small>Every list and detail view designs all three. Empty states point at the next action, errors say what happened and what to do.</small></h2>
+    <div class="states">
+      <div class="panel">
+        <div class="empty" style="padding: var(--space-6)">
+          <span data-i="inbox" data-cls="i-lg subtle"></span>
+          <h2>No inbound mail yet</h2>
+          <p>Point a pusher at <span class="mono">POST /v1/inbound</span> with an ingest token. The Cloudflare Worker template takes about five minutes.</p>
+          <div class="row"><button class="btn btn-primary btn-sm" type="button">Create ingest token</button><button class="btn btn-ghost btn-sm" type="button">Pusher guides</button></div>
+        </div>
+      </div>
+      <div class="panel" aria-busy="true">
+        <div class="panel-head"><h3>Emails</h3><span class="meta">Loading</span></div>
+        <div class="skel-row"><span class="skel" style="width: 70px"></span><span class="skel"></span><span class="skel"></span></div>
+        <div class="skel-row"><span class="skel" style="width: 60px"></span><span class="skel" style="width: 80%"></span><span class="skel"></span></div>
+        <div class="skel-row"><span class="skel" style="width: 74px"></span><span class="skel" style="width: 65%"></span><span class="skel"></span></div>
+        <div class="skel-row"><span class="skel" style="width: 66px"></span><span class="skel" style="width: 90%"></span><span class="skel"></span></div>
+      </div>
+      <div class="panel">
+        <div class="empty" style="padding: var(--space-6)">
+          <span data-s="failed" data-mark-only></span>
+          <h2>Could not load emails</h2>
+          <p>The API answered 503 <span class="mono">database_unavailable</span>. herald keeps accepting mail; this view retries in 10 s.</p>
+          <div class="row"><button class="btn btn-secondary btn-sm" type="button"><span data-i="refresh-cw"></span>Retry now</button><span class="subtle mono" style="font-size: 11px">req_9Fh2kL</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

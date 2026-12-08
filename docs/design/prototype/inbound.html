@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inbound in_5Tg8wQ2nHk3c - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .head-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--fg-muted); margin-top: 4px; }
+  .head-meta b { font-weight: 500; color: var(--fg); }
+  .tree { list-style: none; margin: 0; padding: 0; font-size: var(--text-sm); }
+  .tree li { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto auto; gap: var(--space-3); align-items: center; height: 36px; padding: 0 var(--space-4); border-bottom: 1px solid var(--border); }
+  .tree li:last-child { border-bottom: 0; }
+  .tree .part { color: var(--fg-subtle); font-family: var(--font-mono); font-size: 12px; }
+  .tree .ct { font-family: var(--font-mono); font-size: 12px; color: var(--fg); }
+  .tree .ct small { color: var(--fg-subtle); font-size: 12px; }
+  .tree .lvl1 .ct { padding-left: 16px; }
+  .tree .lvl2 .ct { padding-left: 32px; }
+  .tree li.bad { background: color-mix(in oklab, var(--st-red) var(--tint-strength), var(--bg)); }
+  .tree .sz { color: var(--fg-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; min-width: 56px; text-align: right; }
+  .hdrs { margin: 0; display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 0 var(--space-3); padding: var(--space-2) var(--space-4); }
+  .hdrs dt { color: var(--fg-subtle); font-size: var(--text-xs); padding: 5px 0; }
+  .hdrs dd { margin: 0; padding: 5px 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .auth { display: flex; gap: var(--space-4); flex-wrap: wrap; }
+  .rawbar { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-3); color: var(--fg-muted); font-size: var(--text-xs); flex-wrap: wrap; }
+  .rawbar .right { margin-left: auto; display: flex; gap: var(--space-2); align-items: center; }
+</style>
+</head>
+<body data-page="inbound" data-crumbs="Inbound>inbound.html|in_5Tg8wQ2nHk3c">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="page-head">
+        <div style="min-width: 0">
+          <h1>Invoice 88213 for November</h1>
+          <div class="head-meta">
+            <span>From <b>ap@supplier.example</b></span>
+            <span>To <b>invoices+acme@in.acme.test</b></span>
+            <span class="hide-sm">Received today, 17:02:44 UTC &middot; 412.3 KB</span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn btn-secondary hide-sm" type="button"><span data-i="terminal"></span>Copy as cURL</button>
+          <button class="btn btn-secondary" type="button"><span data-i="download"></span>Download .eml</button>
+          <button class="btn btn-primary" type="button"><span data-i="rotate-cw"></span>Reprocess</button>
+        </div>
+      </div>
+
+      <div class="stack-6">
+        <ol class="lifecycle" aria-label="Processing">
+          <li class="lc-step"><div class="k"><span data-s="ok" data-mark-only>Done</span>Authenticated</div><div class="t">Token cf-worker-prod</div></li>
+          <li class="lc-step"><div class="k"><span data-s="ok" data-mark-only>Done</span>Raw stored, 202 sent</div><div class="t">17:02:44.208 &middot; 31 ms</div></li>
+          <li class="lc-step terminal h-red"><div class="k"><span data-s="failed" data-mark-only></span>Parse failed</div><div class="t">17:02:44.236</div></li>
+          <li class="lc-step pending"><div class="k"><span data-s="neutral" data-mark-only>Not reached</span>Route</div><div class="t">Not reached</div></li>
+          <li class="lc-step pending"><div class="k"><span data-s="neutral" data-mark-only>Not reached</span>Notify</div><div class="t">Not reached</div></li>
+        </ol>
+
+        <div class="grid-2">
+          <div class="stack">
+            <div class="banner h-red">
+              <span data-s="failed" data-mark-only></span>
+              <div class="body">
+                <div class="title">Processing failed: unsupported charset <span class="mono">x-mac-ce</span> in part 1.2</div>
+                <p class="text">Nothing was lost. The raw message is stored byte for byte and the sender got a 202. Reprocess replays it from the stored bytes after the cause is fixed.</p>
+              </div>
+            </div>
+
+            <div>
+              <div class="tabs" role="tablist" aria-label="Message views">
+                <button class="tab" role="tab" data-tab="parsed" aria-selected="true" aria-controls="p-parsed">Parsed</button>
+                <button class="tab" role="tab" data-tab="raw" aria-selected="false" aria-controls="p-raw">Raw MIME</button>
+                <button class="tab" role="tab" data-tab="attachments" aria-selected="false" aria-controls="p-att">Attachments <span class="n">2</span></button>
+                <button class="tab" role="tab" data-tab="events" aria-selected="false" aria-controls="p-events">Events <span class="n">3</span></button>
+              </div>
+
+              <div id="p-parsed" data-tabpanel role="tabpanel" class="stack">
+                <section class="panel">
+                  <div class="panel-head"><h3>Headers</h3><span class="meta">Parsed before the failure</span></div>
+                  <dl class="hdrs">
+                    <dt>From</dt><dd>Supplier Ltd &lt;ap@supplier.example&gt;</dd>
+                    <dt>To</dt><dd>invoices+acme@in.acme.test</dd>
+                    <dt>Date</dt><dd class="tabular">Tue, 08 Dec 2026 18:02:39 +0100</dd>
+                    <dt>Message-ID</dt><dd class="mono">&lt;88213.1765213359@mx.supplier.example&gt;</dd>
+                    <dt>Authentication</dt><dd><span class="auth"><span data-s="ok">SPF pass</span><span data-s="ok">DKIM pass</span><span data-s="ok">DMARC pass</span></span></dd>
+                  </dl>
+                </section>
+                <section class="panel">
+                  <div class="panel-head"><h3>MIME structure</h3><span class="meta">4 parts</span></div>
+                  <ol class="tree">
+                    <li><span class="part">-</span><span class="ct">multipart/mixed</span><span class="sz">412.3 KB</span><span></span></li>
+                    <li class="lvl1"><span class="part">1</span><span class="ct">multipart/alternative</span><span class="sz">9.6 KB</span><span></span></li>
+                    <li class="lvl2"><span class="part">1.1</span><span class="ct">text/plain <small>utf-8</small></span><span class="sz">1.2 KB</span><span data-s="ok" data-mark-only></span></li>
+                    <li class="lvl2 bad"><span class="part">1.2</span><span class="ct">text/html <small>x-mac-ce</small></span><span class="sz">8.4 KB</span><span data-s="failed" data-mark-only></span></li>
+                    <li class="lvl1"><span class="part">2</span><span class="ct">application/pdf <small>invoice-88213.pdf</small></span><span class="sz">388.1 KB</span><span data-s="neutral" data-mark-only>Not parsed</span></li>
+                    <li class="lvl1"><span class="part">3</span><span class="ct">application/xml <small>invoice-88213.xml</small></span><span class="sz">14.2 KB</span><span data-s="neutral" data-mark-only>Not parsed</span></li>
+                  </ol>
+                </section>
+              </div>
+
+              <div id="p-raw" data-tabpanel role="tabpanel" hidden>
+                <div class="rawbar">
+                  <span data-s="ok">Byte-identical to what the pusher sent</span>
+                  <span class="mono">sha256 9f2c41&hellip;e81a</span>
+                  <div class="right"><span>Lines 12-43 of 5,872</span><button class="btn btn-ghost btn-sm" type="button">Go to line</button><button class="btn btn-ghost btn-sm" type="button">Wrap lines</button></div>
+                </div>
+                <div class="raw"><div class="ln">12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+25
+26
+27
+28
+29
+30
+31
+32
+33
+34
+35
+36
+37
+38
+39
+40
+41
+42
+43</div><div class="src"><span class="hk">Message-ID:</span> &lt;88213.1765213359@mx.supplier.example&gt;
+<span class="hk">MIME-Version:</span> 1.0
+<span class="hk">Content-Type:</span> multipart/mixed; boundary="==b1_7f3c"
+
+<span class="bd">--==b1_7f3c</span>
+<span class="hk">Content-Type:</span> multipart/alternative; boundary="==b2_19ae"
+
+<span class="bd">--==b2_19ae</span>
+<span class="hk">Content-Type:</span> text/plain; charset="utf-8"
+<span class="hk">Content-Transfer-Encoding:</span> quoted-printable
+
+Dear Acme Billing team,
+please find attached invoice 88213 for November (PDF and XML).
+Payment terms: 30 days.
+
+<span class="bd">--==b2_19ae</span>
+<span class="hl"><span class="hk">Content-Type:</span> text/html; charset="x-mac-ce"</span>
+<span class="hk">Content-Transfer-Encoding:</span> base64
+
+PGh0bWw+PGJvZHk+PHA+RGVhciBBY21lIEJpbGxpbmcgdGVhbSw8L3A+PHA+cGxlYXNlIGZp
+bmQgYXR0YWNoZWQgaW52b2ljZSA4ODIxMyBmb3IgTm92ZW1iZXIuPC9wPjwvYm9keT48L2h0
+bWw+
+
+<span class="bd">--==b2_19ae--</span>
+
+<span class="bd">--==b1_7f3c</span>
+<span class="hk">Content-Type:</span> application/pdf; name="invoice-88213.pdf"
+<span class="hk">Content-Disposition:</span> attachment; filename="invoice-88213.pdf"
+<span class="hk">Content-Transfer-Encoding:</span> base64
+
+JVBERi0xLjcKJcfsj6IKNSAwIG9iago8PC9MZW5ndGggNiAwIFIvRmlsdGVyIC9GbGF0ZURl
+Y29kZT4+CnN0cmVhbQp4nM1aS28bNxC+61fwWKCJwvdjb4aboEBbIEh0KNBeFFtx3cZy4keb</div></div>
+              </div>
+
+              <div id="p-att" data-tabpanel role="tabpanel" hidden>
+                <div class="table-wrap"><table class="table table-plain">
+                  <thead><tr><th>File</th><th style="width: 140px">Type</th><th style="width: 90px" class="num">Size</th><th style="width: 110px"></th></tr></thead>
+                  <tbody>
+                    <tr><td>invoice-88213.pdf</td><td class="mono subtle">application/pdf</td><td class="num">388.1 KB</td><td><button class="btn btn-ghost btn-sm" type="button"><span data-i="download"></span>Download</button></td></tr>
+                    <tr><td>invoice-88213.xml</td><td class="mono subtle">application/xml</td><td class="num">14.2 KB</td><td><button class="btn btn-ghost btn-sm" type="button"><span data-i="download"></span>Download</button></td></tr>
+                  </tbody>
+                </table></div>
+              </div>
+
+              <div id="p-events" data-tabpanel role="tabpanel" hidden>
+                <ol class="timeline">
+                  <li class="ev"><div class="rail"><span data-s="processing" data-mark-only></span></div><div><div class="head"><span class="type">inbound.stored</span><span class="summary">Raw message committed, 202 returned</span></div></div><div class="when">17:02:44.208</div></li>
+                  <li class="ev"><div class="rail"><span data-s="failed" data-mark-only></span></div><div><div class="head"><span class="type">inbound.failed</span><span class="summary">Unsupported charset in part 1.2</span></div></div><div class="when">17:02:44.236</div></li>
+                  <li class="ev"><div class="rail"><span data-s="neutral" data-mark-only></span></div><div><div class="head"><span class="type">inbound.duplicate</span><span class="summary">Same Message-ID and hash pushed again, ignored</span></div></div><div class="when">17:02:49.910</div></li>
+                </ol>
+              </div>
+            </div>
+          </div>
+
+          <aside class="stack" aria-label="Details">
+            <section class="panel">
+              <div class="panel-head"><h2>Envelope and source</h2></div>
+              <div class="panel-body" style="padding-top: var(--space-2); padding-bottom: var(--space-2)">
+                <dl class="dl">
+                  <dt>ID</dt><dd><span class="mono">in_5Tg8wQ2nHk3c</span><button type="button" data-copy="in_5Tg8wQ2nHk3c" aria-label="Copy ID"></button></dd>
+                  <dt>Status</dt><dd><span data-s="failed"></span></dd>
+                  <dt>Envelope to</dt><dd>invoices+acme@in.acme.test</dd>
+                  <dt>Envelope from</dt><dd><span class="trunc">bounce-7781@supplier.example</span></dd>
+                  <dt>Pushed by</dt><dd>Cloudflare Email Worker<span class="note">Token cf-worker-prod</span></dd>
+                  <dt>Pushes</dt><dd>2<span class="note">1 duplicate ignored</span></dd>
+                  <div class="rule"></div>
+                  <dt>Route</dt><dd>Supplier invoices<span class="note">Matches, not run yet</span></dd>
+                  <dt>Thread</dt><dd class="subtle">Not a reply to anything sent</dd>
+                  <dt>Stored at</dt><dd><span class="mono trunc">s3://herald-raw/2026/12/08/in_5Tg8wQ2nHk3c.eml</span></dd>
+                  <dt>Raw kept until</dt><dd>2027-03-08 <span class="subtle">(90 days)</span></dd>
+                </dl>
+              </div>
+            </section>
+          </aside>
+        </div>
+      </div>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

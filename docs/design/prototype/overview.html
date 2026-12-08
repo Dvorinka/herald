@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .ov-grid { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: var(--space-6); align-items: start; }
+  .attn { display: grid; }
+  .attn-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; gap: var(--space-3); align-items: start; padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
+  .attn-row:last-child { border-bottom: 0; }
+  .attn-row svg.mark { margin-top: 4px; }
+  .attn-row .t { font-weight: 500; }
+  .attn-row .d { color: var(--fg-muted); font-size: var(--text-xs); line-height: 18px; margin-top: 1px; }
+  .pipe { display: grid; }
+  .pipe-row { display: flex; align-items: center; gap: var(--space-3); padding: 0 var(--space-4); height: 38px; border-bottom: 1px solid var(--border); }
+  .pipe-row:last-child { border-bottom: 0; }
+  .pipe-row .k { color: var(--fg-muted); display: flex; align-items: center; gap: 8px; }
+  .pipe-row .v { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 500; }
+  .pipe-row .v small { color: var(--fg-subtle); font-weight: 400; margin-left: 6px; font-size: var(--text-xs); }
+  .chart-head { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4) 0; }
+  .chart-body { padding: var(--space-2) var(--space-4) var(--space-3); }
+  .bar-hit { fill: transparent; cursor: default; }
+  .bar-hit:hover { fill: var(--bg-hover); }
+</style>
+</head>
+<body data-page="overview" data-crumbs="Overview">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="page-head">
+        <div>
+          <h1>Overview</h1>
+          <p class="sub">Acme Billing &middot; all domains &middot; last 24 hours, updated 12 s ago</p>
+        </div>
+        <div class="actions">
+          <div class="select" style="width: 168px">All domains <span data-i="chevron-down"></span></div>
+          <div class="seg" role="group" aria-label="Range">
+            <button type="button" aria-pressed="true">24 h</button><button type="button" aria-pressed="false">7 d</button><button type="button" aria-pressed="false">30 d</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stack-6">
+
+        <section class="stats" aria-label="Last 24 hours">
+          <div class="stat">
+            <div class="k">Sent</div>
+            <div class="v">12,482</div>
+            <div class="d">+6.2% vs previous 24 h</div>
+            <svg class="spark" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="0,18 5,19 10,20 15,20 20,19 25,17 30,13 35,9 40,7 45,6 50,7 55,6 60,5 65,4 70,7 75,6 80,7 85,8 90,9 95,11 100,13 105,15 110,16 115,17 120,17"/></svg>
+          </div>
+          <div class="stat">
+            <div class="k">Delivered</div>
+            <div class="v">98.6<small>%</small></div>
+            <div class="d">12,301 of 12,476 with feedback</div>
+            <svg class="spark" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="0,5 10,5 20,4 30,5 40,5 50,4 60,5 70,6 75,14 80,9 90,5 100,5 110,4 120,5"/></svg>
+          </div>
+          <div class="stat">
+            <div class="k"><span data-s="warn" data-mark-only>Above threshold</span>Bounce rate</div>
+            <div class="v">1.1<small>%</small></div>
+            <div class="d">Peak 3.1% at 14:00 &middot; alert at 2%</div>
+            <svg class="spark" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="120" y1="9" y2="9" stroke="currentColor" stroke-dasharray="2 3" stroke-width="1" vector-effect="non-scaling-stroke" opacity="0.6"/><polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="0,20 10,20 20,19 30,20 40,19 50,20 60,19 70,16 75,3 80,14 90,19 100,20 110,19 120,20"/></svg>
+          </div>
+          <div class="stat">
+            <div class="k">Complaint rate</div>
+            <div class="v">0.02<small>%</small></div>
+            <div class="d">3 complaints &middot; alert at 0.1%</div>
+            <svg class="spark" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="0,21 20,21 30,19 40,21 60,21 70,18 80,21 100,21 110,20 120,21"/></svg>
+          </div>
+          <div class="stat">
+            <div class="k">Inbound</div>
+            <div class="v">1,204</div>
+            <div class="d">2 failed processing, raw stored</div>
+            <svg class="spark" viewBox="0 0 120 24" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke" points="0,16 10,17 20,18 30,15 40,11 50,9 60,10 70,8 80,9 90,12 100,14 110,15 120,16"/></svg>
+          </div>
+        </section>
+
+        <div class="ov-grid">
+          <div class="stack-6">
+            <section class="panel" aria-labelledby="vol-title">
+              <div class="chart-head">
+                <h2 class="section-title" id="vol-title">Sent per hour, by outcome</h2>
+                <button class="btn btn-ghost btn-sm" type="button" id="chart-table-toggle" style="margin-left: auto">Show as table</button>
+              </div>
+              <div class="legend" style="padding: var(--space-1) var(--space-4) 0">
+                <span><i style="background: var(--chart-base)"></i>Delivered</span>
+                <span><i style="background: var(--st-violet)"></i>Complained</span>
+                <span><i style="background: var(--st-red)"></i>Bounced</span>
+                <span><i class="hatch" style="box-shadow: inset 0 0 0 1px var(--border-strong)"></i>Failed or suppressed</span>
+                <span><i style="background: var(--bg-selected); box-shadow: inset 0 0 0 1px var(--border-strong)"></i>Awaiting feedback</span>
+              </div>
+              <div class="chart-body chart" id="chart"></div>
+            </section>
+
+            <section aria-labelledby="fail-title">
+              <div class="section-head">
+                <h2 class="section-title" id="fail-title">Recent failures</h2>
+                <span class="meta">Bounced, complained, failed and suppressed, newest first</span>
+                <div class="actions"><a class="btn btn-ghost btn-sm" href="emails.html">Open in Emails</a></div>
+              </div>
+              <div class="table-wrap">
+                <table class="table table-compact" data-nav>
+                  <colgroup><col style="width: 124px"><col style="width: 30%"><col><col style="width: 96px"></colgroup>
+                  <thead><tr><th>Status</th><th>To</th><th>Reason</th><th class="num">When</th></tr></thead>
+                  <tbody>
+                    <tr data-href="email.html" aria-selected="true"><td><span data-s="bounced"></span></td><td class="trunc">jordan.lee@example.com</td><td class="trunc muted">550 5.1.1 user unknown &middot; auto-suppressed</td><td class="num subtle">2 h ago</td></tr>
+                    <tr data-href="email.html"><td><span data-s="bounced"></span></td><td class="trunc">m.ortega@example.net</td><td class="trunc muted">550 5.1.1 mailbox does not exist</td><td class="num subtle">2 h ago</td></tr>
+                    <tr data-href="email.html"><td><span data-s="complained"></span></td><td class="trunc">pat@customer.example</td><td class="trunc muted">Marked as spam (feedback loop)</td><td class="num subtle">3 h ago</td></tr>
+                    <tr data-href="email.html"><td><span data-s="suppressed"></span></td><td class="trunc">old-list@example.org</td><td class="trunc muted">Suppressed since Nov 2: hard bounce</td><td class="num subtle">5 h ago</td></tr>
+                    <tr data-href="email.html"><td><span data-s="failed"></span></td><td class="trunc">ops@acme.test</td><td class="trunc muted">Gave up after 7 attempts: 421 rate exceeded</td><td class="num subtle">9 h ago</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <div class="stack-6">
+            <section class="panel" aria-labelledby="attn-title">
+              <div class="panel-head"><h2 id="attn-title">Needs attention</h2><span class="meta">3 open</span></div>
+              <div class="attn">
+                <a class="attn-row" href="webhooks.html">
+                  <span data-s="failing" data-mark-only></span>
+                  <div><div class="t">Webhook endpoint failing for 2 h 14 m</div><div class="d"><span class="mono">hooks.acme.test/herald/events</span> returns 502. 37 deliveries waiting to retry. Disables itself in 4 d 21 h.</div></div>
+                  <span data-i="chevron-right" data-cls="i-sm subtle"></span>
+                </a>
+                <a class="attn-row" href="inbound.html">
+                  <span data-s="failed" data-mark-only></span>
+                  <div><div class="t">2 inbound messages failed processing</div><div class="d">Raw MIME is stored. Reprocess them once the cause is fixed.</div></div>
+                  <span data-i="chevron-right" data-cls="i-sm subtle"></span>
+                </a>
+                <a class="attn-row" href="domains.html">
+                  <span data-s="pending" data-mark-only></span>
+                  <div><div class="t">news.acme.test is not verified</div><div class="d">1 DKIM record missing, DMARC value differs from what herald expects.</div></div>
+                  <span data-i="chevron-right" data-cls="i-sm subtle"></span>
+                </a>
+              </div>
+            </section>
+
+            <section class="panel" aria-labelledby="pipe-title">
+              <div class="panel-head"><h2 id="pipe-title">Pipeline</h2><span class="meta">now</span></div>
+              <div class="pipe">
+                <div class="pipe-row"><span class="k">Queued</span><span class="v">12<small>oldest 4 s</small></span></div>
+                <div class="pipe-row"><span class="k">Scheduled</span><span class="v">340<small>next 18:00</small></span></div>
+                <div class="pipe-row"><span class="k">Retrying</span><span class="v">3<small>next in 1 m 40 s</small></span></div>
+                <div class="pipe-row"><span class="k">Webhook backlog</span><span class="v">37<small>1 endpoint</small></span></div>
+                <div class="pipe-row"><span class="k"><span data-s="healthy" data-mark-only></span>SES &middot; eu-west-1</span><span class="v">182 ms<small>p95 handoff</small></span></div>
+                <div class="pipe-row"><span class="k"><span data-s="healthy" data-mark-only></span>SMTP &middot; relay.example.net</span><span class="v">340 ms<small>p95 handoff</small></span></div>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+<script>
+  // Hourly outbound outcomes for the last 24 h (fictional). The expected outcome
+  // (delivered) is neutral so only exceptions carry colour; see system.md.
+  (function () {
+    var hours = ["19","20","21","22","23","00","01","02","03","04","05","06","07","08","09","10","11","12","13","14","15","16","17","18"];
+    var delivered = [210,160,120,90,70,60,55,50,60,90,180,320,560,780,860,900,880,820,760,690,720,700,610,340];
+    var complained = [0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,1,0,0,0];
+    var bounced = [2,1,1,1,0,0,0,0,1,1,2,3,5,7,8,7,6,7,6,22,8,6,5,3];
+    var failedSup = [1,0,0,0,0,0,0,0,0,0,1,1,1,2,1,1,2,1,1,4,1,1,1,1];
+    var waiting = [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,4,41];
+    var series = [
+      { key: "Delivered", data: delivered, fill: "var(--chart-base)" },
+      { key: "Complained", data: complained, fill: "var(--st-violet)" },
+      { key: "Bounced", data: bounced, fill: "var(--st-red)" },
+      { key: "Failed or suppressed", data: failedSup, fill: "url(#hatch)", stroke: true },
+      { key: "Awaiting feedback", data: waiting, fill: "var(--bg-selected)", stroke: true }
+    ];
+    var el = document.getElementById("chart");
+    function draw() {
+      var W = el.clientWidth || 700, H = 196, padL = 34, padB = 22, padT = 6;
+      var max = 1000, n = hours.length, slot = (W - padL) / n, bw = Math.max(6, slot - 4);
+      var y = function (v) { return padT + (H - padT - padB) * (1 - v / max); };
+      var svg = '<svg viewBox="0 0 ' + W + " " + H + '" height="' + H + '" role="img" aria-label="Stacked bar chart of sent email per hour by outcome">';
+      svg += '<defs><pattern id="hatch" width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="5" fill="var(--bg)"/><rect width="2" height="5" fill="var(--fg-subtle)"/></pattern></defs>';
+      svg += '<g class="grid">';
+      [0, 250, 500, 750, 1000].forEach(function (v) { svg += '<line x1="' + padL + '" x2="' + W + '" y1="' + y(v) + '" y2="' + y(v) + '"/>'; });
+      svg += '</g><g class="axis">';
+      [0, 500, 1000].forEach(function (v) { svg += '<text x="' + (padL - 8) + '" y="' + (y(v) + 4) + '" text-anchor="end">' + (v ? v.toLocaleString("en-US") : "0") + "</text>"; });
+      hours.forEach(function (h, i) { if (i % 3 === 0) svg += '<text x="' + (padL + i * slot + slot / 2) + '" y="' + (H - 4) + '" text-anchor="middle">' + h + ":00</text>"; });
+      svg += "</g>";
+      hours.forEach(function (h, i) {
+        var x = padL + i * slot + (slot - bw) / 2, acc = 0, segs = [];
+        series.forEach(function (s) { var v = s.data[i]; if (!v) return; segs.push({ s: s, y0: acc, y1: acc + v }); acc += v; });
+        segs.forEach(function (g, j) {
+          // 2px surface gap between stacked segments; rounded data-end on top only.
+          var bot = y(g.y0) - (j ? 2 : 0), h2 = Math.max(1.5, bot - y(g.y1)), yy = bot - h2;
+          var isTop = j === segs.length - 1, r = isTop ? Math.min(3, h2 / 2) : 0;
+          var st = g.s.stroke ? ' stroke="var(--border-strong)" stroke-width="1"' : "";
+          if (isTop && r > 0.5) {
+            svg += '<path d="M' + x + "," + (yy + h2) + " V" + (yy + r) + " Q" + x + "," + yy + " " + (x + r) + "," + yy + " H" + (x + bw - r) + " Q" + (x + bw) + "," + yy + " " + (x + bw) + "," + (yy + r) + " V" + (yy + h2) + ' Z" fill="' + g.s.fill + '"' + st + "/>";
+          } else {
+            svg += '<rect x="' + x + '" y="' + yy + '" width="' + bw + '" height="' + h2 + '" fill="' + g.s.fill + '"' + st + "/>";
+          }
+        });
+        svg += '<rect class="bar-hit" data-i="' + i + '" x="' + (padL + i * slot) + '" y="' + padT + '" width="' + slot + '" height="' + (H - padT - padB) + '" fill-opacity="0.5"/>';
+      });
+      svg += "</svg>";
+      el.innerHTML = svg + '<div class="tip" id="tip"></div>';
+      var tip = el.querySelector("#tip");
+      el.querySelectorAll(".bar-hit").forEach(function (r) {
+        r.addEventListener("mouseenter", function () {
+          var i = +r.getAttribute("data-i"), total = 0;
+          var rows = series.map(function (s) { total += s.data[i]; return '<div class="r"><i style="width:8px;height:8px;border-radius:2px;background:' + (s.fill.indexOf("url") === 0 ? "var(--fg-subtle)" : s.fill) + '"></i>' + s.key + "<b>" + s.data[i].toLocaleString("en-US") + "</b></div>"; }).join("");
+          tip.innerHTML = '<div class="h">' + hours[i] + ":00 - " + hours[i] + ':59 &middot; ' + total.toLocaleString("en-US") + " sent</div>" + rows;
+          var bx = +r.getAttribute("x");
+          tip.style.left = Math.min(el.clientWidth - 190, bx + 12) + "px";
+          tip.style.top = "8px";
+          tip.classList.add("on");
+        });
+        r.addEventListener("mouseleave", function () { tip.classList.remove("on"); });
+      });
+    }
+    document.addEventListener("herald:ready", draw);
+    if (document.readyState !== "loading") setTimeout(draw, 0);
+    document.getElementById("chart-table-toggle").addEventListener("click", function () {
+      var tbl = '<table class="table table-compact table-plain"><thead><tr><th>Hour</th>' + series.map(function (s) { return '<th class="num">' + s.key + "</th>"; }).join("") + "</tr></thead><tbody>" +
+        hours.map(function (h, i) { return "<tr><td>" + h + ":00</td>" + series.map(function (s) { return '<td class="num">' + s.data[i] + "</td>"; }).join("") + "</tr>"; }).join("") + "</tbody></table>";
+      el.innerHTML = el.innerHTML.indexOf("<table") === 0 ? "" : tbl;
+      if (!el.innerHTML) draw();
+    });
+  })();
+</script>
+</body>
+</html>

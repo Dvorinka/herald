@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>herald dashboard prototype</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .idx { max-width: 880px; margin: 0 auto; padding: var(--space-12) var(--space-6); }
+  .idx header { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
+  .idx header img { width: 36px; height: 36px; }
+  .idx h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
+  .idx header .btn { margin-left: auto; }
+  .idx .lead { color: var(--fg-muted); max-width: 64ch; margin-bottom: var(--space-8); font-size: var(--text-md); line-height: 22px; }
+  .idx table td { white-space: normal; height: 44px; }
+  .idx .rel { font-variant-numeric: tabular-nums; color: var(--fg-subtle); }
+  #not-mocked { margin-top: var(--space-8); scroll-margin-top: var(--space-8); }
+</style>
+</head>
+<body style="overflow: auto">
+<div class="idx">
+  <header>
+    <img src="../../../assets/icon-badge.svg" alt="">
+    <h1>Dashboard prototype</h1>
+    <button class="btn btn-ghost btn-icon" type="button" data-theme-toggle aria-label="Toggle theme"><span data-i="sun" data-cls="i-light"></span><span data-i="moon" data-cls="i-dark"></span></button>
+  </header>
+  <p class="lead">Static HTML and CSS, no build step. Every screen works in light and dark (toggle top right, or add <span class="mono">?theme=dark</span>). Data is fictional. The written proposal is <a class="link" href="../ui.md">ui.md</a>, the tokens and components are <a class="link" href="../system.md">system.md</a>.</p>
+
+  <div class="table-wrap">
+    <table class="table table-plain">
+      <colgroup><col style="width: 34%"><col><col style="width: 72px"></colgroup>
+      <thead><tr><th>Screen</th><th>What it shows</th><th>From</th></tr></thead>
+      <tbody>
+        <tr><td><a class="link" href="overview.html">Overview</a></td><td class="muted">App shell and navigation, health at a glance, needs attention, pipeline</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="overview.html?palette=1">Command palette</a></td><td class="muted">Search by id, address or subject across emails, suppressions, contacts and actions</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="emails.html">Emails</a></td><td class="muted">Log with status facets, query tokens, live arrivals, keyboard navigation</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="email.html">Email detail</a></td><td class="muted">Lifecycle strip, event timeline with retries and a late event, why-it-did-not-arrive</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="inbound.html">Inbound detail</a></td><td class="muted">Failed processing, parsed view, MIME tree, raw MIME (<a class="link" href="inbound.html?tab=raw">tab</a>), reprocess</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="domains.html">Domains</a></td><td class="muted">DNS records with copy, per-record verification, found-versus-expected diff</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="webhooks.html">Webhook endpoint</a></td><td class="muted">Failing endpoint, delivery log, attempts, request and response, replay</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="onboarding.html">Onboarding</a></td><td class="muted">First run, domain DNS step with live checking</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="broadcast.html">Broadcast composer</a></td><td class="muted">Template, segment, topic, schedule, pre-send checks, preview</td><td class="rel">v0.3</td></tr>
+        <tr><td><a class="link" href="system.html">Design system sheet</a></td><td class="muted">Status marks, neutrals, hues, type, controls, empty, loading and error</td><td class="rel">-</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <section id="not-mocked">
+    <h2 class="section-title">Screens described but not mocked</h2>
+    <p class="muted" style="margin-top: 6px; max-width: 64ch">Routes, templates, sandbox, contacts, segments and topics, triggers, providers, suppressions, analytics, API keys, event log and settings are specified in ui.md. Their navigation links land here.</p>
+  </section>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

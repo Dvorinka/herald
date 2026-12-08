@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Domains - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .md { display: grid; grid-template-columns: 248px minmax(0, 1fr); gap: var(--space-6); align-items: start; }
+  .dlist { display: grid; gap: 2px; }
+  .ditem { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 2px var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); align-items: center; }
+  .ditem:hover { background: var(--bg-hover); }
+  .ditem[aria-current="page"] { background: var(--bg-selected); }
+  .ditem .n { font-weight: 500; }
+  .ditem .s { grid-column: 2; color: var(--fg-subtle); font-size: var(--text-xs); line-height: 16px; }
+  .dgroup { font-size: var(--text-2xs); color: var(--fg-subtle); font-weight: 500; padding: var(--space-3) var(--space-3) var(--space-1); }
+  .rec td { vertical-align: top; padding-top: 9px; padding-bottom: 9px; height: auto; white-space: normal; }
+  .rec .val { display: flex; align-items: flex-start; gap: 4px; }
+  .rec .val code { font-size: 12px; line-height: 18px; overflow-wrap: anywhere; color: var(--fg); }
+  .rec .val .copy { margin-top: -3px; }
+  .rec .purpose { color: var(--fg-subtle); font-size: var(--text-xs); line-height: 16px; margin-top: 2px; }
+  .rec .host { font-family: var(--font-mono); font-size: 12px; line-height: 18px; word-break: break-all; }
+  .rec .type { font-family: var(--font-mono); font-size: 12px; font-weight: 500; }
+  .diff { margin-top: var(--space-2); display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 2px var(--space-2); font-size: 12px; line-height: 18px; padding: var(--space-2) var(--space-3); border-radius: var(--radius-md); background: var(--bg-sunken); border: 1px solid var(--border); }
+  .diff dt { color: var(--fg-subtle); font-family: var(--font-sans); }
+  .diff dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
+  .diff ins { text-decoration: none; background: color-mix(in oklab, var(--st-green) 18%, transparent); border-radius: 2px; padding: 0 2px; }
+  .dnshist { display: flex; gap: 2px; margin-top: var(--space-2); }
+  .dnshist i { flex: 1; height: 22px; border-radius: 2px; background: var(--st-green); opacity: 0.85; }
+  .dnshist i.w { background: var(--st-amber); opacity: 1; }
+  .dnshist i.n { background: var(--bg-selected); opacity: 1; }
+  .dhead { display: flex; align-items: flex-start; gap: var(--space-4); margin-bottom: var(--space-4); }
+  .dhead h2 { font-size: var(--text-xl); line-height: var(--leading-xl); }
+  .dhead .sub { color: var(--fg-muted); margin-top: 2px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .dhead .actions { margin-left: auto; display: flex; gap: var(--space-2); }
+  .checking { display: inline-flex; align-items: center; gap: 6px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+</style>
+</head>
+<body data-page="domains" data-crumbs="Domains>domains.html|news.acme.test">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="md">
+        <div>
+          <div class="row" style="margin-bottom: var(--space-3)">
+            <h1 style="font-size: var(--text-xl); line-height: var(--leading-xl)">Domains</h1>
+            <button class="btn btn-secondary btn-sm" type="button" style="margin-left: auto"><span data-i="plus"></span>Add domain</button>
+          </div>
+          <div class="dlist" role="list">
+            <div class="dgroup">Sending</div>
+            <a class="ditem" href="#" role="listitem"><span data-s="verified" data-mark-only></span><span class="n">mail.acme.test</span><span class="s">SES &middot; verified Nov 2</span></a>
+            <a class="ditem" href="#" role="listitem" aria-current="page"><span data-s="pending" data-mark-only></span><span class="n">news.acme.test</span><span class="s">SES &middot; 4 of 6 records</span></a>
+            <a class="ditem" href="#" role="listitem"><span data-s="verified" data-mark-only></span><span class="n">acme.test</span><span class="s">SMTP relay &middot; verified Oct 3</span></a>
+            <div class="dgroup">Receiving</div>
+            <a class="ditem" href="#" role="listitem"><span data-s="verified" data-mark-only></span><span class="n">in.acme.test</span><span class="s">Pushed by Cloudflare Worker</span></a>
+          </div>
+        </div>
+
+        <div style="min-width: 0">
+          <div class="dhead">
+            <div>
+              <h2>news.acme.test</h2>
+              <div class="sub"><span data-s="pending">Not verified yet</span><span>Sending through SES &middot; eu-west-1</span><span class="checking subtle">Checked 40 s ago, rechecking every minute while open</span></div>
+            </div>
+            <div class="actions">
+              <button class="btn btn-secondary" type="button"><span data-i="file-text"></span>Copy as zone file</button>
+              <button class="btn btn-primary" type="button"><span data-i="refresh-cw"></span>Check DNS now</button>
+            </div>
+          </div>
+
+          <div class="stack">
+            <div class="banner h-neutral">
+              <span data-s="pending" data-mark-only></span>
+              <div class="body">
+                <div class="title">One DKIM record is missing</div>
+                <p class="text">Add it at your DNS host. Until all three DKIM records resolve, herald will not send from this domain. Changes usually appear within minutes; some hosts take up to a day.</p>
+              </div>
+            </div>
+
+            <div class="table-wrap">
+              <table class="table table-plain rec" aria-label="DNS records">
+                <colgroup><col style="width: 132px"><col style="width: 72px"><col style="width: 31%"><col></colgroup>
+                <thead><tr><th>Status</th><th>Type</th><th>Name</th><th>Value</th></tr></thead>
+                <tbody>
+                  <tr><td><span data-s="verified"></span></td><td class="type">MX</td>
+                    <td><div class="host">bounce.news.acme.test</div><div class="purpose">Return path for bounces &middot; required</div></td>
+                    <td><div class="val"><code>10 feedback-smtp.eu-west-1.amazonses.com</code><button type="button" data-copy="10 feedback-smtp.eu-west-1.amazonses.com" aria-label="Copy value"></button></div></td></tr>
+                  <tr><td><span data-s="verified"></span></td><td class="type">TXT</td>
+                    <td><div class="host">bounce.news.acme.test</div><div class="purpose">SPF &middot; required</div></td>
+                    <td><div class="val"><code>v=spf1 include:amazonses.com ~all</code><button type="button" data-copy="v=spf1 include:amazonses.com ~all" aria-label="Copy value"></button></div></td></tr>
+                  <tr><td><span data-s="verified"></span></td><td class="type">CNAME</td>
+                    <td><div class="host">k7x2q._domainkey.news.acme.test</div><div class="purpose">DKIM 1 of 3 &middot; required</div></td>
+                    <td><div class="val"><code>k7x2q.dkim.amazonses.com</code><button type="button" data-copy="k7x2q.dkim.amazonses.com" aria-label="Copy value"></button></div></td></tr>
+                  <tr><td><span data-s="verified"></span></td><td class="type">CNAME</td>
+                    <td><div class="host">p3m9w._domainkey.news.acme.test</div><div class="purpose">DKIM 2 of 3 &middot; required</div></td>
+                    <td><div class="val"><code>p3m9w.dkim.amazonses.com</code><button type="button" data-copy="p3m9w.dkim.amazonses.com" aria-label="Copy value"></button></div></td></tr>
+                  <tr aria-selected="true"><td><span data-s="pending">Not found</span></td><td class="type">CNAME</td>
+                    <td><div class="host">t5r1z._domainkey.news.acme.test</div><div class="purpose">DKIM 3 of 3 &middot; required</div></td>
+                    <td><div class="val"><code>t5r1z.dkim.amazonses.com</code><button type="button" data-copy="t5r1z.dkim.amazonses.com" aria-label="Copy value"></button></div><div class="purpose">No record at this name yet. Last looked 40 s ago from 1.1.1.1 and 8.8.8.8.</div></td></tr>
+                  <tr><td><span data-s="warn">Differs</span></td><td class="type">TXT</td>
+                    <td><div class="host">_dmarc.acme.test</div><div class="purpose">DMARC &middot; recommended</div></td>
+                    <td><div class="val"><code>v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test</code><button type="button" data-copy="v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test" aria-label="Copy value"></button></div>
+                      <dl class="diff"><dt>Found</dt><dd>v=DMARC1; p=none</dd><dt>Expected</dt><dd>v=DMARC1; p=none; <ins>rua=mailto:dmarc@in.acme.test</ins></dd></dl>
+                      <div class="purpose" style="margin-top: 6px">Sending works without it. Adding <span class="mono">rua</span> lets herald collect DMARC reports for you.</div></td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div class="two">
+              <section class="panel">
+                <div class="panel-head"><h3>Sending</h3><div class="actions"><button class="btn btn-ghost btn-sm" type="button">Edit</button></div></div>
+                <div class="panel-body" style="padding-top: var(--space-2); padding-bottom: var(--space-2)">
+                  <dl class="dl">
+                    <dt>Provider</dt><dd>SES &middot; eu-west-1<span class="note">Falls back to project default if unset</span></dd>
+                    <dt>Open tracking</dt><dd class="subtle">Off</dd>
+                    <dt>Click tracking</dt><dd class="subtle">Off</dd>
+                  </dl>
+                </div>
+              </section>
+              <section class="panel">
+                <div class="panel-head"><h3>DNS health</h3><span class="meta">daily check, last 30 days</span></div>
+                <div class="panel-body">
+                  <div class="dnshist" role="img" aria-label="30 daily checks: 27 not yet configured, 3 partial">
+                    <i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="n"></i><i class="w"></i><i class="w"></i><i class="w"></i>
+                  </div>
+                  <div class="row" style="justify-content: space-between; margin-top: 6px; font-size: var(--text-xs)"><span class="subtle">Nov 9</span><span class="subtle">Added 3 days ago</span><span class="subtle">Today</span></div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>
