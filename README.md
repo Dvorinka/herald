@@ -1,54 +1,86 @@
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-  <img alt="herald" src="assets/logo.svg" width="380">
-</picture>
-
-**The town crier for your application's mail.**
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="herald" height="32">
+  </picture>
+</h1>
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](ROADMAP.md)
 
-Herald is an open-source, self-hosted email platform: a send/receive API,
-delivery events, and suppression management — the boring 90% of email
-infrastructure, done properly.
+Self-hosted email, done properly. **Send** transactional and bulk mail through SES or any SMTP relay, **receive** inbound mail as raw RFC822 over authenticated push — no port 25 anywhere — **track** every delivery transition, and **notify** your app with signed webhooks. One Go binary and PostgreSQL, nothing else. See [how it fits together](docs/architecture.md).
+
+![herald — the town crier for your application's mail](assets/hero.png)
+
+## Start here
+
+Herald is pre-alpha: the API contract is defined and implementation of v0.1 is starting now. The fastest way in depends on who you are:
+
+1. **Build it with an agent.** Clone the repo, open it in your coding agent, and paste:
+
+   ```text
+   Read PROMPT.md in this repository and follow it exactly. It is a
+   self-contained brief for implementing herald v0.1. Read the docs it
+   references before writing code, implement the milestones in order,
+   and verify each one the way the brief specifies.
+   ```
+
+2. **Contribute as a human.** Read [CONTRIBUTING.md](CONTRIBUTING.md) — the two rules that matter: small diffs, and the clean-room license policy. Then pick anything unchecked in [ROADMAP.md](ROADMAP.md) and open an issue before writing code.
+
+3. **Just watching.** Star the repo and check back — the first consumer is a production application, so v0.1 ships when it's proven, not before.
 
 ## What it does
 
-- **Send** transactional and bulk email through SES or any SMTP relay
-- **Receive** inbound mail as raw RFC822 via authenticated push — no port 25 required
-- **Track** the delivery lifecycle: sent → delivered → bounced/complained
-- **Notify** your app with signed webhooks on every event
+- **Send** — `POST /v1/emails` with idempotency keys, delivered through SES or any STARTTLS relay
+- **Receive** — providers push raw RFC822 to `POST /v1/inbound`; SES+Lambda, Cloudflare Email Workers, Mailgun Routes, anything that can POST. Stored before acknowledged — never bounced because herald was briefly down
+- **Suppress** — bounce/complaint list enforced before every send, not after
+- **Notify** — signed outbound webhooks (`email.*`, `inbound.*`) using the Standard Webhooks signature scheme
+- **Verify** — domains with exact SPF/DKIM/DMARC records to publish
 
 ## What it deliberately isn't
 
-- Not an MTA — delivery stays on providers that already solved deliverability
-- Not a workflow/automation builder, not an IMAP mailbox, not a SaaS billing
-  control plane — see [ROADMAP.md](ROADMAP.md) non-goals
+Not an MTA — delivery stays on providers that already solved deliverability. Not a workflow builder, not an IMAP mailbox, not a SaaS billing plane. The [non-goals](ROADMAP.md#non-goals) are deliberate; PRs implementing them will be closed kindly but firmly.
 
-## Status
+## The API at a glance
 
-Pre-alpha. The API contract is defined first; implementation follows
-[ROADMAP.md](ROADMAP.md). First consumer is Invico — herald is dogfooded in
-production before it ships.
+```http
+POST /v1/emails
+Authorization: Bearer hk_...
+Idempotency-Key: inv-2026-014
+
+{
+  "from": "Invoices <billing@example.com>",
+  "to": ["customer@example.com"],
+  "subject": "Invoice INV-2026-014",
+  "html": "<p>...</p>",
+  "text": "..."
+}
+```
+
+```http
+POST /v1/inbound
+Content-Type: message/rfc822
+X-Herald-Rcpt-To: invoices@in.example.com
+Authorization: Bearer <ingest-token>
+
+Return-Path: <sender@example.com>
+...raw RFC822, persisted before this endpoint returns 202...
+```
+
+Full contract: [docs/api.md](docs/api.md).
 
 ## Docs
 
-- [Architecture](docs/architecture.md) — system design, clean-room policy, data model
+- [Architecture](docs/architecture.md) — positioning, clean-room policy, data model
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
 - [Development setup](docs/development.md) — stack, layout, testing philosophy
 - [Roadmap](ROADMAP.md) — what ships when, and what never ships
-- [Agent kickoff prompt](PROMPT.md) — self-contained brief for building v0.1
+- [PROMPT.md](PROMPT.md) — the agent implementation brief
 
 ## Contributing
 
-Contributions are welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first.
-Two things matter most: small diffs, and the **clean-room license policy**
-(no code from AGPL or clause-restricted projects; implementations must be
-original). Bugs and features go through the issue templates, questions and
-ideas through [Discussions](https://github.com/Dvorinka/herald/discussions).
-
-Security issues: see [SECURITY.md](SECURITY.md) — never a public issue.
+Contributions welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first. Questions and ideas go to [Discussions](https://github.com/Dvorinka/herald/discussions), bugs through the issue templates, security issues privately per [SECURITY.md](SECURITY.md).
 
 ## License
 
