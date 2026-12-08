@@ -9,16 +9,14 @@
 <link rel="stylesheet" href="css/app.css">
 <script src="js/theme.js"></script>
 <style>
-  .head-meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--fg-muted); margin-top: 4px; }
+  .head-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--fg-muted); margin-top: var(--space-2); }
   .head-meta b { font-weight: 500; color: var(--fg); }
-  .lc-wrap { margin-bottom: var(--space-6); }
-  .mail-frame { border: 1px solid var(--border); border-radius: var(--radius-lg); background: #ffffff; color: #111111; padding: 32px; max-width: 600px; font-family: Georgia, serif; }
+  .mail-frame { border: 1px solid var(--border); border-radius: var(--radius-xl); background: #ffffff; color: #111111; padding: 40px; max-width: 600px; font-family: Georgia, serif; }
   .mail-frame h2 { font-family: var(--font-sans); font-size: 20px; margin-bottom: 12px; }
   .mail-frame p { margin-bottom: 12px; font-size: 15px; line-height: 1.55; }
   .mail-frame .btn-mail { display: inline-block; background: #111; color: #fff; padding: 10px 16px; border-radius: 6px; font-family: var(--font-sans); font-size: 14px; }
-  .diag .title { margin-bottom: 2px; }
-  .diag .text { font-size: var(--text-sm); }
-  .diag .actions { margin-top: var(--space-3); }
+  .journey { margin: var(--space-2) 0 var(--space-10); }
+  .more { color: var(--fg-subtle); font-size: var(--text-sm); display: inline-flex; gap: 6px; align-items: center; margin-top: var(--space-2); }
 </style>
 </head>
 <body data-page="emails" data-crumbs="Emails>emails.html|em_2xK9fQ7mRw4k">
@@ -28,30 +26,34 @@
     <header class="topbar" id="topbar"></header>
     <main class="main"><div class="main-inner">
 
-      <div class="page-head">
+      <div class="eyebrow-st"><span class="pill t-gules"><span data-s="bounced">Bounced</span></span><span class="subtle small">hard bounce, 2 h ago</span></div>
+      <div class="page-head" style="margin-bottom: var(--space-8)">
         <div style="min-width: 0">
           <h1>Your invoice INV-2026-0142 is ready</h1>
           <div class="head-meta">
             <span>To <b>jordan.lee@example.com</b></span>
-            <span>From <b>billing@mail.acme.test</b></span>
-            <span class="hide-sm">Created today, 16:41:02 UTC</span>
+            <span class="hide-sm">From <b>billing@mail.acme.test</b></span>
           </div>
         </div>
         <div class="actions">
-          <button class="btn btn-secondary hide-sm" type="button"><span data-i="terminal"></span>Copy as cURL</button>
-          <button class="btn btn-secondary" type="button" title="Creates a new email with the same content"><span data-i="rotate-cw"></span>Resend</button>
+          <button class="btn btn-secondary btn-icon hide-sm" type="button" aria-label="Copy as cURL" title="Copy as cURL"><span data-i="terminal"></span></button>
+          <button class="btn btn-secondary" type="button" title="Creates a new email with the same content"><span data-i="rotate-cw"></span>Send again</button>
           <button class="btn btn-secondary btn-icon" type="button" aria-label="More actions"><span data-i="ellipsis"></span></button>
         </div>
       </div>
 
-      <div class="lc-wrap">
-        <ol class="lifecycle" aria-label="Lifecycle">
-          <li class="lc-step"><div class="k"><span data-s="ok" data-mark-only>Done</span>Accepted</div><div class="t">16:41:02.114</div></li>
-          <li class="lc-step"><div class="k"><span data-s="ok" data-mark-only>Done</span>Suppression check</div><div class="t">1 of 1 allowed</div></li>
-          <li class="lc-step"><div class="k"><span data-s="sending" data-mark-only>Done</span>Sending</div><div class="t">2 attempts &middot; 30.9 s</div></li>
-          <li class="lc-step"><div class="k"><span data-s="sent" data-mark-only></span>Sent</div><div class="t">16:41:33.002 &middot; SES</div></li>
-          <li class="lc-step terminal h-red"><div class="k"><span data-s="bounced" data-mark-only></span>Bounced</div><div class="t">16:41:34.871 &middot; hard</div></li>
-        </ol>
+      <ol class="journey" aria-label="Lifecycle">
+        <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Accepted</div><div class="t">16:41:02</div></li>
+        <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Not suppressed</div><div class="t">1 of 1 allowed</div></li>
+        <li class="jstep"><span class="node"><span data-s="sending" data-mark-only>Done</span></span><div class="k">Sending</div><div class="t">2 attempts, 30.9 s</div></li>
+        <li class="jstep"><span class="node"><span data-s="sent" data-mark-only>Done</span></span><div class="k">Sent</div><div class="t">16:41:33 via SES</div></li>
+        <li class="jstep terminal t-gules"><span class="node"><span data-s="bounced" data-mark-only></span></span><div class="k">Bounced</div><div class="t">16:41:34, final</div></li>
+      </ol>
+
+      <div class="notice t-gules" style="margin-bottom: var(--space-10)">
+        <div class="title">The mailbox does not exist</div>
+        <p class="text">example.com rejected jordan.lee@example.com for good (550 5.1.1). herald suppressed the address, so later sends to it are skipped and your bounce rate stays clean.</p>
+        <div class="actions"><a class="btn btn-secondary btn-sm" href="#"><span data-i="ban" data-cls="i-sm"></span>View suppression</a><a class="btn btn-ghost btn-sm" href="#">What 5.1.1 means</a></div>
       </div>
 
       <div class="grid-2">
@@ -69,62 +71,45 @@
               <li class="ev">
                 <div class="rail"><span data-s="queued" data-mark-only></span></div>
                 <div>
-                  <div class="head"><span class="type">email.queued</span><span class="summary">Accepted from the API</span></div>
-                  <div class="detail">Suppression check passed for 1 recipient. Routed to SES eu-west-1, the default provider for mail.acme.test.</div>
-                  <div class="meta">
-                    <span><span data-i="key-round"></span>Billing service <span class="mono">hk_live_&hellip;3f2a</span></span>
-                    <span><span data-i="lock"></span>Idempotency-Key <span class="mono">inv-2026-0142</span></span>
-                    <span><span data-i="webhook"></span>Sent to 2 webhook endpoints</span>
-                  </div>
+                  <div class="head"><span class="summary">Accepted from the API</span><span class="type">email.queued</span></div>
+                  <div class="detail">Key <b>Billing service</b>, idempotency key <span class="mono">inv-2026-0142</span></div>
                 </div>
                 <div class="when">16:41:02.114</div>
               </li>
-              <li class="ev attempt">
+              <li class="ev quiet">
                 <div class="rail"><span data-s="retrying" data-mark-only>Retrying</span></div>
                 <div>
-                  <div class="head"><span class="type">email.attempted</span><span class="summary">Attempt 1 of 7 failed temporarily, retry in 30 s</span></div>
-                  <div class="resp">421 4.4.2 email-smtp.eu-west-1.amazonaws.com Timeout waiting for data from client</div>
+                  <div class="head"><span class="summary">Attempt 1 timed out, retried in 30 s</span><span class="type">email.attempted</span></div>
+                  <div class="resp">421 4.4.2 Timeout waiting for data from client</div>
                 </div>
-                <div class="when">16:41:02.530<span class="d">+416 ms</span></div>
+                <div class="when">+416 ms</div>
               </li>
-              <li class="ev attempt">
+              <li class="ev quiet">
                 <div class="rail"><span data-s="sending" data-mark-only></span></div>
-                <div>
-                  <div class="head"><span class="type">email.attempted</span><span class="summary">Attempt 2 of 7 accepted by SES</span></div>
-                </div>
-                <div class="when">16:41:32.988<span class="d">+30.5 s</span></div>
+                <div><div class="head"><span class="summary">Attempt 2 accepted by SES</span><span class="type">email.attempted</span></div></div>
+                <div class="when">+30.5 s</div>
               </li>
               <li class="ev">
                 <div class="rail"><span data-s="sent" data-mark-only></span></div>
-                <div>
-                  <div class="head"><span class="type">email.sent</span><span class="summary">Handed to SES</span></div>
-                  <div class="meta">
-                    <span>Provider ID <span class="mono">0102019a4c3e7d21-9f1b&hellip;</span></span>
-                    <span><span data-i="webhook"></span>Sent to 2 webhook endpoints</span>
-                  </div>
-                </div>
-                <div class="when">16:41:33.002<span class="d">+14 ms</span></div>
+                <div><div class="head"><span class="summary">Handed to SES</span><span class="type">email.sent</span></div></div>
+                <div class="when">16:41:33.002</div>
               </li>
-              <li class="ev h-red">
+              <li class="ev">
                 <div class="rail"><span data-s="bounced" data-mark-only></span></div>
                 <div>
-                  <div class="head"><span class="type">email.bounced</span><span class="summary">Hard bounce: the mailbox does not exist</span></div>
+                  <div class="head"><span class="summary">Hard bounce from example.com</span><span class="type">email.bounced</span></div>
                   <div class="resp">550 5.1.1 &lt;jordan.lee@example.com&gt;: Recipient address rejected: User unknown in virtual mailbox table</div>
-                  <div class="meta">
-                    <span>Reported by SES feedback (SNS)</span>
-                    <span><span data-i="ban"></span>Auto-suppressed <a class="link" href="#">jordan.lee@example.com</a></span>
-                    <span><span data-i="webhook"></span>1 delivered, <a class="link hue-text h-amber" href="webhooks.html">1 retrying</a></span>
-                  </div>
+                  <div class="detail" style="margin-top: var(--space-2)">Address suppressed automatically. Webhook sent to 2 endpoints.</div>
                 </div>
-                <div class="when">16:41:34.871<span class="d">+1.9 s</span></div>
+                <div class="when">16:41:34.871</div>
               </li>
               <li class="ev late">
                 <div class="rail"><span data-s="delayed" data-mark-only></span></div>
                 <div>
-                  <div class="head"><span class="type">email.delayed</span><span class="summary">Provider reported a delay</span></div>
-                  <div class="note"><span data-i="info" data-cls="i-sm"></span>Arrived after a final status. Recorded; status stays Bounced.</div>
+                  <div class="head"><span class="summary">SES reported a delay</span><span class="type">email.delayed</span></div>
+                  <div class="note"><span data-i="info" data-cls="i-sm"></span>Arrived after the final status. Recorded; status stays Bounced.</div>
                 </div>
-                <div class="when">16:44:10.003<span class="d">+2 m 35 s</span></div>
+                <div class="when">+2 m 35 s</div>
               </li>
             </ol>
           </div>
@@ -155,7 +140,7 @@
           </div>
 
           <div id="p-recipients" data-tabpanel role="tabpanel" hidden>
-            <div class="table-wrap"><table class="table table-plain">
+            <div><table class="table table-plain">
               <thead><tr><th>Recipient</th><th style="width: 80px">Field</th><th style="width: 140px">Status</th><th>Last response</th></tr></thead>
               <tbody><tr><td>jordan.lee@example.com</td><td class="muted">to</td><td><span data-s="bounced"></span></td><td class="mono subtle trunc">550 5.1.1 User unknown</td></tr></tbody>
             </table></div>
@@ -177,34 +162,19 @@
           </div>
         </div>
 
-        <aside class="stack" aria-label="Details">
-          <div class="banner diag h-red">
-            <span data-s="bounced" data-mark-only></span>
-            <div class="body">
-              <div class="title">Why it did not arrive</div>
-              <p class="text">example.com rejected the address permanently (550 5.1.1). herald added jordan.lee@example.com to suppressions, so future sends to it are skipped instead of raising your bounce rate.</p>
-              <div class="actions"><a class="btn btn-secondary btn-sm" href="#">View suppression</a><a class="btn btn-ghost btn-sm" href="#">Bounce codes explained</a></div>
-            </div>
+        <aside aria-label="Details">
+          <div class="card">
+            <div class="card-head" style="margin-bottom: var(--space-2)"><h2>Details</h2></div>
+            <dl class="dl">
+              <dt>ID</dt><dd><span class="mono">em_2xK9fQ7mRw4k</span><button type="button" data-copy="em_2xK9fQ7mRw4k" aria-label="Copy ID"></button></dd>
+              <dt>Tag</dt><dd><span class="tag">invoice=<b>INV-2026-0142</b></span></dd>
+              <dt>Provider</dt><dd>SES, eu-west-1</dd>
+              <dt>API key</dt><dd>Billing service</dd>
+              <dt>Created</dt><dd class="tabular">Dec 8, 16:41:02 UTC</dd>
+              <dt>Body kept</dt><dd>until Jan 7</dd>
+            </dl>
+            <a class="more" href="#">All 14 fields <span data-i="chevron-down" data-cls="i-sm"></span></a>
           </div>
-
-          <section class="panel">
-            <div class="panel-head"><h2>Details</h2></div>
-            <div class="panel-body" style="padding-top: var(--space-2); padding-bottom: var(--space-2)">
-              <dl class="dl">
-                <dt>ID</dt><dd><span class="mono">em_2xK9fQ7mRw4k</span><button type="button" data-copy="em_2xK9fQ7mRw4k" aria-label="Copy ID"></button></dd>
-                <dt>Status</dt><dd><span data-s="bounced">Bounced</span><span class="subtle">hard</span></dd>
-                <dt>Tag</dt><dd><span class="tag">invoice=<b>INV-2026-0142</b></span></dd>
-                <dt>Provider</dt><dd>SES &middot; eu-west-1<span class="note">Default for mail.acme.test</span></dd>
-                <dt>Provider ID</dt><dd><span class="mono trunc" style="max-width: 150px">0102019a4c3e7d21-9f1b</span><button type="button" data-copy="0102019a4c3e7d21-9f1b" aria-label="Copy provider ID"></button></dd>
-                <div class="rule"></div>
-                <dt>API key</dt><dd>Billing service <span class="mono subtle">&hellip;3f2a</span></dd>
-                <dt>Idempotency</dt><dd><span class="mono">inv-2026-0142</span><span class="note">Expires in 21 h</span></dd>
-                <dt>Size</dt><dd>18.4 KB &middot; 1 attachment</dd>
-                <dt>Created</dt><dd class="tabular">2026-12-08 16:41:02.114 UTC</dd>
-                <dt>Body kept until</dt><dd>2027-01-07 <span class="subtle">(30-day retention)</span></dd>
-              </dl>
-            </div>
-          </section>
         </aside>
       </div>
 
@@ -213,5 +183,6 @@
 </div>
 <script src="js/icons.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
 </body>
 </html>

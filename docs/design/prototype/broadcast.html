@@ -9,38 +9,53 @@
 <link rel="stylesheet" href="css/app.css">
 <script src="js/theme.js"></script>
 <style>
-  .comp { display: grid; grid-template-columns: minmax(0, 1fr) 460px; gap: var(--space-6); align-items: start; }
-  .form-sec { padding: var(--space-4); display: grid; gap: var(--space-4); }
-  .form-sec + .form-sec { border-top: 1px solid var(--border); }
-  .form-sec > h2 { font-size: var(--text-sm); font-weight: 600; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+  .aud { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: var(--space-6) var(--space-12); align-items: end; padding: var(--space-8); }
+  .aud .figure { font-size: var(--text-5xl); line-height: var(--leading-5xl); }
+  .aud .meter-lg { grid-column: 1 / -1; height: 48px; }
+  .aud .meter-lg i.recv, .swatch.recv { color: var(--fg); background: repeating-linear-gradient(0deg, currentColor 0 1px, transparent 1px 4px), repeating-linear-gradient(90deg, currentColor 0 1px, transparent 1px 4px), color-mix(in oklab, var(--fg) 14%, var(--bg)); }
+  .aud .meter-lg i.sup { background: var(--chart-base); }
+  .aud .meter-lg i.uns, .swatch.uns { color: var(--chart-base); background: repeating-linear-gradient(45deg, currentColor 0 1.5px, transparent 1.5px 4.5px), color-mix(in oklab, var(--chart-base) 25%, var(--bg)); }
+  .aud .legend { grid-column: 1 / -1; }
+  .aud .pick { display: grid; gap: var(--space-3); }
   .input.full, .select.full { width: 100%; }
-  .var { font-family: var(--font-mono); font-size: 12px; padding: 0 4px; border-radius: var(--radius-xs); background: var(--bg-selected); color: var(--fg); }
-  .aud { display: grid; gap: var(--space-2); }
-  .aud .nums { display: flex; gap: var(--space-4); font-size: var(--text-xs); color: var(--fg-muted); flex-wrap: wrap; }
-  .aud .nums b { color: var(--fg); font-weight: 600; font-variant-numeric: tabular-nums; }
-  .aud .bar { height: 8px; }
-  .radio { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-2-5) var(--space-3); border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; }
-  .radio .dot { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--border-strong); margin-top: 2px; flex: none; }
-  .radio.on { border-color: var(--fg); }
-  .radio.on .dot { border: 5px solid var(--fg); }
+  .passed { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; color: var(--fg-muted); font-size: var(--text-sm); margin-top: var(--space-4); padding-left: var(--space-2); }
+  .passed .st { gap: 6px; color: var(--fg-muted); }
+  .comp { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: var(--space-10); align-items: start; }
+  .form { display: grid; gap: var(--space-6); }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-4); }
+  .var { font-family: var(--font-mono); font-size: 12.5px; padding: 1px 6px; border-radius: var(--radius-xs); background: var(--bg-selected); color: var(--fg); }
+  .radio { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); cursor: pointer; }
+  .radio .dot { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border-strong); margin-top: 2px; flex: none; }
+  .radio.on { border-color: var(--fg); box-shadow: inset 0 0 0 1px var(--fg); }
+  .radio.on .dot { border: 5.5px solid var(--fg); }
   .radio .t { font-weight: 500; }
-  .radio .d { color: var(--fg-subtle); font-size: var(--text-xs); }
-  .pv-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-bottom: 1px solid var(--border); }
-  .pv-env { padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); font-size: var(--text-xs); color: var(--fg-muted); display: grid; grid-template-columns: 56px 1fr; gap: 2px 8px; }
-  .pv-env b { color: var(--fg); font-weight: 500; }
-  .pv-body { background: var(--bg-sunken); padding: var(--space-4); }
-  .mail { background: #ffffff; color: #111111; border-radius: var(--radius-md); padding: 24px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.08); font-size: 13.5px; line-height: 1.55; }
-  .mail h3 { font-size: 18px; margin-bottom: 8px; color: #111; }
-  .mail p { margin-bottom: 10px; color: #333; }
-  .mail .cta { display: inline-block; background: #111; color: #fff; border-radius: 6px; padding: 8px 14px; font-weight: 500; font-size: 13px; }
-  .mail .foot { margin-top: 16px; padding-top: 12px; border-top: 1px solid #e5e5e5; font-size: 11.5px; color: #666; }
+  .radio .d { color: var(--fg-subtle); font-size: var(--text-sm); margin-top: 2px; }
+  .pv { position: sticky; top: calc(var(--topbar-h) + var(--space-6)); }
+  .pv-head { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+  .pv-head h2 { font-size: var(--text-lg); font-weight: 600; }
+  .pv-body { background: var(--bg-sunken); padding: var(--space-6); border-radius: var(--radius-xl); }
+  .pv-env { font-size: var(--text-sm); color: var(--fg-muted); margin-bottom: var(--space-4); }
+  .pv-env b { color: var(--fg); font-weight: 500; display: block; font-size: var(--text-md); }
+  .mail { background: #ffffff; color: #111111; border-radius: var(--radius-lg); padding: 28px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.18); font-size: 14px; line-height: 1.6; }
+  .mail h3 { font-size: 20px; line-height: 1.3; margin-bottom: 10px; color: #111; letter-spacing: -0.01em; }
+  .mail p { margin-bottom: 12px; color: #333; }
+  .mail .cta { display: inline-block; background: #111; color: #fff; border-radius: 999px; padding: 9px 18px; font-weight: 500; font-size: 13.5px; margin-top: 4px; }
+  .mail .foot { margin-top: 20px; padding-top: 14px; border-top: 1px solid #ebebeb; font-size: 12px; color: #666; }
   .mail .foot u { color: #333; }
-  .sendbar { position: sticky; bottom: 0; margin-top: var(--space-6); display: flex; align-items: center; gap: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--bg-raised); box-shadow: var(--shadow-pop); }
-  .sendbar .sum { display: grid; }
+  .sendbar { position: sticky; bottom: var(--space-5); margin-top: var(--space-10); display: flex; align-items: center; gap: var(--space-5); padding: var(--space-3) var(--space-3) var(--space-3) var(--space-6); border-radius: var(--radius-pill); background: var(--hero-bg); color: var(--hero-fg); box-shadow: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -12px rgb(0 0 0 / 0.4); }
   .sendbar .sum b { font-weight: 600; font-variant-numeric: tabular-nums; }
-  .sendbar .sum span { color: var(--fg-subtle); font-size: var(--text-xs); }
+  .sendbar .sum span { color: var(--hero-muted); margin-left: var(--space-3); }
   .sendbar .actions { margin-left: auto; display: flex; gap: var(--space-2); }
+  @media (max-width: 720px) {
+    .aud { grid-template-columns: minmax(0, 1fr); padding: var(--space-5); }
+    .aud .figure { font-size: var(--text-4xl); line-height: var(--leading-4xl); }
+    .comp, .two { grid-template-columns: minmax(0, 1fr); }
+    .pv { position: static; }
+    .sendbar { border-radius: var(--radius-xl); flex-wrap: wrap; padding: var(--space-4); }
+    .sendbar .sum span { display: block; margin: 2px 0 0; }
+    .sendbar .actions { margin-left: 0; width: 100%; }
+    .sendbar .actions .btn-lg { flex: 1; }
+  }
 </style>
 </head>
 <body data-page="broadcasts" data-crumbs="Broadcasts>broadcast.html|December product update">
@@ -50,97 +65,84 @@
     <header class="topbar" id="topbar"></header>
     <main class="main"><div class="main-inner">
 
+      <div class="eyebrow-st"><span class="pill"><span data-s="draft">Draft</span></span><span class="subtle small">saved 2 min ago by Sam Ortiz</span></div>
       <div class="page-head">
-        <div>
-          <h1>December product update</h1>
-          <div class="row" style="margin-top: 4px; color: var(--fg-muted)"><span data-s="draft"></span><span class="subtle">Saved 2 min ago by Sam Ortiz</span></div>
-        </div>
+        <div><h1>December product update</h1></div>
         <div class="actions">
           <button class="btn btn-secondary" type="button"><span data-i="send"></span>Send test to me</button>
-          <button class="btn btn-secondary" type="button">Save draft</button>
+          <button class="btn btn-ghost" type="button">Save draft</button>
         </div>
       </div>
 
-      <div class="comp">
+      <section class="card aud" aria-label="Audience">
         <div>
-          <div class="panel">
-            <section class="form-sec" aria-labelledby="s-content">
-              <h2 id="s-content">Content</h2>
-              <div class="two">
-                <div class="field"><span class="field-label">Template</span><div class="select full">Product update <span class="subtle">v3</span><span data-i="chevron-down"></span></div></div>
-                <div class="field"><span class="field-label">Topic</span><div class="select full">Product updates<span data-i="chevron-down"></span></div><span class="field-help">Contacts unsubscribed from this topic are skipped.</span></div>
-              </div>
-              <div class="field"><span class="field-label">Subject</span><div class="input full">What is new in Acme Billing this December, <span class="var">{{first_name}}</span></div></div>
-              <div class="field"><span class="field-label">Preview text</span><div class="input full">Recurring invoices, a faster dashboard and a new export.</div></div>
-            </section>
+          <div class="figure">17,892</div>
+          <div class="figure-l" style="font-size: var(--text-md); margin-top: var(--space-1)">people will get this, counted 8 s ago</div>
+        </div>
+        <div class="pick">
+          <div class="select full"><span class="subtle">Segment</span>Active customers<span data-i="chevron-down"></span></div>
+          <div class="select full"><span class="subtle">Topic</span>Product updates<span data-i="chevron-down"></span></div>
+        </div>
+        <div class="meter meter-lg" role="img" aria-label="18,204 in the segment: 17,892 will receive, 201 suppressed, 111 unsubscribed from the topic">
+          <i class="recv" style="flex: 17892"></i><i class="sup" style="flex: 201; min-width: 10px"></i><i class="uns" style="flex: 111; min-width: 10px"></i>
+        </div>
+        <div class="legend">
+          <span><i class="swatch recv"></i>Will receive <b>17,892</b></span>
+          <span><i class="swatch" style="background: var(--chart-base)"></i>Suppressed <b>201</b></span>
+          <span><i class="swatch uns"></i>Unsubscribed from the topic <b>111</b></span>
+          <span class="subtle">of 18,204 in the segment</span>
+        </div>
+      </section>
 
-            <section class="form-sec" aria-labelledby="s-aud">
-              <h2 id="s-aud">Audience</h2>
-              <div class="field"><span class="field-label">Segment</span><div class="select full">Active customers <span class="subtle">plan is set and last login in 90 days</span><span data-i="chevron-down"></span></div></div>
-              <div class="aud">
-                <div class="bar" role="img" aria-label="18,204 in segment: 17,892 will receive, 201 suppressed, 111 unsubscribed"><i style="width: 98.3%; background: var(--chart-base)"></i><i class="h-neutral" style="width: 1.1%"></i><i class="hatch" style="width: 0.6%; background-color: var(--bg-selected)"></i></div>
-                <div class="nums"><span><b>17,892</b> will receive</span><span><b>201</b> suppressed</span><span><b>111</b> unsubscribed from topic</span><span>Counted 8 s ago</span></div>
-              </div>
-            </section>
+      <div class="notice t-or" style="margin-top: var(--space-6)">
+        <div class="title">This audience is 3.4 times larger than last time</div>
+        <p class="text">The last broadcast to Active customers reached 5,310 people. If the segment filter changed by accident, fix it before you schedule.</p>
+        <div class="actions"><button class="btn btn-secondary btn-sm" type="button">Looks right</button><button class="btn btn-ghost btn-sm" type="button">Review the filter</button></div>
+      </div>
+      <div class="passed"><span data-s="ok">Domain aligned</span><span data-s="ok">One-click unsubscribe</span><span data-s="ok">Variables resolve</span><span data-s="ok">Complaints 0.02%</span></div>
 
-            <section class="form-sec" aria-labelledby="s-send">
-              <h2 id="s-send">Sender and timing</h2>
-              <div class="two">
-                <div class="field"><span class="field-label">From</span><div class="select full">Acme Billing &lt;updates@mail.acme.test&gt;<span data-i="chevron-down"></span></div></div>
-                <div class="field"><span class="field-label">Reply-To</span><div class="input full">support@acme.test</div></div>
-              </div>
-              <div class="two">
-                <div class="radio"><span class="dot"></span><div><div class="t">Send now</div><div class="d">Starts as soon as you confirm</div></div></div>
-                <div class="radio on"><span class="dot"></span><div><div class="t">Schedule</div><div class="d">Wed, Dec 9 at 09:00 Europe/Prague</div></div></div>
-              </div>
-              <div class="field"><span class="field-label">Pace</span><div class="select full">Up to 12 per second, leaves room for transactional mail<span data-i="chevron-down"></span></div><span class="field-help">About 25 minutes for 17,892 recipients. You can pause or cancel while it runs.</span></div>
-            </section>
+      <div class="comp section">
+        <div class="form">
+          <div class="section-head" style="margin-bottom: 0"><h2>Message</h2></div>
+          <div class="field"><span class="field-label">Subject</span><div class="input full">What is new in Acme Billing this December, <span class="var">{{first_name}}</span></div></div>
+          <div class="field"><span class="field-label">Preview text</span><div class="input full">Recurring invoices, a faster dashboard and a new export.</div></div>
+          <div class="two">
+            <div class="field"><span class="field-label">Template</span><div class="select full">Product update <span class="subtle">v3</span><span data-i="chevron-down"></span></div></div>
+            <div class="field"><span class="field-label">From</span><div class="select full">updates@mail.acme.test<span data-i="chevron-down"></span></div></div>
           </div>
+          <div class="section-head" style="margin: var(--space-4) 0 0"><h2>When</h2></div>
+          <div class="two">
+            <div class="radio"><span class="dot"></span><div><div class="t">Send now</div><div class="d">Starts as soon as you confirm</div></div></div>
+            <div class="radio on"><span class="dot"></span><div><div class="t">Schedule</div><div class="d">Wed, Dec 9 at 09:00 Prague</div></div></div>
+          </div>
+          <div class="field"><span class="field-label">Pace</span><div class="select full">12 per second, leaves room for transactional mail<span data-i="chevron-down"></span></div><span class="field-help">About 25 minutes in total. You can pause or cancel while it runs.</span></div>
         </div>
 
-        <div class="stack">
-          <section class="panel" aria-labelledby="checks-title">
-            <div class="panel-head"><h2 id="checks-title">Before sending</h2><span class="meta">4 passed, 1 to confirm</span></div>
-            <div class="panel-body" style="padding-top: 0; padding-bottom: 0">
-              <ul class="check-list">
-                <li><span data-s="warn" data-mark-only></span><div><div class="t">Segment is 3.4 times larger than last time</div><div class="d">The last broadcast to Active customers reached 5,310. Confirm the segment filter is right.</div></div><button class="btn btn-secondary btn-sm" type="button">Confirm</button></li>
-                <li><span data-s="ok" data-mark-only></span><div><div class="t">mail.acme.test is aligned for SPF, DKIM and DMARC</div></div><span></span></li>
-                <li><span data-s="ok" data-mark-only></span><div><div class="t">One-click unsubscribe headers added</div><div class="d">List-Unsubscribe and List-Unsubscribe-Post (RFC 8058)</div></div><span></span></li>
-                <li><span data-s="ok" data-mark-only></span><div><div class="t">All template variables resolve</div><div class="d">Checked against 50 sample contacts</div></div><span></span></li>
-                <li><span data-s="ok" data-mark-only></span><div><div class="t">Complaint rate 0.02% over 30 days</div><div class="d">Below the 0.1% bulk-sender limit</div></div><span></span></li>
-              </ul>
+        <section class="pv" aria-labelledby="pv-title">
+          <div class="pv-head">
+            <h2 id="pv-title">Preview</h2>
+            <div style="margin-left: auto" class="row">
+              <div class="seg" role="group" aria-label="Viewport"><button type="button" aria-pressed="true" aria-label="Desktop"><span data-i="monitor" data-cls="i-sm"></span></button><button type="button" aria-pressed="false" aria-label="Mobile"><span data-i="smartphone" data-cls="i-sm"></span></button></div>
+              <div class="seg" role="group" aria-label="Email client theme"><button type="button" aria-pressed="true" aria-label="Light client"><span data-i="sun" data-cls="i-sm"></span></button><button type="button" aria-pressed="false" aria-label="Dark client"><span data-i="moon" data-cls="i-sm"></span></button></div>
             </div>
-          </section>
-
-          <section class="panel" aria-labelledby="pv-title">
-            <div class="pv-head">
-              <h2 id="pv-title" style="font-size: var(--text-sm); font-weight: 600">Preview</h2>
-              <div style="margin-left: auto" class="row">
-                <div class="seg" role="group" aria-label="Viewport"><button type="button" aria-pressed="true" aria-label="Desktop"><span data-i="monitor" data-cls="i-sm"></span></button><button type="button" aria-pressed="false" aria-label="Mobile"><span data-i="smartphone" data-cls="i-sm"></span></button></div>
-                <div class="seg" role="group" aria-label="Email client theme"><button type="button" aria-pressed="true" aria-label="Light client"><span data-i="sun" data-cls="i-sm"></span></button><button type="button" aria-pressed="false" aria-label="Dark client"><span data-i="moon" data-cls="i-sm"></span></button></div>
-              </div>
+          </div>
+          <div class="pv-body">
+            <div class="pv-env">As Jordan Lee, sample 1 of 50<b>What is new in Acme Billing this December, Jordan</b></div>
+            <div class="mail">
+              <h3>Three things we shipped in December</h3>
+              <p>Hi Jordan, recurring invoices are here: set a schedule once and Acme Billing sends them for you.</p>
+              <p>The dashboard now loads twice as fast, and you can export any report as CSV.</p>
+              <span class="cta">See what is new</span>
+              <div class="foot">You get this because you subscribed to Product updates. <u>Unsubscribe</u>, <u>Preferences</u></div>
             </div>
-            <div class="pv-env">
-              <span>As</span><b>Jordan Lee, sample contact 1 of 50</b>
-              <span>Subject</span><b>What is new in Acme Billing this December, Jordan</b>
-            </div>
-            <div class="pv-body">
-              <div class="mail">
-                <h3>Three things we shipped in December</h3>
-                <p>Hi Jordan, recurring invoices are here: set a schedule once and Acme Billing sends them for you.</p>
-                <p>The dashboard now loads twice as fast, and you can export any report as CSV.</p>
-                <span class="cta">See what is new</span>
-                <div class="foot">You get this because you subscribed to Product updates. <u>Unsubscribe</u> &middot; <u>Preferences</u></div>
-              </div>
-            </div>
-          </section>
-        </div>
+          </div>
+        </section>
       </div>
 
-      <div class="sendbar">
-        <div class="sum"><b>17,892 recipients</b><span>Starts Wed, Dec 9 at 09:00 Europe/Prague &middot; about 25 minutes</span></div>
+      <div class="sendbar on-ink">
+        <div class="sum"><b>17,892 people</b><span>Wed, Dec 9 at 09:00, about 25 minutes</span></div>
         <div class="actions">
-          <button class="btn btn-ghost" type="button"><span data-i="terminal"></span>Copy as cURL</button>
+          <button class="btn btn-ghost btn-icon" type="button" aria-label="Copy as cURL" title="Copy as cURL"><span data-i="terminal"></span></button>
           <button class="btn btn-primary btn-lg" type="button">Schedule broadcast</button>
         </div>
       </div>
@@ -150,5 +152,6 @@
 </div>
 <script src="js/icons.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
 </body>
 </html>

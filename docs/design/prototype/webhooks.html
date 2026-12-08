@@ -9,28 +9,49 @@
 <link rel="stylesheet" href="css/app.css">
 <script src="js/theme.js"></script>
 <style>
-  .ep-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--fg-muted); margin-top: 4px; align-items: center; }
-  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: var(--radius-lg); }
-  .fact { padding: var(--space-3) var(--space-4); border-right: 1px solid var(--border); min-width: 0; }
-  .fact:last-child { border-right: 0; }
-  .fact .k { color: var(--fg-subtle); font-size: var(--text-xs); }
-  .fact .v { font-weight: 500; margin-top: 2px; display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
-  .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: var(--space-4); align-items: start; }
-  .insp-head { display: flex; align-items: flex-start; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-bottom: 1px solid var(--border); }
-  .insp-head .t { font-weight: 600; display: flex; gap: 8px; align-items: center; }
-  .insp-head .s { color: var(--fg-subtle); font-size: var(--text-xs); margin-top: 2px; }
-  .insp-head .actions { margin-left: auto; display: flex; gap: var(--space-2); }
-  .attempts { list-style: none; margin: 0; padding: var(--space-2) var(--space-4) var(--space-3); display: grid; }
-  .attempts li { display: grid; grid-template-columns: 14px 20px minmax(0, 1fr) auto; gap: var(--space-2); align-items: center; height: 28px; font-size: var(--text-xs); }
-  .attempts .n { color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
-  .attempts .r { color: var(--fg); font-variant-numeric: tabular-nums; }
-  .attempts .w { color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
-  .attempts li.next .r { color: var(--fg-subtle); }
-  .insp-body { padding: 0 var(--space-4) var(--space-4); }
-  .insp-body .tabs { margin-bottom: var(--space-3); }
-  .kv { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 0 var(--space-3); font-family: var(--font-mono); font-size: 12px; line-height: 20px; margin: 0 0 var(--space-3); }
+  .ep-sub { display: flex; flex-wrap: wrap; gap: 8px 16px; color: var(--fg-muted); margin-top: var(--space-2); align-items: center; }
+  .ep-sub .tags { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  .countdown { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-4) var(--space-10); align-items: center; }
+  .countdown .clock { text-align: right; }
+  .countdown .clock .figure { font-size: var(--text-5xl); line-height: var(--leading-5xl); }
+  .countdown .clock .figure small { font-size: var(--text-2xl); margin: 0 6px 0 2px; }
+  .fuse { grid-column: 1 / -1; margin-top: var(--space-4); }
+  .fuse .days { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) auto; gap: 4px; align-items: center; }
+  .fuse .day { position: relative; height: 20px; border-radius: 5px; color: var(--or); background: var(--pat), color-mix(in oklab, var(--or) 18%, var(--bg)); overflow: hidden; }
+  .fuse .day i { position: absolute; inset: 0 auto 0 0; background: var(--bg-selected); box-shadow: 2px 0 0 var(--bg); }
+  .fuse .end { display: inline-flex; align-items: center; gap: 6px; padding-left: 8px; font-size: var(--text-sm); font-weight: 500; }
+  .fuse .end::before { content: ""; width: 2px; height: 26px; background: var(--fg); border-radius: 1px; }
+  .fuse .labels { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)) auto; gap: 4px; margin-top: var(--space-2); color: var(--fg-subtle); font-size: var(--text-xs); }
+  .fuse .labels span:last-child { visibility: hidden; }
+  .strip-axis { display: flex; justify-content: space-between; margin-top: var(--space-2); color: var(--fg-subtle); font-size: var(--text-xs); }
+  .strip .ticks { height: 56px; gap: 2px; }
+  .wh-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: var(--space-8); align-items: start; }
+  .insp .t { font-size: var(--text-lg); font-weight: 600; display: flex; gap: 10px; align-items: center; }
+  .insp .s { color: var(--fg-subtle); font-size: var(--text-sm); margin-top: 4px; }
+  .ladder { list-style: none; margin: var(--space-6) 0 var(--space-6); padding: 0; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .ladder li { position: relative; display: grid; justify-items: center; gap: 4px; }
+  .ladder li::before { content: ""; position: absolute; top: 13px; left: 50%; width: 100%; height: 2px; background: var(--gules); }
+  .ladder li:last-child::before { display: none; }
+  .ladder li.next::before, .ladder li.later::before { background: repeating-linear-gradient(90deg, var(--border-strong) 0 4px, transparent 4px 8px); }
+  .ladder .node { position: relative; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; background: var(--bg); box-shadow: inset 0 0 0 1.5px var(--gules); }
+  .ladder .later .node { box-shadow: inset 0 0 0 1.5px var(--border); }
+  .ladder .next .node { box-shadow: inset 0 0 0 2px var(--fg); }
+  .ladder .n { font-weight: 500; font-size: var(--text-sm); margin-top: 4px; }
+  .ladder .w { color: var(--fg-subtle); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+  .ladder .later .n { color: var(--fg-subtle); font-weight: 400; }
+  .nextline { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--bg-sunken); color: var(--fg-muted); font-size: var(--text-sm); margin-bottom: var(--space-5); }
+  .nextline b { color: var(--fg); font-weight: 500; }
+  .kv { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 0 var(--space-3); font-family: var(--font-mono); font-size: 12.5px; line-height: 22px; margin: 0 0 var(--space-3); }
   .kv dt { color: var(--fg-subtle); }
   .kv dd { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 720px) {
+    .countdown { grid-template-columns: minmax(0, 1fr); }
+    .countdown .clock { text-align: left; order: -1; }
+    .countdown .clock .figure { font-size: var(--text-4xl); line-height: var(--leading-4xl); }
+    .wh-split { grid-template-columns: minmax(0, 1fr); }
+    .strip .ticks > i:nth-child(-n+48) { display: none; }
+    .ladder .w { display: none; }
+  }
 </style>
 </head>
 <body data-page="webhooks" data-crumbs="Webhooks>webhooks.html|Billing app">
@@ -40,93 +61,88 @@
     <header class="topbar" id="topbar"></header>
     <main class="main"><div class="main-inner">
 
+      <div class="eyebrow-st"><span class="pill"><span data-s="failing">Failing</span></span><span class="subtle small">every delivery since 16:28 UTC</span></div>
       <div class="page-head">
         <div style="min-width: 0">
           <h1>Billing app</h1>
           <div class="ep-sub">
-            <span data-s="failing">Failing for 2 h 14 m</span>
             <span class="mono">https://hooks.acme.test/herald/events</span>
-            <span><span class="tag">email.bounced</span> <span class="tag">email.complained</span> <span class="tag">inbound.*</span></span>
+            <span class="tags"><span class="tag">email.bounced</span><span class="tag">email.complained</span><span class="tag">inbound.*</span></span>
           </div>
         </div>
         <div class="actions">
           <button class="btn btn-secondary" type="button"><span data-i="send"></span>Send test event</button>
           <button class="btn btn-primary" type="button"><span data-i="rotate-cw"></span>Replay failed</button>
-          <button class="btn btn-secondary btn-icon" type="button" aria-label="More actions"><span data-i="ellipsis"></span></button>
+          <button class="btn btn-secondary btn-icon" type="button" aria-label="Endpoint settings and more"><span data-i="ellipsis"></span></button>
         </div>
       </div>
 
-      <div class="stack">
-        <div class="banner h-amber">
-          <span data-s="failing" data-mark-only></span>
-          <div class="body">
-            <div class="title">Every delivery since 16:28 UTC has failed</div>
-            <p class="text">herald keeps retrying on schedule. If the endpoint is still failing on Dec 13 at 16:28 UTC, herald disables it and stops sending. Fix the endpoint, then replay what failed in between.</p>
+      <div class="notice t-or">
+        <div class="countdown">
+          <div>
+            <div class="title">herald will switch this endpoint off on Dec 13</div>
+            <p class="text" style="margin-top: var(--space-2)">It keeps retrying on schedule until then. Fix the endpoint, then replay the 37 deliveries that failed in between. Nothing is dropped while it waits.</p>
+          </div>
+          <div class="clock"><div class="figure">4<small>d</small>21<small>h</small></div><div class="figure-l">left to fix it</div></div>
+          <div class="fuse t-or" role="img" aria-label="5 day disable window, 2 hours used, 4 days 21 hours left">
+            <div class="days"><span class="day"><i style="width: 4.7%"></i></span><span class="day"></span><span class="day"></span><span class="day"></span><span class="day"></span><span class="end">Disabled</span></div>
+            <div class="labels"><span>Tue 8</span><span>Wed 9</span><span>Thu 10</span><span>Fri 11</span><span>Sat 12</span><span>Disabled</span></div>
           </div>
         </div>
+      </div>
 
-        <div class="facts">
-          <div class="fact"><div class="k">Success, last 24 h</div><div class="v">71.4%<div class="bar" style="flex: 1; max-width: 120px"><i class="h-green" style="width: 71.4%"></i><i class="h-red" style="width: 28.6%"></i></div></div></div>
-          <div class="fact"><div class="k">Waiting to retry</div><div class="v">37 deliveries</div></div>
-          <div class="fact"><div class="k">Last success</div><div class="v">16:27:51 UTC</div></div>
-          <div class="fact"><div class="k">Signing secret</div><div class="v"><span class="mono">whsec_&bull;&bull;&bull;&bull;7Hq2</span><button class="btn btn-ghost btn-sm" type="button" style="margin-left: auto">Rotate</button></div></div>
+      <section class="section strip" aria-labelledby="h-24">
+        <div class="section-head"><h2 id="h-24">Last 24 hours</h2><span class="meta">each mark is 15 minutes</span></div>
+        <div class="ticks" role="img" aria-label="Deliveries per 15 minutes: succeeding until 16:28, failing since"><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-vert"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-vert"></i><i class="t-none"></i><i class="t-none"></i><i class="t-vert"></i><i class="t-none"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-gules"></i></div>
+        <div class="strip-axis"><span>Yesterday 18:45</span><span>00:00</span><span>06:00</span><span>12:00</span><span>Now</span></div>
+        <div class="legend" style="margin-top: var(--space-5)">
+          <span><i class="swatch t-vert" style="background: var(--vert)"></i>Delivered <b>71.4%</b></span>
+          <span><i class="swatch t-gules" style="background: var(--gules)"></i>Failing <b>37</b> waiting to retry</span>
+          <span><i class="swatch" style="background: var(--bg-selected)"></i>Nothing to send</span>
+          <span>Last success <b>16:27:51</b></span>
+        </div>
+      </section>
+
+      <section class="section wh-split" aria-label="Deliveries">
+        <div>
+          <div class="section-head">
+            <h2>Deliveries</h2>
+            <div class="actions"><div class="seg" role="group" aria-label="Filter"><button type="button" aria-pressed="false">All</button><button type="button" aria-pressed="true">Failed</button></div></div>
+          </div>
+          <table class="table" data-nav aria-label="Deliveries">
+            <colgroup><col style="width: 44px"><col><col style="width: 112px"><col style="width: 76px"></colgroup>
+            <thead><tr><th></th><th>Event</th><th class="num">Time</th><th class="num">Code</th></tr></thead>
+            <tbody>
+<tr><td><span data-s="retrying" data-mark-only></span></td><td><div class="two"><span class="mono">inbound.failed</span><span class="s">in_5Tg8wQ2nHk3c</span></div></td><td class="num subtle">17:02:44</td><td class="num">502</td></tr>
+<tr aria-selected="true"><td><span data-s="retrying" data-mark-only></span></td><td><div class="two"><span class="mono">email.bounced</span><span class="s">em_2xK9fQ7mRw4k</span></div></td><td class="num subtle">16:41:34</td><td class="num">502</td></tr>
+<tr><td><span data-s="retrying" data-mark-only></span></td><td><div class="two"><span class="mono">email.bounced</span><span class="s">em_2xK9fP2aLq8v</span></div></td><td class="num subtle">16:40:59</td><td class="num">502</td></tr>
+<tr><td><span data-s="retrying" data-mark-only></span></td><td><div class="two"><span class="mono">inbound.received</span><span class="s">in_5Tg7mN1cXe2d</span></div></td><td class="num subtle">16:33:12</td><td class="num">502</td></tr>
+<tr><td><span data-s="retrying" data-mark-only></span></td><td><div class="two"><span class="mono">inbound.received</span><span class="s">in_5Tg7kB8sVw3f</span></div></td><td class="num subtle">16:30:47</td><td class="num">502</td></tr>
+<tr><td><span data-s="retrying" data-mark-only></span></td><td><div class="two"><span class="mono">email.complained</span><span class="s">em_2xK8zR5tHn6p</span></div></td><td class="num subtle">16:28:44</td><td class="num">502</td></tr>
+<tr><td><span data-s="succeeded" data-mark-only></span></td><td><div class="two"><span class="mono">inbound.received</span><span class="s">in_5Tg6aQ4wEr7t</span></div></td><td class="num subtle">16:27:51</td><td class="num">200</td></tr>
+<tr><td><span data-s="succeeded" data-mark-only></span></td><td><div class="two"><span class="mono">email.bounced</span><span class="s">em_2xK7yU3iOp9a</span></div></td><td class="num subtle">16:19:02</td><td class="num">200</td></tr>
+            </tbody>
+          </table>
         </div>
 
-        <div class="split">
-          <section aria-labelledby="dl-title">
-            <div class="section-head">
-              <h2 class="section-title" id="dl-title">Deliveries</h2>
-              <div class="actions"><div class="seg" role="group" aria-label="Filter"><button type="button" aria-pressed="false">All</button><button type="button" aria-pressed="true">Failed</button></div></div>
-            </div>
-            <div class="table-wrap">
-              <table class="table table-compact" data-nav aria-label="Deliveries">
-                <colgroup><col style="width: 40px"><col><col style="width: 84px"><col style="width: 56px"><col style="width: 64px"></colgroup>
-                <thead><tr><th></th><th>Event</th><th>Time</th><th class="num">Code</th><th class="num">Try</th></tr></thead>
-                <tbody>
-                  <tr><td><span data-s="retrying" data-mark-only></span></td><td class="trunc"><span class="mono">inbound.failed</span> <span class="subtle">in_5Tg8&hellip;</span></td><td class="num subtle">17:02:44</td><td class="num">502</td><td class="num subtle">4 / 8</td></tr>
-                  <tr aria-selected="true"><td><span data-s="retrying" data-mark-only></span></td><td class="trunc"><span class="mono">email.bounced</span> <span class="subtle">em_2xK9&hellip;</span></td><td class="num subtle">16:41:34</td><td class="num">502</td><td class="num subtle">4 / 8</td></tr>
-                  <tr><td><span data-s="retrying" data-mark-only></span></td><td class="trunc"><span class="mono">email.bounced</span> <span class="subtle">em_2xK9&hellip;</span></td><td class="num subtle">16:40:59</td><td class="num">502</td><td class="num subtle">4 / 8</td></tr>
-                  <tr><td><span data-s="retrying" data-mark-only></span></td><td class="trunc"><span class="mono">inbound.received</span> <span class="subtle">in_5Tg7&hellip;</span></td><td class="num subtle">16:33:12</td><td class="num">502</td><td class="num subtle">4 / 8</td></tr>
-                  <tr><td><span data-s="retrying" data-mark-only></span></td><td class="trunc"><span class="mono">inbound.received</span> <span class="subtle">in_5Tg7&hellip;</span></td><td class="num subtle">16:30:47</td><td class="num">502</td><td class="num subtle">4 / 8</td></tr>
-                  <tr><td><span data-s="retrying" data-mark-only></span></td><td class="trunc"><span class="mono">email.complained</span> <span class="subtle">em_2xK8&hellip;</span></td><td class="num subtle">16:28:44</td><td class="num">502</td><td class="num subtle">4 / 8</td></tr>
-                  <tr><td><span data-s="succeeded" data-mark-only></span></td><td class="trunc"><span class="mono">inbound.received</span> <span class="subtle">in_5Tg6&hellip;</span></td><td class="num subtle">16:27:51</td><td class="num">200</td><td class="num subtle">1 / 8</td></tr>
-                  <tr><td><span data-s="succeeded" data-mark-only></span></td><td class="trunc"><span class="mono">email.bounced</span> <span class="subtle">em_2xK7&hellip;</span></td><td class="num subtle">16:19:02</td><td class="num">200</td><td class="num subtle">1 / 8</td></tr>
-                  <tr><td><span data-s="succeeded" data-mark-only></span></td><td class="trunc"><span class="mono">inbound.received</span> <span class="subtle">in_5Tg5&hellip;</span></td><td class="num subtle">16:02:13</td><td class="num">200</td><td class="num subtle">1 / 8</td></tr>
-                </tbody>
-              </table>
-              <div class="table-foot"><span>Showing failed and recent, newest first</span><span class="keys"><span><span class="kbd">J</span><span class="kbd">K</span> Move</span></span></div>
-            </div>
-          </section>
-
-          <section class="panel" aria-label="Delivery inspector">
-            <div class="insp-head">
-              <div style="min-width: 0">
-                <div class="t"><span data-s="retrying" data-mark-only></span><span class="mono">email.bounced</span></div>
-                <div class="s">For <a class="link" href="email.html">em_2xK9fQ7mRw4k</a> &middot; webhook-id <span class="mono">msg_31vQ8cJk2T</span></div>
-              </div>
-              <div class="actions"><button class="btn btn-secondary btn-sm" type="button"><span data-i="rotate-cw"></span>Replay now</button></div>
-            </div>
-            <ol class="attempts" aria-label="Attempts">
-              <li><span data-s="failed" data-mark-only></span><span class="n">1</span><span class="r">502 Bad Gateway &middot; 812 ms</span><span class="w">16:41:35</span></li>
-              <li><span data-s="failed" data-mark-only></span><span class="n">2</span><span class="r">502 Bad Gateway &middot; 790 ms</span><span class="w">+5 s</span></li>
-              <li><span data-s="failed" data-mark-only></span><span class="n">3</span><span class="r">502 Bad Gateway &middot; 803 ms</span><span class="w">+5 m</span></li>
-              <li><span data-s="failed" data-mark-only></span><span class="n">4</span><span class="r">502 Bad Gateway &middot; 811 ms</span><span class="w">+30 m</span></li>
-              <li class="next"><span data-s="next" data-mark-only></span><span class="n">5</span><span class="r">Next attempt at 19:16:40, in 34 m</span><span class="w">+2 h</span></li>
-            </ol>
-            <div class="insp-body">
-              <div class="tabs" role="tablist" aria-label="Attempt 4">
-                <button class="tab" role="tab" data-tab="response" aria-selected="true" aria-controls="p-resp">Response</button>
-                <button class="tab" role="tab" data-tab="request" aria-selected="false" aria-controls="p-req">Request</button>
-              </div>
-              <div id="p-resp" data-tabpanel role="tabpanel">
-                <dl class="kv"><dt>status</dt><dd>502 Bad Gateway</dd><dt>server</dt><dd>nginx</dd><dt>content-type</dt><dd>text/html</dd></dl>
+        <section class="card insp" aria-label="Delivery inspector">
+          <div class="t"><span data-s="retrying" data-mark-only></span><span class="mono" style="font-size: 15px">email.bounced</span></div>
+          <div class="s">For <a class="link" href="email.html">em_2xK9fQ7mRw4k</a>, webhook-id <span class="mono">msg_31vQ8cJk2T</span></div>
+          <ol class="ladder" aria-label="Attempts, 4 of 8 used"><li><span class="node"><span data-s="failed" data-mark-only></span></span><span class="n">1</span><span class="w">16:41:35</span></li><li><span class="node"><span data-s="failed" data-mark-only></span></span><span class="n">2</span><span class="w">+5 s</span></li><li><span class="node"><span data-s="failed" data-mark-only></span></span><span class="n">3</span><span class="w">+5 m</span></li><li><span class="node"><span data-s="failed" data-mark-only></span></span><span class="n">4</span><span class="w">+30 m</span></li><li class="next"><span class="node"><span data-s="next" data-mark-only></span></span><span class="n">5</span><span class="w">+2 h</span></li><li class="later"><span class="node"><span data-s="neutral" data-mark-only></span></span><span class="n">6</span><span class="w">+5 h</span></li><li class="later"><span class="node"><span data-s="neutral" data-mark-only></span></span><span class="n">7</span><span class="w">+10 h</span></li><li class="later"><span class="node"><span data-s="neutral" data-mark-only></span></span><span class="n">8</span><span class="w">+10 h</span></li></ol>
+          <div class="nextline"><span data-i="clock" data-cls="i-sm"></span><span>Attempt 5 at <b>19:16:40</b>, in 34 min</span><button class="btn btn-secondary btn-sm" type="button" style="margin-left: auto"><span data-i="rotate-cw"></span>Replay now</button></div>
+          <div class="tabs" role="tablist" aria-label="Attempt 4">
+            <button class="tab" role="tab" data-tab="response" aria-selected="true" aria-controls="p-resp">Response</button>
+            <button class="tab" role="tab" data-tab="request" aria-selected="false" aria-controls="p-req">Request</button>
+          </div>
+          <div id="p-resp" data-tabpanel role="tabpanel">
+            <dl class="kv"><dt>status</dt><dd>502 Bad Gateway, 811 ms</dd><dt>server</dt><dd>nginx</dd></dl>
 <pre class="code">&lt;html&gt;
 &lt;head&gt;&lt;title&gt;502 Bad Gateway&lt;/title&gt;&lt;/head&gt;
 &lt;body&gt;&lt;center&gt;&lt;h1&gt;502 Bad Gateway&lt;/h1&gt;&lt;/center&gt;&lt;/body&gt;
 &lt;/html&gt;</pre>
-              </div>
-              <div id="p-req" data-tabpanel role="tabpanel" hidden>
-                <dl class="kv"><dt>POST</dt><dd>https://hooks.acme.test/herald/events</dd><dt>webhook-id</dt><dd>msg_31vQ8cJk2T</dd><dt>webhook-timestamp</dt><dd>1765212100</dd><dt>webhook-signature</dt><dd>v1,Kx3m9Qd1rT0aZ8wYbV2nE5cH7jL4pU6sF1gA0iO3=</dd></dl>
+          </div>
+          <div id="p-req" data-tabpanel role="tabpanel" hidden>
+            <dl class="kv"><dt>POST</dt><dd>https://hooks.acme.test/herald/events</dd><dt>webhook-id</dt><dd>msg_31vQ8cJk2T</dd><dt>webhook-timestamp</dt><dd>1765212100</dd><dt>webhook-signature</dt><dd>v1,Kx3m9Qd1rT0aZ8wYbV2nE5cH7jL4pU6sF1gA0iO3=</dd></dl>
 <pre class="code">{
   "type": "email.bounced",
   "occurred_at": "2026-12-08T16:41:34.871Z",
@@ -137,16 +153,15 @@
     "bounce": { "class": "hard", "code": "5.1.1" }
   }
 }</pre>
-              </div>
-            </div>
-          </section>
-        </div>
-      </div>
+          </div>
+        </section>
+      </section>
 
     </div></main>
   </div>
 </div>
 <script src="js/icons.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
 </body>
 </html>

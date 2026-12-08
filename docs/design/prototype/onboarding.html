@@ -9,100 +9,129 @@
 <link rel="stylesheet" href="css/app.css">
 <script src="js/theme.js"></script>
 <style>
-  .ob { display: grid; grid-template-columns: 360px minmax(0, 1fr); min-height: 100vh; }
-  .ob-rail { background: var(--bg-sunken); border-right: 1px solid var(--border); padding: var(--space-8) var(--space-8) var(--space-6); display: flex; flex-direction: column; gap: var(--space-8); }
-  /* Lockup rebuilt from the real glyph + Inter 700: assets/logo.svg sets the wordmark as live
-     <text>, which clips when Inter is not installed (see docs/design/system.md, brand notes). */
-  .wordmark { display: flex; align-items: center; gap: 2px; margin-left: -10px; }
-  .wordmark .glyph { width: 52px; height: 52px; }
-  .wordmark span { font-weight: 700; font-size: 26px; letter-spacing: -0.022em; line-height: 1; }
-  :root[data-theme="dark"] .on-light, :root[data-theme="light"] .on-dark { display: none; }
-  .steps { list-style: none; margin: 0; padding: 0; display: grid; }
-  .step { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: var(--space-3); padding-bottom: var(--space-5); }
-  .step::before { content: ""; position: absolute; left: 11.5px; top: 28px; bottom: 4px; width: 1px; background: var(--border-strong); }
+  .ob { display: grid; grid-template-columns: 400px minmax(0, 1fr); min-height: 100vh; }
+  .ob-rail { position: sticky; top: 0; height: 100vh; background: var(--hero-bg); color: var(--hero-fg); display: flex; flex-direction: column; overflow: hidden; }
+  .ob-call { position: relative; height: 300px; flex: none; isolation: isolate; }
+  .ob-call canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--hero-fg); opacity: 0.9; z-index: -1; }
+  .ob-call .glyph { position: absolute; left: 36px; top: 50%; width: 120px; height: 120px; translate: 0 -52%; }
+  .ob-rail .intro { padding: 0 var(--space-10); }
+  .ob-rail h2 { font-size: var(--text-2xl); line-height: var(--leading-2xl); letter-spacing: -0.02em; }
+  .ob-rail .intro p { color: var(--hero-muted); margin-top: var(--space-2); }
+  .steps { list-style: none; margin: var(--space-8) 0 0; padding: 0 var(--space-10); display: grid; }
+  .step { position: relative; display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: var(--space-4); padding-bottom: var(--space-5); }
+  .step::before { content: ""; position: absolute; left: 13.5px; top: 30px; bottom: 2px; width: 1px; background: rgb(255 255 255 / 0.18); }
   .step:last-child::before { display: none; }
-  .step .num { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: var(--text-xs); font-weight: 600; font-variant-numeric: tabular-nums; border: 1px solid var(--border-strong); color: var(--fg-subtle); background: var(--bg-sunken); }
-  .step.done .num { background: var(--bg-inverse); border-color: var(--bg-inverse); color: var(--fg-inverse); }
-  .step.done .num svg { width: 13px; height: 13px; stroke-width: 2.25; }
-  .step.current .num { border: 1.5px solid var(--fg); color: var(--fg); background: var(--bg); }
-  .step .t { font-weight: 500; line-height: 24px; }
-  .step.upcoming .t { color: var(--fg-subtle); }
-  .step .d { color: var(--fg-subtle); font-size: var(--text-xs); line-height: 16px; }
-  .rail-foot { margin-top: auto; color: var(--fg-subtle); font-size: var(--text-xs); display: grid; gap: var(--space-1-5); }
-  .ob-main { padding: var(--space-12) var(--space-12) var(--space-10); overflow: auto; }
-  .ob-inner { max-width: 880px; }
-  .ob-count { color: var(--fg-subtle); font-size: var(--text-sm); margin-bottom: var(--space-2); font-variant-numeric: tabular-nums; }
-  .ob h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); letter-spacing: -0.019em; }
-  .ob .lead { color: var(--fg-muted); font-size: var(--text-md); line-height: 22px; margin-top: var(--space-2); max-width: 64ch; }
-  .rec td { vertical-align: top; padding-top: 9px; padding-bottom: 9px; height: auto; white-space: normal; }
-  .rec .val { display: flex; align-items: flex-start; gap: 4px; }
-  .rec .val code { font-size: 12px; line-height: 18px; overflow-wrap: anywhere; }
-  .rec .val .copy { margin-top: -3px; }
-  .rec .host { font-family: var(--font-mono); font-size: 12px; line-height: 18px; word-break: break-all; }
-  .rec .type { font-family: var(--font-mono); font-size: 12px; font-weight: 500; }
-  .rec .purpose { color: var(--fg-subtle); font-size: var(--text-xs); line-height: 16px; margin-top: 2px; }
-  .poll { display: flex; align-items: center; gap: var(--space-3); margin: var(--space-6) 0 var(--space-3); }
-  .poll .meta { color: var(--fg-subtle); font-size: var(--text-xs); }
-  .ob-foot { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-8); padding-top: var(--space-5); border-top: 1px solid var(--border); }
-  .ob-foot .why { color: var(--fg-subtle); font-size: var(--text-xs); margin-left: auto; text-align: right; }
-  details.api { margin-top: var(--space-5); }
-  details.api summary { cursor: pointer; color: var(--fg-muted); font-size: var(--text-xs); display: inline-flex; gap: 6px; align-items: center; list-style: none; }
+  .step .num { width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.28); color: var(--hero-muted); }
+  .step.done .num { background: var(--hero-fg); box-shadow: none; color: var(--hero-bg); }
+  .step.done .num svg { width: 14px; height: 14px; stroke-width: 2.5; }
+  .step.current .num { box-shadow: inset 0 0 0 2px var(--hero-fg); color: var(--hero-fg); }
+  .step .t { font-weight: 500; line-height: 28px; }
+  .step.upcoming .t { color: var(--hero-muted); font-weight: 400; }
+  .step .d { color: var(--hero-muted); font-size: var(--text-sm); }
+  .rail-foot { margin-top: auto; padding: var(--space-6) var(--space-10); color: var(--hero-muted); font-size: var(--text-sm); display: flex; gap: var(--space-5); flex-wrap: wrap; }
+  .rail-foot a { color: var(--hero-fg); text-decoration: underline; text-decoration-color: rgb(255 255 255 / 0.3); text-underline-offset: 3px; }
+  .ob-main { padding: 88px 96px 64px; min-width: 0; }
+  .ob-inner { max-width: 760px; }
+  .ob-count { color: var(--fg-subtle); font-size: var(--text-sm); margin-bottom: var(--space-3); font-variant-numeric: tabular-nums; }
+  .ob-main h1 { font-size: var(--text-4xl); line-height: var(--leading-4xl); letter-spacing: -0.03em; text-wrap: balance; }
+  .ob-main .lead { color: var(--fg-muted); font-size: var(--text-lg); line-height: 28px; margin-top: var(--space-4); max-width: 58ch; }
+  .poll { display: flex; align-items: center; gap: var(--space-8); margin: var(--space-10) 0 var(--space-8); }
+  .poll .seal { width: 132px; }
+  .poll .seal .figure { font-size: var(--text-3xl); }
+  .poll .seal .figure small { font-size: var(--text-lg); }
+  .poll .seal .figure-l { display: none; }
+  .poll .t { font-size: var(--text-lg); font-weight: 600; }
+  .poll .live-line { display: inline-flex; align-items: center; gap: 8px; color: var(--fg-subtle); font-size: var(--text-sm); margin-top: var(--space-1); }
+  .poll .live-line i { width: 6px; height: 6px; border-radius: 50%; background: var(--azure); box-shadow: 0 0 0 4px color-mix(in oklab, var(--azure) 22%, transparent); }
+  .poll .row { margin-top: var(--space-4); }
+  details.api { margin-top: var(--space-6); }
+  details.api summary { cursor: pointer; color: var(--fg-muted); font-size: var(--text-sm); display: inline-flex; gap: 8px; align-items: center; list-style: none; }
   details.api summary::-webkit-details-marker { display: none; }
-  details.api .code { margin-top: var(--space-2); }
-  @media (max-width: 760px) { .ob { grid-template-columns: 1fr; } .ob-rail { display: none; } .ob-main { padding: var(--space-6) var(--space-4); } }
+  details.api .code { margin-top: var(--space-3); }
+  .ob-foot { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-10); }
+  .ob-foot .why { color: var(--fg-subtle); font-size: var(--text-sm); margin-left: auto; text-align: right; }
+  .ob-mhead { display: none; }
+  @media (max-width: 760px) {
+    .ob { grid-template-columns: 1fr; }
+    .ob-rail { display: none; }
+    .ob-mhead { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); background: var(--hero-bg); color: var(--hero-fg); font-size: var(--text-sm); }
+    .ob-mhead img { width: 32px; height: 32px; }
+    .ob-mhead .meter { flex: 1; height: 6px; gap: 3px; }
+    .ob-mhead .meter i { flex: 1; background: rgb(255 255 255 / 0.2); border-radius: 3px; }
+    .ob-mhead .meter i.on { background: var(--hero-fg); }
+    .ob-main { padding: var(--space-8) var(--space-4) var(--space-10); }
+    .ob-main h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
+    .ob-main .lead { font-size: var(--text-md); line-height: 22px; }
+    .poll { gap: var(--space-5); align-items: flex-start; }
+    .poll .seal { width: 96px; }
+    .poll .seal .figure { font-size: var(--text-xl); }
+    .ob-foot { flex-wrap: wrap; }
+    .ob-foot .why { width: 100%; text-align: left; order: -1; margin: 0 0 var(--space-2); }
+  }
 </style>
 </head>
 <body>
 <div class="ob">
   <aside class="ob-rail">
-    <div class="wordmark" aria-label="herald" role="img">
-      <img class="glyph on-light" src="../../../assets/icon.svg" alt="">
-      <img class="glyph on-dark" src="../../../assets/icon-white.svg" alt="">
-      <span aria-hidden="true">herald</span>
+    <div class="ob-call">
+      <canvas class="dither" data-field="call" data-wave="26" data-spread="0.62" data-clear="20" aria-hidden="true"></canvas>
+      <img class="glyph" src="../../../assets/icon-white.svg" alt="herald" data-bell>
+    </div>
+    <div class="intro">
+      <h2>Set up herald</h2>
+      <p>Five steps from an empty instance to your first delivered email.</p>
     </div>
     <ol class="steps" aria-label="Setup steps">
       <li class="step done"><span class="num"><span data-i="check"></span></span><div><div class="t">Create the owner account</div><div class="d">sam.ortiz@acme.test</div></div></li>
       <li class="step done"><span class="num"><span data-i="check"></span></span><div><div class="t">Name your project</div><div class="d">Acme Billing</div></div></li>
-      <li class="step done"><span class="num"><span data-i="check"></span></span><div><div class="t">Connect a provider</div><div class="d">SES &middot; eu-west-1, credentials stored encrypted</div></div></li>
-      <li class="step current" aria-current="step"><span class="num">4</span><div><div class="t">Verify a sending domain</div><div class="d">mail.acme.test &middot; 4 of 5 required records found</div></div></li>
-      <li class="step upcoming"><span class="num">5</span><div><div class="t">Send a test email</div><div class="d">To yourself, through the real pipeline</div></div></li>
+      <li class="step done"><span class="num"><span data-i="check"></span></span><div><div class="t">Connect a provider</div><div class="d">SES, eu-west-1</div></div></li>
+      <li class="step current" aria-current="step"><span class="num">4</span><div><div class="t">Verify a sending domain</div><div class="d">mail.acme.test</div></div></li>
+      <li class="step upcoming"><span class="num">5</span><div><div class="t">Send a test email</div></div></li>
     </ol>
-    <div class="rail-foot">
-      <a class="link" href="#">DNS setup guide</a>
-      <a class="link" href="#">Why herald needs these records</a>
-      <span>herald v0.2.0 &middot; self-hosted at mail-admin.acme.test</span>
-    </div>
+    <div class="rail-foot"><a href="#">DNS setup guide</a><span>herald v0.2.0</span></div>
   </aside>
 
   <main class="ob-main">
+    <div class="ob-mhead"><img src="../../../assets/icon-white.svg" alt="herald"><span>Step 4 of 5</span><span class="meter" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span></div>
     <div class="ob-inner">
       <div class="ob-count">Step 4 of 5</div>
       <h1>Add these records at your DNS host</h1>
-      <p class="lead">They prove you own mail.acme.test and let SES sign mail for it. herald checks for them automatically; you can keep this page open while you add them.</p>
+      <p class="lead">They prove you own mail.acme.test and let SES sign mail for it. Keep this page open while you add them; herald notices each one on its own.</p>
 
       <div class="poll">
-        <span data-s="processing">Checking every 30 seconds</span>
-        <span class="meta">Last check 12 s ago</span>
-        <div style="margin-left: auto" class="row">
-          <button class="btn btn-secondary btn-sm" type="button"><span data-i="file-text"></span>Copy as zone file</button>
-          <button class="btn btn-secondary btn-sm" type="button"><span data-i="refresh-cw"></span>Check now</button>
+        <div class="seal t-vert" data-of="5" data-done="4" role="img" aria-label="4 of 5 required records found">
+          <div class="read"><div class="figure">4<small>/5</small></div><div class="figure-l">found</div></div>
+        </div>
+        <div>
+          <div class="t">One record to go</div>
+          <div class="live-line"><i></i>Checking every 30 seconds, last check 12 s ago</div>
+          <div class="row">
+            <button class="btn btn-secondary btn-sm" type="button"><span data-i="refresh-cw"></span>Check now</button>
+            <button class="btn btn-ghost btn-sm" type="button"><span data-i="file-text"></span>Copy as zone file</button>
+          </div>
         </div>
       </div>
 
-      <div class="table-wrap">
-        <table class="table table-plain rec" aria-label="DNS records to add">
-          <colgroup><col style="width: 120px"><col style="width: 72px"><col style="width: 33%"><col></colgroup>
-          <thead><tr><th>Status</th><th>Type</th><th>Name</th><th>Value</th></tr></thead>
-          <tbody>
-            <tr><td><span data-s="verified">Found</span></td><td class="type">MX</td><td><div class="host">bounce.mail.acme.test</div><div class="purpose">Return path for bounces</div></td><td><div class="val"><code>10 feedback-smtp.eu-west-1.amazonses.com</code><button type="button" data-copy="10 feedback-smtp.eu-west-1.amazonses.com" aria-label="Copy value"></button></div></td></tr>
-            <tr><td><span data-s="verified">Found</span></td><td class="type">TXT</td><td><div class="host">bounce.mail.acme.test</div><div class="purpose">SPF</div></td><td><div class="val"><code>v=spf1 include:amazonses.com ~all</code><button type="button" data-copy="v=spf1 include:amazonses.com ~all" aria-label="Copy value"></button></div></td></tr>
-            <tr><td><span data-s="verified">Found</span></td><td class="type">CNAME</td><td><div class="host">h2c8v._domainkey.mail.acme.test</div><div class="purpose">DKIM 1 of 3</div></td><td><div class="val"><code>h2c8v.dkim.amazonses.com</code><button type="button" data-copy="h2c8v.dkim.amazonses.com" aria-label="Copy value"></button></div></td></tr>
-            <tr><td><span data-s="verified">Found</span></td><td class="type">CNAME</td><td><div class="host">w9n4d._domainkey.mail.acme.test</div><div class="purpose">DKIM 2 of 3</div></td><td><div class="val"><code>w9n4d.dkim.amazonses.com</code><button type="button" data-copy="w9n4d.dkim.amazonses.com" aria-label="Copy value"></button></div></td></tr>
-            <tr aria-selected="true"><td><span data-s="pending">Not found</span></td><td class="type">CNAME</td><td><div class="host">r6j1f._domainkey.mail.acme.test</div><div class="purpose">DKIM 3 of 3</div></td><td><div class="val"><code>r6j1f.dkim.amazonses.com</code><button type="button" data-copy="r6j1f.dkim.amazonses.com" aria-label="Copy value"></button></div></td></tr>
-            <tr><td><span data-s="neutral">Optional</span></td><td class="type">TXT</td><td><div class="host">_dmarc.acme.test</div><div class="purpose">DMARC, recommended for inbox placement</div></td><td><div class="val"><code>v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test</code><button type="button" data-copy="v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test" aria-label="Copy value"></button></div></td></tr>
-          </tbody>
-        </table>
-      </div>
+      <ol class="recs" aria-label="DNS records to add">
+        <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+          <div><div class="what">Bounce return path</div><div class="host"><b>MX</b>bounce.mail.acme.test</div></div>
+          <div class="val"><code>10 feedback-smtp.eu-west-1.amazonses.com</code><button type="button" data-copy="10 feedback-smtp.eu-west-1.amazonses.com" aria-label="Copy value"></button></div></li>
+        <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+          <div><div class="what">SPF</div><div class="host"><b>TXT</b>bounce.mail.acme.test</div></div>
+          <div class="val"><code>v=spf1 include:amazonses.com ~all</code><button type="button" data-copy="v=spf1 include:amazonses.com ~all" aria-label="Copy value"></button></div></li>
+        <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+          <div><div class="what">DKIM key 1</div><div class="host"><b>CNAME</b>h2c8v._domainkey.mail.acme.test</div></div>
+          <div class="val"><code>h2c8v.dkim.amazonses.com</code><button type="button" data-copy="h2c8v.dkim.amazonses.com" aria-label="Copy value"></button></div></li>
+        <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+          <div><div class="what">DKIM key 2</div><div class="host"><b>CNAME</b>w9n4d._domainkey.mail.acme.test</div></div>
+          <div class="val"><code>w9n4d.dkim.amazonses.com</code><button type="button" data-copy="w9n4d.dkim.amazonses.com" aria-label="Copy value"></button></div></li>
+        <li class="missing"><span class="mk"><span data-s="pending" data-mark-only>Not found</span></span>
+          <div><div class="what">DKIM key 3</div><div class="host"><b>CNAME</b>r6j1f._domainkey.mail.acme.test</div></div>
+          <div class="val"><code>r6j1f.dkim.amazonses.com</code><button type="button" data-copy="r6j1f.dkim.amazonses.com" aria-label="Copy value"></button></div></li>
+        <li><span class="mk"><span data-s="neutral" data-mark-only>Optional</span></span>
+          <div><div class="what">DMARC <span class="subtle" style="font-weight: 400">optional</span></div><div class="host"><b>TXT</b>_dmarc.acme.test</div></div>
+          <div class="val"><code>v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test</code><button type="button" data-copy="v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test" aria-label="Copy value"></button></div></li>
+      </ol>
 
       <details class="api">
         <summary><span data-i="terminal" data-cls="i-sm"></span>Show the API calls this step makes</summary>
@@ -113,7 +142,7 @@ POST /v1/domains/dom_4hQ2/verify      <span class="c"># every 30 s while this pa
 
       <div class="ob-foot">
         <button class="btn btn-ghost" type="button"><span data-i="arrow-left"></span>Back</button>
-        <span class="why">Continue unlocks when the last DKIM record is found.<br>DNS changes usually show up within minutes.</span>
+        <span class="why">Continue unlocks when the last DKIM record is found.</span>
         <button class="btn btn-secondary" type="button">Finish later</button>
         <button class="btn btn-primary btn-lg" type="button" disabled>Continue</button>
       </div>
@@ -122,5 +151,6 @@ POST /v1/domains/dom_4hQ2/verify      <span class="c"># every 30 s while this pa
 </div>
 <script src="js/icons.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
 </body>
 </html>

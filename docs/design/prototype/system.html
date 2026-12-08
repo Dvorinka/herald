@@ -10,98 +10,123 @@
 <script src="js/theme.js"></script>
 <style>
   body { overflow: auto; }
-  .sheet { max-width: 1280px; margin: 0 auto; padding: var(--space-10) var(--space-8) var(--space-16); display: grid; gap: var(--space-10); }
-  .sheet > header { display: flex; align-items: center; gap: var(--space-3); }
-  .sheet > header img { width: 36px; height: 36px; }
-  .sheet > header h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
-  .sheet > header .actions { margin-left: auto; }
-  .sec { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: var(--space-8); }
-  .sec > h2 { font-size: var(--text-md); }
-  .sec > h2 small { display: block; font-weight: 400; color: var(--fg-subtle); font-size: var(--text-xs); line-height: 18px; margin-top: 4px; }
-  .sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-3); }
-  .sw { border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
-  .sw .c { height: 44px; border-bottom: 1px solid var(--border); }
-  .sw .l { padding: var(--space-2) var(--space-3); font-size: var(--text-xs); line-height: 16px; }
-  .sw .l b { display: block; font-weight: 500; font-size: var(--text-sm); line-height: 18px; }
-  .sw .l span { color: var(--fg-subtle); font-family: var(--font-mono); font-size: 11px; }
-  .marks { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
-  .marks > div { padding: var(--space-3) var(--space-4); border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); display: grid; gap: var(--space-2); align-content: start; }
-  .marks > div:nth-child(4n) { border-right: 0; }
-  .marks h3 { font-size: var(--text-xs); color: var(--fg-subtle); font-weight: 500; }
-  .marks .st { font-size: var(--text-sm); }
-  .marks .why { color: var(--fg-subtle); font-size: var(--text-xs); line-height: 16px; }
-  .type-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: baseline; gap: var(--space-4); padding: var(--space-2) 0; border-bottom: 1px solid var(--border); }
-  .type-row .k { color: var(--fg-subtle); font-size: var(--text-xs); font-family: var(--font-mono); }
+  .sheet { max-width: 1240px; margin: 0 auto; padding: var(--space-8) var(--gutter) 96px; }
+  .sys-hero { min-height: 360px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .sys-hero .glyph { right: 15%; top: 42%; width: 160px; height: 160px; translate: 0 -50%; }
+  .sys-hero h1 { font-size: var(--text-5xl); line-height: var(--leading-5xl); letter-spacing: -0.035em; margin-top: var(--space-2); }
+  .sys-hero p { color: var(--hero-muted); max-width: 54ch; margin-top: var(--space-4); font-size: var(--text-lg); line-height: 26px; }
+  .sys-hero .tog { position: absolute; top: var(--space-5); right: var(--space-5); color: var(--hero-fg); }
+  .sec { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-10); margin-top: 88px; }
+  .sec > h2 { font-size: var(--text-xl); line-height: var(--leading-xl); letter-spacing: -0.015em; }
+  .sec > h2 small { display: block; font-weight: 400; color: var(--fg-muted); font-size: var(--text-md); line-height: var(--leading-md); margin-top: var(--space-2); letter-spacing: 0; }
+  .tcs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-5); }
+  .tc { display: grid; gap: 4px; align-content: start; }
+  .tc b { margin-top: var(--space-3); font-size: var(--text-lg); }
+  .tc .m { font-weight: 500; }
+  .tc .s, .tc .h { color: var(--fg-subtle); font-size: var(--text-sm); }
+  .shield { width: 100%; aspect-ratio: 5 / 6; border-radius: 10px 10px 50% 50% / 10px 10px 46% 46%; box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--hue) 55%, transparent); }
+  .shield.t-argent { box-shadow: none; }
+  .marks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .marks li { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: var(--space-5); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); align-items: center; }
+  .marks .who { display: inline-flex; gap: 10px; align-items: center; font-weight: 500; }
+  .marks .set { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
+  .devs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }
+  .dev { display: grid; gap: var(--space-6); align-content: start; }
+  .dev .cap b { display: block; font-weight: 600; }
+  .dev .cap span { color: var(--fg-muted); font-size: var(--text-sm); }
+  .dev .stage { height: 180px; display: grid; place-items: center; }
+  .dev-wide .stage { height: auto; }
+  .dev-wide { grid-column: 1 / -1; }
+  .mini-call { position: relative; height: 180px; border-radius: var(--radius-lg); background: var(--hero-bg); overflow: hidden; isolation: isolate; width: 100%; }
+  .mini-call canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--hero-fg); z-index: -1; }
+  .mini-call img { position: absolute; left: 20px; top: 50%; width: 84px; height: 84px; translate: 0 -52%; }
+  .dev .seal { width: 160px; }
+  .dev .gauge { width: 240px; }
+  .dev .gauge .read .figure { font-size: var(--text-3xl); }
+  .type-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: baseline; gap: var(--space-5); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+  .type-row .k { color: var(--fg-subtle); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
   .demo-row { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
-  .states { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4); }
-  .skel { height: 12px; border-radius: 3px; background: var(--bg-selected); }
-  .skel-row { display: grid; grid-template-columns: 90px 1fr 70px; gap: var(--space-3); align-items: center; height: 36px; padding: 0 var(--space-3); border-bottom: 1px solid var(--border); }
-  .skel-row:last-child { border-bottom: 0; }
+  .states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+  @media (max-width: 1080px) { .tcs { grid-template-columns: repeat(4, minmax(0, 1fr)); } .devs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 720px) {
+    .sys-hero h1 { font-size: var(--text-4xl); line-height: var(--leading-4xl); }
+    .sys-hero .glyph { width: 88px; height: 88px; top: 30%; right: 10%; }
+    .sec { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); margin-top: 56px; }
+    .tcs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .devs, .states { grid-template-columns: minmax(0, 1fr); }
+    .marks li { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  }
 </style>
 </head>
 <body>
 <div class="sheet">
-  <header>
-    <img src="../../../assets/icon-badge.svg" alt="">
-    <h1>herald dashboard: design system</h1>
-    <div class="actions"><button class="btn btn-ghost btn-icon" type="button" data-theme-toggle aria-label="Toggle theme"><span data-i="sun" data-cls="i-light"></span><span data-i="moon" data-cls="i-dark"></span></button></div>
-  </header>
+  <section class="hero on-ink sys-hero" aria-label="herald design system">
+    <canvas class="dither" data-field="call" data-wave="34" data-spread="0.55" aria-hidden="true"></canvas>
+    <img class="glyph" src="../../../assets/icon-white.svg" alt="" data-bell>
+    <button class="btn btn-ghost btn-icon tog" type="button" data-theme-toggle aria-label="Toggle theme"><span data-i="sun" data-cls="i-light"></span><span data-i="moon" data-cls="i-dark"></span></button>
+    <div class="k">herald design system</div>
+    <h1>Heraldry for mail</h1>
+    <p>Ink and paper from the brand. Status speaks in heraldic tinctures, each with its own hatching, so it holds up in grayscale, in print and for colour-blind readers.</p>
+  </section>
 
   <section class="sec">
-    <h2>Status marks<small>Shape says the class of outcome, hue reinforces it, the label is always there. Readable in monochrome and for colour-blind readers.</small></h2>
-    <div class="marks">
-      <div><h3>In flight</h3><span data-s="queued"></span><span data-s="scheduled"></span><span data-s="sending"></span><span data-s="sent"></span><p class="why">Open ring family: not finished yet.</p></div>
-      <div><h3>Good outcome</h3><span data-s="delivered"></span><span data-s="received"></span><span data-s="verified"></span><span data-s="succeeded"></span><p class="why">Filled dot: done, as intended.</p></div>
-      <div><h3>Needs a look</h3><span data-s="delayed"></span><span data-s="soft-bounced"></span><span data-s="retrying"></span><span data-s="failing"></span><p class="why">Triangle: transient, still being retried.</p></div>
-      <div><h3>Rejected or failed</h3><span data-s="bounced"></span><span data-s="complained"></span><span data-s="failed"></span><span data-s="mismatch"></span><p class="why">Square: the recipient said no. Diamond: spam complaint. Cross: herald or the system gave up.</p></div>
-      <div><h3>Blocked on purpose</h3><span data-s="suppressed"></span><span data-s="disabled"></span><span data-s="revoked"></span><span data-s="dropped"></span><p class="why">Slashed ring: herald stopped it by rule.</p></div>
-      <div><h3>Waiting on you</h3><span data-s="pending"></span><span data-s="draft"></span><span data-s="paused"></span><p class="why">Dashed ring: nothing happens until someone acts.</p></div>
-      <div><h3>Text in status colour</h3><span class="hue-text h-red">550 5.1.1 user unknown</span><span class="hue-text h-amber">Disables in 4 d 21 h</span><span class="hue-text h-green">Verified 2 min ago</span><p class="why">Only for the one phrase that carries the status.</p></div>
-      <div><h3>Banner tints</h3><div class="banner h-red" style="padding: 8px 12px"><span data-s="failed" data-mark-only></span><div class="body">Failed</div></div><div class="banner h-amber" style="padding: 8px 12px"><span data-s="failing" data-mark-only></span><div class="body">Failing</div></div></div>
+    <h2>Tinctures<small>Six colours and ink. A tincture names a class of outcome, never a series. Each fill carries its hatch, from the Petra Sancta system heralds use to print colour in black and white.</small></h2>
+    <div class="tcs"><div class="tc t-argent"><div class="shield tinct t-argent"></div><b>Argent</b><span class="m">Neutral</span><span class="s">queued, suppressed, disabled</span><span class="h"><span class="mono">#858585</span>, plain</span></div><div class="tc t-azure"><div class="shield tinct t-azure"></div><b>Azure</b><span class="m">In flight</span><span class="s">sending, sent, processing</span><span class="h"><span class="mono">#2d6be4</span>, horizontal lines</span></div><div class="tc t-vert"><div class="shield tinct t-vert"></div><b>Vert</b><span class="m">Done</span><span class="s">delivered, verified, routed</span><span class="h"><span class="mono">#1a9651</span>, diagonal lines</span></div><div class="tc t-or"><div class="shield tinct t-or"></div><b>Or</b><span class="m">Transient</span><span class="s">delayed, retrying, failing</span><span class="h"><span class="mono">#b57800</span>, dots</span></div><div class="tc t-gules"><div class="shield tinct t-gules"></div><b>Gules</b><span class="m">Rejected</span><span class="s">bounced, failed</span><span class="h"><span class="mono">#de3b30</span>, vertical lines</span></div><div class="tc t-purpure"><div class="shield tinct t-purpure"></div><b>Purpure</b><span class="m">Complaint</span><span class="s">complained</span><span class="h"><span class="mono">#8e55e6</span>, reverse diagonal</span></div><div class="tc t-sable"><div class="shield tinct t-sable"></div><b>Sable</b><span class="m">Ink</span><span class="s">the brand, the expected</span><span class="h"><span class="mono">#111111</span>, crosshatch</span></div></div>
+  </section>
+
+  <section class="sec">
+    <h2>Status marks<small>Shape says the class, tincture repeats it, the label is always there. Dot means done, ring means waiting, triangle means transient, square, cross and diamond mean no.</small></h2>
+    <ul class="marks"><li><span class="who"><i class="swatch tinct t-argent"></i>Argent</span><span class="set"><span data-s="queued"></span><span data-s="scheduled"></span><span data-s="suppressed"></span><span data-s="dropped"></span><span data-s="disabled"></span><span data-s="pending"></span><span data-s="draft"></span></span></li><li><span class="who"><i class="swatch tinct t-azure"></i>Azure</span><span class="set"><span data-s="sending"></span><span data-s="sent"></span><span data-s="processing"></span><span data-s="info"></span></span></li><li><span class="who"><i class="swatch tinct t-vert"></i>Vert</span><span class="set"><span data-s="delivered"></span><span data-s="received"></span><span data-s="routed"></span><span data-s="verified"></span><span data-s="succeeded"></span><span data-s="completed"></span></span></li><li><span class="who"><i class="swatch tinct t-or"></i>Or</span><span class="set"><span data-s="delayed"></span><span data-s="soft-bounced"></span><span data-s="retrying"></span><span data-s="failing"></span><span data-s="degraded"></span><span data-s="paused"></span></span></li><li><span class="who"><i class="swatch tinct t-gules"></i>Gules</span><span class="set"><span data-s="bounced"></span><span data-s="failed"></span><span data-s="mismatch"></span><span data-s="error"></span></span></li><li><span class="who"><i class="swatch tinct t-purpure"></i>Purpure</span><span class="set"><span data-s="complained"></span></span></li></ul>
+  </section>
+
+  <section class="sec">
+    <h2>Devices<small>The few visuals herald uses. One per screen carries the page; the rest stay quiet.</small></h2>
+    <div class="devs">
+      <div class="card dev"><div class="stage"><div class="mini-call"><canvas class="dither" data-field="call" data-wave="22" data-spread="0.6" data-clear="16" aria-hidden="true"></canvas><img src="../../../assets/icon-white.svg" alt="" data-bell></div></div>
+        <div class="cap"><b>The call</b><span>Ordered dither in waves from the trumpet's bell. Overview hero, onboarding and empty states only.</span></div></div>
+      <div class="card dev"><div class="stage"><div class="seal t-vert" data-of="5" data-done="3" role="img" aria-label="Example: 3 of 5 found"><div class="read"><div class="figure">3<small>/5</small></div></div></div></div>
+        <div class="cap"><b>Seal</b><span>One segment per required item, hatched when done. DNS records, setup steps.</span></div></div>
+      <div class="card dev"><div class="stage"><div class="gauge t-sable" data-value="1.1" data-max="4" data-threshold="2" role="img" aria-label="Example: 1.1%, alert at 2%"><div class="read"><div class="figure">1.1<small>%</small></div></div></div></div>
+        <div class="cap"><b>Gauge</b><span>Rate against a limit. The ink tick is the alert threshold.</span></div></div>
+      <div class="card dev"><div class="stage" style="place-items: stretch; align-content: center; gap: var(--space-4)">
+          <div class="meter meter-lg" role="img" aria-label="Example: mostly delivered, a few bounced, complained and stopped"><i class="tinct t-argent" style="flex: 1"></i><i class="tinct t-purpure" style="flex: 0 0 6px"></i><i class="tinct t-gules" style="flex: 0 0 18px"></i><i class="tinct t-sable" style="flex: 0 0 10px"></i></div>
+          <div class="legend"><span><i class="swatch tinct t-argent"></i>Delivered</span><span><i class="swatch tinct t-gules"></i>Bounced</span><span><i class="swatch tinct t-sable"></i>Stopped</span></div></div>
+        <div class="cap"><b>Hatched meter</b><span>Parts of a whole. The expected outcome is plain argent, exceptions carry their hatch.</span></div></div>
+      <div class="card dev"><div class="stage" style="place-items: stretch; align-content: center"><div class="ticks" role="img" aria-label="Example tick strip"><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-or"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-gules"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i></div></div>
+        <div class="cap"><b>Tick strip</b><span>One mark per interval or message. Webhook history, the email pulse.</span></div></div>
+      <div class="card dev"><div class="stage" style="align-content: center; gap: var(--space-4)">
+          <div class="demo-row" style="justify-content: center"><span class="tag">invoice=<b>INV-2026-0142</b></span><span class="tag">email.bounced</span></div>
+          <div class="demo-row" style="justify-content: center"><span class="pill"><span data-s="failed">Failed</span></span><span class="pill"><span data-s="verified">Verified</span></span></div></div>
+        <div class="cap"><b>Pennant and pill</b><span>Tags fly as swallowtail pennants. Pills hold one status at the top of a detail page.</span></div></div>
+      <div class="card dev dev-wide">
+        <ol class="journey" aria-label="Example journey">
+          <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Accepted</div><div class="t">10:42:07</div></li>
+          <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Not suppressed</div><div class="t">checked</div></li>
+          <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Sent</div><div class="t">via SES</div></li>
+          <li class="jstep terminal t-gules"><span class="node"><span data-s="bounced" data-mark-only></span></span><div class="k">Bounced</div><div class="t">5.1.1</div></li>
+        </ol>
+        <div class="cap"><b>Journey</b><span>Milestones of one message, ending in a hatched terminal node in its tincture.</span></div></div>
+      <div class="dev dev-wide">
+        <div class="notice t-gules"><div class="title">The mailbox does not exist</div><p class="text">The receiving server answered 550 5.1.1. herald added the address to suppressions so it will not try again.</p></div>
+        <div class="cap"><b>Notice</b><span>A plain-language diagnosis with the tincture's hatch on its edge. One per page, under the head.</span></div></div>
     </div>
   </section>
 
   <section class="sec">
-    <h2>Neutrals<small>Ink and paper from the brand, plus greys. No tint, no hue.</small></h2>
-    <div class="sw-grid">
-      <div class="sw"><div class="c" style="background: var(--bg)"></div><div class="l"><b>bg</b><span>#FFFFFF / #111111</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--bg-sunken)"></div><div class="l"><b>bg-sunken</b><span>#FAFAFA / #0B0B0B</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--bg-hover)"></div><div class="l"><b>bg-hover</b><span>#F4F4F4 / #1F1F1F</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--bg-selected)"></div><div class="l"><b>bg-selected</b><span>#EDEDED / #262626</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--border-strong)"></div><div class="l"><b>border-strong</b><span>#D4D4D4 / #363636</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--fg-subtle)"></div><div class="l"><b>fg-subtle</b><span>#6B6B6B / #8C8C8C</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--fg-muted)"></div><div class="l"><b>fg-muted</b><span>#5C5C5C / #A6A6A6</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--fg)"></div><div class="l"><b>fg</b><span>#111111 / #EDEDED</span></div></div>
-    </div>
-  </section>
-
-  <section class="sec">
-    <h2>Status hues<small>Mark tone is at least 3:1 on every surface; text tone is at least 4.5:1. Values per theme in system.md.</small></h2>
-    <div class="sw-grid">
-      <div class="sw"><div class="c" style="background: var(--st-green)"></div><div class="l"><b>green</b><span class="hue-text h-green">delivered, verified</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--st-blue)"></div><div class="l"><b>blue</b><span class="hue-text h-blue">sending, sent</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--st-amber)"></div><div class="l"><b>amber</b><span class="hue-text h-amber">delayed, retrying</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--st-red)"></div><div class="l"><b>red</b><span class="hue-text h-red">bounced, failed</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--st-violet)"></div><div class="l"><b>violet</b><span class="hue-text h-violet">complained</span></div></div>
-      <div class="sw"><div class="c" style="background: var(--st-neutral)"></div><div class="l"><b>neutral</b><span class="hue-text h-neutral">queued, suppressed</span></div></div>
-    </div>
-  </section>
-
-  <section class="sec">
-    <h2>Type<small>Inter for interface text, IBM Plex Mono only for literal machine values.</small></h2>
+    <h2>Type<small>Inter for the interface, IBM Plex Mono only for literal machine values. One headline number per screen.</small></h2>
     <div>
-      <div class="type-row"><span class="k">3xl 32/40</span><span style="font-size: 32px; line-height: 40px; font-weight: 600; letter-spacing: -0.021em">Every message, every event</span></div>
-      <div class="type-row"><span class="k">2xl 24/32</span><span style="font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.019em">Add these records at your DNS host</span></div>
-      <div class="type-row"><span class="k">xl 20/28</span><span style="font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.011em">Your invoice INV-2026-0142 is ready</span></div>
-      <div class="type-row"><span class="k">md 14/20</span><span style="font-size: 14px">Reprocess replays the message from the stored bytes.</span></div>
-      <div class="type-row"><span class="k">sm 13/20</span><span>jordan.lee@example.com, Il1 O0 rn m: the default size for tables and forms</span></div>
-      <div class="type-row"><span class="k">xs 12/16</span><span style="font-size: 12px; color: var(--fg-muted)">Checked 40 s ago, rechecking every minute while open</span></div>
-      <div class="type-row"><span class="k">mono 12/18</span><span class="mono" style="font-size: 12px">em_2xK9fQ7mRw4k  550 5.1.1  v=spf1 include:amazonses.com ~all</span></div>
+      <div class="type-row"><span class="k">5xl 72/72</span><span style="font-size: 72px; line-height: 72px; font-weight: 600; letter-spacing: -0.035em; font-variant-numeric: tabular-nums">12,482</span></div>
+      <div class="type-row"><span class="k">4xl 44/48</span><span style="font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em">98.6%</span></div>
+      <div class="type-row"><span class="k">3xl 30/36</span><span style="font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -0.022em">Invoice 88213 for November</span></div>
+      <div class="type-row"><span class="k">xl 20/28</span><span style="font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em">One DKIM record is missing</span></div>
+      <div class="type-row"><span class="k">md 14/22</span><span>Reprocess replays the message from the stored bytes.</span></div>
+      <div class="type-row"><span class="k">sm 13/20</span><span class="small muted">Checked 40 s ago, rechecking every minute while open</span></div>
+      <div class="type-row"><span class="k">mono 12.5</span><span class="mono" style="font-size: 12.5px">em_2xK9fQ7mRw4k  550 5.1.1  v=spf1 include:amazonses.com ~all</span></div>
     </div>
   </section>
 
   <section class="sec">
-    <h2>Controls<small>One primary action per view. Primary is ink on paper, inverted in dark.</small></h2>
+    <h2>Controls<small>Pill-shaped, one primary per view. Primary is ink on paper, inverted in dark.</small></h2>
     <div class="stack">
       <div class="demo-row">
         <button class="btn btn-primary" type="button"><span data-i="send"></span>Send email</button>
@@ -109,7 +134,6 @@
         <button class="btn btn-ghost" type="button">Cancel</button>
         <button class="btn btn-danger" type="button"><span data-i="trash-2"></span>Revoke key</button>
         <button class="btn btn-primary" type="button" disabled>Continue</button>
-        <button class="btn btn-secondary btn-sm" type="button">Small</button>
         <span class="kbd">G</span><span class="kbd">E</span><span class="kbd">Ctrl K</span>
       </div>
       <div class="demo-row">
@@ -120,45 +144,32 @@
       </div>
       <div class="demo-row">
         <button class="chip" type="button" aria-pressed="true">All <span class="n">12,482</span></button>
-        <button class="chip" type="button" aria-pressed="false"><span data-s="bounced" data-mark-only></span>Bounced <span class="n">118</span></button>
-        <button class="chip chip-dashed" type="button"><span data-i="plus" data-cls="i-sm"></span>Filter</button>
-        <span class="tag">invoice=<b>INV-2026-0142</b></span>
-        <span class="pill">Owner</span>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="bounced" data-mark-only></span>Bounced <span class="n">137</span></button>
         <span class="mono">em_2xK9fQ7mRw4k</span><button type="button" data-copy="em_2xK9fQ7mRw4k" aria-label="Copy"></button>
       </div>
     </div>
   </section>
 
   <section class="sec">
-    <h2>Empty, loading, error<small>Every list and detail view designs all three. Empty states point at the next action, errors say what happened and what to do.</small></h2>
+    <h2>Empty and error<small>Empty states point at the next action. Errors say what happened and what herald is doing about it.</small></h2>
     <div class="states">
-      <div class="panel">
-        <div class="empty" style="padding: var(--space-6)">
-          <span data-i="inbox" data-cls="i-lg subtle"></span>
-          <h2>No inbound mail yet</h2>
-          <p>Point a pusher at <span class="mono">POST /v1/inbound</span> with an ingest token. The Cloudflare Worker template takes about five minutes.</p>
-          <div class="row"><button class="btn btn-primary btn-sm" type="button">Create ingest token</button><button class="btn btn-ghost btn-sm" type="button">Pusher guides</button></div>
-        </div>
+      <div class="card empty">
+        <canvas class="dither" data-field="glow" data-cell="4" aria-hidden="true"></canvas>
+        <h2>No inbound mail yet</h2>
+        <p>Point a pusher at <span class="mono">POST /v1/inbound</span> with an ingest token. The Cloudflare Worker template takes about five minutes.</p>
+        <div class="row"><button class="btn btn-primary btn-sm" type="button">Create ingest token</button><button class="btn btn-ghost btn-sm" type="button">Pusher guides</button></div>
       </div>
-      <div class="panel" aria-busy="true">
-        <div class="panel-head"><h3>Emails</h3><span class="meta">Loading</span></div>
-        <div class="skel-row"><span class="skel" style="width: 70px"></span><span class="skel"></span><span class="skel"></span></div>
-        <div class="skel-row"><span class="skel" style="width: 60px"></span><span class="skel" style="width: 80%"></span><span class="skel"></span></div>
-        <div class="skel-row"><span class="skel" style="width: 74px"></span><span class="skel" style="width: 65%"></span><span class="skel"></span></div>
-        <div class="skel-row"><span class="skel" style="width: 66px"></span><span class="skel" style="width: 90%"></span><span class="skel"></span></div>
-      </div>
-      <div class="panel">
-        <div class="empty" style="padding: var(--space-6)">
-          <span data-s="failed" data-mark-only></span>
-          <h2>Could not load emails</h2>
-          <p>The API answered 503 <span class="mono">database_unavailable</span>. herald keeps accepting mail; this view retries in 10 s.</p>
-          <div class="row"><button class="btn btn-secondary btn-sm" type="button"><span data-i="refresh-cw"></span>Retry now</button><span class="subtle mono" style="font-size: 11px">req_9Fh2kL</span></div>
-        </div>
+      <div class="card empty">
+        <div class="seal t-gules" data-of="1" data-done="0" style="width: 120px" aria-hidden="true"><div class="read"><span data-s="failed" data-mark-only></span></div></div>
+        <h2>Could not load emails</h2>
+        <p>The API answered 503 <span class="mono">database_unavailable</span>. herald keeps accepting mail; this view retries in 10 s.</p>
+        <div class="row"><button class="btn btn-secondary btn-sm" type="button"><span data-i="refresh-cw"></span>Retry now</button><span class="subtle mono" style="font-size: 11.5px">req_9Fh2kL</span></div>
       </div>
     </div>
   </section>
 </div>
 <script src="js/icons.js"></script>
 <script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
 </body>
 </html>
