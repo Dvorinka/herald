@@ -1,0 +1,53 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'migrations/**'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    paths:
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'migrations/**'
+      - '.github/workflows/ci.yml'
+
+# Paths-filtered: herald is pre-alpha and this workflow activates with the
+# first Go implementation PR. Jobs mirror the local verification gate
+# documented in docs/development.md.
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: herald
+          POSTGRES_PASSWORD: herald
+          POSTGRES_DB: herald_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U herald"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      HERALD_DATABASE_URL: postgres://herald:herald@localhost:5432/herald_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: vet
+        run: go vet ./...
+      - name: build
+        run: go build ./...
+      - name: test
+        run: go test ./... -race -count=1

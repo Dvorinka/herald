@@ -1,0 +1,56 @@
+name: Bug report
+description: Something in herald isn't working as documented
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Include enough detail to reproduce —
+        one concrete failing request beats three paragraphs of description.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, what happened instead?
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. POST /v1/emails with ...
+        2. Observe ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: herald version or commit
+      placeholder: v0.1.0 or full commit sha
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - outbound (send API / provider adapters)
+        - inbound (ingest / raw retrieval)
+        - webhooks
+        - suppressions
+        - domains / DNS verification
+        - auth / API keys
+        - deploy / configuration
+        - other
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs
+      description: Redact secrets — never paste API keys, ingest tokens, or webhook secrets.
+      render: shell
+    validations:
+      required: false
