@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 200">
-  <!-- herald horizontal lockup — light backgrounds -->
-  <svg x="14" y="40" width="222" height="120" viewBox="59 139 412 221">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 490 200">
+  <!-- herald horizontal lockup - light backgrounds -->
+  <svg x="16" y="44" width="180" height="112" viewBox="53 139 383 239">
     <g fill="#FFFFFF" transform="rotate(-9 256 256)">
-      <path d="M152 244 L266 244 L266 334 L209 292 L152 334 Z"/>
-      <rect x="70" y="222" width="264" height="30" rx="15"/>
-      <path d="M330 222 C 384 218, 428 200, 456 180 C 466 224, 466 252, 456 296 C 428 276, 384 258, 330 252 Z"/>
+      <path d="M148 252.0 L274 252.0 L274 352.0 L211.0 294.0 L148 352.0 Z"/>
+      <rect x="64" y="218.0" width="234" height="40" rx="20.0"/>
+      <path d="M290 219.0 C 348.5 215.44, 391.4 186.8, 420 174.0 Q 432.8 238, 420 302.0 C 391.4 289.2, 348.5 260.56, 290 257.0 Z"/>
     </g>
   </svg>
-  <text x="244" y="132" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="92" font-weight="700" letter-spacing="-2" fill="#FFFFFF">herald</text>
+  <text x="218" y="132" font-family="Inter, system-ui, -apple-system, 'Segoe UI', sans-serif" font-size="92" font-weight="700" letter-spacing="-2" fill="#FFFFFF">herald</text>
 </svg>
