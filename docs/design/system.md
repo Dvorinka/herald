@@ -10,62 +10,81 @@ Contents:
 [Principles](#2-principles) ·
 [Colour](#3-colour) ·
 [Status marks](#4-status-marks) ·
-[Type](#5-type) ·
-[Space, radius, density](#6-space-radius-density) ·
-[Surfaces and elevation](#7-surfaces-and-elevation) ·
-[Motion](#8-motion) ·
-[Icons](#9-icons) ·
-[Brand in the app](#10-brand-in-the-app) ·
-[Accessibility](#11-accessibility) ·
-[Components](#12-components) ·
-[Implementation](#13-implementation)
+[Devices](#5-devices) ·
+[Type](#6-type) ·
+[Space, radius, density](#7-space-radius-density) ·
+[Surfaces and elevation](#8-surfaces-and-elevation) ·
+[Motion](#9-motion) ·
+[Icons](#10-icons) ·
+[Brand in the app](#11-brand-in-the-app) ·
+[Accessibility](#12-accessibility) ·
+[Components](#13-components) ·
+[Implementation](#14-implementation)
 
 ---
 
 ## 1. Direction
 
-**Ink on paper, colour only for what happened to a message.** The dashboard
-uses the brand's two values, `#111111` ink and `#FFFFFF` paper, plus a ramp of
-untinted greys for everything structural: text, borders, surfaces, buttons,
-charts of normal traffic. Colour appears in exactly one role, status, and it
-always comes with a shape and a word, so the interface still reads in
-monochrome, in print, and for colour-blind readers.
+**Heraldry for mail.** A herald proclaims; heraldry is the visual system heralds
+kept. The dashboard borrows three things from it and nothing else:
+
+1. **Ink and paper.** The brand's two values, `#111111` and `#FFFFFF`, plus
+   untinted greys carry every structural element: text, borders, surfaces,
+   buttons, the normal flow of mail in charts.
+2. **Tinctures with hatching.** Status colour comes from six heraldic
+   tinctures (argent, azure, vert, or, gules, purpure) plus sable, the ink. Each
+   one has its own hatch pattern, after the Petra Sancta convention heralds use
+   to print colour in black and white. Wherever a tincture fills an area (a
+   meter segment, an exception bar, a terminal step, a seal) it is hatched, so
+   status survives grayscale, print, projectors and colour-blind readers.
+3. **The call.** The trumpet's sound, drawn as an ordered dither radiating from
+   the bell of the mark. It appears in the few places that speak for the
+   product: the overview hero, onboarding, empty states and the volume chart.
 
 Why this fits herald:
 
-- **The people using it are reading logs.** Developers debug a single message;
-  operators scan for the one failure in ten thousand. A neutral screen makes the
-  exception the loudest thing on it. That is why charts draw delivered mail in
-  grey and only bounces, complaints and failures in colour.
-- **The brand is already monochrome.** The trumpet mark has no colour version
-  by design. A dashboard with a brand accent colour would contradict it.
-- **Dense and keyboard-first.** 13 px base text, 36 px rows, every list
-  navigable with `J`/`K`, every screen reachable with `G` + a letter or the
-  command palette. Ops people live in the keyboard; developers expect it.
-- **Dark is a peer, not a filter.** Dark mode uses the brand ink `#111111` as
-  its background and has its own status steps, chosen and contrast-checked
+- **It is the name.** A generic monochrome dashboard could belong to any
+  product. Tinctures, hatching and the call can only be herald's, and they come
+  from the same root as the name and the trumpet mark.
+- **The people using it are reading logs.** Developers debug one message;
+  operators scan for the one failure in ten thousand. A neutral screen with
+  hatched exceptions makes the exception the loudest thing on it.
+- **The brand is monochrome.** The mark has no colour version by design. The
+  dither and the hatching are ways to be expressive in ink alone.
+- **Roomy, still keyboard-first.** 14 px body text, 56 px two-line rows, one
+  headline figure per screen and generous gaps. Every list is still navigable
+  with `J`/`K` and every screen reachable with `G` + a letter or the command
+  palette.
+- **Dark is a peer, not a filter.** Dark mode uses the brand ink as its
+  background and has its own tincture steps, chosen and contrast-checked
   separately rather than inverted.
 
 What it deliberately avoids: gradient blobs, glass, tinted greys, brand-coloured
-primary buttons, cards for everything, emoji, illustration-heavy empty states.
+primary buttons, a dashboard made only of identical cards, emoji, mascots, and
+illustration that is not built from the mark.
 
-The one place the design spends boldness is the **status mark system**
-(section 4) and the two components built on it: the lifecycle strip and the
-event timeline. Everything around them stays quiet.
+The design spends its boldness in one place per screen: a **device** (section
+5) such as the hero, a seal, a countdown or a journey. Everything around it
+stays quiet.
 
 ## 2. Principles
 
 1. **Every screen answers "what happened, and what do I do now".** Detail views
-   lead with a plain-language explanation (for example *Why it did not
-   arrive*) above the raw data.
-2. **Show the machine, honestly.** Raw SMTP responses, raw MIME, request and
+   lead with a journey and a plain-language notice (for example *The mailbox
+   does not exist*) above the raw data.
+2. **One device carries the page.** Each screen has one visual that explains
+   its state at a glance. The rest is text, lists and whitespace.
+3. **Fewer facts, larger.** Show the four numbers that matter, big, and put the
+   other fourteen behind *All fields*, a tab or a link.
+4. **Show the machine, honestly.** Raw SMTP responses, raw MIME, request and
    response bodies, event names and ids are shown verbatim in mono. Nothing is
-   paraphrased away.
-3. **The UI is an API client.** Every action is a public API call, and the
+   paraphrased away; it is just not shown first.
+5. **The UI is an API client.** Every action is a public API call, and the
    interface offers that call: *Copy as cURL* on lists, details and forms.
-4. **Status never relies on colour alone.** Shape + hue + label, everywhere.
-5. **One primary action per view.** It is ink on paper (paper on ink in dark).
-6. **Nothing dead.** A navigation item, button or field exists only when the
+6. **Status never relies on colour alone.** Shape + tincture + label for marks;
+   hatch + tincture + legend for fills.
+7. **One primary action per view.** It is ink on paper (paper on ink in dark).
+8. **Nothing dead.** A navigation item, button or field exists only when the
    API behind it ships. Disabled controls say why in text next to them.
 
 ## 3. Colour
@@ -74,19 +93,21 @@ event timeline. Everything around them stays quiet.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `bg` | `#FFFFFF` | `#111111` | Page and panel background |
-| `bg-sunken` | `#FAFAFA` | `#0B0B0B` | Sidebar, table headers, code and raw views |
-| `bg-raised` | `#FFFFFF` | `#181818` | Popovers, dialogs, command palette, sticky bars |
-| `bg-hover` | `#F4F4F4` | `#1F1F1F` | Row and item hover |
-| `bg-selected` | `#EDEDED` | `#262626` | Selected row, current nav item, pressed segment |
-| `bg-inverse` | `#111111` | `#EDEDED` | Primary button fill |
-| `fg` | `#111111` | `#EDEDED` | Primary text |
+| `bg` | `#FFFFFF` | `#111111` | Page and card background |
+| `bg-sunken` | `#FAFAFA` | `#0C0C0C` | Sidebar, code, raw views, preview well |
+| `bg-raised` | `#FFFFFF` | `#181818` | Popovers, dialogs, command palette |
+| `bg-hover` | `#F4F4F4` | `#1C1C1C` | Row and item hover |
+| `bg-selected` | `#EDEDED` | `#262626` | Selected row, current nav item, pressed segment, off ticks |
+| `bg-inverse` | `#111111` | `#EDEDED` | Primary button fill, pressed chip |
+| `fg` | `#111111` | `#EDEDED` | Primary text, sable |
 | `fg-muted` | `#5C5C5C` | `#A6A6A6` | Secondary text, descriptions |
 | `fg-subtle` | `#6B6B6B` | `#8C8C8C` | Labels, metadata, timestamps |
 | `fg-faint` | `#A3A3A3` | `#5E5E5E` | Disabled and decorative only, never information |
-| `border` | `#E8E8E8` | `#262626` | Dividers, panel and table frames |
-| `border-strong` | `#D4D4D4` | `#363636` | Inputs, secondary buttons, chips |
+| `border` | `#EBEBEB` | `#232323` | Dividers, card and table frames |
+| `border-strong` | `#D4D4D4` | `#363636` | Inputs, secondary buttons, chips, dashed "not yet" outlines |
 | `ring` | `#111111` | `#EDEDED` | Focus ring, 2 px, 2 px offset |
+| `hero-bg` | `#111111` | `#181818` | The ink hero card, onboarding rail, broadcast send bar |
+| `hero-fg` / `hero-muted` | `#FFFFFF` / `#A6A6A6` | `#EDEDED` / `#A6A6A6` | Text on `hero-bg` |
 
 Text contrast (WCAG 2.x), worst case across every surface it can sit on
 (`bg`, `bg-sunken`, `bg-raised`, `bg-hover`, `bg-selected`):
@@ -96,90 +117,134 @@ Text contrast (WCAG 2.x), worst case across every surface it can sit on
 | `fg` | 16.13 : 1 | 12.93 : 1 |
 | `fg-muted` | 5.71 : 1 | 6.22 : 1 |
 | `fg-subtle` | 4.55 : 1 | 4.50 : 1 |
+| `hero-muted` on `hero-bg` | 7.76 : 1 | 7.29 : 1 |
 
-Dark text is `#EDEDED`, not pure paper white: 16 : 1 on ink avoids the halation
-pure white causes on large dark surfaces while staying far above AA.
+Dark text is `#EDEDED`, not pure white: 16 : 1 on ink avoids the halation pure
+white causes on large dark surfaces while staying far above AA. In dark mode
+the hero card goes one step lighter than the page (`#181818`) so it still reads
+as a card.
 
-### 3.2 Status hues
+### 3.2 Tinctures
 
-Five hues plus neutral, each in two tones per theme:
+Six tinctures plus sable. Each has two tones per theme:
 
-- **mark** - glyphs, bars, chart fills, the top edge of a terminal lifecycle
-  step. Target **at least 3 : 1** on every surface (WCAG 1.4.11, graphics).
-- **text** - the rare words set in status colour (an SMTP error, "Disables in
-  4 d"). Target **at least 4.5 : 1** on every surface.
+- **mark** - glyphs, hatching, chart fills, meter segments, seals. Target **at
+  least 3 : 1** on every surface (WCAG 1.4.11, graphics).
+- **text** - the rare words set in a tincture (an SMTP code, a countdown).
+  Target **at least 4.5 : 1** on every surface.
 
-| Hue | Statuses | Light mark | Light text | Dark mark | Dark text |
-|---|---|---|---|---|---|
-| neutral | queued, scheduled, suppressed, disabled | `#858585` | `#5C5C5C` | `#7D7D7D` | `#A6A6A6` |
-| blue | sending, sent, processing | `#2D6BE4` | `#2256C2` | `#5B97FF` | `#86B1FF` |
-| green | delivered, received, verified, succeeded | `#1A9651` | `#157540` | `#2BB56B` | `#5FD998` |
-| amber | delayed, soft bounce, retrying, failing, degraded | `#B57800` | `#8F5C08` | `#E9A23B` | `#F0BA62` |
-| red | bounced, failed, mismatch | `#DE3B30` | `#BF2B22` | `#EE5A4E` | `#FF8A80` |
-| violet | complained | `#8E55E6` | `#7140D0` | `#9A78F0` | `#C0A8FF` |
+| Tincture | Means | Statuses | Light mark | Light text | Dark mark | Dark text |
+|---|---|---|---|---|---|---|
+| argent | neutral | queued, scheduled, suppressed, disabled, pending, draft | `#858585` | `#5C5C5C` | `#7D7D7D` | `#A6A6A6` |
+| azure | in flight | sending, sent, processing | `#2D6BE4` | `#2256C2` | `#5B97FF` | `#86B1FF` |
+| vert | done | delivered, received, routed, verified, succeeded | `#1A9651` | `#157540` | `#2BB56B` | `#5FD998` |
+| or | transient | delayed, soft bounce, retrying, failing, degraded, paused | `#B57800` | `#8F5C08` | `#E9A23B` | `#F0BA62` |
+| gules | rejected | bounced, failed, mismatch | `#DE3B30` | `#BF2B22` | `#EE5A4E` | `#FF8A80` |
+| purpure | complaint | complained | `#8E55E6` | `#7140D0` | `#9A78F0` | `#C0A8FF` |
+| sable | ink | the brand, the expected, "stopped" in charts | `fg` | `fg` | `fg` | `fg` |
 
-Measured worst case, which is always on `bg-selected` (light has 4 distinct
-surfaces because `bg-raised` equals `bg`; dark has 5):
+Measured worst case, which is always on `bg-selected`:
 
-| Hue | Light mark | Light text | Dark mark | Dark text |
+| Tincture | Light mark | Light text | Dark mark | Dark text |
 |---|---|---|---|---|
-| neutral | 3.15 | 5.71 | 3.68 | 6.22 |
-| blue | 4.14 | 5.64 | 5.27 | 7.02 |
-| green | 3.25 | 4.91 | 5.71 | 8.55 |
-| amber | 3.17 | 4.84 | 6.99 | 8.58 |
-| red | 3.76 | 5.00 | 4.47 | 6.63 |
-| violet | 3.91 | 5.36 | 4.55 | 7.41 |
+| argent | 3.15 | 5.71 | 3.68 | 6.22 |
+| azure | 4.14 | 5.64 | 5.27 | 7.02 |
+| vert | 3.25 | 4.91 | 5.71 | 8.55 |
+| or | 3.17 | 4.84 | 6.99 | 8.58 |
+| gules | 3.76 | 5.00 | 4.47 | 6.63 |
+| purpure | 3.91 | 5.36 | 4.55 | 7.41 |
 
-Amber is the tight one in light mode; the obvious "amber" (`#D97706`) is
-2.9 : 1 on `bg-hover` and fails, so the light step is darker and browner on
-purpose.
+On the ink hero card the light marks measure 4.1 : 1 or better (purpure is the
+lowest), the dark marks 5.2 : 1 or better.
 
-**Tints.** Banners and the terminal lifecycle step use the mark tone mixed into
-the background: `color-mix(in oklab, <mark> 8%, bg)` in light, `14%` in dark.
-Body text on a tint stays `fg` / `fg-muted`; status text on a tint measures
-5.2 : 1 or better in light and 7.1 : 1 or better in dark (sRGB approximation
-of the mix).
+Or is the tight one in light mode: the obvious amber (`#D97706`) is 2.9 : 1 on
+`bg-hover` and fails, so the light step is darker and browner on purpose.
 
-**Why violet for complaints.** A complaint is a reputation event, not a
-delivery failure: it must not read as "another bounce". Violet also keeps the
-chart's complained series separable from red and green under colour-vision
-deficiency (below).
+**Tints.** Notices and hatched fills sit on the mark tone mixed into the
+background: `color-mix(in oklab, <mark> 7%, bg)` for notice backgrounds in light
+and `12%` in dark (`--tint-strength`), `20%` under a hatch. Body text on a tint
+stays `fg` / `fg-muted`.
 
-### 3.3 Charts
+**Why purpure for complaints.** A complaint is a reputation event, not a
+delivery failure; it must not read as "another bounce". Purpure also keeps the
+complained series separable from gules under colour-vision deficiency.
 
-Charts follow the same rule as the rest of the UI: the expected outcome is
-neutral and the exceptions carry colour.
+**Naming.** The tinctures are named in code (`t-vert`, `--gules`) and in this
+document, not in the UI. Users see *Delivered*, *Bounced*, *Failing*.
 
-| Series | Light | Dark | Notes |
-|---|---|---|---|
-| Delivered (`chart-base`) | `#8F8F8F` | `#6B6B6B` | 3.2 : 1 / 3.5 : 1 against `bg` |
-| Complained | violet mark | violet mark | |
-| Bounced | red mark | red mark | |
-| Failed or suppressed | 45° hatch in `fg-subtle` | same | texture, not hue |
-| Awaiting feedback | `bg-selected` + `border-strong` outline | same | |
+### 3.3 Hatching
+
+Each tincture's fill carries a hatch drawn in its mark tone over a 20% tint.
+The patterns follow Petra Sancta, so anyone who has seen a black-and-white coat
+of arms already knows the code, and the rest can read the legend:
+
+| Tincture | Hatch | CSS (`--pat`, in `currentColor`) |
+|---|---|---|
+| argent | plain | none; fills use `chart-base` |
+| azure | horizontal lines | `repeating-linear-gradient(0deg, currentColor 0 1.5px, transparent 1.5px 4.5px)` |
+| vert | diagonal, 45° | `repeating-linear-gradient(45deg, currentColor 0 1.5px, transparent 1.5px 5px)` |
+| or | dots | `radial-gradient(circle, currentColor 1.1px, transparent 1.6px) 0 0 / 4.5px 4.5px` |
+| gules | vertical lines | `repeating-linear-gradient(90deg, currentColor 0 1.5px, transparent 1.5px 4.5px)` |
+| purpure | diagonal, -45° | `repeating-linear-gradient(-45deg, currentColor 0 1.5px, transparent 1.5px 5px)` |
+| sable | crosshatch | horizontal + vertical 1 px lines, 4 px apart |
+
+Rules:
+
+- Hatching is for **areas** (8 px and up in both directions, or a 10 px edge
+  band). Glyphs and thin ticks stay solid.
+- A hatched area always has a legend or a label next to it.
+- The expected outcome is never hatched: delivered mail is plain argent, the
+  audience of a broadcast is sable. Exceptions carry the texture.
+- The edge band of a notice and the terminal node of a journey use the hatch
+  as an accent; the text inside stays in neutrals.
+
+### 3.4 Charts
+
+The expected outcome is neutral, the exceptions carry tinctures and hatching,
+and two measures on different scales get two charts, never two axes.
+
+| Series | Fill | Notes |
+|---|---|---|
+| Volume (sent per hour) | sable dither, density = value | Its own chart, 0 to the rounded maximum |
+| Delivered (`chart-base`) | `#8F8F8F` / `#6B6B6B`, plain | 3.2 : 1 / 3.5 : 1 against `bg` |
+| Bounced | gules, vertical hatch | |
+| Complained | purpure, -45° hatch | |
+| Failed or suppressed | sable crosshatch | Texture, not a hue |
+| Awaiting feedback | `bg-selected` + `border-strong` outline | |
+
+- **Sent per hour** is a dithered area: dense at the value line, thinning
+  toward the baseline, drawn by the same Bayer routine as the call. Below it,
+  **Exceptions** is a separate bar chart (bounced, complained, failed) on its
+  own 0-30 scale, aligned to the same hours. One y-axis each.
+- **Rates against a limit** (bounce rate, complaint rate) are tick gauges with
+  the alert threshold as a long ink tick.
+- **Parts of a whole** (outcomes, broadcast audience) are hatched meters with a
+  legend that carries the numbers.
+- **Activity over time per item** (webhook deliveries, the email pulse) is a
+  tick strip: one tick per interval or message, tincture per outcome,
+  `bg-selected` for "nothing happened".
 
 Stack order is fixed: delivered, complained, bounced, failed/suppressed,
-awaiting. There is no green series; delivered is the neutral baseline.
+awaiting. There is no vert series; delivered is the neutral baseline.
 Validated with the dataviz palette checker (`validate_palette.js`): CVD
 separation of adjacent pairs is ΔE 20.6 or more (light) and 19.8 or more
 (dark), and the normal-vision floor is 21.9 (light) and 21.8 (dark). The
 checker's single "fail" is the chroma floor on `chart-base`, which is the
-intended result: delivered is meant to read as grey. Amber is not a chart
-series; amber next to green is ΔE 5.8 under protanopia, below the floor.
+intended result: delivered is meant to read as grey. Or is not a chart series;
+or next to vert is ΔE 5.8 under protanopia, below the floor. The hatching adds
+a second channel on top of these numbers.
 
-Every chart has: a legend (always, two or more series), a hover tooltip per
-bar or point, a 2 px surface gap between stacked segments, a rounded data end
-on the top segment only, recessive grid lines in `border`, and a *Show as
-table* toggle. One y-axis, always.
+Every chart has a legend (two or more series), a hover tooltip per bar or
+point, recessive grid lines in `border`, and a *Show as table* toggle.
 
 ## 4. Status marks
 
-The signature component. A status is drawn as **shape + hue + label**:
+A status is drawn as **shape + tincture + label**:
 
 | Shape | Meaning | Statuses |
 |---|---|---|
-| ring | waiting in line | queued |
-| dashed ring | waiting on a time or a person | scheduled, pending, draft |
+| ring | waiting in line | queued, attempt |
+| dashed ring | waiting on a time or a person | scheduled, pending, draft, next |
 | half-filled ring | in progress | sending, processing |
 | ring with dot | handed over, awaiting feedback | sent |
 | filled dot | done as intended | delivered, received, processed, routed, verified, succeeded, active |
@@ -191,102 +256,136 @@ The signature component. A status is drawn as **shape + hue + label**:
 
 Rules:
 
-- Marks are 12 × 12 px SVG, `currentColor`, one per status. The same glyph is
-  used in tables, chips, the timeline, the palette, the sidebar counters and
-  chart legends.
+- Marks are 12 × 12 px SVG in `currentColor`, coloured by a `t-<tincture>`
+  class. The same glyph is used in tables, chips, pills, the journey, the
+  timeline, the palette, the sidebar counters and chart legends.
 - The label is always visible except where the row already says it (a timeline
-  rail, a sidebar counter); there the SVG carries `role="img"` and an
-  `aria-label`.
-- Status text stays `fg`. Only the mark is coloured. The status-text tone is
-  reserved for one phrase that carries the meaning (an SMTP code, a countdown).
+  rail, a journey node, a sidebar counter); there the SVG carries `role="img"`
+  and an `aria-label`.
+- Status text stays `fg`. Only the mark is coloured.
 - The mapping lives in one place (`STATUS` in `prototype/js/shell.js`; a
-  `statusMeta` record in the app) so a new status is one line, not a hunt.
+  `statusMeta` record in the app) so a new status is one line.
 
 See it rendered: [screens/system-light.png](screens/system-light.png),
 [screens/system-dark.png](screens/system-dark.png).
 
-## 5. Type
+## 5. Devices
+
+The visuals that carry a screen. Each one is built from ink, tinctures and
+hatching; none needs a chart library.
+
+| Device | What it shows | Used on |
+|---|---|---|
+| **Hero** ("proclamation") | An ink card with the call radiating from the glyph, one 72 px figure and up to four facts | Overview |
+| **The call** | Ordered (Bayer 8 × 8) dither on `<canvas>`, concentric wavefronts from the bell of the mark inside a cone at the mark's -9° pose, fading with distance; drawn in CSS `color`, static | Overview hero, onboarding rail, system sheet |
+| **Dither area / glow** | The same routine as a filled area under a line, or a soft radial glow | Volume chart, empty states |
+| **Journey** | Milestones of one message on a line; the terminal node is larger and hatched in its tincture; unreached steps are dashed | Email detail, inbound detail |
+| **Notice** | A plain-language diagnosis: title, one or two sentences, actions; tinted background with a 10 px hatched edge band. One per page | Email and inbound detail, webhooks, broadcast |
+| **Seal** | A ring split into one segment per required item; done segments hatched, missing ones dashed; the count in the middle | Domains, onboarding |
+| **Gauge** | A half circle of 44 ticks; filled ticks in the tincture, the threshold as a long ink tick | Overview rates |
+| **Hatched meter** | Parts of a whole, 40-48 px tall, legend with numbers | Overview outcomes, broadcast audience |
+| **Tick strip** | One tick per message or interval | Emails pulse, webhook history |
+| **Fuse** | A countdown split into days, the remaining time hatched in or, an ink flag at the end | Webhook auto-disable |
+| **Retry ladder** | Every attempt of a delivery as a node on a line, with the backoff under it | Webhook inspector |
+| **Pennant tag** | `key=value` tags cut as swallowtail pennants (`clip-path`) | Lists, details |
+
+Rules: at most one hero, seal, fuse or journey per screen; notices sit under
+the page head; dither is decoration and carries `aria-hidden`, except the volume
+chart, which has a tooltip and a table view.
+
+## 6. Type
 
 **Inter** for the interface, **IBM Plex Mono** for literal machine values.
 Both are SIL OFL 1.1, self-hosted (latin + latin-ext subsets for Czech, which
 v1.0 i18n targets), no font CDN.
 
-- Inter matches the wordmark (Inter 700, -2/92 tracking), so the app and the
-  logo share one voice. It is set with `cv05` (lowercase l with tail) and `cv08`
-  (capital I with serifs) on, because addresses and ids are the content:
-  `Il1` must never be ambiguous.
+- Inter matches the wordmark (Inter 700, -2/92 tracking, `-0.022em`), so the
+  app and the logo share one voice. It is set with `cv05` (lowercase l with
+  tail) and `cv08` (capital I with serifs) on, because addresses and ids are the
+  content: `Il1` must never be ambiguous.
 - Plex Mono is used **only** for values a user might copy or compare byte for
   byte: ids, event types, header names, DNS values, SMTP responses, raw MIME,
   JSON, query tokens. Never for labels, numbers in tables, or decoration.
-- Numbers in tables, stats and timestamps use `tabular-nums`.
+- Numbers in tables, figures and timestamps use `tabular-nums`.
 
 | Token | Size / line | Weight | Use |
 |---|---|---|---|
-| `text-3xl` | 32 / 40 | 600, -0.021em | Onboarding only |
-| `text-2xl` | 24 / 32 | 600, -0.019em | Onboarding step titles, stat values |
-| `text-xl` | 20 / 28 | 600, -0.011em | Page titles |
-| `text-lg` | 16 / 24 | 600 | Empty-state titles, palette input |
-| `text-md` | 14 / 20 | 400-600 | Section titles, lead paragraphs, forms |
-| `text-sm` | 13 / 20 | 400-500 | **Default**: tables, body, buttons |
-| `text-xs` | 12 / 16 | 400-500 | Metadata, help text, table headers |
-| `text-2xs` | 11 / 16 | 500 | Nav group labels, axis labels, counters |
-| mono | 12 / 18-19 | 400-500 | Machine values (0.923 em inline) |
+| `text-5xl` | 72 / 72 | 600, -0.035em | The one headline figure per screen (hero, countdown, audience) |
+| `text-4xl` | 44 / 48 | 600, -0.03em | Card figures, onboarding title |
+| `text-3xl` | 30 / 36 | 600, -0.022em | Page titles |
+| `text-2xl` | 24 / 30 | 600, -0.02em | Device headings, onboarding rail |
+| `text-xl` | 20 / 28 | 600, -0.015em | Section titles |
+| `text-lg` | 16 / 24 | 600 | Card titles, notice titles |
+| `text-md` | 14 / 22 | 400-600 | **Default**: body, tables, forms, buttons |
+| `text-sm` | 13 / 20 | 400-500 | Metadata, help text, table headers, legends |
+| `text-xs` | 12 / 18 | 400-500 | Axis labels, captions |
+| `text-2xs` | 11 / 16 | 500 | Counters |
+| mono | 12.5 / 20-22 | 400-500 | Machine values (0.9 em inline) |
 
-Sentence case everywhere. No all-caps labels, no tracked-out eyebrows.
-Headings use `text-wrap: balance`, paragraphs `text-wrap: pretty`.
+Sentence case everywhere. No all-caps labels, no tracked-out eyebrows; a status
+pill above the title does that job. Headings use `text-wrap: balance`,
+paragraphs `text-wrap: pretty`.
 
-## 6. Space, radius, density
+## 7. Space, radius, density
 
 **Space** - 4 px grid: `0.5`=2, `1`=4, `1.5`=6, `2`=8, `2.5`=10, `3`=12,
-`4`=16, `5`=20, `6`=24, `8`=32, `10`=40, `12`=48, `16`=64. Page gutter 32 px
-desktop, 16 px phone. Gap between page sections 24 px.
+`4`=16, `5`=20, `6`=24, `7`=28, `8`=32, `10`=40, `12`=48, `14`=56, `16`=64.
+Content is centred at `content-max` 1240 px with a 40 px gutter (16 px on
+phones). Sections are 40 px apart; cards have 24 px padding (32-40 px for a
+device card).
 
 **Radius** - concentric (outer = inner + padding):
 
 | Token | px | Use |
 |---|---|---|
-| `radius-xs` | 3 | kbd, small glyph boxes |
-| `radius-sm` | 4 | chips, tags, inner segments, copy buttons |
-| `radius-md` | 6 | buttons, inputs, nav items, code blocks |
-| `radius-lg` | 8 | panels, tables, banners, popovers |
-| `radius-xl` | 12 | dialogs, command palette |
+| `radius-xs` | 4 | kbd, tick ends |
+| `radius-sm` | 6 | tags, inner segments |
+| `radius-md` | 10 | inputs, code blocks, list items, meters |
+| `radius-lg` | 12 | radio cards, raw viewer frames, preview mail |
+| `radius-xl` | 16 | cards, notices |
+| `radius-2xl` | 20 | hero card, dialogs, command palette |
+| `radius-pill` | 999 | buttons, segmented controls, chips, pills, the send bar |
 
 **Density**
 
 | Token | px | Use |
 |---|---|---|
-| `row-compact` | 32 | Summary tables (overview, deliveries) |
-| `row` | 36 | **Default** list rows |
-| `row-comfortable` | 44 | Opt-in density setting; touch |
-| `control-sm` / `control` / `control-lg` | 28 / 32 / 40 | Button and input heights |
-| `sidebar-w` | 232 | |
-| `topbar-h` | 44 | |
-| `aside-w` | 360 | Detail-page side column |
+| `row-compact` | 44 | Opt-in compact lists |
+| `row` | 56 | **Default**: two-line list rows |
+| `row-comfortable` | 64 | Phones, opt-in |
+| `control-sm` / `control` / `control-lg` | 30 / 36 / 44 | Buttons; inputs and selects are 40 |
+| `sidebar-w` | 248 | |
+| `topbar-h` | 56 | |
+| `aside-w` | 340 | Detail-page side column |
 
 A *Density: compact / comfortable* setting (per user, stored server-side with
 the user's preferences) swaps `row`. Phones always use comfortable.
 
-## 7. Surfaces and elevation
+## 8. Surfaces and elevation
 
-- **Borders for structure.** Panels, tables, sidebar and topbar are separated
-  by 1 px `border` hairlines on the same background. No shadow on anything
-  that does not float.
-- **Shadows for elevation only.** Popovers, menus, the command palette, toasts
-  and the broadcast send bar use layered shadows:
+- **Borders for structure.** Cards, tables, sidebar and topbar are separated by
+  1 px `border` hairlines on the same background. No shadow on anything that
+  does not float.
+- **Ink for emphasis.** The hero, the onboarding rail and the broadcast send bar
+  are `hero-bg` surfaces. Nothing else is ink-filled except primary buttons and
+  pressed chips.
+- **Shadows for elevation only.** Popovers, menus, the command palette, tooltips
+  and the send bar use layered shadows:
 
   ```css
-  --shadow-pop:    0 0 0 1px rgb(0 0 0 / .06), 0 2px 4px rgb(0 0 0 / .04), 0 12px 32px -8px rgb(0 0 0 / .16);
-  --shadow-dialog: 0 0 0 1px rgb(0 0 0 / .06), 0 4px 8px rgb(0 0 0 / .04), 0 24px 64px -12px rgb(0 0 0 / .24);
-  /* dark: a 1px white ring at 8-10% replaces the light ring; shadows go to 60-80% black */
+  --shadow-pop:    0 0 0 1px rgb(0 0 0 / .06), 0 2px 4px rgb(0 0 0 / .04), 0 16px 40px -12px rgb(0 0 0 / .18);
+  --shadow-dialog: 0 0 0 1px rgb(0 0 0 / .06), 0 4px 8px rgb(0 0 0 / .04), 0 32px 80px -16px rgb(0 0 0 / .28);
+  /* dark: a 1px white ring at 8-10% replaces the light ring; shadows go to 70-80% black */
   ```
 
 - **Overlay** behind dialogs: `rgb(17 17 17 / .32)` light, `rgb(0 0 0 / .6)` dark.
-- **Selected rows** get `bg-selected` plus a 2 px `fg` inset bar on the leading
-  edge, so selection is visible without colour.
-- **Test mode** is marked by a 3 px 45° ink hatch under the topbar and *Test*
+- **Selected rows** get `bg-hover` plus a 3 px `fg` inset bar on the leading
+  edge, so selection is visible without colour. The missing DNS record and the
+  failing MIME part use the same treatment.
+- **Test mode** is marked by a 4 px -45° ink hatch under the topbar and *Test*
   pressed in the topbar switch. No colour, unmistakable.
 
-## 8. Motion
+## 9. Motion
 
 | Token | Value | Use |
 |---|---|---|
@@ -296,9 +395,10 @@ the user's preferences) swaps `row`. Phones always use comfortable.
 | `dur-base` | 160 ms | Popover and menu enter, switch thumb |
 | `dur-slow` | 220 ms | Dialog and palette enter |
 
-- Motion answers an action; nothing animates on its own except the live
+- Motion answers an action. Nothing animates on its own except the live
   indicator dot and new-row arrival (a single 1 s `bg-hover` fade on the rows
-  that arrived, only when the user clicks *show new*).
+  that arrived, only when the user clicks *show new*). The dither is static:
+  it is drawn once per size and theme.
 - Buttons scale to 0.96 on press. Copy buttons cross-fade copy → check with
   scale 0.25 → 1, opacity and 4 px blur.
 - Transitions name their properties; never `transition: all`.
@@ -306,53 +406,56 @@ the user's preferences) swaps `row`. Phones always use comfortable.
 - The theme is applied in `<head>` before first paint, so switching never
   animates every surface.
 
-## 9. Icons
+## 10. Icons
 
 [Lucide](https://lucide.dev) (ISC), the shadcn/ui default, via `lucide-react`.
-Outline only, 16 px in UI (14 px inline, 20 px in empty states), stroke
-1.5 px next to 400-weight text. Icons inherit `currentColor`; states come from
-colour, never separate assets. Icons label navigation and actions; they never
-replace a word on a primary action. Status marks are herald's own glyphs, not
-Lucide icons.
+Outline only, 16 px in UI (14 px inline), stroke 1.5 px next to 400-weight
+text. Icons inherit `currentColor`; states come from colour, never separate
+assets. Icons label navigation and actions; they never replace a word on a
+primary action. Status marks are herald's own glyphs, not Lucide icons.
 
-## 10. Brand in the app
+## 11. Brand in the app
 
-- **Sidebar and favicon:** `assets/icon-badge.svg` (the brief's default small
-  mark). In dark mode the badge gets a 1 px white 12% ring so it does not
-  dissolve into the `#111111` background it shares.
-- **Onboarding and sign-in:** the glyph (`icon.svg` / `icon-white.svg`) next to
-  the word *herald* set in Inter 700, -0.022em, which is what `logo.svg`
-  specifies.
+- **Sidebar and favicon:** `assets/icon-badge.svg`. In dark mode the badge gets
+  a 1 px white 12% ring so it does not dissolve into the `#111111` background it
+  shares.
+- **The glyph on ink:** `assets/icon-white.svg` in the overview hero, the
+  onboarding rail and the system sheet, always with the call coming out of its
+  bell. The call is computed from the glyph's position, so it never detaches
+  from the mark.
+- **Never:** recolour, rotate or redraw the mark; put it on a busy or coloured
+  surface; use it as a spinner; place the dither over text.
 - **Finding, needs a decision:** `logo.svg` and `logo-dark.svg` set the
   wordmark as live SVG `<text>` in Inter. In an `<img>` the page's web fonts do
   not apply, so on any machine without Inter installed the fallback font is
-  wider and the word is clipped at the viewBox edge (seen while rendering the
-  prototype). Proposal: outline the wordmark to paths in the canonical SVGs.
-  Until then the app composes the lockup from the glyph file plus live text, as
-  the prototype does.
-- Never: brand colour accents, the glyph on a coloured or busy surface, the
-  mark as a loading spinner.
+  wider and the word is clipped at the viewBox edge. Proposal: outline the
+  wordmark to paths in the canonical SVGs. Until then the app uses the glyph on
+  its own plus live text (for example *Set up herald*) instead of the lockup
+  image.
 
-## 11. Accessibility
+## 12. Accessibility
 
 Target is WCAG 2.2 AA (ROADMAP v1.0); the system is built to it from v0.2.
 
-- Contrast as measured in section 3. Status is never colour alone.
+- Contrast as measured in section 3. Status is never colour alone: marks have
+  shape and label, fills have hatch and legend.
 - Focus: 2 px `ring` outline with 2 px offset on every interactive element;
   never removed, never colour-only.
-- Hit areas: 32 px controls on desktop; copy buttons are 24 px with an
-  invisible 36 px hit area; phones use 44 px rows.
+- Hit areas: 36 px controls on desktop, 40 px inputs, 44 px on phones; copy
+  buttons are 24 px with an invisible 36 px hit area.
 - Keyboard: everything reachable; lists support `J`/`K`/`Enter`; dialogs trap
   focus and restore it; `Esc` closes the top layer.
 - Tables are real `<table>`s with headers; charts have a table view; the
-  timeline is an ordered list; marks have accessible names.
+  timeline and journey are ordered lists; marks, seals, gauges, meters and
+  tick strips carry `role="img"` with a sentence as their name (for example
+  "4 of 5 required records found"). Dither canvases are `aria-hidden`.
 - Live regions: the "N new emails" bar and DNS check results announce politely.
 - **Known gap:** input and secondary-button borders (`border-strong`) are
-  1.5 : 1. Inputs are identified by their label and placeholder, which WCAG
-  allows, but the v1.0 accessibility pass should decide whether to raise an
-  `border-input` token to 3 : 1 (`#949494` / `#6E6E6E`).
+  1.5 : 1. Inputs are identified by their label, which WCAG allows, but the v1.0
+  accessibility pass should decide whether to add a `border-input` token at
+  3 : 1 (`#949494` / `#6E6E6E`).
 
-## 12. Components
+## 13. Components
 
 Mapped to shadcn/ui primitives (Radix underneath). "Custom" means a herald
 component composed from primitives; every one is justified by a screen in
@@ -360,48 +463,55 @@ ui.md.
 
 | Component | shadcn/ui base | herald specifics |
 |---|---|---|
-| App shell | `Sidebar` | Project switcher header, grouped nav, counters with status marks, instance-health footer |
+| App shell | `Sidebar` | Project switcher header, grouped nav, counters with status marks, instance health and the user with settings in the footer |
 | Project switcher | `DropdownMenu` + `Command` | Search projects, live/test per project, create project |
 | Topbar | custom | Breadcrumbs (`Breadcrumb`), Live/Test segmented switch, shortcuts, theme |
 | Command palette | `Command` in `Dialog` | Id detection (`em_`, `in_`, `evt_`, `whk_`), grouped results, actions with shortcuts |
-| Button | `Button` | Variants: primary (ink), secondary, ghost, danger; sizes sm / md / lg; press scale |
+| Button | `Button` | Pill; primary (ink), secondary, ghost, danger; sizes sm / md / lg; on-ink variants; press scale |
 | Segmented control | `ToggleGroup` | Ranges, Live/Test, viewport |
 | Input, search | `Input` | Query tokens rendered as chips (`domain:mail.acme.test`) |
-| Select | `Select`, `Combobox` (`Popover` + `Command`) | |
-| Filter chip | `Toggle` | Status facet with mark and count |
-| Tag | `Badge` (outline) | `key=value`, mono |
-| Status mark / label | custom | Section 4 |
-| Data table | `Table` + TanStack Table | Sticky header, J/K selection, cursor pagination, column picker, density, live-arrival bar, phone stacking |
-| Definition list | custom | Key/value with copy and notes |
+| Select | `Select`, `Combobox` (`Popover` + `Command`) | Inline label (*Segment*, *Topic*) |
+| Filter chip | `Toggle` | Status facet with mark and count; pressed is inverse ink |
+| Pennant tag | `Badge` | `key=value`, mono, swallowtail `clip-path` |
+| Status pill | `Badge` (outline) | One status above a detail title |
+| Status mark | custom | Section 4 |
+| Data table | `Table` + TanStack Table | Two-line cells, sticky header, J/K selection, cursor pagination, column picker, density, live-arrival button, phone stacking |
+| Definition list | custom | Key/value with copy and notes; *All fields* disclosure |
 | Copy button | `Button` (ghost, icon) | Copy → check cross-fade, `aria-live` "Copied" |
 | Tabs | `Tabs` | Underline style, counts, state in URL |
-| Lifecycle strip | custom | Outbound (§4.2) and inbound (§4.4) pipelines; done, current, terminal, not reached |
-| Event timeline | custom | Rail + marks, event type (mono), summary, raw response block, meta row, absolute time + delta, late-event note |
-| Banner | `Alert` | Status tint, title, body, actions; one per page at most |
-| Stat strip | custom | Divided cells, value, delta, sparkline |
-| Chart | Recharts (MIT) or hand SVG | Section 3.3; tooltip via `Tooltip`/`HoverCard` |
-| Raw viewer | custom | Line numbers, header-key emphasis, highlighted lines, wrap toggle, go to line, byte-identical badge |
+| Hero | custom | Section 5 |
+| Dither canvas | custom (`<canvas>`, about 120 lines, no dependency) | Fields: call, area, glow |
+| Journey | custom | Done, current, terminal (hatched), not reached (dashed); vertical on phones |
+| Event timeline | custom | Rail + marks, summary first, event type in subtle mono, raw response block, quiet attempts, late-event note |
+| Notice | `Alert` | Tincture tint, hatched edge band, title, text, actions; one per page |
+| Seal, gauge, fuse, retry ladder | custom (SVG / CSS) | Section 5 |
+| Hatched meter, tick strip | custom (CSS) | Section 3.4 |
+| Chart | hand SVG / canvas, or Recharts (MIT) | Section 3.4; tooltip via `Tooltip`/`HoverCard` |
+| Raw viewer | custom | Line numbers, header-key emphasis, highlighted lines, go to line, byte-identical pill |
+| MIME tree | custom | Indented parts with connectors, size, per-part mark, failing part highlighted |
 | Code block | custom | JSON, headers, cURL; copy |
-| DNS record table | `Table` | Per-record status, copy per value, found-vs-expected diff |
-| Check list | custom | Pre-send and setup checks with marks and inline action |
-| Stepper | custom | Onboarding rail |
+| DNS record list | custom list | Purpose first, type + host in mono, value with copy, found-vs-expected diff |
+| Check list | custom | Pre-send checks: the one that needs you as a notice, passed ones in a single line |
+| Onboarding rail | custom | Ink rail with the call, steps with done / current / upcoming |
 | Dialog, confirm | `Dialog`, `AlertDialog` | Destructive actions require typing the resource name |
 | Sheet | `Sheet` | Phone navigation, quick inspectors |
 | Toast | `Sonner` | Result of an action, with undo where the API allows |
-| Empty / loading / error | custom + `Skeleton` | Every list and detail view; see ui.md §3.8 |
+| Empty / loading / error | custom + `Skeleton` | Empty states use the glow dither and point at the next action |
 | Keyboard hint | `Kbd` | |
 | Switch, checkbox, radio | `Switch`, `Checkbox`, `RadioGroup` | Radio cards for schedule choice |
 | Tooltip, hover card | `Tooltip`, `HoverCard` | Absolute timestamps on hover, id previews |
 | Code editor | CodeMirror 6 (MIT) | Templates (v0.2), routes (v0.4); not shadcn |
 
 Dependencies beyond shadcn/ui and Radix: `lucide-react` (ISC), TanStack
-Table (MIT), Recharts (MIT) or plain SVG, CodeMirror 6 (MIT), `sonner` (MIT),
-`cmdk` (MIT, inside `Command`). All permissive, per CONTRIBUTING.
+Table (MIT), CodeMirror 6 (MIT), `sonner` (MIT), `cmdk` (MIT, inside
+`Command`), optionally Recharts (MIT). All permissive, per CONTRIBUTING. The
+dither, hatching and devices are herald's own code; dithercn.dev was looked at
+for the idea of dithered UI only, nothing was taken from it.
 
-## 13. Implementation
+## 14. Implementation
 
 Tokens map to Tailwind v4 `@theme` with CSS variables, so shadcn components
-pick them up unchanged:
+pick them up unchanged; hatches become utilities:
 
 ```css
 @import "tailwindcss";
@@ -418,13 +528,22 @@ pick them up unchanged:
   --color-ring: var(--ring);
   --color-primary: var(--bg-inverse);
   --color-primary-foreground: var(--fg-inverse);
-  --color-st-green: var(--st-green);
+  --color-vert: var(--vert);
+  --color-gules: var(--gules);
   /* ...one line per token in prototype/css/tokens.css */
-  --radius-md: 6px;
+  --radius-xl: 16px;
+}
+
+@utility hatch-gules {
+  color: var(--gules);
+  background: repeating-linear-gradient(90deg, currentColor 0 1.5px, transparent 1.5px 4.5px),
+              color-mix(in oklab, var(--gules) 20%, var(--bg));
 }
 ```
 
 The prototype's [`tokens.css`](prototype/css/tokens.css) is the copy-paste
-source for the variable values in both themes. Theme preference is stored per
-user through the API (so it follows the person between machines), with the
-OS preference as default and a `<head>` script applying it before first paint.
+source for the variable values in both themes, and
+[`brand.js`](prototype/js/brand.js) is the reference for the dither, gauge and
+seal drawing. Theme preference is stored per user through the API (so it
+follows the person between machines), with the OS preference as default and a
+`<head>` script applying it before first paint.

@@ -16,6 +16,9 @@ Ground rules this proposal follows:
   its API, not before. There are no "coming soon" items.
 - **The UI explains the pipeline.** The status model, retries, durability and
   suppression rules in ROADMAP §4 are drawn on screen, not left to the docs.
+- **One device per screen, room around it.** Each screen leads with one visual
+  that explains its state (system.md §5) and shows fewer facts, larger. The
+  rest sits behind tabs, *All fields* and links.
 
 All sample data in the prototype is fictional (`acme.test`, `example.com`,
 `example.net`).
@@ -97,7 +100,7 @@ in returns a 404, not an empty screen.
 A segmented *Live / Test* switch in the topbar selects which traffic every
 screen shows: messages sent with `hk_live_` keys or with `hk_test_` keys.
 
-- Test is marked by a hatched ink band under the topbar (system.md §7), so a
+- Test is marked by a hatched ink band under the topbar (system.md §8), so a
   screenshot of test data can never be mistaken for production.
 - In Test, *Sandbox* is the inbox of what would have been delivered.
 - The mode is in the URL (`?mode=test`) and the palette, so it survives reload
@@ -172,7 +175,8 @@ Page head (title, one-line description, primary action), a filter bar (search
 with query tokens, time range, a few selects), status facets with counts, then
 the table and a footer with the count, cursor pagination and the key hints.
 
-- Rows are 36 px, newest first, with a sticky header.
+- Rows are 56 px and two-line (who, then what), newest first, with a sticky
+  header. Status leads each row as mark + word.
 - Columns are chosen per screen and can be hidden; the choice is stored per
   user.
 - **Live arrivals** (proposal P5): new rows never push the list while a person
@@ -183,19 +187,20 @@ the table and a footer with the count, cursor pagination and the key hints.
 
 ### 2.2 Detail anatomy
 
-Breadcrumb, title (the subject or name), status mark + label, id with copy,
-and the actions. Below that:
+Breadcrumb, a status pill with a short qualifier ("hard bounce, 2 h ago"),
+the title (the subject or name), who it was to and from, and the actions.
+Below that:
 
-1. **Lifecycle strip.** The pipeline from ROADMAP §4.2 or §4.4, with each
-   stage done, current, terminal or not reached.
-2. **Explanation banner** when something went wrong, in plain language, with
-   the next action (proposal P2).
+1. **Journey.** The pipeline from ROADMAP §4.2 or §4.4 as milestones on a
+   line, each done, terminal (larger, hatched in its tincture) or not reached
+   (dashed).
+2. **Notice** when something went wrong: a title that names the problem in
+   plain language, one or two sentences, the next action (proposal P2).
 3. **Tabs** for the data: timeline, content, raw, related objects, the API
    object as JSON.
-4. **Aside** (360 px) with the facts: ids, addresses, provider, tags, timings.
+4. **Aside** (340 px) with five facts and *All fields* for the rest.
 
-On phones the aside moves below the tabs and the lifecycle strip becomes a
-vertical list ([screens/email-detail-phone-light.png](screens/email-detail-phone-light.png)).
+On phones the aside moves below the tabs and the journey turns vertical ([screens/email-detail-phone-light.png](screens/email-detail-phone-light.png)).
 
 ### 2.3 Time
 
@@ -292,14 +297,18 @@ renders.
 **Purpose.** Take a new operator from an empty instance to a verified domain
 and a delivered test email, which is the v0.2 exit criterion.
 
-**Layout.** No app shell. A left rail with the steps and the lockup, the step
-on the right, a footer with *Back*, *Finish later* and the primary action.
+**Layout.** No app shell. An ink rail on the left with the glyph and its
+call, *Set up herald* and the steps; the step on the right with a 44 px title
+and plenty of room; a footer with *Back*, *Finish later* and the primary
+action. On phones the rail becomes a slim ink header with a five-part progress
+meter.
 Steps: 1 Create your account, 2 Name your project, 3 Add a sending domain,
 4 Publish DNS records, 5 Send a test email.
 
-**Step 4** (drawn) lists the records with a copy button per value, *Copy as
-zone file*, and a live check that polls each record every 10 s and marks it
-*Found*, *Not found* or *Differs* (with the value found). *Continue* stays
+**Step 4** (drawn) shows a seal with one segment per required record ("4/5"),
+*One record to go*, and the records with a copy button per value, *Copy as zone
+file*, and a live check that polls every 30 s and marks each record *Found*,
+*Not found* or *Differs* (with the value found). *Continue* stays
 disabled with the reason in text ("Waiting for 1 required record") and DMARC is
 marked optional. *Finish later* is always available: setup is a checklist on
 Overview afterwards, not a wall.
@@ -323,16 +332,24 @@ an instance problem, not as "records not found".
 **Purpose.** Answer "is mail flowing, and does anything need me" in five
 seconds.
 
-**Layout.** Stat strip (sent, delivered rate, bounce rate, complaint rate,
-inbound) with deltas and sparklines; the bounce and complaint cells carry a
-warning mark when the rate crossed the alert threshold at any point in the
-range (bounce 2 %, complaint 0.1 %, the ROADMAP v0.5 alert levels), and the
-sparkline draws the threshold as a dashed line. Below it, *Sent per hour, by outcome* (stacked
-bars, delivered in neutral grey so failures stand out, with a table view),
-*Recent failures*, *Needs attention* (failing endpoints, failed inbound,
-unverified domains) and *Pipeline* (queue depth, oldest queued message,
-workers). For new projects the *Needs attention* panel becomes the setup
-checklist.
+**Layout.** Top to bottom, with room between:
+
+- **Hero:** an ink card with the glyph and its call, *Sent in the last 24
+  hours* as one 72 px figure, and four facts (delivered, bounced, complaints,
+  received).
+- **Needs attention:** at most three linked cards (a failing endpoint, failed
+  inbound, an unverified domain), each one sentence and a link. For new
+  projects this becomes the setup checklist.
+- **Outcomes** as a hatched meter with a legend, and **bounce rate** and
+  **complaint rate** as tick gauges with the alert threshold (bounce 2 %,
+  complaint 0.1 %, the ROADMAP v0.5 levels) as an ink tick, plus the peak in
+  the range.
+- **Sent per hour:** volume as a dithered area, and below it, on its own
+  scale, *Exceptions* as hatched bars (bounced, complained, failed). Two
+  charts, one axis each, a tooltip per hour and a table view.
+
+Queue depth and workers live behind the *Workers healthy* line in the sidebar
+footer (instance health), not on the overview.
 
 **Actions.** Range (24 h, 7 d, 30 d), domain and tag filters, *Send test
 email*. Every number links to the filtered list behind it.
@@ -347,24 +364,26 @@ email*. Every number links to the filtered list behind it.
 
 **Purpose.** Find any outbound message and see exactly what happened to it.
 
-**List.** Filter bar with query tokens, time range, tag and provider selects;
-status facets with counts (All, Delivered, Sent, Queued, Scheduled, Bounced,
-Complained, Failed, Suppressed); columns Status, Time, To, Subject, Tag, From,
-Provider. Rows with several recipients show the first and "+2". `J`/`K` moves,
+**List.** A pulse strip on top: the total for the range and the last 160
+messages as ticks, exceptions in their tinctures. Then search with query
+tokens and a time range; status facets with counts (All, Delivered, In flight,
+Delayed, Bounced, Complained, Failed, Suppressed); columns Status, To and
+subject (two lines), Tag, Sent. From, provider and the rest are in the column
+picker. Rows with several recipients show the first and "+2". `J`/`K` moves,
 `Enter` opens.
 
 **Detail** (the most important screen in the product):
 
-- **Lifecycle strip:** Accepted → Suppression check → Sending (with attempt
-  count) → Sent → final outcome. Scheduled emails show a Scheduled stage with
+- **Journey:** Accepted → Not suppressed → Sending (with attempt count) →
+  Sent → final outcome. Scheduled emails show a Scheduled stage with
   the time and a *Cancel* action.
-- **Why it did not arrive** (proposal P2): a rule-based explanation from the
-  events, for example "The receiving server for example.net said the mailbox
-  does not exist (550 5.1.1). herald added the address to suppressions, so
+- **Notice** (proposal P2): a rule-based explanation from the events, titled
+  with the problem, for example *The mailbox does not exist*: "The receiving
+  server for example.net said the mailbox does not exist (550 5.1.1). herald added the address to suppressions, so
   later sends to it are blocked." with *View suppression* and *Remove
   suppression*.
-- **Timeline tab:** every event, oldest first, with mark, event type in mono,
-  one-line summary, the raw provider or SMTP response, the actor (API key name
+- **Timeline tab:** every event, oldest first, with mark, a one-line summary
+  first and the event type after it in subtle mono, the raw provider or SMTP response, the actor (API key name
   or user), absolute time and delta. Retries show their attempt number and the
   backoff that followed. Events that arrived after a final status are drawn
   with a dashed note: "Arrived after a final status. Recorded; status stays
@@ -375,11 +394,12 @@ Provider. Rows with several recipients show the first and "+2". `J`/`K` moves,
   List-Unsubscribe.
 - **Recipients tab:** per-recipient status from `email_recipients`.
 - **API object tab:** the `GET /v1/emails/:id` response.
-- **Aside:** id, provider and provider message id, from, to, reply-to, tags,
-  idempotency key, API key used, created/sent times, size, attachments.
+- **Aside:** id, tag, provider, API key, created, body retention; *All 14
+  fields* adds provider message id, reply-to, idempotency key, sent time,
+  size and attachments.
 
-**Actions.** *Send again* (creates a new email with the same content; labelled
-*Resend* in the prototype, see decision D9), *Cancel* while scheduled, *Copy as
+**Actions.** *Send again* (creates a new email with the same content; ROADMAP
+§6 calls it *Resend*, see decision D9), *Cancel* while scheduled, *Copy as
 cURL*.
 
 **API.** `GET /v1/emails` with filters (gap), `GET /v1/emails/:id`, events
@@ -394,7 +414,8 @@ still queued shows the next attempt time and counts down.
 [dark](screens/emails-dark.png) ·
 [detail](screens/email-detail-light.png) ·
 [detail dark](screens/email-detail-dark.png) ·
-[phone](screens/emails-phone-light.png)
+[phone](screens/emails-phone-light.png) ·
+[detail phone](screens/email-detail-phone-light.png)
 
 ### 3.4 Inbound - v0.2 (routing v0.4)
 
@@ -407,13 +428,14 @@ counter shows failed messages.
 
 **Detail:**
 
-- **Lifecycle strip:** Authenticated → Raw stored, 202 sent → Parsed →
-  Routed → Notified. The second stage is always done if the message exists,
-  which is the durability rule made visible: the banner on a failed message
-  starts with "Nothing was lost".
+- **Journey:** Authenticated → Stored, 202 sent → Parsed → Routed →
+  Notified. The second step is always done if the message exists, which is
+  the durability rule made visible: the notice on a failed message is titled
+  *Nothing was lost*.
 - **Parsed tab:** headers, authentication results (SPF, DKIM, DMARC from
-  `Authentication-Results`, v0.4), and a **MIME tree** (proposal P7) with
-  each part's type, charset, size and the failing part highlighted.
+  `Authentication-Results`, v0.4), and a **MIME tree** (proposal P7) drawn as
+  a tree, with each part's type, charset or filename, size and mark, and the
+  failing part highlighted.
 - **Raw MIME tab:** the stored bytes with line numbers, header names
   emphasised, the failing region highlighted and scrolled into view,
   *Byte-identical* badge with the SHA-256, wrap toggle, go to line,
@@ -422,8 +444,9 @@ counter shows failed messages.
 - **Events tab:** the message's events, including duplicate pushes.
 - **Route tab** (v0.4): which rule matched, the action and its result, or
   "No rule matched, stored only".
-- **Aside:** envelope (MAIL FROM, RCPT TO), source token, pusher IP, received
-  time, Message-ID, size, hash, retention date.
+- **Aside:** id, pusher, size, route, raw retention; *All fields* adds the
+  envelope (MAIL FROM, RCPT TO), source token, pusher IP, received time,
+  Message-ID and hash.
 
 **Actions.** *Reprocess* (replays from the stored bytes), *Download .eml*,
 *Copy as cURL*. Bulk *Reprocess* on a filtered list for after a parser fix.
@@ -440,17 +463,21 @@ in api.md), attachment download (gap).
 
 **Purpose.** Get a domain verified and keep it that way.
 
-**Layout.** Master list (domain, status, sending/receiving, default provider)
-and the selected domain's detail:
+**Layout.** A row of domain chips (mark + name, *receiving* for inbound
+domains, *Add domain*) instead of a master list, then the selected domain:
 
-- **Records table:** type, host, value (copy per cell), status per record:
-  *Found*, *Not found*, *Differs*. *Differs* expands a found-vs-expected diff
-  (proposal P6), which is the usual DMARC or SPF mistake.
-- *Copy as zone file* (BIND format) and *Check DNS now*.
-- **Sending panel:** default provider (from the routing order in §4.3, shown as
-  "request → domain → project → instance"), return-path, tracking domain
-  (v0.3).
-- **DNS health** (v0.5): a 30-day strip of daily checks, drift alerts.
+- **Verification card:** a seal with one segment per required record, the
+  diagnosis in one sentence (*One DKIM record is missing*), *Check DNS now*,
+  *Copy as zone file* (BIND format) and when it last checked.
+- **Records list:** purpose first (*Bounce return path*, *DKIM key 3*), type
+  and host in mono under it, the value with a copy button, and status per
+  record: *Found*, *Not found*, *Differs*. The missing record is highlighted;
+  *Differs* shows a found-vs-expected diff (proposal P6), which is the usual
+  DMARC or SPF mistake.
+- **Sending settings** behind *Edit sending*: default provider (from the
+  routing order in §4.3, shown as "request → domain → project → instance"),
+  return-path, tracking domain (v0.3).
+- **DNS health** (v0.5): a 30-day tick strip of daily checks, drift alerts.
 
 **Actions.** *Add domain*, *Check DNS now*, set default provider, *Delete
 domain* (typed confirmation).
@@ -488,18 +515,23 @@ not.
 **Layout.** Endpoint list (name, URL, event filter, success rate, state),
 then the endpoint detail:
 
-- **Header:** state (*Active*, *Failing for 2 h 14 m*, *Disabled*), and when
-  failing, an amber banner with the auto-disable time computed from the
-  5-day rule: "If the endpoint is still failing on Dec 13 at 16:28 UTC,
-  herald disables it."
-- **Facts:** 24 h success rate bar, deliveries waiting, last success, signing
-  secret (*Rotate*, with the 24 h overlap explained in the dialog), event
-  filter.
-- **Deliveries table:** status, event type, time, HTTP code, attempt number
-  (of 8).
-- **Delivery inspector:** every attempt with code and time, the next attempt
-  on the retry schedule, *Response* tab (status, headers, body, timing) and
-  *Request* tab (Standard Webhooks headers and the JSON body).
+- **Header:** state pill (*Active*, *Failing*, *Disabled*), name, URL and the
+  event filter as pennant tags.
+- **Countdown** when failing: a notice with the time left before the 5-day
+  rule disables the endpoint as a 72 px figure ("4 d 21 h"), and a fuse of
+  the five days with the remaining time hatched: "herald will switch this
+  endpoint off on Dec 13".
+- **Last 24 hours:** a tick strip, one tick per 15 minutes (delivered,
+  failing, nothing to send), with delivered rate, deliveries waiting and the
+  last success in the legend.
+- **Deliveries table:** status, event type and object id (two lines), time,
+  HTTP code.
+- **Delivery inspector:** a retry ladder of all 8 attempts with the backoff
+  under each, the next attempt and *Replay now*, then *Response* (status,
+  headers, body, timing) and *Request* (Standard Webhooks headers and the JSON
+  body).
+- Signing secret (*Rotate*, with the 24 h overlap explained in the dialog)
+  and endpoint settings are in the endpoint's menu.
 
 **Actions.** *Replay now* (one delivery), *Replay failed* (all failed since a
 time, with a preview count), *Send test event*, *Disable* / *Enable*, *Edit*,
@@ -586,14 +618,16 @@ subscription, subscriber count, double opt-in on or off.
 **Purpose.** Send to many people responsibly, without hurting transactional
 mail.
 
-**Composer** (drawn): content (template, topic, subject with variables,
-preview text), audience (segment with a bar of *will receive*, *suppressed*
-and *unsubscribed*), sender and timing (from, reply-to, send now or schedule,
-pace per second). The right column has a **Before sending** check list
-(proposal P12): domain DMARC-aligned, one-click unsubscribe present, segment
-size against the last send ("Segment is 3.4 times larger than the last
-broadcast to it", which needs *Confirm*), template variables resolved, test
-email sent. A sticky send bar repeats the recipient count next to the action.
+**Composer** (drawn): the **audience** first, as a 72 px figure ("17,892
+people will get this") with the segment and topic selects and a hatched meter
+of *will receive*, *suppressed* and *unsubscribed from the topic*. Then the
+**Before sending** checks (proposal P12): a check that needs the user is a
+notice with its actions ("This audience is 3.4 times larger than last time",
+*Looks right*), the passed ones fit on one line (domain aligned, one-click
+unsubscribe, variables resolve, complaint rate). Then **Message** (subject with
+variables, preview text, template, from), **When** (send now or schedule as
+radio cards, pace per second) and the preview of the first sample contact. An
+ink send bar stays at the bottom with the count, the time and the action.
 
 **Progress and results.** While sending: a progress bar, rate, *Pause*,
 *Resume*, *Cancel*. After: sent, delivered, bounced, complained, unsubscribed
@@ -633,7 +667,7 @@ would do, without running it.
 volume by outcome, delivery rate, bounce rate and complaint rate with the
 threshold drawn as a reference line, each with a table view. DMARC reports:
 sources sending as the domain, pass/fail by source, alignment. All series
-follow the chart rules in system.md §3.3.
+follow the chart rules in system.md §3.4.
 
 ### 3.17 Settings, members and audit - v0.2 to v1.0
 
@@ -685,7 +719,7 @@ deliveries it caused.
 3. **Add a sending domain.** One field with the advice to use a subdomain
    (`mail.acme.test`) so the root domain's reputation is separate.
 4. **Publish DNS records.** Records with copy buttons and *Copy as zone file*.
-   herald checks every 10 s while the step is open; each record moves from
+   herald checks every 30 s while the step is open and fills the seal; each record moves from
    *Not found* to *Found* (or *Differs* with a diff). The operator can *Finish
    later*; the Overview checklist and a sidebar counter keep the domain in
    view.
@@ -700,12 +734,12 @@ deliveries it caused.
 1. Support pastes the recipient's address into `Ctrl K`. The palette shows
    their recent emails with status marks *and* the suppression ("Hard bounce,
    added 2 h ago by em_2xK9fQ7mRw4k").
-2. `Enter` on the email. The lifecycle strip ends on a red *Bounced* stage;
-   the banner explains it in one sentence with the SMTP code.
+2. `Enter` on the email. The journey ends on a hatched gules *Bounced* node;
+   the notice explains it in one sentence with the SMTP code.
 3. The timeline shows two attempts (a temporary failure, then acceptance), *Sent*, the
    bounce with the raw `550 5.1.1` response, the auto-suppression, and a late
    `email.delayed` drawn as recorded but not changing status.
-4. Next step from the banner: if the address was mistyped, fix it in the app;
+4. Next step from the notice: if the address was mistyped, fix it in the app;
    if the mailbox now exists, *Remove suppression* (with the warning) and
    *Send again*.
 
@@ -719,9 +753,9 @@ provider settings).
 
 1. The sidebar shows *Inbound 2* with a failure mark. The list is filtered to
    *Failed*.
-2. The detail's banner: "Nothing was lost. Parsing failed on part 1.2:
-   unsupported charset x-mac-ce." The lifecycle shows *Raw stored, 202 sent*
-   as done.
+2. The detail's notice, *Nothing was lost*: "Part 1.2 is in x-mac-ce, a
+   charset the parser does not read yet." The journey shows *Stored, 202
+   sent* as done and *Parse failed* as the terminal step.
 3. *Parsed* tab: the MIME tree highlights part 1.2. *Raw MIME* tab: the raw
    bytes scrolled to that part's headers, with the SHA-256 and the
    *Byte-identical* badge.
@@ -734,10 +768,10 @@ provider settings).
 ### 4.4 Failing webhook: inspect and replay
 
 1. Overview's *Needs attention* and the sidebar show *Webhooks 1*.
-2. Endpoint detail: *Failing for 2 h 14 m*, the auto-disable date, success
-   rate 71.4 %, 37 deliveries waiting.
-3. Select a failed delivery: four attempts at `502`, the next one at 19:16:40
-   on the schedule. *Response* shows the proxy's error body; *Request* shows
+2. Endpoint detail: *Failing*, the countdown to auto-disable (4 d 21 h), the
+   24-hour strip turning gules at 16:28, delivered 71.4 %, 37 waiting.
+3. Select a failed delivery: the retry ladder shows four attempts at `502`
+   and the next one at 19:16:40. *Response* shows the proxy's error body; *Request* shows
    the signed headers and payload to reproduce it locally.
 4. The developer fixes the endpoint and presses *Send test event*: it returns
    `200` and the state returns to *Active*.
@@ -749,8 +783,8 @@ provider settings).
 
 1. *New broadcast*: pick template and topic; the subject inherits from the
    template with variables highlighted.
-2. Pick a segment: the audience bar splits it into *will receive*,
-   *suppressed* and *unsubscribed* before anything is sent.
+2. Pick a segment: the audience figure and meter split it into *will
+   receive*, *suppressed* and *unsubscribed* before anything is sent.
 3. Set from, reply-to, *Send now* or *Schedule*, and pace. The pace is shown
    against the provider's rate so transactional mail keeps headroom.
 4. *Before sending*: every check must pass or be explicitly confirmed. *Send
@@ -797,12 +831,13 @@ be dropped without affecting the rest of the design.
 | D3 | **Wordmark in `logo.svg` is live text.** It clips or changes font when Inter is not installed (seen while rendering). | Outline the wordmark to paths in `logo.svg` and `logo-dark.svg`. The app composes glyph + text until then. |
 | D4 | **Fonts:** Inter + IBM Plex Mono, self-hosted (about 78 KB for latin on first load, 190 KB with latin-ext). | Keep them; Inter is already the wordmark face. Fallback is the system stack. |
 | D5 | **Timeline order:** oldest first on detail pages (reads as a story); lists newest first. | As proposed. |
-| D6 | **Charts draw delivered mail in grey,** not green. | As proposed (system.md §3.3). |
+| D6 | **Charts draw delivered mail in grey,** not green. | As proposed (system.md §3.4). |
 | D7 | **Navigation shows only shipped screens,** no "coming soon". | As proposed. |
-| D8 | **Violet for complaints** as a sixth status hue. | As proposed; complaint is a reputation event, not a bounce. |
-| D9 | **"Resend" as an action label** (ROADMAP §6 wording) reads as the name of another product. | Rename to *Send again*. The prototype still says *Resend*. |
+| D8 | **Purpure (violet) for complaints** as a sixth tincture. | As proposed; complaint is a reputation event, not a bounce. |
+| D9 | **"Resend" as an action label** (ROADMAP §6 wording) reads as the name of another product. | Rename to *Send again*, as the prototype does. |
 | D10 | **Role permissions** (§2.9) are not defined in ROADMAP. | Adopt the table in §2.9 or adjust it. |
 | D11 | **Live updates** need a push channel. | One SSE stream of project events (`GET /v1/events/stream`), no WebSockets. |
+| D12 | **Visual direction: heraldry for mail.** Status as heraldic tinctures with Petra Sancta hatching, the trumpet's call as an ordered dither, one device per screen (system.md §1, §5). | Adopt. The tincture names stay in code and docs; the UI says *Delivered*, *Bounced*. |
 
 ---
 
@@ -857,8 +892,9 @@ Two inconsistencies in api.md worth fixing at the same time:
 - Tabs: click, or `?tab=raw` on the inbound page.
 - Keys: `G` + letter, `J`/`K`/`Enter` in the emails table.
 
-Renders are produced by [render.sh](render.sh) (headless Chrome, 2x) at
-1440 px wide and 390 px for the phone views, in light and dark:
+Renders are produced by [render.sh](render.sh) (headless Chrome, 2x, the
+system sheet 1x) at 1440 px wide, tall enough for the whole page, and 390 px
+for the phone views, in light and dark:
 
 | Screen | Light | Dark |
 |---|---|---|
@@ -873,6 +909,7 @@ Renders are produced by [render.sh](render.sh) (headless Chrome, 2x) at
 | Onboarding, DNS step | [onboarding-light](screens/onboarding-light.png) | [onboarding-dark](screens/onboarding-dark.png) |
 | Broadcast composer | [broadcast-light](screens/broadcast-light.png) | [broadcast-dark](screens/broadcast-dark.png) |
 | Design system sheet | [system-light](screens/system-light.png) | [system-dark](screens/system-dark.png) |
+| Overview, phone | [overview-phone-light](screens/overview-phone-light.png) | [overview-phone-dark](screens/overview-phone-dark.png) |
 | Email log, phone | [emails-phone-light](screens/emails-phone-light.png) | [emails-phone-dark](screens/emails-phone-dark.png) |
 | Email detail, phone | [email-detail-phone-light](screens/email-detail-phone-light.png) | [email-detail-phone-dark](screens/email-detail-phone-dark.png) |
 
