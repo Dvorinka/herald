@@ -1,22 +1,11 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <!-- herald badge icon: trumpet on navy rounded square -->
-  <rect width="512" height="512" rx="110" fill="#182446"/>
-  <g transform="translate(256 256) scale(0.82) translate(-256 -256)">
-    <g transform="translate(256 256) scale(1.08) rotate(-14) translate(-256 -256)">
-      <!-- pennant (crimson) — sleeved under the tube, deep swallowtail notch -->
-      <path d="M116 232 L296 232 L296 338 L206 296 L116 338 Z" fill="#C13A3A"/>
-      <path d="M116 232 L296 232 L296 244 L116 244 Z" fill="#A52F2F"/>
-      <!-- mouthpiece cup -->
-      <path d="M42 220 L64 224 L64 240 L42 244 Z" fill="#E9B44C"/>
-      <rect x="34" y="216" width="10" height="32" rx="5" fill="#E9B44C"/>
-      <!-- main tube -->
-      <rect x="64" y="222" width="272" height="20" fill="#E9B44C"/>
-      <!-- boss ring where bell begins -->
-      <rect x="330" y="212" width="14" height="40" rx="4" fill="#D9A53E"/>
-      <!-- bell flare — curved edges, exponential trumpet shape -->
-      <path d="M344 222 C 392 220, 428 204, 456 184 L456 280 C 428 260, 392 244, 344 242 Z" fill="#E9B44C"/>
-      <!-- bell opening depth -->
-      <ellipse cx="456" cy="232" rx="8" ry="48" fill="#A87A28"/>
+  <!-- herald badge: white glyph on ink rounded square -->
+  <rect width="512" height="512" rx="112" fill="#111111"/>
+  <g transform="translate(256 258) scale(0.8) translate(-256 -256)">
+    <g fill="#FFFFFF" transform="rotate(-9 256 256)">
+      <path d="M152 244 L266 244 L266 334 L209 292 L152 334 Z"/>
+      <rect x="70" y="222" width="264" height="30" rx="15"/>
+      <path d="M330 222 C 384 218, 428 200, 456 180 C 466 224, 466 252, 456 296 C 428 276, 384 258, 330 252 Z"/>
     </g>
   </g>
 </svg>

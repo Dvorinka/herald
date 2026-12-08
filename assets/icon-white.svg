@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- herald glyph: straight heraldic trumpet + swallowtail pennant, monochrome -->
+  <g fill="#FFFFFF" transform="rotate(-9 256 256)">
+    <path d="M152 244 L266 244 L266 334 L209 292 L152 334 Z"/>
+    <rect x="70" y="222" width="264" height="30" rx="15"/>
+    <path d="M330 222 C 384 218, 428 200, 456 180 C 466 224, 466 252, 456 296 C 428 276, 384 258, 330 252 Z"/>
+  </g>
+</svg>
