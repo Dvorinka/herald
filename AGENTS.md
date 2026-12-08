@@ -18,6 +18,11 @@ Read `PROMPT.md` first (mission + current milestone), then `docs/`.
 Go + Gin + pgx/v5 + goose + slog + Docker Compose + just + direnv.
 API-first; no frontend until v0.2.
 
+## Merge
+
+Squash-merge is the repo convention (linear history, PR title = commit
+subject). Do not use merge commits or rebase-merge.
+
 ## Verify before push
 
 `go build ./... && go vet ./... && go test ./...` + `goose up/down` on a

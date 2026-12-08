@@ -1,0 +1,41 @@
+name: Feature request
+description: Propose new functionality — check ROADMAP.md non-goals first
+title: "[feat]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read [ROADMAP.md](https://github.com/Dvorinka/herald/blob/main/ROADMAP.md)
+        first — several categories (workflow automation, IMAP, billing) are
+        deliberate non-goals and proposals for them will be closed.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What are you trying to do that herald doesn't support? Who else hits this?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: API shape, behavior, or integration point — concrete beats complete.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      placeholder: Workarounds, other tools, doing nothing
+    validations:
+      required: false
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: Scope check
+      options:
+        - label: This is not in the roadmap non-goals (workflow engine, IMAP, mailbox UI, SaaS billing)
+          required: true
+        - label: I would be willing to implement this myself
+          required: false

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions & discussion
+    url: https://github.com/Dvorinka/herald/discussions
+    about: Usage questions, deployment help, ideas, and show-and-tell — not bug reports.
+  - name: Security vulnerability
+    url: https://github.com/Dvorinka/herald/security/advisories/new
+    about: Report vulnerabilities privately — never as a public issue.
