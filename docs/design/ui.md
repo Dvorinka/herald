@@ -88,7 +88,7 @@ meaning.
 
 ### 1.2 Project switcher
 
-Top of the sidebar: project badge, name, mode and a one-line summary
+Top of the sidebar: the project's blazon (system.md §5), name, mode and a one-line summary
 ("Live · 3 domains"). Opens a `DropdownMenu` with a search field (`Command`),
 the user's projects with their roles, and *Create project* for owners and
 admins. The current project is in the URL (`/p/acme-billing/emails`), so links
@@ -248,7 +248,7 @@ credentials are write-only: the form shows "Set on Dec 2 by Sam Ortiz" and a
 
 | State | Treatment |
 |---|---|
-| First use (nothing yet) | One sentence on what the screen will show, the primary action, and the API call to do it from code. No illustrations. |
+| First use (nothing yet) | The quiet trumpet (system.md §5), one sentence on what the screen will show, the primary action, and the API call to do it from code. No other illustration. |
 | Filtered to nothing | "No emails match `status:complained` in the last 7 days" plus *Clear filters*. |
 | Loading | Skeleton rows at real row height, after 200 ms only (no flash on fast loads). Lists keep the old rows dimmed while a filter change loads. |
 | Partial failure | The panel that failed says what failed and offers *Retry*; the rest of the page stays usable. |
@@ -344,7 +344,8 @@ seconds.
   **complaint rate** as tick gauges with the alert threshold (bounce 2 %,
   complaint 0.1 %, the ROADMAP v0.5 levels) as an ink tick, plus the peak in
   the range.
-- **Sent per hour:** volume as a dithered area, and below it, on its own
+- **Sent per hour:** volume as an ink line over a faint area with a peak
+  flag on the busiest hour, and below it, on its own
   scale, *Exceptions* as hatched bars (bounced, complained, failed). Two
   charts, one axis each, a tooltip per hour and a table view.
 

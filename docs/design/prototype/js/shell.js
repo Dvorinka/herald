@@ -152,7 +152,7 @@
     el.setAttribute("aria-label", "Primary");
     el.innerHTML =
       '<div class="proj" role="button" tabindex="0" aria-label="Switch project">' +
-        '<img src="' + ASSETS + 'icon-badge.svg" alt="">' +
+        '<span class="blazon" data-blazon="Acme Billing" aria-hidden="true"></span>' +
         '<div class="trunc"><div class="proj-name trunc">Acme Billing</div><div class="proj-sub">Live &middot; 3 domains</div></div>' +
         icon("chevrons-up-down") +
       "</div>" +
@@ -160,7 +160,7 @@
         '<span class="kbd">Ctrl K</span></button>' +
       '<div class="nav">' + groups + "</div>" +
       '<div class="side-foot">' +
-        '<a class="health" href="index.html#not-mocked" title="Instance health">' + mark("healthy") + "<span>Workers healthy</span><span class=\"v\">v0.3.0</span></a>" +
+        '<a class="health" href="index.html#not-mocked" title="Instance health">' + mark("healthy") + "<span>Workers healthy</span><span class=\"v\"><i class=\"herald-glyph\" aria-hidden=\"true\"></i>v0.3.0</span></a>" +
         '<div class="me"><span class="avatar">SO</span><span>Sam Ortiz</span><span class="role">Owner</span>' +
           '<a class="btn btn-ghost btn-sm btn-icon" href="index.html#not-mocked" aria-label="Settings" title="Settings (G ,)">' + icon("settings", "i-sm") + "</a></div>" +
       "</div>";

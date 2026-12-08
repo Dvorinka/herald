@@ -126,7 +126,38 @@
     el.insertAdjacentHTML("afterbegin", '<svg viewBox="0 0 220 220" aria-hidden="true">' + pat + out + "</svg>");
   }
 
+  /* Blazon: a project's coat of arms, generated from its name. Ink and paper
+     only (tinctures are reserved for status). A heater shield, one division,
+     and the ink half optionally crosshatched. <span class="blazon" data-blazon="Acme Billing"> */
+  var DIV = [
+    "M12 0H24V30H12Z",                                   // per pale
+    "M0 15H24V30H0Z",                                    // per fess
+    "M0 0H24V30Z",                                       // per bend
+    "M0 0H12V14H0ZM12 14H24V30H12Z",                     // quarterly
+    "M0 30V22L12 10L24 22V30Z",                          // per chevron
+    "M0 0H24V10H0Z",                                     // chief
+    "M8.5 0H15.5V30H8.5Z",                               // pale
+    "M0 0L12 15L0 30ZM24 0L12 15L24 30Z",                // per saltire
+    "M9.5 0H14.5V30H9.5ZM0 9H24V14H0Z",                  // cross
+    "M-3 3L3 -3L27 27L21 33Z"                            // bend
+  ];
+  var blN = 0;
+  function blazon(el) {
+    if (el.querySelector("svg")) return;
+    var name = el.getAttribute("data-blazon") || "", h = 0;
+    h = 2166136261;
+    for (var k = 0; k < name.length; k++) h = Math.imul(h ^ name.charCodeAt(k), 16777619) >>> 0;
+    h = Math.imul(h ^ (h >>> 15), 2246822507) >>> 0; h = (h ^ (h >>> 13)) >>> 0;
+    var id = "bl" + (++blN), shield = "M1.5 1.5H22.5V13C22.5 21 17 26 12 28.5C7 26 1.5 21 1.5 13Z";
+    var hatched = (h >>> 8) % 3 === 0;
+    el.innerHTML = '<svg viewBox="0 0 24 30"><defs><clipPath id="' + id + '"><path d="' + shield + '"/></clipPath>' +
+      (hatched ? '<pattern id="' + id + 'p" width="3" height="3" patternUnits="userSpaceOnUse"><path d="M0 .5H3M.5 0V3" stroke="currentColor" stroke-width=".7"/></pattern>' : "") +
+      '</defs><path d="' + shield + '" fill="var(--bg)"/><g clip-path="url(#' + id + ')"><path d="' + DIV[h % DIV.length] + '" fill="' + (hatched ? "url(#" + id + "p)" : "currentColor") + '"/></g>' +
+      '<path d="' + shield + '" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>';
+  }
+
   function drawAll() {
+    document.querySelectorAll(".blazon[data-blazon]").forEach(blazon);
     document.querySelectorAll("canvas.dither").forEach(draw);
     document.querySelectorAll(".gauge[data-value]").forEach(gauge);
     document.querySelectorAll(".seal[data-of]").forEach(seal);

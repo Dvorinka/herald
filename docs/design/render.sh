@@ -25,7 +25,7 @@ SCREENS=(
   "webhooks|webhooks.html|1440x1330"
   "onboarding|onboarding.html|1440x1180"
   "broadcast|broadcast.html|1440x1560"
-  "system|system.html|1440x3700|1"
+  "system|system.html|1440x4060|1"
   "overview-phone|overview.html|390x844"
   "emails-phone|emails.html|390x844"
   "email-detail-phone|email.html|390x844"

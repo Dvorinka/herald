@@ -15,6 +15,9 @@
   .attn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }
   .attn a { display: grid; gap: var(--space-2); padding: var(--space-5) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-xl); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
   .attn a:hover { border-color: var(--border-strong); background: var(--bg-sunken); }
+  .attn a { position: relative; overflow: hidden; padding-left: calc(var(--space-6) + 6px); }
+  .attn a::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; color: var(--hue); background: var(--pat), color-mix(in oklab, var(--hue) 22%, var(--bg)); }
+  .attn a.t-argent::before { background: repeating-linear-gradient(0deg, var(--border-strong) 0 4px, transparent 4px 8px); }
   .attn .t { font-weight: 600; display: flex; align-items: center; gap: 10px; }
   .attn .d { color: var(--fg-muted); font-size: var(--text-sm); }
   .attn .go { color: var(--fg-subtle); font-size: var(--text-sm); display: inline-flex; align-items: center; gap: 4px; margin-top: var(--space-1); }
@@ -25,7 +28,9 @@
   .vol .plot { position: relative; }
   .vol .plot .g { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
   .vol .plot .g i { height: 1px; background: var(--border); display: block; }
-  .vol canvas.dither { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--fg); }
+  .vol svg.area { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .vol svg.area .fill { fill: color-mix(in oklab, var(--fg) 7%, transparent); }
+  .vol svg.area .line { fill: none; stroke: var(--fg); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
   .exc { display: flex; align-items: flex-end; gap: 6px; height: 100%; position: relative; }
   .exc .col { flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; height: 100%; }
   .exc .col > i { display: block; min-height: 3px; }
@@ -86,19 +91,19 @@
       <section class="section" aria-labelledby="attn-title">
         <div class="section-head"><h2 id="attn-title">Needs attention</h2><span class="meta">3 open</span></div>
         <div class="attn">
-          <a href="webhooks.html">
+          <a href="webhooks.html" class="t-or">
             <span class="t"><span data-s="failing" data-mark-only></span>Billing app webhook is failing</span>
             <span class="d">502 for 2 h 14 m. 37 deliveries waiting.</span>
             <span class="go">Inspect deliveries <span data-i="arrow-right" data-cls="i-sm"></span></span>
           </a>
-          <a href="inbound.html">
+          <a href="inbound.html" class="t-gules">
             <span class="t"><span data-s="failed" data-mark-only></span>2 inbound messages failed</span>
             <span class="d">Raw MIME is stored. Nothing was lost.</span>
             <span class="go">Review and reprocess <span data-i="arrow-right" data-cls="i-sm"></span></span>
           </a>
-          <a href="domains.html">
+          <a href="domains.html" class="t-argent">
             <span class="t"><span data-s="pending" data-mark-only></span>news.acme.test is not verified</span>
-            <span class="d">2 of 5 DNS records still need work.</span>
+            <span class="d">One DKIM record is missing.</span>
             <span class="go">Check DNS <span data-i="arrow-right" data-cls="i-sm"></span></span>
           </a>
         </div>
@@ -143,7 +148,7 @@
         <div style="position: relative" id="chart">
           <div class="vol" style="height: 200px">
             <div class="y"><span>1,000</span><span>500</span><span>0</span></div>
-            <div class="plot"><div class="g"><i></i><i></i><i></i></div><canvas class="dither" data-field="area" data-cell="3" data-max="1000" id="vol-canvas" aria-label="Emails sent per hour, last 24 hours" role="img"></canvas></div>
+            <div class="plot" id="vol" role="img" aria-label="Emails sent per hour, last 24 hours, peak 908 at 10:00"><div class="g"><i></i><i></i><i></i></div></div>
           </div>
           <div class="plot-label">
             <span><b>Exceptions</b></span>
@@ -168,7 +173,7 @@
 <script src="js/shell.js"></script>
 <script src="js/brand.js"></script>
 <script>
-  // Hourly outcomes for the last 24 h (fictional). Volume is a dithered area;
+  // Hourly outcomes for the last 24 h (fictional). Volume is an ink line with a peak flag;
   // exceptions get their own scale below it (two charts, never two axes).
   (function () {
     var hours = ["19","20","21","22","23","00","01","02","03","04","05","06","07","08","09","10","11","12","13","14","15","16","17","18"];
@@ -177,7 +182,18 @@
     var bounced = [2,1,1,1,0,0,0,0,1,1,2,3,5,7,8,7,6,7,6,22,8,6,5,3];
     var stopped = [1,0,0,0,0,0,0,0,0,0,1,1,1,2,1,1,2,1,1,4,1,1,1,1];
     var total = delivered.map(function (d, i) { return d + bounced[i] + complained[i] + stopped[i]; });
-    document.getElementById("vol-canvas").setAttribute("data-values", total.join(","));
+    // Volume: smooth ink line over a faint area; the peak flies a pennant.
+    var pts = total.map(function (v, i) { return [(i + 0.5) / 24 * 240, 100 - v / 1000 * 100]; });
+    var d = "M" + pts[0][0] + " " + pts[0][1];
+    for (var k = 0; k < pts.length - 1; k++) {
+      var p0 = pts[k - 1] || pts[k], p1 = pts[k], p2 = pts[k + 1], p3 = pts[k + 2] || p2;
+      d += " C" + (p1[0] + (p2[0] - p0[0]) / 6).toFixed(2) + " " + Math.min(100, p1[1] + (p2[1] - p0[1]) / 6).toFixed(2) + " " +
+        (p2[0] - (p3[0] - p1[0]) / 6).toFixed(2) + " " + Math.min(100, p2[1] - (p3[1] - p1[1]) / 6).toFixed(2) + " " + p2[0].toFixed(2) + " " + p2[1].toFixed(2);
+    }
+    var last = pts[pts.length - 1];
+    var vol = document.getElementById("vol"), pk = total.indexOf(Math.max.apply(null, total));
+    vol.insertAdjacentHTML("beforeend", '<svg class="area" viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true"><path class="fill" d="' + d + " L" + last[0] + " 100 L" + pts[0][0] + ' 100Z"/><path class="line" d="' + d + '"/></svg>' +
+      '<div class="peak" style="left:' + (pts[pk][0] / 2.4) + '%; top:' + pts[pk][1] + '%"><span class="flag">Peak ' + total[pk] + " at " + hours[pk] + ':00</span><span class="pole"></span></div>');
     var exc = document.getElementById("exc"), hit = document.getElementById("hit"), xl = document.getElementById("xlab");
     hours.forEach(function (h, i) {
       var col = '<div class="col">';

@@ -38,8 +38,9 @@ kept. The dashboard borrows three things from it and nothing else:
    meter segment, an exception bar, a terminal step, a seal) it is hatched, so
    status survives grayscale, print, projectors and colour-blind readers.
 3. **The call.** The trumpet's sound, drawn as an ordered dither radiating from
-   the bell of the mark. It appears in the few places that speak for the
-   product: the overview hero, onboarding, empty states and the volume chart.
+   the bell of the mark. It appears in exactly two places, the overview hero
+   and the onboarding rail, so it stays an event. Everywhere else the mark is
+   quiet: plain ink, a blazon, a pennant.
 
 Why this fits herald:
 
@@ -205,15 +206,16 @@ and two measures on different scales get two charts, never two axes.
 
 | Series | Fill | Notes |
 |---|---|---|
-| Volume (sent per hour) | sable dither, density = value | Its own chart, 0 to the rounded maximum |
+| Volume (sent per hour) | 2 px ink line over a 7% `fg` area, peak flag | Its own chart, 0 to the rounded maximum |
 | Delivered (`chart-base`) | `#8F8F8F` / `#6B6B6B`, plain | 3.2 : 1 / 3.5 : 1 against `bg` |
 | Bounced | gules, vertical hatch | |
 | Complained | purpure, -45° hatch | |
 | Failed or suppressed | sable crosshatch | Texture, not a hue |
 | Awaiting feedback | `bg-selected` + `border-strong` outline | |
 
-- **Sent per hour** is a dithered area: dense at the value line, thinning
-  toward the baseline, drawn by the same Bayer routine as the call. Below it,
+- **Sent per hour** is an ink line (2 px, Catmull-Rom smoothed, non-scaling
+  stroke) over a faint area, with the one notable point marked by a peak flag
+  instead of a hover hunt. Below it,
   **Exceptions** is a separate bar chart (bounced, complained, failed) on its
   own 0-30 scale, aligned to the same hours. One y-axis each.
 - **Rates against a limit** (bounce rate, complaint rate) are tick gauges with
@@ -277,8 +279,12 @@ hatching; none needs a chart library.
 | Device | What it shows | Used on |
 |---|---|---|
 | **Hero** ("proclamation") | An ink card with the call radiating from the glyph, one 72 px figure and up to four facts | Overview |
-| **The call** | Ordered (Bayer 8 × 8) dither on `<canvas>`, concentric wavefronts from the bell of the mark inside a cone at the mark's -9° pose, fading with distance; drawn in CSS `color`, static | Overview hero, onboarding rail, system sheet |
-| **Dither area / glow** | The same routine as a filled area under a line, or a soft radial glow | Volume chart, empty states |
+| **The call** | Ordered (Bayer 8 × 8) dither on `<canvas>`, concentric wavefronts from the bell of the mark inside a cone at the mark's -9° pose, fading with distance; drawn in CSS `color` | Overview hero, onboarding rail. Nowhere else |
+| **Blazon** | A coat of arms generated from the project name: one of ten divisions (per pale, per fess, per bend, quarterly, per chevron, chief, pale, per saltire, cross, bend), ink on paper, a third of them crosshatched. Deterministic (FNV-1a), so a project keeps its arms | Project switcher, project lists |
+| **Pennant nav** | The active sidebar item is cut as a swallowtail pennant (`clip-path`), the same shape as tags | Sidebar |
+| **Peak flag** | An ink pennant on a pole marking a chart's one notable point, with its value written on it | Sent per hour |
+| **Bordure** | A border of the seven tincture hatches, one cell each | System sheet hero, the docs |
+| **Quiet trumpet** | The glyph at rest in `fg-subtle`, its call drawn as dashed arcs that have not sounded yet | Empty states |
 | **Journey** | Milestones of one message on a line; the terminal node is larger and hatched in its tincture; unreached steps are dashed | Email detail, inbound detail |
 | **Notice** | A plain-language diagnosis: title, one or two sentences, actions; tinted background with a 10 px hatched edge band. One per page | Email and inbound detail, webhooks, broadcast |
 | **Seal** | A ring split into one segment per required item; done segments hatched, missing ones dashed; the count in the middle | Domains, onboarding |
@@ -290,8 +296,8 @@ hatching; none needs a chart library.
 | **Pennant tag** | `key=value` tags cut as swallowtail pennants (`clip-path`) | Lists, details |
 
 Rules: at most one hero, seal, fuse or journey per screen; notices sit under
-the page head; dither is decoration and carries `aria-hidden`, except the volume
-chart, which has a tooltip and a table view.
+the page head; the dither is decoration, carries `aria-hidden` and appears only
+in the overview hero and the onboarding rail.
 
 ## 6. Type
 
@@ -387,22 +393,46 @@ the user's preferences) swaps `row`. Phones always use comfortable.
 
 ## 9. Motion
 
+CSS transitions handle hover, colour and border changes. Layout, presence and
+the few orchestrated moments use [Motion](https://motion.dev) (`motion`, MIT,
+imported from `motion/react`). The app root is wrapped in
+`<MotionConfig reducedMotion="user">`.
+
 | Token | Value | Use |
 |---|---|---|
-| `ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Everything |
+| `ease-out` | `cubic-bezier(0.2, 0, 0, 1)` | Every CSS transition |
 | `dur-instant` | 80 ms | Row hover |
-| `dur-fast` | 120 ms | Colour, background, border changes |
+| `dur-fast` | 120 ms | Colour, background, border changes; exits |
 | `dur-base` | 160 ms | Popover and menu enter, switch thumb |
 | `dur-slow` | 220 ms | Dialog and palette enter |
+| `spring-ui` | `{ type: "spring", duration: 0.3, bounce: 0 }` | Indicators, icons, presence |
+| `spring-layout` | `{ type: "spring", duration: 0.4, bounce: 0 }` | `layout` and `layoutId` moves |
 
-- Motion answers an action. Nothing animates on its own except the live
-  indicator dot and new-row arrival (a single 1 s `bg-hover` fade on the rows
-  that arrived, only when the user clicks *show new*). The dither is static:
-  it is drawn once per size and theme.
-- Buttons scale to 0.96 on press. Copy buttons cross-fade copy → check with
-  scale 0.25 → 1, opacity and 4 px blur.
+| Moment | What moves | When |
+|---|---|---|
+| **Proclamation** | The hero figure counts up from 0 (900 ms, tabular numerals); the call's wavefronts travel out from the bell once, then settle; the facts follow 80 ms apart | First overview of a session |
+| **Listening** | The call on the onboarding rail keeps travelling, one wavefront every 2.4 s, while herald polls DNS; it stops and settles when the records are found | Onboarding, polling |
+| **Journey** | The line draws to the current step (`pathLength`), nodes stamp in (scale 0.6 → 1, 40 ms apart), the terminal hatched node lands last | Opening a detail page |
+| **Seal** | Segments fill in order, 60 ms apart; the count rolls when one changes | Domains, onboarding |
+| **Gauge** | Ticks sweep up to the value, 12 ms per tick | First render |
+| **Indicators** | The tab underline, segmented thumb and nav pennant move between items with `layoutId` | Click, `G` + letter |
+| **Live rows** | `AnimatePresence initial={false}`; arriving rows enter 8 px from above with opacity, the list moves with `layout`; rows keep a 1 s `bg-hover` fade | *Show new* |
+| **Copy** | Copy → check cross-fade: scale 0.25 → 1, opacity, blur 4 px → 0 on `spring-ui` | Click |
+| **Overlays** | Palette, dialog and popover scale 0.96 → 1 with opacity from the trigger's origin; exits use `dur-fast` | Open, close |
+
+- Motion answers an action or shows a live state. One orchestrated moment per
+  screen; nothing loops except the live dot and the listening call, and both
+  pause when off screen (`IntersectionObserver`) or in a hidden tab.
+- Motion is never the only signal: every animated change also has a static
+  cue (a mark, a label, a number).
+- Buttons scale to 0.96 on press.
 - Transitions name their properties; never `transition: all`.
-- `prefers-reduced-motion: reduce` sets every duration to 0.
+- Reduced motion renders the final state at once: figures at their value,
+  the call settled, journeys drawn.
+- The call animates in a worker-free `requestAnimationFrame` loop over a
+  precomputed distance field: each frame only thresholds the field against the
+  Bayer matrix into `ImageData` at the dither's pixel size, so a full hero is a
+  few thousand cells per frame.
 - The theme is applied in `<head>` before first paint, so switching never
   animates every surface.
 
@@ -416,9 +446,11 @@ primary action. Status marks are herald's own glyphs, not Lucide icons.
 
 ## 11. Brand in the app
 
-- **Sidebar and favicon:** `assets/icon-badge.svg`. In dark mode the badge gets
-  a 1 px white 12% ring so it does not dissolve into the `#111111` background it
-  shares.
+- **Favicon:** `assets/icon-badge.svg`. Where the badge sits on ink it gets a
+  1 px white 12% ring so it does not dissolve into the `#111111` it shares.
+- **Sidebar:** the project's blazon leads the switcher, so each project is
+  recognisable at a glance; the glyph itself sits small in the footer next to
+  the version, in `currentColor` via a CSS mask.
 - **The glyph on ink:** `assets/icon-white.svg` in the overview hero, the
   onboarding rail and the system sheet, always with the call coming out of its
   bell. The call is computed from the glyph's position, so it never detaches
@@ -480,13 +512,15 @@ ui.md.
 | Copy button | `Button` (ghost, icon) | Copy → check cross-fade, `aria-live` "Copied" |
 | Tabs | `Tabs` | Underline style, counts, state in URL |
 | Hero | custom | Section 5 |
-| Dither canvas | custom (`<canvas>`, about 120 lines, no dependency) | Fields: call, area, glow |
+| Dither canvas | custom (`<canvas>`, about 120 lines, no dependency) | The call; overview hero and onboarding rail only |
+| Blazon | custom (SVG) | Section 5; generated from the project name |
+| Peak flag | custom (CSS) | Section 5 |
 | Journey | custom | Done, current, terminal (hatched), not reached (dashed); vertical on phones |
 | Event timeline | custom | Rail + marks, summary first, event type in subtle mono, raw response block, quiet attempts, late-event note |
 | Notice | `Alert` | Tincture tint, hatched edge band, title, text, actions; one per page |
 | Seal, gauge, fuse, retry ladder | custom (SVG / CSS) | Section 5 |
 | Hatched meter, tick strip | custom (CSS) | Section 3.4 |
-| Chart | hand SVG / canvas, or Recharts (MIT) | Section 3.4; tooltip via `Tooltip`/`HoverCard` |
+| Chart | hand SVG | Section 3.4; tooltip via `Tooltip`/`HoverCard` |
 | Raw viewer | custom | Line numbers, header-key emphasis, highlighted lines, go to line, byte-identical pill |
 | MIME tree | custom | Indented parts with connectors, size, per-part mark, failing part highlighted |
 | Code block | custom | JSON, headers, cURL; copy |
@@ -496,7 +530,7 @@ ui.md.
 | Dialog, confirm | `Dialog`, `AlertDialog` | Destructive actions require typing the resource name |
 | Sheet | `Sheet` | Phone navigation, quick inspectors |
 | Toast | `Sonner` | Result of an action, with undo where the API allows |
-| Empty / loading / error | custom + `Skeleton` | Empty states use the glow dither and point at the next action |
+| Empty / loading / error | custom + `Skeleton` | Empty states show the quiet trumpet and point at the next action |
 | Keyboard hint | `Kbd` | |
 | Switch, checkbox, radio | `Switch`, `Checkbox`, `RadioGroup` | Radio cards for schedule choice |
 | Tooltip, hover card | `Tooltip`, `HoverCard` | Absolute timestamps on hover, id previews |
@@ -504,7 +538,7 @@ ui.md.
 
 Dependencies beyond shadcn/ui and Radix: `lucide-react` (ISC), TanStack
 Table (MIT), CodeMirror 6 (MIT), `sonner` (MIT), `cmdk` (MIT, inside
-`Command`), optionally Recharts (MIT). All permissive, per CONTRIBUTING. The
+`Command`), `motion` (MIT). All permissive, per CONTRIBUTING. The
 dither, hatching and devices are herald's own code; dithercn.dev was looked at
 for the idea of dithered UI only, nothing was taken from it.
 
@@ -543,7 +577,7 @@ pick them up unchanged; hatches become utilities:
 
 The prototype's [`tokens.css`](prototype/css/tokens.css) is the copy-paste
 source for the variable values in both themes, and
-[`brand.js`](prototype/js/brand.js) is the reference for the dither, gauge and
-seal drawing. Theme preference is stored per user through the API (so it
+[`brand.js`](prototype/js/brand.js) is the reference for the dither, gauge,
+seal and blazon drawing. Theme preference is stored per user through the API (so it
 follows the person between machines), with the OS preference as default and a
 `<head>` script applying it before first paint.
