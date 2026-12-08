@@ -36,49 +36,49 @@
     cross: '<path d="M2.6 2.6 9.4 9.4M9.4 2.6 2.6 9.4" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>',
     slash: RING + '<path d="M3.2 8.8 8.8 3.2" stroke="currentColor" stroke-width="1.5"/>'
   };
-  // status -> [shape, hue, label]. Shape carries the class of outcome, hue reinforces it.
+  // status -> [shape, tincture, label]. Shape carries the class of outcome, the tincture reinforces it.
   var STATUS = {
-    queued: ["ring", "neutral", "Queued"],
-    scheduled: ["ring-dashed", "neutral", "Scheduled"],
-    sending: ["half", "blue", "Sending"],
-    sent: ["ring-dot", "blue", "Sent"],
-    delivered: ["dot", "green", "Delivered"],
-    delayed: ["triangle", "amber", "Delayed"],
-    bounced: ["square", "red", "Bounced"],
-    "soft-bounced": ["triangle", "amber", "Soft bounce"],
-    complained: ["diamond", "violet", "Complained"],
-    failed: ["cross", "red", "Failed"],
-    suppressed: ["slash", "neutral", "Suppressed"],
-    received: ["dot", "green", "Received"],
-    processed: ["dot", "green", "Processed"],
-    processing: ["half", "blue", "Processing"],
-    routed: ["dot", "green", "Routed"],
-    dropped: ["slash", "neutral", "Dropped"],
-    verified: ["dot", "green", "Verified"],
-    pending: ["ring-dashed", "neutral", "Pending"],
-    mismatch: ["cross", "red", "Mismatch"],
-    degraded: ["triangle", "amber", "Degraded"],
-    active: ["dot", "green", "Active"],
-    healthy: ["dot", "green", "Healthy"],
-    failing: ["triangle", "amber", "Failing"],
-    disabled: ["slash", "neutral", "Disabled"],
-    revoked: ["slash", "neutral", "Revoked"],
-    succeeded: ["dot", "green", "Succeeded"],
-    retrying: ["triangle", "amber", "Retrying"],
-    draft: ["ring-dashed", "neutral", "Draft"],
-    completed: ["dot", "green", "Completed"],
-    paused: ["ring", "amber", "Paused"],
-    ok: ["dot", "green", "Passed"],
-    warn: ["triangle", "amber", "Warning"],
-    error: ["cross", "red", "Error"],
-    info: ["ring-dot", "blue", "Info"],
-    neutral: ["ring", "neutral", ""],
-    attempt: ["ring", "neutral", "Attempt"],
-    next: ["ring-dashed", "neutral", "Next"]
+    queued: ["ring", "argent", "Queued"],
+    scheduled: ["ring-dashed", "argent", "Scheduled"],
+    sending: ["half", "azure", "Sending"],
+    sent: ["ring-dot", "azure", "Sent"],
+    delivered: ["dot", "vert", "Delivered"],
+    delayed: ["triangle", "or", "Delayed"],
+    bounced: ["square", "gules", "Bounced"],
+    "soft-bounced": ["triangle", "or", "Soft bounce"],
+    complained: ["diamond", "purpure", "Complained"],
+    failed: ["cross", "gules", "Failed"],
+    suppressed: ["slash", "argent", "Suppressed"],
+    received: ["dot", "vert", "Received"],
+    processed: ["dot", "vert", "Processed"],
+    processing: ["half", "azure", "Processing"],
+    routed: ["dot", "vert", "Routed"],
+    dropped: ["slash", "argent", "Dropped"],
+    verified: ["dot", "vert", "Verified"],
+    pending: ["ring-dashed", "argent", "Pending"],
+    mismatch: ["cross", "gules", "Mismatch"],
+    degraded: ["triangle", "or", "Degraded"],
+    active: ["dot", "vert", "Active"],
+    healthy: ["dot", "vert", "Healthy"],
+    failing: ["triangle", "or", "Failing"],
+    disabled: ["slash", "argent", "Disabled"],
+    revoked: ["slash", "argent", "Revoked"],
+    succeeded: ["dot", "vert", "Succeeded"],
+    retrying: ["triangle", "or", "Retrying"],
+    draft: ["ring-dashed", "argent", "Draft"],
+    completed: ["dot", "vert", "Completed"],
+    paused: ["ring", "or", "Paused"],
+    ok: ["dot", "vert", "Passed"],
+    warn: ["triangle", "or", "Warning"],
+    error: ["cross", "gules", "Error"],
+    info: ["ring-dot", "azure", "Info"],
+    neutral: ["ring", "argent", ""],
+    attempt: ["ring", "argent", "Attempt"],
+    next: ["ring-dashed", "argent", "Next"]
   };
   function mark(status, label) {
     var s = STATUS[status] || STATUS.neutral;
-    return '<svg class="mark h-' + s[1] + '" viewBox="0 0 12 12" role="img" aria-label="' + (label || s[2]) + '">' + SHAPES[s[0]] + "</svg>";
+    return '<svg class="mark t-' + s[1] + '" viewBox="0 0 12 12" role="img" aria-label="' + (label || s[2]) + '">' + SHAPES[s[0]] + "</svg>";
   }
   window.HERALD = { icon: icon, mark: mark, STATUS: STATUS };
 
@@ -89,7 +89,7 @@
     scope.querySelectorAll("[data-s]").forEach(function (el) {
       var key = el.getAttribute("data-s");
       var s = STATUS[key] || STATUS.neutral;
-      el.classList.add("st", "h-" + s[1]);
+      el.classList.add("st", "t-" + s[1]);
       var onlyMark = el.hasAttribute("data-mark-only");
       var label = el.textContent.trim() || s[2];
       el.innerHTML = mark(key, label) + (onlyMark ? "" : '<span class="st-label">' + label + "</span>");
@@ -160,9 +160,9 @@
         '<span class="kbd">Ctrl K</span></button>' +
       '<div class="nav">' + groups + "</div>" +
       '<div class="side-foot">' +
-        navItem(["settings", "Settings", "settings", "index.html#not-mocked", "G ,"], page) +
         '<a class="health" href="index.html#not-mocked" title="Instance health">' + mark("healthy") + "<span>Workers healthy</span><span class=\"v\">v0.3.0</span></a>" +
-        '<div class="me"><span class="avatar">SO</span><span>Sam Ortiz</span><span class="role">Owner</span></div>' +
+        '<div class="me"><span class="avatar">SO</span><span>Sam Ortiz</span><span class="role">Owner</span>' +
+          '<a class="btn btn-ghost btn-sm btn-icon" href="index.html#not-mocked" aria-label="Settings" title="Settings (G ,)">' + icon("settings", "i-sm") + "</a></div>" +
       "</div>";
   }
 

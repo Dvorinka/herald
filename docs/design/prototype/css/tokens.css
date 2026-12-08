@@ -61,38 +61,45 @@
   --font-features: "cv05" 1, "cv08" 1; /* l with tail, I with serifs: addresses stay unambiguous */
 
   --text-2xs: 11px;  --leading-2xs: 16px;
-  --text-xs: 12px;   --leading-xs: 16px;
+  --text-xs: 12px;   --leading-xs: 18px;
   --text-sm: 13px;   --leading-sm: 20px;
-  --text-md: 14px;   --leading-md: 20px;
+  --text-md: 14px;   --leading-md: 22px;   /* body */
   --text-lg: 16px;   --leading-lg: 24px;
   --text-xl: 20px;   --leading-xl: 28px;
-  --text-2xl: 24px;  --leading-2xl: 32px;
-  --text-3xl: 32px;  --leading-3xl: 40px;
+  --text-2xl: 24px;  --leading-2xl: 30px;
+  --text-3xl: 30px;  --leading-3xl: 36px;  /* page titles */
+  --text-4xl: 44px;  --leading-4xl: 48px;  /* figures */
+  --text-5xl: 72px;  --leading-5xl: 72px;  /* the one headline number per screen */
+  --tracking-tight: -0.022em;              /* the wordmark's tracking (-2 at 92) */
 
   /* Space (4 px grid) */
   --space-0-5: 2px; --space-1: 4px; --space-1-5: 6px; --space-2: 8px; --space-2-5: 10px; --space-3: 12px;
-  --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
-  --space-12: 48px; --space-16: 64px;
+  --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-7: 28px; --space-8: 32px; --space-10: 40px;
+  --space-12: 48px; --space-14: 56px; --space-16: 64px;
 
   /* Radii - concentric: outer = inner + padding */
-  --radius-xs: 3px;   /* glyph-scale: kbd, mark squares */
-  --radius-sm: 4px;   /* chips, tags, inner controls */
-  --radius-md: 6px;   /* buttons, inputs */
-  --radius-lg: 8px;   /* panels, popovers, table frames */
-  --radius-xl: 12px;  /* dialogs, command palette */
+  --radius-xs: 4px;    /* kbd, glyph boxes */
+  --radius-sm: 6px;    /* tags, inner segments */
+  --radius-md: 10px;   /* inputs, code blocks, list items */
+  --radius-lg: 12px;   /* tables inside cards, banners */
+  --radius-xl: 16px;   /* cards */
+  --radius-2xl: 20px;  /* dialogs, command palette, hero card */
+  --radius-pill: 999px;/* buttons, segmented controls, chips */
 
   /* Density */
-  --row-compact: 32px;
-  --row: 36px;
-  --row-comfortable: 44px;
-  --control-sm: 28px;
-  --control: 32px;
-  --control-lg: 40px;
+  --row-compact: 44px;
+  --row: 56px;          /* two-line list rows */
+  --row-comfortable: 64px;
+  --control-sm: 30px;
+  --control: 36px;
+  --control-lg: 44px;
 
   /* Layout */
-  --sidebar-w: 232px;
-  --topbar-h: 44px;
-  --aside-w: 360px;
+  --sidebar-w: 248px;
+  --topbar-h: 56px;
+  --aside-w: 340px;
+  --content-max: 1240px;
+  --gutter: 40px;
 
   /* Motion */
   --ease-out: cubic-bezier(0.2, 0, 0, 1);
@@ -102,8 +109,8 @@
   --dur-slow: 220ms;
 
   /* Brand (fixed, never themed) */
-  --brand-ink: #111111;
-  --brand-paper: #ffffff;
+  --ink: #111111;
+  --paper: #ffffff;
 
   /* Light theme (default) */
   color-scheme: light;
@@ -118,84 +125,62 @@
   --fg-subtle: #6b6b6b;
   --fg-faint: #a3a3a3;   /* disabled + decorative only, never for information */
   --fg-inverse: #ffffff;
-  --border: #e8e8e8;
+  --border: #ebebeb;
   --border-strong: #d4d4d4;
   --ring: #111111;
   --overlay: rgb(17 17 17 / 0.32);
-  --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 4px rgb(0 0 0 / 0.04), 0 12px 32px -8px rgb(0 0 0 / 0.16);
-  --shadow-dialog: 0 0 0 1px rgb(0 0 0 / 0.06), 0 4px 8px rgb(0 0 0 / 0.04), 0 24px 64px -12px rgb(0 0 0 / 0.24);
-  --hatch: rgb(17 17 17 / 0.14);
-  --chart-base: #8f8f8f;   /* the expected outcome in charts: neutral, >= 3:1 */
+  --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 4px rgb(0 0 0 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.18);
+  --shadow-dialog: 0 0 0 1px rgb(0 0 0 / 0.06), 0 4px 8px rgb(0 0 0 / 0.04), 0 32px 80px -16px rgb(0 0 0 / 0.28);
+  --hero-bg: #111111;    /* the proclamation card is ink on paper pages... */
+  --hero-fg: #ffffff;
+  --hero-muted: #a6a6a6;
 
-  /* Status hues: mark = glyphs, bars, chart fills (>= 3:1 on every surface);
-     text = status-colored words (>= 4.5:1 on every surface). */
-  --st-neutral: #858585;  --st-neutral-text: #5c5c5c;
-  --st-blue: #2d6be4;     --st-blue-text: #2256c2;
-  --st-green: #1a9651;    --st-green-text: #157540;
-  --st-amber: #b57800;    --st-amber-text: #8f5c08;
-  --st-red: #de3b30;      --st-red-text: #bf2b22;
-  --st-violet: #8e55e6;   --st-violet-text: #7140d0;
-  --tint-strength: 8%;
+  /* Tinctures - the status palette, named for the heraldic colours they are.
+     mark = glyphs, bars, hatching (>= 3:1 on every surface);
+     text = the rare status-coloured words (>= 4.5:1 on every surface). */
+  --argent: #858585;   --argent-text: #5c5c5c;   /* neutral: queued, suppressed, disabled */
+  --azure: #2d6be4;    --azure-text: #2256c2;    /* in flight: sending, sent */
+  --vert: #1a9651;     --vert-text: #157540;     /* done: delivered, verified */
+  --or: #b57800;       --or-text: #8f5c08;       /* transient: delayed, retrying */
+  --gules: #de3b30;    --gules-text: #bf2b22;    /* rejected: bounced, failed */
+  --purpure: #8e55e6;  --purpure-text: #7140d0;  /* complaint */
+  --sable: var(--fg);                            /* ink: the expected, the brand */
+  --chart-base: #8f8f8f; /* argent in charts: the expected outcome, >= 3:1 */
+  --tint-strength: 7%;
 }
 
+/* Dark: a peer, not an inversion. Ink is the page; the hero card goes one step lighter. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #111111;
-    --bg-sunken: #0b0b0b;
-    --bg-raised: #181818;
-    --bg-hover: #1f1f1f;
-    --bg-selected: #262626;
-    --bg-inverse: #ededed;
-    --fg: #ededed;
-    --fg-muted: #a6a6a6;
-    --fg-subtle: #8c8c8c;
-    --fg-faint: #5e5e5e;
-    --fg-inverse: #111111;
-    --border: #262626;
-    --border-strong: #363636;
-    --ring: #ededed;
-    --overlay: rgb(0 0 0 / 0.6);
-    --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.7);
-    --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 64px -12px rgb(0 0 0 / 0.8);
-    --hatch: rgb(237 237 237 / 0.16);
-  --chart-base: #6b6b6b;
-    --st-neutral: #7d7d7d;  --st-neutral-text: #a6a6a6;
-    --st-blue: #5b97ff;     --st-blue-text: #86b1ff;
-    --st-green: #2bb56b;    --st-green-text: #5fd998;
-    --st-amber: #e9a23b;    --st-amber-text: #f0ba62;
-    --st-red: #ee5a4e;      --st-red-text: #ff8a80;
-    --st-violet: #9a78f0;   --st-violet-text: #c0a8ff;
-    --tint-strength: 14%;
+    --bg: #111111; --bg-sunken: #0c0c0c; --bg-raised: #181818; --bg-hover: #1c1c1c; --bg-selected: #262626; --bg-inverse: #ededed;
+    --fg: #ededed; --fg-muted: #a6a6a6; --fg-subtle: #8c8c8c; --fg-faint: #5e5e5e; --fg-inverse: #111111;
+    --border: #232323; --border-strong: #363636; --ring: #ededed; --overlay: rgb(0 0 0 / 0.6);
+    --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px -12px rgb(0 0 0 / 0.7);
+    --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.1), 0 32px 80px -16px rgb(0 0 0 / 0.8);
+    --hero-bg: #181818; --hero-fg: #ededed; --hero-muted: #a6a6a6;
+    --argent: #7d7d7d;  --argent-text: #a6a6a6;
+    --azure: #5b97ff;   --azure-text: #86b1ff;
+    --vert: #2bb56b;    --vert-text: #5fd998;
+    --or: #e9a23b;      --or-text: #f0ba62;
+    --gules: #ee5a4e;   --gules-text: #ff8a80;
+    --purpure: #9a78f0; --purpure-text: #c0a8ff;
+    --chart-base: #6b6b6b; --tint-strength: 12%;
   }
 }
-
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #111111;
-  --bg-sunken: #0b0b0b;
-  --bg-raised: #181818;
-  --bg-hover: #1f1f1f;
-  --bg-selected: #262626;
-  --bg-inverse: #ededed;
-  --fg: #ededed;
-  --fg-muted: #a6a6a6;
-  --fg-subtle: #8c8c8c;
-  --fg-faint: #5e5e5e;
-  --fg-inverse: #111111;
-  --border: #262626;
-  --border-strong: #363636;
-  --ring: #ededed;
-  --overlay: rgb(0 0 0 / 0.6);
-  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -8px rgb(0 0 0 / 0.7);
-  --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.1), 0 24px 64px -12px rgb(0 0 0 / 0.8);
-  --hatch: rgb(237 237 237 / 0.16);
-  --chart-base: #6b6b6b;
-  --st-neutral: #7d7d7d;  --st-neutral-text: #a6a6a6;
-  --st-blue: #5b97ff;     --st-blue-text: #86b1ff;
-  --st-green: #2bb56b;    --st-green-text: #5fd998;
-  --st-amber: #e9a23b;    --st-amber-text: #f0ba62;
-  --st-red: #ee5a4e;      --st-red-text: #ff8a80;
-  --st-violet: #9a78f0;   --st-violet-text: #c0a8ff;
-  --tint-strength: 14%;
+  --bg: #111111; --bg-sunken: #0c0c0c; --bg-raised: #181818; --bg-hover: #1c1c1c; --bg-selected: #262626; --bg-inverse: #ededed;
+  --fg: #ededed; --fg-muted: #a6a6a6; --fg-subtle: #8c8c8c; --fg-faint: #5e5e5e; --fg-inverse: #111111;
+  --border: #232323; --border-strong: #363636; --ring: #ededed; --overlay: rgb(0 0 0 / 0.6);
+  --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px -12px rgb(0 0 0 / 0.7);
+  --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.1), 0 32px 80px -16px rgb(0 0 0 / 0.8);
+  --hero-bg: #181818; --hero-fg: #ededed; --hero-muted: #a6a6a6;
+  --argent: #7d7d7d;  --argent-text: #a6a6a6;
+  --azure: #5b97ff;   --azure-text: #86b1ff;
+  --vert: #2bb56b;    --vert-text: #5fd998;
+  --or: #e9a23b;      --or-text: #f0ba62;
+  --gules: #ee5a4e;   --gules-text: #ff8a80;
+  --purpure: #9a78f0; --purpure-text: #c0a8ff;
+  --chart-base: #6b6b6b; --tint-strength: 12%;
 }
