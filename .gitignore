@@ -1,0 +1,22 @@
+# env & secrets
+.env
+.env.*
+!.env.example
+*.token
+
+# go
+/bin/
+/dist/
+*.exe
+*.test
+coverage.out
+
+# os / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# local data
+tmp/
+.cache/

@@ -1,0 +1,102 @@
+# Herald API — v0.1 surface
+
+Base URL: `https://<herald-host>/v1` · Auth: `Authorization: Bearer hk_...`
+
+Conventions: JSON in/out · idempotency via `Idempotency-Key` header on POST ·
+errors as `{ "error": { "code": "...", "message": "..." } }` · all timestamps
+RFC 3339.
+
+## Outbound
+
+### `POST /v1/emails`
+
+```json
+{
+  "from": "Invoices <billing@invico.org>",
+  "to": ["customer@example.com"],
+  "subject": "Invoice INV-2026-014",
+  "html": "<p>...</p>",
+  "text": "...",
+  "reply_to": "faktury@invico.org",
+  "headers": { "In-Reply-To": "<...>" },
+  "tags": { "invoice": "INV-2026-014" },
+  "scheduled_at": null
+}
+```
+
+`202 Accepted` → `{ "id": "em_...", "status": "queued" }`
+
+### `GET /v1/emails/:id`
+
+`{ "id", "status", "last_event", "created_at", "sent_at", ... }`
+
+Status enum: `queued → sent → delivered | bounced | complained | failed`
+
+### `GET /v1/emails?limit=&cursor=`
+
+Cursor-paginated list, newest first.
+
+## Inbound
+
+### `POST /v1/inbound`
+
+Authenticated push of a raw message. Two accepted shapes:
+
+- `Content-Type: message/rfc822` — raw MIME body, recipients in
+  `X-Herald-Rcpt-To` header (comma-separated envelope recipients)
+- `application/json` — `{ "raw": "<base64 RFC822>", "recipients": ["a@b.c"] }`
+
+Auth: `Authorization: Bearer <ingest-token>` (per-project, shown once).
+
+`202 Accepted` → `{ "id": "in_..." }`. Raw MIME is persisted **before** this
+response — durability rule from architecture.md.
+
+### `GET /v1/inbound/:id/raw`
+
+Returns the stored RFC822 verbatim (`message/rfc822`).
+
+### `GET /v1/inbound?limit=&cursor=`
+
+List with parsed metadata (from, subject, date, recipient, size) — not bodies.
+
+## Suppressions
+
+- `GET /v1/suppressions?type=bounce|complaint|manual`
+- `POST /v1/suppressions` — `{ "address" | "domain", "reason", "notes" }`
+- `DELETE /v1/suppressions/:id`
+
+Suppression is checked on every send; suppressed recipients fail fast with
+`email.suppressed` rather than reaching the provider.
+
+## Webhooks (outbound)
+
+- `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
+  → returns `secret` once (used to verify `Herald-Signature`)
+- `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/:id`
+- `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
+
+Signature: Standard Webhooks scheme — `webhook-id`, `webhook-timestamp`,
+`webhook-signature` headers, HMAC-SHA256 over `{id}.{timestamp}.{body}`.
+
+Events: `email.queued|sent|delivered|bounced|complained|failed`,
+`inbound.received`, `webhook.test`.
+
+## Domains
+
+- `GET /v1/domains` — verified state per domain
+- `POST /v1/domains` — `{ "name": "invico.org" }`
+- `GET /v1/domains/:id/records` — the exact SPF/DKIM/DMARC values to publish
+- `POST /v1/domains/:id/verify` — re-check DNS
+
+## API keys
+
+- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `hk_...` once
+- `GET /v1/api-keys`, `DELETE /v1/api-keys/:id`
+
+## Open questions (resolve during v0.1)
+
+- Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`
+  only if Invico needs it
+- Attachments: `attachments: [{ "filename", "content_type", "content_base64" | "url" }]`
+  — decide before first implementation pass
+- Rate limits / quotas: single-tenant first — env-configured limits only
