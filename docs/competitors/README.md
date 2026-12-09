@@ -146,7 +146,7 @@ in v0.5, and the landing site can show the comparison.
 | Nightmail | Dark, photographic, a retro CRT TV on a shelf | Says almost nothing; the price says it | A price chart on the TV screen and an airmail-envelope button |
 | Reloop | White, Inter, ruled grid sections, black pill button | "Email for developers who ship with AI" | Comparison tables with ticks and crosses |
 | Cloudflare | Cloudflare orange, documentation pages | Product docs | The platform is the brand |
-| herald | Monochrome, heraldic: tinctures with hatches, the trumpet, a dithered call | "Every step of your mail, announced" | The ledger of events and the hatched status marks |
+| herald | Monochrome, heraldic: tinctures with hatches, the trumpet, a dithered call | "Email you run yourself. Every step announced." | The console that runs an email to delivered, bounced or suppressed, and the hatched status marks |
 
 Only herald and Nightmail own a metaphor: the town crier, and late-night TV
 with airmail. Keep the heraldry. No one else can claim it, and the hatches

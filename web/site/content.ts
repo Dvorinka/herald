@@ -4,31 +4,85 @@ export const REPO = "https://github.com/Dvorinka/herald";
 export const doc = (p: string) => `${REPO}/blob/main/${p}`;
 
 export const NAV = [
+  { id: "routes", label: "Routes" },
   { id: "how", label: "How it works" },
   { id: "dashboard", label: "Dashboard" },
   { id: "run", label: "Run it" },
 ] as const;
 
-/** Example events for the hero ledger. Fictional addresses only. */
-export interface HeardEvent {
+/** One event the app hears. `at` is a label for the example run, not a measurement. */
+export interface Step {
   type: string;
   status: string;
-  subject: string;
   detail: string;
+  at: string;
 }
 
-export const HEARD: HeardEvent[] = [
-  { type: "email.queued", status: "queued", subject: "ana@example.com", detail: "202 Accepted" },
-  { type: "email.sent", status: "sent", subject: "ana@example.com", detail: "via SES" },
-  { type: "inbound.received", status: "routed", subject: "invoices@in.acme.test", detail: "stored first" },
-  { type: "email.delivered", status: "delivered", subject: "ana@example.com", detail: "250 2.0.0 OK" },
-  { type: "email.delayed", status: "delayed", subject: "ops@example.org", detail: "451 try later" },
-  { type: "domain.verified", status: "verified", subject: "mail.acme.test", detail: "SPF, DKIM, DMARC" },
-  { type: "email.bounced", status: "bounced", subject: "old@example.net", detail: "550 5.1.1" },
-  { type: "email.suppressed", status: "suppressed", subject: "old@example.net", detail: "skipped" },
-  { type: "email.complained", status: "complained", subject: "sam@example.com", detail: "marked as spam" },
-  { type: "email.delivered", status: "delivered", subject: "ops@example.org", detail: "250 2.0.0 OK" },
+/** An outcome the visitor can try in the hero. Every run is an illustration; nothing is sent. */
+export interface Scenario {
+  id: string;
+  label: string;
+  status: string;
+  to: string;
+  /** What this outcome is, in a sentence, before it is sent. */
+  blurb: string;
+  steps: Step[];
+  /** Hard bounces and complaints suppress the address (ROADMAP 4.7). The next send is skipped. */
+  again?: { blurb: string; steps: Step[] };
+}
+
+const queued: Step = { type: "email.queued", status: "queued", detail: "202 Accepted", at: "+0 ms" };
+const sent: Step = { type: "email.sent", status: "sent", detail: "via SES", at: "+38 ms" };
+const delivered: Step = { type: "email.delivered", status: "delivered", detail: "250 2.0.0 OK", at: "+412 ms" };
+
+/** The run the hero plays by itself, and what the console shows before anyone presses Send. */
+export const FIRST: Scenario = {
+  id: "delivered",
+  label: "Delivered",
+  status: "delivered",
+  to: "ana@example.com",
+  blurb: "The usual day: accepted, handed to SES, confirmed by the recipient's server.",
+  steps: [queued, sent, delivered],
+};
+
+export const SCENARIOS: Scenario[] = [
+  FIRST,
+  {
+    id: "delayed",
+    label: "Delayed",
+    status: "delayed",
+    to: "ops@example.org",
+    blurb: "The recipient's server says try later. The mail is not lost, and your app is told it is waiting.",
+    steps: [queued, sent, { type: "email.delayed", status: "delayed", detail: "451 try later", at: "+1.1 s" }, { ...delivered, at: "+2 m" }],
+  },
+  {
+    id: "bounced",
+    label: "Bounced",
+    status: "bounced",
+    to: "old@example.net",
+    blurb: "The mailbox does not exist. herald suppresses the address. Send it again and watch what changes.",
+    steps: [queued, sent, { type: "email.bounced", status: "bounced", detail: "550 5.1.1 no such user", at: "+640 ms" }],
+    again: {
+      blurb: "old@example.net is suppressed. The check runs before the provider, so nothing leaves and your bounce rate stays clean.",
+      steps: [queued, { type: "email.suppressed", status: "suppressed", detail: "skipped, never sent", at: "+3 ms" }],
+    },
+  },
+  {
+    id: "complained",
+    label: "Complaint",
+    status: "complained",
+    to: "sam@example.com",
+    blurb: "The reader marks it as spam. herald records the complaint and suppresses the address.",
+    steps: [queued, sent, delivered, { type: "email.complained", status: "complained", detail: "marked as spam", at: "+3 h" }],
+    again: {
+      blurb: "sam@example.com is suppressed. The next send is skipped before it reaches the provider.",
+      steps: [queued, { type: "email.suppressed", status: "suppressed", detail: "skipped, never sent", at: "+3 ms" }],
+    },
+  },
 ];
+
+/** Plain facts under the hero. */
+export const FACTS = ["One Go binary and PostgreSQL", "MIT, written clean-room", "OpenAPI first", "No telemetry"];
 
 export const SEND_CURL = `curl https://herald.example.com/v1/emails \\
   -H "Authorization: Bearer hk_live_..." \\
@@ -52,6 +106,42 @@ webhook-signature: v1,<HMAC-SHA256 of id.timestamp.body>
 {"type": "email.delivered",
  "data": {"id": "em_01M9CQ1M59S2F7WAPXWZGSYK0Z", "status": "delivered"}}`;
 
+/** The walkthrough: one chapter per thing herald does with a message. */
+export const CHAPTERS = [
+  {
+    id: "send",
+    n: "01",
+    label: "Send",
+    line: "One request in. Checked, queued, handed on.",
+    body: "herald checks the suppression list before anything leaves, keeps the message in a Postgres outbox and hands it to your provider. An Idempotency-Key means a retried request never sends twice.",
+    code: SEND_CURL,
+    codeLabel: "Send an email",
+    deviceHead: "One email, start to finish",
+  },
+  {
+    id: "receive",
+    n: "02",
+    label: "Receive",
+    line: "Stored before it is acknowledged.",
+    body: "Push the raw message over HTTPS, or point your MX at herald. Either way it is written to Postgres before anyone hears 202, and you can fetch it back byte for byte.",
+    code: RECEIVE_CURL,
+    codeLabel: "Push an inbound message",
+    deviceHead: "What happens when a message arrives",
+  },
+  {
+    id: "notify",
+    n: "03",
+    label: "Notify",
+    line: "Your app hears every step.",
+    body: "Every transition is a webhook signed with the Standard Webhooks scheme. If your endpoint is down, herald keeps trying on a schedule, and after five days of failure it switches the endpoint off and says so.",
+    code: WEBHOOK_REQUEST,
+    codeLabel: "A signed webhook",
+    deviceHead: "Retries after a failed delivery",
+  },
+] as const;
+
+export type ChapterId = (typeof CHAPTERS)[number]["id"];
+
 /** Retry schedule after a failed webhook delivery (ROADMAP.md 4.6). */
 export const RETRIES: { label: string; after: number }[] = [
   { label: "now", after: 0 },
@@ -71,13 +161,22 @@ export const RUN = [
   "curl localhost:8080/readyz",
 ];
 
+export const RUN_FACTS = [
+  { k: "One Go binary and PostgreSQL", v: "No queue, no cache, no second service. A Postgres outbox does the work, so a second replica is safe." },
+  { k: "Your mail stays in your database", v: "Raw inbound messages, events and suppressions live in your Postgres. Nothing reports back anywhere." },
+  { k: "The contract comes first", v: "The OpenAPI spec is written before the code, and the dashboard's client is generated from it." },
+  { k: "MIT, written clean-room", v: "No code taken from the projects it learned from. Dependencies stay MIT, Apache or BSD." },
+];
+
+/** The dashboard's screens. `file` is the screenshot's name in docs/web/screens; each has a light and a dark one. */
 export const SCREENS = [
-  { id: "overview", label: "Overview", caption: "Volume, delivery rates and what needs attention, with the call coming out of the mark." },
-  { id: "email", label: "Email", caption: "One message as a journey, with the provider's answer in plain words above the raw response." },
-  { id: "inbound-raw", label: "Inbound", caption: "The raw message, byte for byte, checked against the SHA-256 herald stored when it arrived." },
-  { id: "domains", label: "Domains", caption: "The DNS records to publish, checked live until every one is found." },
-  { id: "webhooks", label: "Webhooks", caption: "A failing endpoint gets a countdown. herald keeps retrying and drops nothing meanwhile." },
-  { id: "palette", label: "Command palette", caption: "Every screen and action from the keyboard, each one named after the API call it makes." },
+  { id: "overview", file: "overview", label: "Overview", desc: "Volume, delivery rates and what needs attention, with the call coming out of the mark." },
+  { id: "email", file: "email", label: "One email", desc: "A message as a journey, with the provider's answer in plain words above the raw response." },
+  { id: "inbound", file: "inbound-raw", label: "Inbound", desc: "The raw message, byte for byte, checked against the SHA-256 herald stored when it arrived." },
+  { id: "domains", file: "domains", label: "Domains", desc: "The DNS records to publish, checked live until every one is found." },
+  { id: "webhooks", file: "webhooks", label: "Webhooks", desc: "A failing endpoint gets a countdown. herald keeps retrying and drops nothing meanwhile." },
+  { id: "palette", file: "palette", label: "Command palette", desc: "Every screen and action from the keyboard, each one named after the API call it makes." },
+  { id: "phone", file: "phones", label: "On a phone", desc: "Composed for a 390 px screen, not squeezed onto one." },
 ] as const;
 
 export type ScreenId = (typeof SCREENS)[number]["id"];

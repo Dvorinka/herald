@@ -1,5 +1,5 @@
 import { motion, useInView, useReducedMotion } from "motion/react";
-import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 
 import { CopyButton } from "@/components/brand/copy-button";
 import { Glyph, Mark } from "@/components/brand/marks";
@@ -7,10 +7,13 @@ import type { Tincture } from "@/lib/status";
 
 import { RETRIES } from "./content";
 
+type Action = { children: ReactNode; onInk?: boolean } & ({ href: string; onClick?: never } | { href?: never; onClick: () => void; busy?: boolean });
+
 /** Primary action: the glyph sounds its call (three arcs ring out) on hover and focus. */
-export function CallButton({ href, children, onInk = false }: { href: string; children: ReactNode; onInk?: boolean }) {
-  return (
-    <a className={`btn btn-call${onInk ? " on-ink-btn" : ""}`} href={href}>
+export function CallButton(props: Action) {
+  const cls = `btn btn-call${props.onInk ? " on-ink-btn" : ""}`;
+  const inner = (
+    <>
       <span className="btn-glyph" aria-hidden="true">
         <Glyph />
         <svg className="arcs" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
@@ -19,8 +22,21 @@ export function CallButton({ href, children, onInk = false }: { href: string; ch
           <path d="M15 2a14 14 0 0 1 0 20" />
         </svg>
       </span>
-      <span>{children}</span>
-    </a>
+      <span>{props.children}</span>
+    </>
+  );
+  if (props.href !== undefined) {
+    return (
+      <a className={cls} href={props.href}>
+        {inner}
+      </a>
+    );
+  }
+  // aria-disabled, not disabled: focus stays on the button while it is working.
+  return (
+    <button type="button" className={cls} aria-disabled={props.busy ? true : undefined} onClick={() => !props.busy && props.onClick()}>
+      {inner}
+    </button>
   );
 }
 
@@ -33,10 +49,37 @@ export function LineButton({ href, children, onInk = false }: { href: string; ch
   );
 }
 
+/** A section's plate number, flown as a swallowtail pennant. */
+export function Folio({ n, children }: { n: string; children: ReactNode }) {
+  return (
+    <p className="folio">
+      <b>{n}</b>
+      <span>{children}</span>
+    </p>
+  );
+}
+
+/** Arrow keys, Home and End move between tabs and focus follows, as a tablist should. */
+export function tabKeys<T extends string>(prefix: string, ids: readonly T[], cur: T, set: (id: T) => void, vertical = false) {
+  return (e: KeyboardEvent<HTMLElement>) => {
+    let i = ids.indexOf(cur);
+    if (e.key === (vertical ? "ArrowDown" : "ArrowRight")) i = (i + 1) % ids.length;
+    else if (e.key === (vertical ? "ArrowUp" : "ArrowLeft")) i = (i - 1 + ids.length) % ids.length;
+    else if (e.key === "Home") i = 0;
+    else if (e.key === "End") i = ids.length - 1;
+    else return;
+    const id = ids[i];
+    if (!id) return;
+    e.preventDefault();
+    set(id);
+    requestAnimationFrame(() => document.getElementById(`${prefix}-${id}`)?.focus());
+  };
+}
+
 /** A code sample with a copy button; the text is copied exactly as shown. */
 export function Code({ label, children }: { label: string; children: string }) {
   return (
-    <div className="code">
+    <div className="snip">
       <div className="code-bar">
         <span>{label}</span>
         <CopyButton value={children} label={`Copy ${label}`} />
@@ -116,19 +159,20 @@ export function Ladder() {
   );
 }
 
-const LEGEND: { tincture: Tincture; word: string; heraldry: string; hatch: string }[] = [
-  { tincture: "vert", word: "Delivered", heraldry: "vert", hatch: "diagonal" },
-  { tincture: "azure", word: "Sent", heraldry: "azure", hatch: "horizontal" },
-  { tincture: "or", word: "Delayed", heraldry: "or", hatch: "dotted" },
-  { tincture: "gules", word: "Bounced", heraldry: "gules", hatch: "vertical" },
-  { tincture: "purpure", word: "Complained", heraldry: "purpure", hatch: "diagonal, the other way" },
-  { tincture: "sable", word: "The brand", heraldry: "sable", hatch: "crosshatch" },
+const ARMS: { tincture: Tincture; word: string; status?: string; says: string }[] = [
+  { tincture: "vert", word: "Delivered", status: "delivered", says: "vert, diagonal hatch" },
+  { tincture: "azure", word: "Sent", status: "sent", says: "azure, horizontal hatch" },
+  { tincture: "or", word: "Delayed", status: "delayed", says: "or, dotted" },
+  { tincture: "gules", word: "Bounced", status: "bounced", says: "gules, vertical hatch" },
+  { tincture: "purpure", word: "Complained", status: "complained", says: "purpure, the other diagonal" },
+  { tincture: "sable", word: "The brand", says: "sable, crosshatch" },
 ];
 
 /**
- * The tinctures with their hatches, and a switch that takes the colour out of
- * the whole page to prove the point. Where the browser has view transitions,
- * the change prints down the screen like a pass of the print head.
+ * A shield per status, hatched the way heralds printed colour in plain ink,
+ * and a switch that takes the colour out of the whole page to prove it. Where
+ * the browser has view transitions, the change prints down the screen like a
+ * pass of the print head.
  */
 export function Tinctures() {
   const [mono, setMono] = useState(false);
@@ -136,6 +180,7 @@ export function Tinctures() {
   useEffect(() => () => document.documentElement.removeAttribute("data-ink-only"), []);
   const flip = () => {
     const next = !mono;
+    // The attribute is the change the view transition captures; the button's own state may follow.
     const apply = () => {
       document.documentElement.toggleAttribute("data-ink-only", next);
       setMono(next);
@@ -145,17 +190,22 @@ export function Tinctures() {
   };
   return (
     <div className="tinctures">
-      <ul className="legend-l">
-        {LEGEND.map((l) => (
-          <li key={l.tincture}>
-            <i className={`tinct t-${l.tincture}`} aria-hidden="true" />
-            <span className="w">{l.word}</span>
-            <span className="h">
-              {l.heraldry}, {l.hatch}
+      <ul className="arms-grid">
+        {ARMS.map((a) => (
+          <li key={a.tincture} className={`arm t-${a.tincture}`}>
+            <span className="shield" aria-hidden="true">
+              <i className="shield-fill tinct" />
+              <svg className="shield-line" viewBox="0 0 24 30">
+                <path d="M1.5 1.5H22.5V13C22.5 21 17 26 12 28.5C7 26 1.5 21 1.5 13Z" />
+              </svg>
+              <span className="shield-charge">{a.status ? <Mark status={a.status} label="" /> : <Glyph />}</span>
             </span>
+            <span className="w">{a.word}</span>
+            <span className="h">{a.says}</span>
           </li>
         ))}
       </ul>
+
       <div className="meter-card">
         <div className="meter-head">
           <span>An example day</span>
@@ -198,14 +248,37 @@ export function Tinctures() {
 }
 
 /** The repeating border of all seven tinctures, the way a bordure frames a shield. */
-export function Bordure() {
+export function Bordure({ className = "bordure-l", count = 28 }: { className?: string; count?: number }) {
   const order: Tincture[] = ["sable", "vert", "azure", "or", "gules", "purpure", "argent"];
   return (
-    <div className="bordure-l" aria-hidden="true">
-      {Array.from({ length: 28 }, (_, i) => (
+    <div className={className} aria-hidden="true" style={{ gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` }}>
+      {Array.from({ length: count }, (_, i) => (
         <i key={i} className={`tinct t-${order[i % order.length] ?? "sable"}`} />
       ))}
     </div>
+  );
+}
+
+/** herald's own arms: the trumpet on a crosshatched field, with the rule it lives by on the scroll. */
+export function Arms({ glyph }: { glyph: Ref<SVGSVGElement> }) {
+  return (
+    <figure className="arms" role="img" aria-label="herald's arms: the trumpet on a black field, with the motto: stored before acknowledged">
+      <svg viewBox="0 0 260 330" aria-hidden="true">
+        <defs>
+          <pattern id="arms-hatch" width="6" height="6" patternUnits="userSpaceOnUse">
+            <path d="M0 .5H6M.5 0V6" stroke="currentColor" strokeWidth=".7" opacity=".28" />
+          </pattern>
+        </defs>
+        <path className="arms-shield" d="M28 8H232V114C232 180 184 222 130 247C76 222 28 180 28 114Z" />
+        <path className="arms-field" d="M28 8H232V114C232 180 184 222 130 247C76 222 28 180 28 114Z" fill="url(#arms-hatch)" />
+        <path className="arms-inner" d="M42 22H218V112C218 170 177 207 130 230C83 207 42 170 42 112Z" />
+        <path className="arms-ribbon" d="M10 262H250L236 288L250 314H10L24 288Z" />
+        <text x="130" y="293" textAnchor="middle">
+          Stored before acknowledged
+        </text>
+      </svg>
+      <Glyph ref={glyph} className="arms-glyph" />
+    </figure>
   );
 }
 
@@ -238,7 +311,7 @@ export function Terminal({ lines, out }: { lines: readonly string[]; out: string
   const armed = live && !reduce;
   const { timing, end } = typing(lines);
   return (
-    <div ref={ref} className={`term on-ink${armed ? " armed" : ""}${armed && seen ? " play" : ""}`}>
+    <div ref={ref} className={`term${armed ? " armed" : ""}${armed && seen ? " play" : ""}`}>
       <div className="code-bar">
         <span>Terminal</span>
         <CopyButton value={lines.join("\n")} label="Copy the commands" />

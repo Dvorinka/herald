@@ -18,136 +18,142 @@ components instead of copying them.
 
 ## Concept
 
-Three candidates, scored originality / fit / feasibility / portability (lower is better):
-
-| Territory | Idea | Score |
-|---|---|---|
-| Name | **The proclamation.** A herald announces; herald announces every step a message takes. The trumpet's call rings out from the mark and each wavefront carries one announcement to your app. | 4 / 5 / 5 / 1 |
-| Material | The roll of arms: every feature is a coat of arms with its blazon written out. | 4 / 3 / 4 / 2 |
-| Process | One message's journey as a scroll story from POST to delivered. | 2 / 4 / 4 / 4 |
-
-Picked the proclamation: it is the name, the mark and the product (signed webhooks for every
-transition) in one gesture, and nothing about it moves to another email tool.
+**The proclamation.** A herald announces; herald announces every step a message takes. The
+trumpet's call rings out from the mark and each wavefront carries one announcement to your
+app. Nothing about it moves to another email tool.
 
 ```
 Idea:        herald announces every step your mail takes; the page is the proclamation.
-Metaphor:    the herald's office: trumpet call, proclamation, tinctures and hatching, the seal.
-Signature:   the call rings out from the mark in the hero; every wavefront delivers one event
-             line to the "what your app hears" ledger. One driver: the call's phase. Pressing
-             the trumpet sounds it on demand: a wavelength rushes out and the next event lands.
+Metaphor:    the herald's office: trumpet call, plates, tinctures and hatching, arms and motto.
+Signature:   the call rings out of the mark in the hero, and the console beside it is the
+             product's own logic, playable. Pick what happens to an email, send it, and each
+             announcement lands in the ledger as its own wavefront leaves the bell.
 Emotion:     an announcement: crisp, ceremonial, exact.
 Motion verb: ring out, then settle. Things radiate from a source and stamp into place.
-Screenshot:  the ink hero: headline left, the trumpet sounding a dither cone right, the
-             ledger catching each announcement.
+Screenshot:  the ink hero: headline left, the trumpet sounding a dither cone, the console
+             with an email's events listed under it.
 ```
 
-The dither appears in the hero and in the closing band, which bookends the page with the
-same call. Everywhere between, the mark is quiet.
+### The redesign
 
-### Second pass: "too boring"
+The first build was a good first screen followed by a docs page; the second pass added motion
+but kept the long, even rhythm. This pass keeps the concept and rebuilds the page around
+things the visitor can do, in about seven screens instead of nine and a half:
 
-The owner found the first build too quiet below the hero: a docs page after a good first
-screen. The second pass keeps the concept and gives every section one thing that moves
-because of the visitor or because of the product's own logic:
+- **Rhythm.** Ink bands (hero, how it works, run it, close, footer) alternate with paper
+  sections (routes, status colour, dashboard, the rules). Each section has a different
+  composition, so no two screens read as the same template.
+- **Plates.** Every section opens with a numbered swallowtail pennant (`01 ROUTES`), the
+  dashboard's pennant device used as a folio. The nav pennant glides to the section in view,
+  and the bar's lower edge is a dashed bordure that fills as you scroll.
+- **Hero console.** Send an example email as delivered, delayed, bounced or complained. Bounce
+  or complain, send again, and the second run shows `email.suppressed`: the check that runs
+  before the provider. Labelled "example run, nothing is sent". It plays one run by itself
+  after load; a visitor's own pick cancels that.
+- **Switchboard.** Pick a way in and a way out. Wires redraw, one dot of ink runs the chosen
+  route once, and the core's two events show the one field that changes. Nothing plays on its
+  own. Every route carries the milestone it ships in.
+- **Follow one message.** Three chapters (send, receive, notify), a vertical tablist whose
+  chosen item is a pennant pointing at its stage: the real call, then the device that follows
+  (journey, receipt, retry ladder).
+- **Status colour.** A shield per status, hatched the way heralds printed colour in plain ink,
+  under a full bordure of all seven tinctures. "Print the whole page in black and white"
+  takes colour out of everything, ink bands included, with a print-head pass where view
+  transitions exist.
+- **Dashboard.** Seven real screenshots behind pennant tabs, with arrow-key navigation. The
+  description of the chosen screen sits above it, not under it.
+- **The rules.** The never list is struck through in step with the scroll.
+- **The close.** The call sounds again, now from herald's own arms: the trumpet on a
+  crosshatched shield with the motto "Stored before acknowledged", the rule the product lives by.
 
-- **The switchboard** (How it works): pick a way in and a way out. Wires redraw, a dot of
-  ink travels the chosen route, and the core's two events show the one field that changes
-  (`data.source`, `data.provider`). Until someone picks, it tours the pairs while on screen.
-  Every route carries the milestone it ships in, so nothing claims more than exists.
-- **Print the whole page in black and white**: the switch grays every tincture on the page,
-  hero included, and prints the change down the screen like a print-head pass (view
-  transitions; an instant swap elsewhere).
-- **The dashboard screen** lies back and sits up flat as it scrolls in.
-- **The terminal** types itself out once.
-- **The "never do" list** is struck through in step with the scroll, each phrase dimming as
-  the ink crosses it.
-- **The close** is ink again, with the call sounding from a second mark.
+Restraint: no tilt, no timed tabs or auto tours, no captions under images, no blur. The only
+things that move without being asked are the hero's entrance (once), the hero demo run (once,
+cancelled by any input) and the terminal typing (once).
 
 ## System
 
 - **Palette:** ink `#111111`, paper `#FFFFFF`, muted `#5C5C5C`, line `#EBEBEB`; tinctures
   (vert `#1A9651`, azure `#2D6BE4`, or `#B57800`, gules `#DE3B30`, purpure `#8E55E6`) only
-  where they mean a status. Dark mode uses the dashboard's dark tokens; the hero stays ink.
+  where they mean a status (the status section's bordure and shields are the heraldic
+  exception: they are the legend). Dark mode uses the dashboard's dark tokens.
+- **Ink islands:** `.island` re-scopes the tokens to the dark set, so every dashboard device
+  placed on an ink band (marks, hatches, the journey, copy buttons) themes itself. A new
+  device never needs a second set of rules.
 - **Type:** Inter Variable for everything people read (the wordmark is Inter 700), display at
-  `clamp(44px, 6.4vw, 96px)`, weight 650, tracking -0.048em, leading 0.94, so the hero
-  headline, lede and buttons share the first screen at 1440 x 900. IBM Plex Mono only
-  for literal machine text: commands, event names, headers.
-- **Grid:** 12 columns, 1240 px max, 40 px gutter (16 px on phones). Section rhythm alternates
-  ink hero, wide splits, a full-bleed bordure band, a screenshot stage, an index list.
+  `clamp(44px, 5.4vw, 80px)`, weight 650, tracking -0.05em. IBM Plex Mono for literal machine
+  text (commands, event names, headers) and for plates and labels.
+- **Grid:** 12 columns, 1240 px max, 40 px gutter (16 px on phones). Section rhythm
+  `clamp(88px, 10.5vw, 144px)`.
 - **Shape:** the dashboard's concentric radii: pill buttons, 20 px for framed surfaces,
-  12 px for code. Nothing else is rounded.
+  12 px for code. The shield is the only other shape.
+- **Names:** the stylesheet avoids the dashboard's own class names (`.hero`, `.code`, `.more`,
+  `.tab`): `herald.css` is imported and its rules would leak in.
 - **Motion:** Motion (`motion/react`), `ease-out` `cubic-bezier(0.2, 0, 0, 1)`, springs with
-  no bounce. One clock per device (the call's animation frame drives the ledger). Journeys and
-  the retry ladder draw once when they enter view; the dashboard tilt and the strikes follow
-  the scroll. Reduced motion: everything drawn, still, struck and flat; no tour, no typing.
+  no bounce. The hero entrance is CSS keyframes, once, and the headline and lede only move
+  (they are never transparent, so the largest text paints at once). Buttons step down on
+  press. Reduced motion: everything drawn, still, struck and flat; no demo run, no typing.
 - **Rendering:** the build prerenders the page into `index.html` (`vite.site.config.ts`) and
   the browser hydrates it, so the first paint, crawlers and visitors without script get the
-  whole page. Entrance states that start hidden are shown again under `<noscript>`.
+  whole page: the console shows a finished run, the send journey is drawn, and the three
+  walkthrough chapters are all visible. Anything that starts hidden is shown again under
+  `<noscript>`. The panel rule sits in the earliest cascade layer, because Tailwind's
+  preflight hides `[hidden]` with `!important` and, for `!important`, an earlier layer wins.
 - **Interaction:** primary buttons carry the glyph, whose call arcs sound on hover and focus;
-  nav links get the swallowtail pennant underline (the dashboard's nav device), which follows
-  the section in view; the status section has a real "print it in black and white" toggle.
+  every tablist is keyboard-navigable (arrows, Home, End) with focus following.
 
 ## Sections
 
 ```
-1 hero (ink)      [nav..........................................]
-                  [H1 cols 1-7        ][glyph))) dither cone >>>>]
-                  [copy, CTAs         ][ledger card             ]
-2 how it works    [h2 + intro, cols 1-6]
-                  [ways in ]~~wires~~[ ink core: parts, events ]~~wires~~[ways out]
+1 hero (ink)      [bar: nav, progress bordure                    ]
+                  [H1 + lede + CTAs, cols 1-7][glyph)))  call      ]
+                  [                           ][console: outcome,  ]
+                  [                           ][ send, ledger      ]
+                  [at a glance: four plain facts                   ]
+2 routes (paper)  [plate 01, h2 1-7, intro 8-12]
+                  [ways in]~~wires~~[ink core: parts, events]~~wires~~[ways out]
                   [the sentence for the chosen pair, and its milestone]
-                  [code cols 1-6 ][journey cols 7-12]  send
-                  [journey 1-6   ][code 7-12        ]  receive
-                  [ladder cols 1-12, headers code below]  notify
-3 black & white   [bordure band, full bleed]
-                  [statement 1-5][legend grid 6-12][meter + toggle]
-4 dashboard       [h2 1-8][caption 9-12]
-                  [pennant tabs: six screens]
-                  [the chosen screenshot, cols 1-12, framed, captioned]
-                  [phone strip]
-5 run it          [terminal card 1-7][facts dl 8-12]
-6 not             [index list: big phrase | one line why], each phrase struck through in
-                  ink as it scrolls in
-7 close (ink)     [statement + two buttons, cols 1-6][mark))) call >>>>>>>>>]
-  footer          [lockup, links]
+3 how (ink)       [plate 02, h2]
+                  [chapters 1-5: pennant tablist][stage 6-12: code, then its device]
+4 status (sunken) [bordure of seven tinctures, full bleed]
+                  [plate 03, statement 1-5][six shields 7-12][meter + the switch]
+5 dashboard       [plate 04, h2 1-7, intro 8-12]
+                  [pennant tabs: seven screens][what it shows][the screenshot, framed]
+6 run it (ink)    [plate 05, terminal 1-7][four facts 9-12]
+7 rules (paper)   [plate 06][index list: big phrase | one line why], struck through as it scrolls
+8 close (ink)     [statement + two buttons, cols 1-6][arms with the call sounding, 8-12]
+  footer (ink)    [lockup, links][bordure]
 ```
 
 Genericness check: a generic take would be a centred hero with a gradient, three feature cards
-and a fake product mock. Here the hero is the mark doing its job, features are shown as the
-product's own devices (journey, ladder, hatches), and the UI shots are real screenshots.
+and a fake product mock. Here the hero is the mark doing its job beside a console that runs
+the product's real rules, features are the product's own devices (journey, ladder, hatches),
+and the UI shots are real screenshots.
 
 ## Assumptions to confirm
 
 - Hosted at `https://herald.tdvorak.dev` (canonical, OG, sitemap) as a static Runway
   project. `pnpm deploy:site` builds and uploads it.
-- The ledger and the meter use illustrative events and numbers, labelled as examples.
+- The console's runs, the example meter and the retry schedule are illustrations or
+  documented schedules, labelled as such. Timings (`+38 ms`) belong to the example run.
 
 ## QA
 
-Production build, `vite preview`, Playwright with the system Chrome; two passes.
+Production build, `vite preview`, Playwright with the system Chrome.
 
-- No console errors or failed requests; no sideways scroll at 1440 or 390 in either theme.
-- axe: no violations after the first pass. The fix was in the dashboard's `Mark`: an empty
-  label now hides the shape instead of announcing an unnamed image.
-- Keyboard: the skip link is the first stop and every stop has a visible ring.
-- Desktop LCP 0.14 s (the h1); throttled phone LCP 1.7 s (the lede), CLS under 0.04.
-- Reduced motion: the call is drawn still, the ledger is full, nothing is hidden.
-- Fixed between passes: ledger rows lost their grid on narrow cards; the hero headline
-  pushed the buttons below the fold; the call ran behind the phone hero copy (now masked to
-  the stage); the black-and-white switch reused the dashboard's `.mono` class and turned the
-  legend monospace; cURL lines broke mid-URL on phones.
-- Accessory removed: the blur on ledger rows entering. Opacity and a short slide carry it.
+- `pnpm exec playwright test --project=site`: 15 tests. Landing renders with no console
+  errors and no sideways scroll at 1440 and 390 in both themes; the console announces the
+  events of each outcome and skips a bounced address the second time; a pick cancels the
+  demo run; the walkthrough and dashboard tabs work by mouse and keyboard; the black and white
+  switch; the switchboard never moves on its own; the never list finishes struck through; the
+  phone menu; the page without JavaScript is readable (all three chapters, the journey, the
+  ledger); the designed 404.
+- axe 4.10: no violations at 1440 and 390, light and dark, with each walkthrough chapter open.
+- Desktop LCP 0.22 s; throttled phone (4x CPU, 1.6 Mbps) LCP 1.1 s, the same moment as first
+  paint; CLS 0.002 desktop, 0.003 phone.
+- Reduced motion: the ledger is full at load, no demo run, no animation names on the entrance.
+- Found and fixed while building: the hero demo would still fire after a visitor had already
+  picked an outcome; the no-JS walkthrough hid two of three chapters (preflight's `!important`);
+  the lede faded in and became the LCP at 1.7 s; the stacked hero ran its call behind the
+  console instead of beside the mark; the phone bordure was half width.
 
-Second pass, same setup plus a throttled phone:
-
-- Desktop LCP 0.12 s (the h1), throttled phone LCP 0.97 s (was 1.7 s before the prerender),
-  CLS 0, 60 fps scrolling. No console errors, no axe violations, skip link first.
-- The build emits only the screenshots the page shows (14, was 20).
-- Fixed: the trumpet's label sat inside the cone and could not be read, so it moved under
-  the mark on a solid ground; the closing call ran behind the phone copy (masked to the
-  band beside the mark); the screen's tilt pivoted at the top and covered its caption (now
-  the bottom).
-
-Self-score from the screenshots (no separate critic): design 8, usability 8.5, creativity 8,
-content 8. What would raise it: real traffic numbers once v0.1 runs in production instead
-of the example meter, and a short screen recording of the dashboard beside the stills.
+Not measured: real-device performance, a screen reader pass beyond axe.

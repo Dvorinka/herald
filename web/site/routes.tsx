@@ -1,4 +1,4 @@
-import { useInView, useReducedMotion } from "motion/react";
+import { useInView } from "motion/react";
 import { useEffect, useRef, useState, type RefObject } from "react";
 
 import { Glyph } from "@/components/brand/marks";
@@ -70,35 +70,15 @@ function Ways({ side, legend, routes, cur, onPick }: { side: "in" | "out"; legen
 
 /**
  * The switchboard: pick a way in and a way out, and the wires, the events and
- * the sentence underneath follow. Until someone picks, it walks through the
- * pairs on its own while it is on screen.
+ * the sentence underneath follow. A dot of ink runs the chosen route once for
+ * every pick; nothing plays on its own.
  */
 export function Routes() {
   const box = useRef<HTMLDivElement>(null);
   const [inId, setIn] = useState(WAYS_IN[0]?.id ?? "");
   const [outId, setOut] = useState(WAYS_OUT[0]?.id ?? "");
-  const [touched, setTouched] = useState(false);
-  const seen = useInView(box, { margin: "-15% 0px -15% 0px" });
-  const reduce = useReducedMotion();
+  const seen = useInView(box, { once: true, margin: "-15% 0px -15% 0px" });
   const wires = useWires(box);
-
-  useEffect(() => {
-    if (!seen || reduce || touched) return;
-    let i = 0;
-    const t = window.setInterval(() => {
-      if (document.hidden) return;
-      i += 1;
-      setIn(WAYS_IN[i % WAYS_IN.length]?.id ?? "");
-      setOut(WAYS_OUT[(i + Math.floor(i / WAYS_IN.length)) % WAYS_OUT.length]?.id ?? "");
-    }, 3200);
-    return () => window.clearInterval(t);
-  }, [seen, reduce, touched]);
-
-  // A pick ends the tour for good; the visitor is driving now.
-  const pick = (set: (id: string) => void, id: string) => {
-    setTouched(true);
-    set(id);
-  };
 
   const a = WAYS_IN.find((r) => r.id === inId) ?? WAYS_IN[0];
   const b = WAYS_OUT.find((r) => r.id === outId) ?? WAYS_OUT[0];
@@ -113,16 +93,15 @@ export function Routes() {
             const on = w.side === "in" ? w.id === inId : w.id === outId;
             return <path key={`${w.side}-${w.id}`} d={w.d} className={on ? "on" : undefined} />;
           })}
-          {wires.list
-            .filter((w) => (w.side === "in" ? w.id === inId : w.id === outId))
-            .map((w) => (
-              <path key={`sig-${w.side}-${w.id}`} d={w.d} className={`sig sig-${w.side}`} pathLength={100} />
-            ))}
+          {seen &&
+            wires.list
+              .filter((w) => (w.side === "in" ? w.id === inId : w.id === outId))
+              .map((w) => <path key={`sig-${w.side}-${w.id}`} d={w.d} className={`sig sig-${w.side}`} pathLength={100} />)}
         </svg>
 
-        <Ways side="in" legend="Ways in" routes={WAYS_IN} cur={inId} onPick={(id) => pick(setIn, id)} />
+        <Ways side="in" legend="Ways in" routes={WAYS_IN} cur={inId} onPick={setIn} />
 
-        <div className="sw-core on-ink">
+        <div className="sw-core island">
           <div className="sw-core-head">
             <Glyph className="sw-glyph" />
             <span>herald</span>
@@ -153,12 +132,12 @@ export function Routes() {
           </div>
         </div>
 
-        <Ways side="out" legend="Ways out" routes={WAYS_OUT} cur={outId} onPick={(id) => pick(setOut, id)} />
+        <Ways side="out" legend="Ways out" routes={WAYS_OUT} cur={outId} onPick={setOut} />
       </div>
 
-      <p className="sw-say" aria-live={touched ? "polite" : "off"}>
-        {a.says}, and {b.says}. <b>{when === "v0.1" ? "Both are part of v0.1." : `This pair arrives in ${when}.`}</b> Nothing else changes: the
-        API, the events and the raw bytes are the same on every route.
+      <p className="sw-say" aria-live="polite">
+        {a.says}, and {b.says}. <b>{when === "v0.1" ? "Both are part of v0.1." : `This pair arrives in ${when}.`}</b> Nothing else changes: the API,
+        the events and the raw bytes are the same on every route.
       </p>
     </div>
   );

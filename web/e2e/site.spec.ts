@@ -2,6 +2,8 @@ import { expect, test, type Page } from "@playwright/test";
 
 // The landing page (web/site), served from its production build at /.
 
+const H1 = "Email you run yourself. Every step announced.";
+
 function watchErrors(page: Page) {
   const errors: string[] = [];
   page.on("console", (m) => {
@@ -19,10 +21,10 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
       test("landing renders without errors or sideways scroll", async ({ page }) => {
         const errors = watchErrors(page);
         await page.goto(`./?theme=${theme}`);
-        await expect(page.getByRole("heading", { level: 1 })).toHaveText("Every step of your mail, announced.");
+        await expect(page.getByRole("heading", { level: 1 })).toHaveText(H1);
         await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
         // Every section, so lazy images and in-view animations get their turn.
-        for (const id of ["how", "dashboard", "run"]) await page.locator(`#${id}`).scrollIntoViewIfNeeded();
+        for (const id of ["routes", "how", "status", "dashboard", "run"]) await page.locator(`#${id}`).scrollIntoViewIfNeeded();
         await page.waitForLoadState("networkidle");
         const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
         expect(scroll).toBeLessThanOrEqual(inner);
@@ -36,14 +38,71 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
   }
 }
 
+// The console plays one run by itself shortly after load; wait for it so a click is never swallowed mid-run.
+async function ready(page: Page) {
+  await page.goto("./");
+  await expect(page.getByRole("button", { name: "Send this email" })).not.toHaveAttribute("aria-disabled", "true", { timeout: 10_000 });
+}
+
+test.describe("hero console", () => {
+  test("announces the events of the outcome you pick", async ({ page }) => {
+    await ready(page);
+    await page.getByRole("radio", { name: "Delayed" }).check();
+    await expect(page.locator(".ledger li")).toHaveCount(0);
+    await page.getByRole("button", { name: "Send this email" }).click();
+    await expect(page.locator(".ledger li code")).toHaveText(["email.queued", "email.sent", "email.delayed", "email.delivered"], { timeout: 10_000 });
+    await expect(page.locator(".console-to code")).toHaveText("ops@example.org");
+  });
+
+  test("a bounced address is skipped before the provider the second time", async ({ page }) => {
+    await ready(page);
+    await page.getByRole("radio", { name: "Bounced" }).check();
+    await page.getByRole("button", { name: "Send this email" }).click();
+    await expect(page.locator(".ledger li code")).toHaveText(["email.queued", "email.sent", "email.bounced"], { timeout: 10_000 });
+    const again = page.getByRole("button", { name: "Send it again" });
+    await expect(again).not.toHaveAttribute("aria-disabled", "true");
+    await again.click();
+    await expect(page.locator(".ledger li code")).toHaveText(["email.queued", "email.suppressed"], { timeout: 10_000 });
+  });
+
+  test("picking an outcome cancels the demo that would have played", async ({ page }) => {
+    await page.goto("./");
+    await page.getByRole("radio", { name: "Complaint" }).check();
+    await page.waitForTimeout(3500);
+    await expect(page.locator(".ledger li")).toHaveCount(0);
+  });
+});
+
+test("the walkthrough shows one chapter at a time, by mouse and by keyboard", async ({ page }) => {
+  await page.goto("./");
+  const send = page.locator("#walk-panel-send");
+  const receive = page.locator("#walk-panel-receive");
+  await expect(send).toBeVisible();
+  await expect(receive).toBeHidden();
+  await page.locator("#walk-tab-receive").click();
+  await expect(page.locator("#walk-tab-receive")).toHaveAttribute("aria-selected", "true");
+  await expect(receive).toBeVisible();
+  await expect(receive).toContainText("Written to Postgres");
+  await expect(send).toBeHidden();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator("#walk-tab-notify")).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("#walk-tab-notify")).toBeFocused();
+  await expect(page.locator("#walk-panel-notify")).toContainText("Eight attempts over about 28 hours");
+});
+
 test("the dashboard tabs swap the screenshot", async ({ page }) => {
   await page.goto("./");
-  const panel = page.getByRole("tabpanel");
-  await page.getByRole("tab", { name: "Webhooks" }).click();
-  await expect(page.getByRole("tab", { name: "Webhooks" })).toHaveAttribute("aria-selected", "true");
+  const panel = page.locator("#screen-panel");
+  const webhooks = page.getByRole("tab", { name: "Webhooks", exact: true });
+  await webhooks.click();
+  await expect(webhooks).toHaveAttribute("aria-selected", "true");
   // The old screen fades out while the new one fades in; wait for the swap to finish.
-  await expect(panel.getByRole("img", { name: /webhooks screen/ })).toBeVisible();
-  await expect(panel.getByRole("img", { name: /overview screen/ })).toHaveCount(0);
+  await expect(panel.getByRole("img", { name: /dashboard, webhooks:/ })).toBeVisible();
+  await expect(panel.getByRole("img", { name: /dashboard, overview:/ })).toHaveCount(0);
+  // Arrow keys move through the tabs and the focus follows.
+  await page.keyboard.press("ArrowRight");
+  await expect(page.getByRole("tab", { name: "Command palette", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tab", { name: "Command palette", exact: true })).toBeFocused();
 });
 
 test("the black and white switch takes colour out of the whole page", async ({ page }) => {
@@ -57,23 +116,18 @@ test("the black and white switch takes colour out of the whole page", async ({ p
   await expect(page.locator("html")).not.toHaveAttribute("data-ink-only", "");
 });
 
-test("the switchboard follows the route you pick", async ({ page }) => {
+test("the switchboard follows the route you pick and never moves on its own", async ({ page }) => {
   await page.goto("./");
   const board = page.locator(".sw-wrap");
+  await expect(page.getByRole("radio", { name: /^HTTPS push/ })).toBeChecked();
+  await page.waitForTimeout(3000);
+  await expect(page.getByRole("radio", { name: /^HTTPS push/ })).toBeChecked();
   await page.getByRole("radio", { name: /^Port 25/ }).check();
   await page.getByRole("radio", { name: /^Direct/ }).check();
   await expect(page.getByRole("radio", { name: /^Port 25/ })).toBeChecked();
   await expect(board.locator(".sw-events")).toContainText('{"source": "smtp"}');
   await expect(board.locator(".sw-events")).toContainText('{"provider": "direct"}');
   await expect(board.locator(".sw-say")).toContainText("This pair arrives in v0.5.");
-});
-
-test("pressing the trumpet announces the next event", async ({ page }) => {
-  await page.goto("./");
-  const first = page.locator(".ledger li code").first();
-  const before = await first.textContent();
-  await page.getByRole("button", { name: "Sound the call" }).click();
-  await expect(first).not.toHaveText(before ?? "");
 });
 
 test("the never list finishes struck through", async ({ page }) => {
@@ -92,15 +146,35 @@ test("the never list finishes struck through", async ({ page }) => {
     .toBe(true);
 });
 
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("the menu opens, lists the sections and closes on a choice", async ({ page }) => {
+    await page.goto("./");
+    const menu = page.getByRole("button", { name: "Menu" });
+    await expect(page.locator("#menu")).toBeHidden();
+    await menu.click();
+    await expect(page.locator("#menu")).toBeVisible();
+    await page.locator("#menu").getByRole("link", { name: "Run it" }).click();
+    await expect(page.locator("#menu")).toBeHidden();
+    await expect(page.locator("#run")).toBeInViewport();
+  });
+});
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 
   test("the page is prerendered and readable", async ({ page }) => {
     await page.goto("./");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Every step of your mail, announced.");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(H1);
+    await expect(page.locator(".ledger li code")).toHaveText(["email.queued", "email.sent", "email.delivered"]);
     await expect(page.locator(".sw-events")).toContainText('{"source": "push"}');
     await expect(page.locator(".term")).toContainText("docker compose up -d --build --wait");
     await expect(page.locator(".term .cmd").first()).toBeVisible();
+    // Every chapter of the walkthrough is on the page, not only the first.
+    await expect(page.locator("#walk-panel-receive")).toBeVisible();
+    await expect(page.locator("#walk-panel-notify")).toBeVisible();
+    await expect(page.locator("#walk-panel-send .jstep")).toHaveCount(5);
   });
 });
 
