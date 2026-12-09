@@ -71,3 +71,11 @@ func TestDedupeHashUnfoldsHeaders(t *testing.T) {
 		t.Fatal("header folding changed the end-to-end fingerprint")
 	}
 }
+
+func TestDedupeHashNormalizesContinuationWhitespace(t *testing.T) {
+	plain := []byte("Subject: one two\r\nMessage-ID: <same@example.com>\r\n\r\nbody\r\n")
+	folded := []byte("Subject: one\r\n\t   two\r\nMessage-ID: <same@example.com>\r\n\r\nbody\r\n")
+	if !bytes.Equal(DedupeHash(plain), DedupeHash(folded)) {
+		t.Fatal("continuation whitespace changed the end-to-end fingerprint")
+	}
+}

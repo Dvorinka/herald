@@ -58,14 +58,17 @@ your recovery window; 30 days is a reasonable starting point. To replay an
 object after an outage, download it and push it with the same contract:
 
 ```bash
-curl -X POST "$HERALD_URL/v1/inbound" \
+python3 - <<'PY' | curl -X POST "$HERALD_URL/v1/inbound" \
   -H "Authorization: Bearer $HERALD_API_KEY" \
-  -H "Content-Type: message/rfc822" \
-  -H "X-Herald-Rcpt-To: inbound@example.com" \
-  --data-binary @message.eml
+  -H "Content-Type: application/json" \
+  --data-binary @-
+import base64, json
+raw = base64.b64encode(open("message.eml", "rb").read()).decode("ascii")
+print(json.dumps({"raw": raw, "recipients": ["inbound@example.com"]}))
+PY
 ```
 
-Use the envelope recipient for `X-Herald-Rcpt-To`; it is in the object's custom
+Use the envelope recipient in the JSON recipient array; it is in the object's custom
 metadata. Replaying an already accepted byte-identical message is safe: herald
 returns the original id with `duplicate: true`.
 

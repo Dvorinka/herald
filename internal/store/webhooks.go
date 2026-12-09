@@ -316,7 +316,7 @@ func (s *Store) FinishWebhookDelivery(ctx context.Context, deliveryID string, st
 		return fmt.Errorf("finish webhook delivery: %w", err)
 	}
 	if success {
-		if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET status = 'enabled', failing_since = NULL WHERE id = $1`, d.EndpointID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET status = 'enabled', failing_since = NULL WHERE id = $1 AND status <> 'disabled'`, d.EndpointID); err != nil {
 			return err
 		}
 	} else {

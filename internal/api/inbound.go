@@ -208,7 +208,7 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
 		return
 	}
-	if m.DuplicateOf != nil {
+	if m.Status == "duplicate" || m.DuplicateOf != nil {
 		err = h.store.CompleteDuplicateParse(c.Request.Context(), messageID, inbound.Parse(raw))
 	} else {
 		err = h.store.CompleteInboundParse(c.Request.Context(), messageID, inbound.Parse(raw))

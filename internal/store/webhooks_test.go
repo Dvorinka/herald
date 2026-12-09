@@ -182,3 +182,31 @@ func TestDisableOverdueWebhookEndpointsSweepsAndEmitsOnce(t *testing.T) {
 		t.Fatalf("listener endpoint_disabled deliveries = %d, want 1", listenerDeliveries)
 	}
 }
+
+func TestLateSuccessDoesNotResurrectDisabledEndpoint(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	projectID := webhookProject(t, s)
+	ep := createEndpoint(t, s, projectID, []string{"email.*"})
+	deliveryID := queueWebhookDelivery(t, s, projectID, ep.ID, "em_late_success")
+
+	failingSince := time.Now().UTC().Add(-store.WebhookDisableAfter - time.Minute)
+	if _, err := pool.Exec(ctx, `UPDATE webhook_endpoints SET status = 'failing', failing_since = $1 WHERE id = $2`, failingSince, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DisableOverdueWebhookEndpoints(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ok := 200
+	if err := s.FinishWebhookDelivery(ctx, deliveryID, &ok, "", nil, time.Millisecond); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetWebhookEndpoint(ctx, projectID, ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "disabled" {
+		t.Fatalf("late success resurrected endpoint to %q, want disabled", got.Status)
+	}
+}

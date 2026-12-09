@@ -82,7 +82,8 @@ func addressList(h mail.Header, name string) ([]string, error) {
 // transportHeaders are added or rewritten while a message crosses a transport.
 // They are evidence about the copy's path, not part of the author's message.
 // Unknown headers stay in the fingerprint: failure to dedupe is safer than
-// collapsing distinct content.
+// collapsing distinct content. A transport that adds or rewrites an unlisted
+// header therefore stores the copy as distinct mail rather than collapsing it.
 var transportHeaders = map[string]bool{
 	"received":                   true,
 	"received-spf":               true,
@@ -110,7 +111,7 @@ func DedupeHash(raw []byte) []byte {
 		}
 		if line[0] == ' ' || line[0] == '\t' {
 			if len(fields) > 0 {
-				fields[len(fields)-1].value += string(line)
+				fields[len(fields)-1].value += " " + strings.TrimSpace(string(line))
 			}
 			continue
 		}
