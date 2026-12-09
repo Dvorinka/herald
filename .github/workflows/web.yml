@@ -9,11 +9,6 @@ on:
       - 'docs/web/screens/**'
       - '.github/workflows/web.yml'
   pull_request:
-    paths:
-      - 'web/**'
-      - 'api/openapi.yaml'
-      - 'docs/web/screens/**'
-      - '.github/workflows/web.yml'
 
 # The dashboard and the landing page: generated client in sync with
 # api/openapi.yaml, lint, types, unit tests, both builds, then the e2e suite

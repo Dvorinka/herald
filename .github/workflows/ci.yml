@@ -12,14 +12,6 @@ on:
       - 'Dockerfile'
       - '.github/workflows/ci.yml'
   pull_request:
-    paths:
-      - '**.go'
-      - 'go.mod'
-      - 'go.sum'
-      - 'migrations/**'
-      - 'api/openapi.yaml'
-      - 'Dockerfile'
-      - '.github/workflows/ci.yml'
 
 # The backend gate, same as `just check` (docs/development.md): format, vet,
 # build, tests against real Postgres (each test makes and drops its own
