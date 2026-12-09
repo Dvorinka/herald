@@ -2,7 +2,8 @@
 
 A Python AWS Lambda function that reads raw inbound mail from the S3 object
 written by an SES receipt rule, then pushes those exact bytes to herald's
-`POST /v1/inbound`.
+`POST /v1/inbound` using the JSON/base64 shape. Envelope recipients travel as
+a JSON array, not as a comma-separated header.
 
 Use the S3 action, not the SNS action that embeds the message in JSON. The S3
 object is durable before Lambda starts and preserves the raw bytes; embedded

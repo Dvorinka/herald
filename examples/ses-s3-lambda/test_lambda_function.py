@@ -1,3 +1,4 @@
+import base64
 import http.server
 import io
 import json
@@ -6,8 +7,13 @@ import sys
 import threading
 import types
 import unittest
+import urllib.error
+import urllib.request
 
 import lambda_function
+
+
+TEST_API_KEY = "test-inbound-key"
 
 
 class LambdaFunctionTest(unittest.TestCase):
@@ -53,16 +59,19 @@ class LambdaFunctionTest(unittest.TestCase):
 
     def test_post_to_herald_sends_byte_identical_raw_and_envelope(self):
         raw = b"From: sender@example.com\r\nTo: inbound@example.com\r\nSubject: SES\r\n\r\nbody \x01\r\n"
+        recipients = ["inbound@example.com", "archive@example.com", "\"quoted,name\"@example.com"]
         seen = {}
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 length = int(self.headers["Content-Length"])
+                payload = json.loads(self.rfile.read(length))
                 seen["path"] = self.path
                 seen["authorization"] = self.headers["Authorization"]
                 seen["content_type"] = self.headers["Content-Type"]
-                seen["recipient"] = self.headers["X-Herald-Rcpt-To"]
-                seen["body"] = self.rfile.read(length)
+                seen["recipient_header"] = self.headers.get("X-Herald-Rcpt-To")
+                seen["recipients"] = payload["recipients"]
+                seen["body"] = base64.b64decode(payload["raw"])
                 body = json.dumps({"id": "in_test"}).encode()
                 self.send_response(202)
                 self.send_header("Content-Type", "application/json")
@@ -79,9 +88,9 @@ class LambdaFunctionTest(unittest.TestCase):
         try:
             result = lambda_function.post_to_herald(
                 raw,
-                ["inbound@example.com", "archive@example.com"],
+                recipients,
                 f"http://127.0.0.1:{server.server_port}",
-                "hk_test_inbound",
+                TEST_API_KEY,
             )
         finally:
             server.shutdown()
@@ -89,18 +98,35 @@ class LambdaFunctionTest(unittest.TestCase):
             thread.join()
         self.assertEqual(result, {"id": "in_test"})
         self.assertEqual(seen["path"], "/v1/inbound")
-        self.assertEqual(seen["authorization"], "Bearer hk_test_inbound")
-        self.assertEqual(seen["content_type"], "message/rfc822")
-        self.assertEqual(seen["recipient"], "inbound@example.com,archive@example.com")
+        self.assertEqual(seen["authorization"], f"Bearer {TEST_API_KEY}")
+        self.assertEqual(seen["content_type"], "application/json")
+        self.assertIsNone(seen["recipient_header"])
+        self.assertEqual(seen["recipients"], recipients)
         self.assertEqual(seen["body"], raw)
+
+    def test_http_error_preserves_the_cause(self):
+        original_urlopen = urllib.request.urlopen
+
+        def failing_urlopen(request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 503, "unavailable", {}, None)
+
+        urllib.request.urlopen = failing_urlopen
+        try:
+            with self.assertRaises(RuntimeError) as raised:
+                lambda_function.post_to_herald(b"raw", ["inbound@example.com"], "https://mail.example.test", TEST_API_KEY)
+        finally:
+            urllib.request.urlopen = original_urlopen
+        self.assertEqual(str(raised.exception), "herald inbound answered HTTP 503")
+        self.assertIsInstance(raised.exception.__cause__, urllib.error.HTTPError)
 
     def test_lambda_handler_fetches_exact_s3_object_then_posts_it(self):
         raw = b"From: sender@example.com\r\nTo: inbound@example.com\r\nSubject: Handler\r\n\r\nbody \x01\r\n"
+        recipients = ["inbound@example.com", "archive@example.com"]
         inner = {
             "notificationType": "Received",
             "mail": {"destination": ["header-only@example.com"], "messageId": "ses-message"},
             "receipt": {
-                "recipients": ["inbound@example.com", "archive@example.com"],
+                "recipients": recipients,
                 "action": {"type": "S3", "bucketName": "mail-bucket", "objectKey": "inbound/ses-message"},
             },
         }
@@ -110,9 +136,10 @@ class LambdaFunctionTest(unittest.TestCase):
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_POST(self):
                 length = int(self.headers["Content-Length"])
+                payload = json.loads(self.rfile.read(length))
                 seen["order"].append("herald")
-                seen["recipient"] = self.headers["X-Herald-Rcpt-To"]
-                seen["body"] = self.rfile.read(length)
+                seen["recipients"] = payload["recipients"]
+                seen["body"] = base64.b64decode(payload["raw"])
                 body = json.dumps({"id": "in_handler"}).encode()
                 self.send_response(202)
                 self.send_header("Content-Type", "application/json")
@@ -139,7 +166,7 @@ class LambdaFunctionTest(unittest.TestCase):
         old_key = os.environ.get("HERALD_API_KEY")
         sys.modules["boto3"] = fake_boto3
         os.environ["HERALD_URL"] = f"http://127.0.0.1:{server.server_port}"
-        os.environ["HERALD_API_KEY"] = "hk_test_inbound"
+        os.environ["HERALD_API_KEY"] = TEST_API_KEY
         try:
             result = lambda_function.lambda_handler(event, None)
         finally:
@@ -162,7 +189,7 @@ class LambdaFunctionTest(unittest.TestCase):
         self.assertEqual(result, {"pushed": [{"bucket": "mail-bucket", "key": "inbound/ses-message", "id": "in_handler"}], "setup_notifications": 0})
         self.assertEqual(seen["order"], ["s3", "herald"])
         self.assertEqual(seen["s3"], ("mail-bucket", "inbound/ses-message"))
-        self.assertEqual(seen["recipient"], "inbound@example.com,archive@example.com")
+        self.assertEqual(seen["recipients"], recipients)
         self.assertEqual(seen["body"], raw)
 
 

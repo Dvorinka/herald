@@ -20,11 +20,13 @@ The push contract is the same in both examples:
 ```http
 POST /v1/inbound
 Authorization: Bearer hk_...
-Content-Type: message/rfc822
-X-Herald-Rcpt-To: inbound@example.com
+Content-Type: application/json
 
-<raw RFC 822 bytes>
+{"raw":"<base64 RFC822>","recipients":["inbound@example.com"]}
 ```
 
-Herald commits the bytes before it returns `202`. A duplicate retry returns the
-original inbound id instead of firing the route again.
+Recipients stay inside the JSON array instead of a comma-separated header, so
+an attacker-controlled recipient cannot split or inject envelope recipients.
+Herald decodes the base64 body before storage, so raw retrieval is still
+byte-identical. Herald commits the bytes before it returns `202`. A duplicate
+retry returns the original inbound id instead of firing the route again.

@@ -6,6 +6,7 @@ fails, the error propagates so Lambda retries and the untouched S3 object
 remains available for replay.
 """
 
+import base64
 import json
 import os
 import urllib.error
@@ -74,21 +75,25 @@ def s3_reference(notification):
 
 
 def post_to_herald(raw, recipients, base_url, api_key, timeout=10):
+    payload = json.dumps({
+        "raw": base64.b64encode(raw).decode("ascii"),
+        "recipients": recipients,
+    }).encode("utf-8")
     request = urllib.request.Request(
         inbound_url(base_url),
-        data=raw,
+        data=payload,
         method="POST",
         headers={
             "Authorization": f"Bearer {api_key}",
-            "Content-Type": "message/rfc822",
-            "X-Herald-Rcpt-To": ",".join(recipients),
+            "Content-Type": "application/json",
         },
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             body = response.read()
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"herald inbound answered HTTP {exc.code}") from None
+        exc.close()
+        raise RuntimeError(f"herald inbound answered HTTP {exc.code}") from exc
     except urllib.error.URLError as exc:
         raise RuntimeError("herald inbound could not be reached") from exc
     try:

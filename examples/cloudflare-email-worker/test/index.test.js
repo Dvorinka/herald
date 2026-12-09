@@ -4,11 +4,13 @@ import test from "node:test";
 
 import { backupKey, inboundURL, storeThenPush } from "../src/index.js";
 
-function emailMessage(raw) {
+const testAPIKey = "test-inbound-key";
+
+function emailMessage(raw, to = "inbound@example.com") {
 	const bytes = typeof raw === "string" ? new TextEncoder().encode(raw) : raw;
 	return {
 		from: "sender@example.com",
-		to: "inbound@example.com",
+		to,
 		headers: new Headers(),
 		raw: new Response(bytes).body,
 		rawSize: bytes.byteLength,
@@ -33,9 +35,14 @@ test("inboundURL refuses plain http off loopback so the key is not exposed", () 
 	assert.throws(() => inboundURL("http://mail.example.test"), /https/);
 });
 
-test("backupKey is date-partitioned, recipient-scoped, and an eml object", () => {
+test("backupKey is date-partitioned, recipient-scoped, encoded, and an eml object", () => {
 	const key = backupKey({ to: "Inbound+List@Example.COM" }, new Date("2026-12-09T12:00:00Z"), "id-1");
-	assert.equal(key, "2026-12-09/inbound+list@example.com/id-1.eml");
+	assert.equal(key, "2026-12-09/inbound%2Blist%40example.com/id-1.eml");
+});
+
+test("backupKey cannot be shaped by commas or control characters", () => {
+	const key = backupKey({ to: "a,b\r\nx@example.com" }, new Date("2026-12-09T12:00:00Z"), "id-1");
+	assert.equal(key, "2026-12-09/a%2Cb%0D%0Ax%40example.com/id-1.eml");
 });
 
 test("stores raw in R2 before posting byte-identical bytes to herald", async () => {
@@ -55,10 +62,12 @@ test("stores raw in R2 before posting byte-identical bytes to herald", async () 
 		req.on("end", () => {
 			calls.push(["herald", req.url]);
 			assert.equal(req.method, "POST");
-			assert.equal(req.headers.authorization, "Bearer hk_test_inbound");
-			assert.equal(req.headers["content-type"], "message/rfc822");
-			assert.equal(req.headers["x-herald-rcpt-to"], "inbound@example.com");
-			seenBody = Buffer.concat(chunks);
+			assert.equal(req.headers.authorization, `Bearer ${testAPIKey}`);
+			assert.equal(req.headers["content-type"], "application/json");
+			assert.equal(req.headers["x-herald-rcpt-to"], undefined);
+			const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+			assert.deepEqual(payload.recipients, ["inbound@example.com"]);
+			seenBody = Buffer.from(payload.raw, "base64");
 			res.writeHead(202, { "content-type": "application/json" });
 			res.end(JSON.stringify({ id: "in_test" }));
 		});
@@ -67,7 +76,7 @@ test("stores raw in R2 before posting byte-identical bytes to herald", async () 
 		const result = await storeThenPush(emailMessage(raw), {
 			RAW_MAIL: bucket,
 			HERALD_URL: server.url,
-			HERALD_API_KEY: "hk_test_inbound",
+			HERALD_API_KEY: testAPIKey,
 		});
 		assert.equal(result.id, "in_test");
 		assert.equal(calls.length, 2);
@@ -80,7 +89,32 @@ test("stores raw in R2 before posting byte-identical bytes to herald", async () 
 	}
 });
 
-test("a herald failure throws so Cloudflare returns a temporary SMTP error", async () => {
+test("a recipient containing a comma stays one JSON recipient", async () => {
+	const recipient = "\"quoted,name\"@example.com";
+	let seenRecipients;
+	const server = await listen((req, res) => {
+		const chunks = [];
+		req.on("data", (chunk) => chunks.push(chunk));
+		req.on("end", () => {
+			const payload = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+			seenRecipients = payload.recipients;
+			res.writeHead(202, { "content-type": "application/json" });
+			res.end(JSON.stringify({ id: "in_test" }));
+		});
+	});
+	try {
+		await storeThenPush(emailMessage("From: sender@example.com\r\n\r\nbody\r\n", recipient), {
+			RAW_MAIL: { async put() {} },
+			HERALD_URL: server.url,
+			HERALD_API_KEY: testAPIKey,
+		});
+		assert.deepEqual(seenRecipients, [recipient]);
+	} finally {
+		await server.close();
+	}
+});
+
+test("a herald failure throws with the backup key so Cloudflare returns a temporary SMTP error", async () => {
 	const server = await listen((req, res) => {
 		res.writeHead(503, { "content-type": "application/json" });
 		res.end(JSON.stringify({ error: { code: "unavailable" } }));
@@ -90,9 +124,9 @@ test("a herald failure throws so Cloudflare returns a temporary SMTP error", asy
 			storeThenPush(emailMessage("From: sender@example.com\r\n\r\nbody\r\n"), {
 				RAW_MAIL: { async put() {} },
 				HERALD_URL: server.url,
-				HERALD_API_KEY: "hk_test_inbound",
+				HERALD_API_KEY: testAPIKey,
 			}),
-			/^Error: herald inbound answered HTTP 503$/,
+			/herald push failed after R2 backup at .*: herald inbound answered HTTP 503/,
 		);
 	} finally {
 		await server.close();
@@ -109,7 +143,7 @@ test("an R2 failure prevents the herald call", async () => {
 				},
 			},
 			HERALD_URL: "https://mail.example.test",
-			HERALD_API_KEY: "hk_test_inbound",
+			HERALD_API_KEY: testAPIKey,
 		}, async () => {
 			heraldCalls += 1;
 			return new Response("{}", { status: 202 });
