@@ -24,6 +24,8 @@ interface Props {
   className?: string;
   /** Listen mode: called each time a new wavefront leaves the bell. */
   onWave?: () => void;
+  /** Listen mode: bump it to sound the call on demand; one wavelength rushes out. */
+  kick?: number;
 }
 
 /**
@@ -31,7 +33,7 @@ interface Props {
  * the mark. Decorative, so aria-hidden. Only the overview hero and the
  * onboarding rail use it.
  */
-export function Call({ bell, mode, wave = 30, spread = 0.5, clear = 24, className = "", onWave }: Props) {
+export function Call({ bell, mode, wave = 30, spread = 0.5, clear = 24, className = "", onWave, kick = 0 }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const st = useRef<{ f: CallField; img: ImageData; buf: Uint32Array; colour: number; w: number } | null>(null);
   const anim = useRef({ phase: 0, reveal: mode === "proclaim" ? 0 : 1, visible: true });
@@ -41,6 +43,14 @@ export function Call({ bell, mode, wave = 30, spread = 0.5, clear = 24, classNam
   useEffect(() => {
     waveCb.current = onWave;
   });
+  // A kick adds one wavelength still to travel, spent fast over the next frames.
+  const rush = useRef(0);
+  const kicked = useRef(kick);
+  useEffect(() => {
+    if (kick === kicked.current) return;
+    kicked.current = kick;
+    rush.current += wave;
+  }, [kick, wave]);
 
   // Reads refs only, so it never changes identity.
   const paint = useCallback(() => {
@@ -111,13 +121,16 @@ export function Call({ bell, mode, wave = 30, spread = 0.5, clear = 24, classNam
     return () => a.stop();
   }, [mode, reduce, wave, paint]);
 
-  // Listen: one wavefront every 2.4 s while visible.
+  // Listen: one wavefront every 2.4 s while visible. During a kick's rush the
+  // wavefronts are the kicker's own, so they don't count as waves.
   useAnimationFrame((_t, delta) => {
     if (mode !== "listen" || reduce || !anim.current.visible || document.hidden) return;
-    const next = anim.current.phase + (delta / 2400) * wave;
+    const extra = rush.current > 0 ? Math.min(rush.current, (delta / 360) * wave) : 0;
+    rush.current -= extra;
+    const next = anim.current.phase + (delta / 2400) * wave + extra;
     anim.current.phase = next % wave;
     paint();
-    if (next >= wave) waveCb.current?.();
+    if (next >= wave && extra === 0) waveCb.current?.();
   });
 
   return <canvas ref={canvas} className={`call ${className}`} aria-hidden="true" data-testid="call" />;

@@ -159,7 +159,21 @@ p code, dd code {
 .hero-l .ctas { margin-top: 40px; }
 
 .stage { grid-column: 8 / span 5; position: relative; display: grid; gap: 40px; justify-items: end; }
-.stage-glyph { justify-self: start; width: 132px; height: 132px; color: var(--hero-fg); margin-left: -12px; }
+.horn {
+  justify-self: start; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 6px; margin-left: -12px; padding: 0; border: 0;
+  background: none; color: var(--hero-fg); font: inherit; cursor: pointer; border-radius: 16px;
+}
+.stage-glyph { width: 132px; height: 132px; color: var(--hero-fg); transform-origin: 30% 60%; transition: rotate 260ms var(--ease-out), scale var(--dur-fast) var(--ease-out); }
+/* The herald raises the trumpet when you reach for it, and it gives under the press. */
+.horn:hover .stage-glyph, .horn:focus-visible .stage-glyph { rotate: -7deg; }
+.horn:active .stage-glyph { scale: 0.94; }
+/* Under the trumpet, behind the bell, where the call never reaches. */
+.horn-label {
+  margin-left: 14px; font-size: 13px; font-weight: 600; color: var(--hero-muted); padding: 6px 16px 6px 10px; border-radius: 8px 0 0 8px;
+  background: color-mix(in oklab, var(--hero-bg), white 9%); clip-path: polygon(0 0, 100% 0, calc(100% - 8px) 50%, 100% 100%, 0 100%);
+  transition: color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out);
+}
+.horn:hover .horn-label, .horn:focus-visible .horn-label { color: var(--hero-fg); background: color-mix(in oklab, var(--hero-bg), white 17%); }
 .ledger {
   margin: 0; width: 100%; max-width: 440px; border-radius: var(--radius-2xl); padding: 18px 20px 8px;
   background: color-mix(in oklab, var(--hero-bg), white 5%); box-shadow: inset 0 0 0 1px var(--ink-line), 0 24px 60px -24px rgb(0 0 0 / 0.6);
@@ -232,6 +246,65 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
 .rung b { font-size: 12.5px; font-weight: 500; color: var(--fg-subtle); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ladder-note { margin-top: 18px; font-size: 14px; color: var(--fg-subtle); }
 
+/* ---------- The switchboard ---------- */
+
+.sw-wrap { margin: -16px 0 72px; }
+.sw {
+  --wires: 1;
+  position: relative; display: grid; align-items: center;
+  grid-template-columns: minmax(0, 3.3fr) minmax(48px, 1fr) minmax(0, 4fr) minmax(48px, 1fr) minmax(0, 3.3fr);
+}
+.sw-wires { position: absolute; inset: 0; overflow: visible; pointer-events: none; }
+.sw-wires path { fill: none; stroke: var(--border-strong); stroke-width: 1.5; stroke-dasharray: 3 5; transition: stroke var(--dur-slow) var(--ease-out); }
+.sw-wires path.on { stroke: var(--fg); stroke-width: 2; stroke-dasharray: none; }
+/* The message itself: a dot of ink travelling the chosen wire, in, then out. */
+.sw-wires path.sig { stroke: var(--fg); stroke-width: 7; stroke-linecap: round; stroke-dasharray: 0.01 99.99; animation: sig 2.4s cubic-bezier(0.45, 0, 0.2, 1) infinite; }
+.sw-wires path.sig-out { animation-delay: 1.2s; }
+@keyframes sig { from { stroke-dashoffset: 0; } to { stroke-dashoffset: -100; } }
+
+.sw-ways { margin: 0; padding: 0; border: 0; min-width: 0; display: grid; gap: 10px; }
+.sw-in { grid-column: 1; }
+.sw-out { grid-column: 5; }
+.sw-ways legend { padding: 0; margin-bottom: 14px; font-size: 14px; font-weight: 600; color: var(--fg-subtle); }
+.sw-chip {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; row-gap: 2px; align-items: baseline;
+  padding: 12px 16px; border-radius: var(--radius-xl); background: var(--bg); cursor: pointer;
+  box-shadow: inset 0 0 0 1px var(--border);
+  transition-property: background-color, color, box-shadow, scale; transition-duration: var(--dur-base); transition-timing-function: var(--ease-out);
+}
+.sw-chip:hover { box-shadow: inset 0 0 0 1.5px var(--fg); }
+.sw-chip:active { scale: 0.98; }
+.sw-chip input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+.sw-chip:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 3px; }
+.sw-label { font-weight: 600; font-size: 16px; letter-spacing: -0.01em; }
+.sw-since { font-family: var(--font-mono); font-size: 12px; color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+.sw-note { grid-column: 1 / -1; font-size: 13.5px; color: var(--fg-subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-chip:has(input:checked) { background: var(--bg-inverse); color: var(--bg); box-shadow: inset 0 0 0 1px var(--bg-inverse); }
+.sw-chip:has(input:checked) .sw-since, .sw-chip:has(input:checked) .sw-note { color: color-mix(in oklab, var(--bg) 70%, var(--bg-inverse)); }
+
+.sw-core {
+  grid-column: 3; position: relative; z-index: 1; border-radius: var(--radius-2xl); padding: 24px 24px 20px;
+  background: var(--hero-bg); color: var(--hero-fg); box-shadow: 0 30px 70px -36px rgb(0 0 0 / 0.55);
+}
+:root[data-theme="dark"] .sw-core { box-shadow: inset 0 0 0 1px var(--border); }
+.sw-core-head { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: var(--tracking-tight); }
+.sw-glyph { width: 26px; height: 26px; }
+.sw-parts { list-style: none; margin: 18px 0 20px; padding: 0; display: grid; gap: 8px; font-size: 14.5px; color: var(--hero-muted); }
+.sw-parts li { display: flex; gap: 10px; align-items: baseline; }
+.sw-parts li::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; translate: 0 -2px; }
+.sw-events { display: grid; gap: 6px; padding-top: 16px; box-shadow: 0 -1px 0 var(--ink-line); }
+.sw-events code { display: grid; gap: 1px; font-size: 13px; color: var(--hero-fg); }
+.sw-events code > span { color: var(--hero-muted); overflow-wrap: anywhere; }
+.sw-events b { font-weight: 500; color: var(--hero-fg); display: inline-block; animation: stamp 420ms var(--ease-out); }
+@keyframes stamp { from { opacity: 0; translate: 0 -5px; } }
+
+.sw-say { margin-top: 36px; max-width: 46em; color: var(--fg-muted); min-height: 3.1em; }
+.sw-say b { color: var(--fg); font-weight: 600; }
+@media (prefers-reduced-motion: reduce) {
+  .sw-wires path.sig { display: none; }
+  .sw-events b { animation: none; }
+}
+
 /* ---------- Black and white ---------- */
 
 .bw { padding: 0 0 136px; background: var(--bg-sunken); box-shadow: 0 -1px 0 var(--border), 0 1px 0 var(--border); }
@@ -241,8 +314,18 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
 .bw-head { grid-column: 1 / span 5; display: grid; gap: 20px; align-content: start; }
 .bw-head p { color: var(--fg-muted); }
 .bw-head p.quiet { color: var(--fg); font-weight: 500; }
-.tinctures { grid-column: 7 / span 6; display: grid; gap: 24px; transition: filter 500ms var(--ease-out); }
-.tinctures.ink-only { filter: grayscale(1); }
+.tinctures { grid-column: 7 / span 6; display: grid; gap: 24px; }
+/* The switch takes colour out of the whole page: every tincture becomes one ink grey, so only hatch and shape are left. */
+:root[data-ink-only] {
+  --ink-grey: color-mix(in oklab, var(--fg) 56%, var(--bg));
+  --azure: var(--ink-grey); --vert: var(--ink-grey); --or: var(--ink-grey); --gules: var(--ink-grey); --purpure: var(--ink-grey);
+  --azure-text: var(--fg-muted); --vert-text: var(--fg-muted); --or-text: var(--fg-muted); --gules-text: var(--fg-muted); --purpure-text: var(--fg-muted);
+}
+:root[data-ink-only] img { filter: grayscale(1); }
+/* The pass of the print head: the ink-only page prints down over the coloured one. */
+::view-transition-old(root) { animation: none; }
+::view-transition-new(root) { animation: print-pass 900ms cubic-bezier(0.45, 0, 0.2, 1); }
+@keyframes print-pass { from { clip-path: inset(0 0 100% 0); } }
 .legend-l { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .legend-l li { display: grid; grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 16px; align-items: center; padding: 12px; border-radius: var(--radius-xl); background: var(--bg); box-shadow: inset 0 0 0 1px var(--border); }
 .legend-l .tinct { grid-row: 1 / span 2; width: 64px; height: 64px; border-radius: var(--radius-md); }
@@ -270,6 +353,8 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
 }
 .mono-switch[aria-pressed="true"] .knob { background: var(--fg); box-shadow: none; }
 .mono-switch[aria-pressed="true"] .knob::after { translate: 16px 0; background: var(--bg); }
+.mono-note { font-size: 14px; color: var(--fg-muted); min-height: 1.5em; }
+.mono-note:empty { display: none; }
 
 /* ---------- Dashboard ---------- */
 
@@ -289,6 +374,7 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
 .tab-pennant { border-radius: 10px 0 0 10px; }
 .frame { margin: 0; }
 .frame-img {
+  transform-origin: 50% 100%;
   position: relative; aspect-ratio: 2880 / 1800; border-radius: var(--radius-2xl); overflow: hidden; background: var(--bg-sunken);
   box-shadow: 0 0 0 1px oklch(0 0 0 / 0.1), 0 40px 90px -40px rgb(0 0 0 / 0.35);
 }
@@ -310,7 +396,20 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
 .term .code-bar { color: var(--hero-muted); padding: 14px 12px 0 22px; }
 .term pre { padding: 14px 22px 24px; font-size: 14px; line-height: 1.85; }
 .term .ps { color: var(--hero-muted); user-select: none; }
+.term .cmd, .term .out, .term .prompt { display: block; width: fit-content; }
 .term .out { color: var(--hero-muted); }
+.term .prompt { display: none; }
+/* Typed out once, line by line, the first time the terminal is in view. */
+.term.armed .prompt { display: block; opacity: 0; }
+.term.armed .cmd { clip-path: inset(0 100% 0 0); }
+.term.armed .out { opacity: 0; }
+/* Delay, duration and steps come inline, per line. */
+.term.play .cmd { animation-name: type; animation-fill-mode: forwards; }
+.term.play .out, .term.play .prompt { animation: show 160ms var(--ease-out) forwards; }
+.term .caret { display: inline-block; width: 0.6em; height: 1.15em; vertical-align: -0.2em; background: currentColor; animation: blink 1.1s steps(1) infinite; }
+@keyframes type { to { clip-path: inset(0 0 0 0); } }
+@keyframes show { to { opacity: 1; } }
+@keyframes blink { 50% { opacity: 0; } }
 .term .copy { color: var(--hero-muted); }
 .term .copy:hover { background: rgb(255 255 255 / 0.08); color: var(--hero-fg); }
 .facts { grid-column: 9 / span 4; margin: 0; display: grid; align-content: start; }
@@ -330,15 +429,22 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
 .not .what { position: relative; justify-self: start; grid-column: 1 / span 6; font-size: clamp(28px, 3.4vw, 46px); line-height: 1.05; font-weight: 620; letter-spacing: -0.035em; }
 .not .why { grid-column: 7 / span 6; color: var(--fg-muted); }
 /* Struck from the roll as it scrolls in: what herald will not become, crossed out in ink. */
-.not .strike { position: absolute; left: -0.06em; right: -0.06em; top: 54%; height: max(3px, 0.07em); background: var(--fg); transform-origin: left center; border-radius: 2px; }
+.not .strike { position: absolute; left: -0.06em; right: -0.06em; top: 54%; height: max(3px, 0.07em); background: var(--fg); transform-origin: left center; border-radius: 2px; display: block; }
 
 /* ---------- Close and footer ---------- */
 
-.close { padding: 64px 0 152px; }
-.close-in { display: grid; gap: 24px; justify-items: start; }
-.close-in h2 { max-width: 12em; }
-.close-in p { max-width: 36em; color: var(--fg-muted); }
-.close-in .ctas { margin-top: 12px; }
+.close {
+  --close-pad: 152px;
+  position: relative; isolation: isolate; overflow: hidden; padding: var(--close-pad) 0 160px;
+  background: var(--hero-bg); color: var(--hero-fg);
+}
+.close canvas.call { color: var(--hero-fg); opacity: 0.7; z-index: -1; }
+.close-in { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; row-gap: 24px; align-items: start; }
+.close-in > * { grid-column: 1 / span 6; }
+.close-glyph { grid-column: 9 / span 2; grid-row: 1 / span 4; align-self: center; width: 128px; height: 128px; color: var(--hero-fg); }
+.close-in h2 { max-width: 12em; font-size: clamp(40px, 5.4vw, 80px); line-height: 0.98; letter-spacing: -0.045em; }
+.close-in p { max-width: 34em; color: var(--hero-muted); }
+.close-in .ctas { margin-top: 16px; }
 
 .foot { padding: 56px 0 72px; box-shadow: 0 -1px 0 var(--border); font-size: 15px; }
 .foot-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); column-gap: 24px; row-gap: 32px; }
@@ -355,13 +461,35 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
 .lost h1 { font-size: clamp(40px, 6vw, 72px); line-height: 1; font-weight: 650; letter-spacing: -0.045em; }
 .lost p { color: var(--fg-muted); }
 
+@media (prefers-reduced-motion: reduce) {
+  .frame-img { transform: none !important; }
+  .stage-glyph { transition: none; }
+  .not .strike { transform: none !important; }
+  .not .what > span { opacity: 0.5 !important; }
+  .term .caret { animation: none; }
+}
+
 /* ---------- Narrower screens ---------- */
 
 @media (max-width: 1100px) {
   .hero-copy { grid-column: 1 / -1; }
   .stage { grid-column: 1 / -1; margin-top: 56px; grid-template-columns: auto minmax(0, 440px); justify-content: space-between; align-items: center; justify-items: stretch; }
-  .stage-glyph { width: 104px; height: 104px; margin-left: 0; }
+  .stage-glyph { width: 104px; height: 104px; }
+  .horn { margin-left: 0; }
   .split > .device-card { position: static; }
+  /* Stacked: ways in, the core, ways out, joined by one wire each. */
+  .sw { --wires: 0; grid-template-columns: minmax(0, 1fr); row-gap: 40px; }
+  .sw-wires { display: none; }
+  .sw-in, .sw-out, .sw-core { grid-column: 1; }
+  .sw-ways { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sw-ways legend { grid-column: 1 / -1; }
+  .sw-core { max-width: 520px; width: 100%; justify-self: center; }
+  .sw-core::before, .sw-core::after {
+    content: ""; position: absolute; left: 50%; width: 2px; height: 40px; background: var(--fg);
+  }
+  .sw-core::before { bottom: 100%; }
+  .sw-core::after { top: 100%; }
+  .close-glyph { grid-column: 10 / span 3; width: 96px; height: 96px; }
   /* Stacked, the call starts at the mark and stays behind the ledger, never behind the copy. */
   .hero-l canvas.call { top: auto; height: 640px; mask-image: linear-gradient(transparent, #000 160px); }
 }
@@ -377,6 +505,10 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
   .not .what, .not .why { grid-column: 1; }
   .foot-brand { grid-column: 1 / -1; }
   .foot nav { grid-column: span 6; }
+  .close-in > * { grid-column: 1 / -1; }
+  .close-glyph { grid-row: auto; justify-self: start; width: 72px; height: 72px; }
+  /* Stacked, the call stays in the band beside the mark and never runs behind the copy. */
+  .close canvas.call { mask-image: linear-gradient(#000 0 calc(var(--close-pad) + 56px), transparent calc(var(--close-pad) + 104px)); }
 }
 
 @media (max-width: 720px) {
@@ -391,6 +523,7 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
   .btn-call { padding-left: 18px; }
   .stage { grid-template-columns: minmax(0, 1fr); margin-top: 48px; gap: 28px; }
   .stage-glyph { width: 76px; height: 76px; }
+  .horn-label { margin-left: 4px; }
   .hero-l canvas.call { height: 540px; mask-image: linear-gradient(transparent, #000 100px); }
   .ledger { max-width: none; }
   .how, .dash, .not { padding: 96px 0 80px; }
@@ -414,5 +547,9 @@ h3 { font-size: 30px; line-height: 1.15; font-weight: 620; letter-spacing: -0.02
   .rung:nth-child(odd) b { translate: 0 18px; }
   .rail { height: 80px; }
   .receipt li.ack .k::after { display: table; margin: 6px 0 0; }
-  .close { padding: 40px 0 96px; }
+  .close { --close-pad: 88px; padding-bottom: 104px; }
+  .close canvas.call { opacity: 0.45; }
+  .sw-wrap { margin-bottom: 48px; }
+  .sw-ways { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .sw-chip { padding: 10px 14px; }
 }

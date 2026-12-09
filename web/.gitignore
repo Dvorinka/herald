@@ -5,3 +5,4 @@ playwright-report/
 *.tsbuildinfo
 dist-site/
 .runway/
+dist-site-ssr/

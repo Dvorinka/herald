@@ -19,6 +19,13 @@ export function Hero() {
   const reduce = useReducedMotion();
   const [mode, setMode] = useState<"proclaim" | "listen">("proclaim");
   const [count, setCount] = useState(SHOWN);
+  const [kick, setKick] = useState(0);
+  // Pressing the trumpet announces the next event now, with a rush of sound.
+  const sound = () => {
+    setKick((k) => k + 1);
+    setCount((c) => c + 1);
+  };
+  const latest = HEARD[(count - 1) % HEARD.length];
 
   useEffect(() => {
     const t = window.setTimeout(() => setMode("listen"), 1600);
@@ -29,7 +36,7 @@ export function Hero() {
 
   return (
     <section className="hero-l on-ink" id="top" aria-labelledby="hero-title">
-      <Call bell={glyph} mode={reduce ? "still" : mode} wave={34} spread={0.62} clear={40} onWave={() => setCount((c) => c + 1)} />
+      <Call bell={glyph} mode={reduce ? "still" : mode} wave={34} spread={0.62} clear={40} kick={kick} onWave={() => setCount((c) => c + 1)} />
       <div className="wrap hero-grid">
         <div className="hero-copy">
           <a className="status-pill" href={doc("ROADMAP.md")}>
@@ -52,7 +59,13 @@ export function Hero() {
         </div>
 
         <div className="stage">
-          <Glyph ref={glyph} className="stage-glyph" />
+          <button type="button" className="horn" onClick={sound}>
+            <Glyph ref={glyph} className="stage-glyph" />
+            <span className="horn-label">Sound the call</span>
+          </button>
+          <span className="sr-only" aria-live="polite">
+            {kick > 0 && latest ? `Announced ${latest.type} for ${latest.subject}` : ""}
+          </span>
           <figure className="ledger">
             <figcaption>
               <span>What your app hears</span>
