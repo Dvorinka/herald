@@ -26,6 +26,8 @@ Design: `docs/design/system.md` and `docs/design/ui.md`.
 | Where | What |
 |---|---|
 | `api/openapi.yaml` | The contract. Backend and dashboard both follow it; change it first. |
+| `docs/transports.md` | Every way mail gets in and out. A new source or provider follows its checklist. |
+| `docs/competitors/` | What Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare do, and what herald learns from them (ideas only). |
 | `cmd/herald/` | The binary: `serve`, `migrate up\|down\|status`, `init <slug>`. Env config in `config.go`. |
 | `internal/api/` | Gin. `router.go` registers routes; `middleware.go` has the error shape (`fail`), request ids, access log, recovery, API-key auth (`authenticate`, `need(scope)`, `keyOf(c).ProjectID`). One file per feature. |
 | `internal/store/` | pgx queries, handwritten, one file per entity. `ErrNotFound`, `ErrExists`. |

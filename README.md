@@ -9,7 +9,7 @@
 [![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 [![status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange.svg)](ROADMAP.md)
 
-Self-hosted email, done properly. **Send** transactional and bulk mail through SES or any SMTP relay, **receive** inbound mail as raw RFC822 over authenticated push — no port 25 anywhere — **track** every delivery transition, and **notify** your app with signed webhooks. One Go binary and PostgreSQL, nothing else. See [how it fits together](docs/architecture.md).
+Self-hosted email, done properly. **Send** transactional and bulk mail through SES, any SMTP relay or the provider you already use. **Receive** inbound mail as raw RFC822, whichever way you route it: pushed over HTTPS with port 25 closed, or straight to herald on port 25. **Track** every delivery transition, and **notify** your app with signed webhooks. One Go binary and PostgreSQL, nothing else. See [how it fits together](docs/architecture.md).
 
 ![herald — the town crier for your application's mail](assets/hero.png)
 
@@ -26,17 +26,30 @@ Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), 
    and verify each one the way the brief specifies.
    ```
 
-2. **Contribute as a human.** Read [CONTRIBUTING.md](CONTRIBUTING.md) — the two rules that matter: small diffs, and the clean-room license policy. Then pick anything unchecked in [ROADMAP.md](ROADMAP.md) and open an issue before writing code.
+2. **Contribute as a human.** Pick anything unchecked in [ROADMAP.md](ROADMAP.md), or bring your own idea. Say hello in an issue so nobody builds the same thing twice; we answer every one. [CONTRIBUTING.md](CONTRIBUTING.md) has the two rules that matter: small diffs, and the clean-room license policy.
 
 3. **Just watching.** Star the repo and check back — the first consumer is a production application, so v0.1 ships when it's proven, not before.
 
 ## What it does
 
 - **Send** — `POST /v1/emails` with idempotency keys, delivered through SES or any STARTTLS relay
-- **Receive** — providers push raw RFC822 to `POST /v1/inbound`; SES+Lambda, Cloudflare Email Workers, Mailgun Routes, anything that can POST. Stored before acknowledged — never bounced because herald was briefly down
+- **Receive** — raw RFC822 in, from whatever you point at herald: a push to `POST /v1/inbound` from a Cloudflare Email Worker, SES or a script, or herald's own MX on port 25. Stored before it is acknowledged, so it never bounces because herald was briefly down
 - **Suppress** — bounce/complaint list enforced before every send, not after
 - **Notify** — signed outbound webhooks (`email.*`, `inbound.*`) using the Standard Webhooks signature scheme
 - **Verify** — domains with exact SPF/DKIM/DMARC records to publish
+
+## Your route, your choice
+
+How mail reaches herald and how it leaves are choices, not requirements. Every transport lands in the same core, so events, suppressions, webhooks and raw retrieval work the same whichever you pick, and a domain can use more than one.
+
+| | Ways in | Ways out |
+|---|---|---|
+| v0.1 | HTTPS push: Cloudflare Email Worker, SES, a script, `curl` | Amazon SES, any SMTP relay |
+| v0.2 | herald as your MX on port 25; SMTP submission for apps that only speak SMTP | A local MTA (Postfix, Stalwart) through the relay path |
+| v0.4 | Provider webhooks (SES via S3, Mailgun, Postmark, SendGrid); pulling from an IMAP mailbox | |
+| v0.5 | | Provider APIs (Postmark, Mailgun, SendGrid, Brevo, Scaleway, Cloudflare, Resend); direct delivery to the recipient's server |
+
+No port 25 needed, and port 25 if you want it. The design and the reasoning are in [docs/transports.md](docs/transports.md); something missing from the table is a [Discussion](https://github.com/Dvorinka/herald/discussions) away.
 
 ## The dashboard
 
@@ -73,9 +86,9 @@ Each screen leads with one picture of its state and keeps the raw data a click a
 
 Composed for a 390 px screen, not squeezed onto one. The screens show the dashboard's development mock with fictional data; `cd web && pnpm screens` takes them again.
 
-## What it deliberately isn't
+## What it won't do
 
-Not an MTA — delivery stays on providers that already solved deliverability. Not a workflow builder, not an IMAP mailbox, not a SaaS billing plane. The [non-goals](ROADMAP.md#non-goals) are deliberate; PRs implementing them will be closed kindly but firmly.
+Lose a message: inbound is stored before it is acknowledged and outbound before it is attempted. Phone home: no telemetry leaves your server. Lock you in: the code is MIT and the transport is yours to change. A few things are [not planned yet](ROADMAP.md#not-planned-yet), each with the reason; if you need one, tell us why in a Discussion, because a real use case is how things get onto the roadmap.
 
 ## The API at a glance
 
@@ -108,6 +121,8 @@ Full contract: [docs/api.md](docs/api.md).
 ## Docs
 
 - [Architecture](docs/architecture.md) — positioning, clean-room policy, data model
+- [Transports](docs/transports.md) - every way mail gets in and out, and how to add one
+- [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Design system](docs/design/system.md) and [screens](docs/design/ui.md) — what the dashboard in `web/` is built from
@@ -117,7 +132,7 @@ Full contract: [docs/api.md](docs/api.md).
 
 ## Contributing
 
-Contributions welcome — read [CONTRIBUTING.md](CONTRIBUTING.md) first. Questions and ideas go to [Discussions](https://github.com/Dvorinka/herald/discussions), bugs through the issue templates, security issues privately per [SECURITY.md](SECURITY.md).
+Contributions are welcome, and so are requests. We answer every issue and pull request, and most requests that come with a real use case get built. Start with [CONTRIBUTING.md](CONTRIBUTING.md). Questions and ideas go to [Discussions](https://github.com/Dvorinka/herald/discussions), bugs through the issue templates, security issues privately per [SECURITY.md](SECURITY.md).
 
 ## License
 

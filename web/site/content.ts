@@ -83,8 +83,8 @@ export const SCREENS = [
 export type ScreenId = (typeof SCREENS)[number]["id"];
 
 export const NOT = [
-  { what: "A mail server", why: "No port 25, no IP warm-up, no blocklist duty. SES or your SMTP relay does the last mile." },
-  { what: "A workflow builder", why: "A triggered email when an event happens, yes. A canvas of boxes and arrows, never." },
-  { what: "A mailbox", why: "No IMAP and no inbox UI. Raw messages are stored for your app, not for people to read." },
-  { what: "A billing plane", why: "One deployment, your projects. Multi-tenant SaaS is not the job." },
+  { what: "Lose a message", why: "Inbound is stored before it is acknowledged, outbound before it is attempted. A crash means a delay, never a gap." },
+  { what: "Phone home", why: "No telemetry. Nothing about your mail or how you use herald leaves your server." },
+  { what: "Tie you to one provider", why: "SES, any SMTP relay, or your own port 25. Change the route per domain and your app never notices." },
+  { what: "Meter your mail", why: "No plans, no quotas, no daily cap. If a provider carries your mail, theirs is the only bill." },
 ];

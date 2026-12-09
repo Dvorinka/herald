@@ -1,28 +1,37 @@
 # Contributing to herald
 
-Thanks for considering a contribution. Herald is young, which means two
-things: your input shapes it, and the bar for consistency is set right now —
-these guidelines are how we keep it coherent.
+Thanks for considering a contribution. Herald is young, which means your
+input shapes it. We reply to every issue and pull request, we fix what you
+report, and most feature requests that come with a real use case get built,
+often by us. You don't need to write code to help: a clear issue about what
+you're trying to do is a contribution.
 
 ## Before you start
 
-1. Read [ROADMAP.md](ROADMAP.md) — several categories are **deliberate
-   non-goals** (workflow automation, IMAP, mailbox UI, SaaS billing).
-   PRs implementing non-goals will be closed regardless of quality.
-2. Read [docs/architecture.md](docs/architecture.md) — positioning
-   (control plane, not an MTA) and the clean-room policy are not negotiable.
-3. For anything beyond a small fix, open an issue first and get a yes.
-   Unsolicited large PRs are the most common way contributors waste their
-   own time.
+1. Skim [ROADMAP.md](ROADMAP.md). If what you want is already planned, say
+   so on the issue; a real user asking moves it up. The short
+   [not planned yet](ROADMAP.md#not-planned-yet) list explains what herald
+   isn't building and why. If you need one of those, tell us your use case
+   in a Discussion; that is how things come off the list.
+2. Read [docs/architecture.md](docs/architecture.md) for how the pieces fit,
+   and [docs/transports.md](docs/transports.md) if you want to add a way for
+   mail to get in or out. A new provider or source is the easiest
+   self-contained PR in the repo.
+3. For anything beyond a small fix, open an issue first and say what you plan
+   to build. We answer quickly, help shape the approach, and it saves you
+   rewriting a large PR. The clean-room policy below is the one rule we can't
+   bend.
 
 ## License hygiene — read this before writing code
 
 Herald is MIT-licensed and stays that way. That imposes one hard rule:
 
 - **Never copy code** from AGPL-3.0 projects (Plunk, useSend), clause-restricted
-  projects (Reloop — Apache-2.0 + non-compete clause), or proprietary products
-  (Resend). API shapes may follow de-facto conventions; implementations must
-  be original.
+  projects (Reloop — Apache-2.0 plus use restrictions), or proprietary products
+  (Resend). Nightmail is MIT, but herald's code stays original too. API shapes
+  may follow de-facto conventions; implementations must be original. What each
+  of these is, and what herald may learn from it, is in
+  [docs/competitors/](docs/competitors/README.md).
 - Dependencies must be permissively licensed (MIT, Apache-2.0, BSD, ISC).
   If you want to add one, name it in the PR description and justify why the
   standard library doesn't cover it.
@@ -78,11 +87,13 @@ the PR title the commit subject, so write the title like a commit message.
 
 ## Review & merge
 
-- Reviews are direct and technical — nothing personal, same standard for everyone
+- Every PR gets a reply, usually within a few days. Reviews are direct and
+  technical — nothing personal, same standard for everyone
 - Squash-merge is the default; keep the PR title meaningful
-- Maintainers may push small fixes to your branch to unblock merge
-- No response in 14 days on review feedback → PR may be closed as stale;
-  reopening is always fine
+- Maintainers often push small fixes to your branch themselves rather than
+  ask for another round
+- No response in 14 days on review feedback → we may finish the PR ourselves
+  (crediting you) or close it as stale; reopening is always fine
 
 ## Recognition
 

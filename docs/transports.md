@@ -1,0 +1,329 @@
+# Transports
+
+How mail gets into herald and out of it. This is the design every transport
+follows. The release each one ships in is in the [plan](#release-plan) at the
+end and in [ROADMAP.md](../ROADMAP.md).
+
+## The idea
+
+Herald has a **fixed core** and **interchangeable edges**.
+
+The core stays the same whichever transport carries the mail: the API, the
+store-before-acknowledge rule, the outbox, suppressions, the event log,
+webhooks, raw retrieval and the dashboard. A transport only moves bytes
+across the edge. It never adds its own events, tables for messages, or
+special cases in the core.
+
+So the operator picks how mail travels, and the app sees the same thing
+either way:
+
+- **Port 25 is a choice, not a requirement.** Keep it closed and have a
+  provider push mail to you over HTTPS, or open it and let herald be your MX.
+- **Delivery is a choice too.** Hand mail to SES, to any SMTP relay, to a
+  provider's API, or let herald deliver straight to the recipient's server.
+- **Mix them.** A domain can receive through its MX and a push fallback at
+  once, and send through one provider with another as failover.
+
+The defaults favour the least operational work, which means push in and a
+provider out. They are defaults, not limits.
+
+```
+INBOUND
+  push      HTTPS POST /v1/inbound ──┐
+  smtp      herald as your MX, :25 ──┤
+  provider  a provider's webhook ────┼──> store raw, then acknowledge ──> core
+  imap      pull from a mailbox ─────┘
+
+OUTBOUND
+  POST /v1/emails ──────────┐                           ┌──> ses         Amazon SES
+                            ├──> suppressions, outbox ──┼──> smtp        any relay, or a local MTA
+  submission  :587 / :465 ──┘                           ├──> http:*      a provider's API
+                                                        ├──> cloudflare  Email Service
+                                                        └──> direct      to the recipient's MX
+```
+
+## What every transport shares
+
+This is the contract. A transport that breaks one of these rules does not
+ship.
+
+| Rule | Inbound sources | Outbound providers |
+|---|---|---|
+| Durability | Acknowledge only after the raw bytes are committed: the `202`, the `250` to `DATA`, the IMAP flag or delete. On any failure, answer so the sender retries. | The message is in the outbox before the first attempt. A crash mid-send retries, it never loses the message. |
+| Suppressions | n/a | Checked on every recipient before handoff, whichever provider it is (ROADMAP §4.7). |
+| Duplicates | Dedupe on `Message-ID` plus SHA-256 of the raw bytes. Pushers and MTAs both retry. | `Idempotency-Key` on the API, `Message-ID` on submission. |
+| Events | `inbound.received` and `inbound.failed`, with `data.source` naming the source. | The `email.*` events, with `data.provider` naming the provider. |
+| Raw | `GET /v1/inbound/:id/raw` is byte-identical, whatever the source. | The provider's raw response is kept on the event. |
+| Errors | Size and auth failures store nothing and are refused at the door. | Every error is classed as transient (retry with backoff) or permanent (`failed`). |
+| Size | One limit for every source: 40 MB by default. | The provider's own limit, checked before handoff. |
+| Secrets | Ingest tokens and mailbox credentials are hashed or encrypted, write-only, never logged. | Same for provider credentials and DKIM keys. |
+
+## Inbound sources
+
+### `push`: HTTPS (v0.1)
+
+A pusher sends the raw message to `POST /v1/inbound` with an ingest token.
+See [docs/api.md](api.md#inbound).
+
+- **Pick it when** port 25 is closed or you'd rather not run it: a laptop, a
+  home lab, a platform without inbound TCP, or a provider already holds your
+  MX.
+- **Pushers:** a Cloudflare Email Routing Worker (free on every Cloudflare
+  plan), SES with a Lambda, a cron script, or `curl`. Importing old mail is
+  just pushing it: a script that posts each `.eml` file.
+- **Acknowledges with** `202` after commit. A pusher retries on anything
+  else. The Cloudflare Worker template also writes to its own R2 bucket
+  first, so herald being down means a delay, not a loss.
+
+### `smtp`: herald is your MX (v0.2)
+
+Herald listens for SMTP itself, so the sending server talks to herald
+directly with nothing in between.
+
+- **Pick it when** you have a host with a public IP and want no third party
+  on the inbound path. Inbound port 25 is open on most VPS providers. Clouds
+  usually block *outbound* 25, which matters only for `direct` delivery.
+- **Setup:** set `HERALD_SMTP_MX_ADDR` (for example `:2525`), map port 25 to
+  it in Compose so the process never needs root, and publish
+  `MX 10 mx.example.com` for each receiving domain. The domain screen shows
+  the record to publish and checks it, the same way it checks SPF and DKIM.
+- **Acknowledges with** `250` to `DATA`, sent only after the commit. If the
+  database is unavailable herald answers `451 4.3.0`, and the sending server
+  retries for days, so nothing bounces.
+- **Refuses at the door:** an unknown domain gets `550 5.7.1` (herald is
+  never an open relay), an unknown address on a domain without a catch-all
+  gets `550 5.1.1`, a message over the limit gets `552 5.3.4` (advertised
+  with `SIZE`).
+- **TLS:** offers STARTTLS with a certificate from files or from ACME. TLS
+  is opportunistic by default, as for any MX. Hosting an MTA-STS policy and
+  ingesting TLS-RPT reports are in v0.5.
+- **Authentication results:** SPF, DKIM, DMARC and ARC are checked and kept
+  on the message as metadata. By default they never cause a rejection; the
+  routing rules (v0.4) can act on them.
+- **Abuse limits:** connection caps per IP, the RFC 5321 command timeouts,
+  and a limit on recipients per message. Herald does not scan for spam or
+  viruses itself. An optional rspamd hook, called over its HTTP API, is
+  planned for v0.4.
+- **Many recipients** share one stored raw message with one envelope listing
+  them all.
+
+### `provider`: a provider's inbound webhook (v0.4)
+
+An adapter per provider receives that provider's own inbound format, checks
+that the request really came from the provider, pulls out the raw message and
+envelope, and hands them to `Accept`. Herald still answers `2xx` only after
+the commit.
+
+| Provider | How the raw message arrives |
+|---|---|
+| Amazon SES | A receipt rule writes to S3 and notifies SNS. Herald reads the object from S3, so no Lambda is needed. |
+| Mailgun | A route forwards to a URL ending in `mime`, which posts the full message as `body-mime`. |
+| Postmark | The inbound webhook carries the raw message when the server's raw-content option is on. |
+| SendGrid | Inbound Parse with the raw option posts the full message as one field. |
+| Cloudflare | Email Routing to a Worker, which is the `push` source with a template. |
+
+Each adapter ships only when it has been tested against the provider's real
+payload, recorded as a fixture with fictional data. The spec gains one route
+per adapter when that adapter lands, and never before.
+
+### `imap`: pull from a mailbox (v0.4)
+
+Herald logs in to an existing mailbox and takes in what arrives there.
+
+- **Pick it when** you can't touch the domain's MX, such as a corporate
+  mailbox or a shared support inbox, or you want a mailbox's history in
+  herald.
+- **How:** IMAP over TLS, using IDLE where the server supports it and polling
+  otherwise. Herald fetches with `BODY.PEEK[]` so nothing is marked read
+  early.
+- **Acknowledges by** acting only after the commit: it sets a flag, moves the
+  message to a folder, or deletes it, whichever the operator chooses.
+  `UIDVALIDITY` plus UID is the cursor, so a restart resumes where it
+  stopped.
+- **Envelope:** IMAP has none, so the recipient comes from `Delivered-To` or
+  `X-Original-To`, or is fixed per source.
+- **Sign-in:** a password or app password, or OAuth2 (`XOAUTH2`) for Gmail
+  and Microsoft 365. Microsoft 365 no longer allows passwords over IMAP.
+  Credentials are encrypted at rest and write-only.
+
+## Outbound providers
+
+### `ses` (v0.1)
+
+Amazon SES through its SMTP interface, with credentials derived from an IAM
+key. SES costs about $0.10 per 1,000 emails, which makes it the cheapest
+reliable default. Delivery feedback arrives over SNS (v0.2). The SES v2 HTTP
+API follows when per-message configuration sets are needed (ROADMAP §11).
+
+### `smtp`: any relay (v0.1)
+
+Any server that accepts authenticated SMTP with STARTTLS or implicit TLS.
+That covers almost every provider from day one: Postmark, Mailgun, SendGrid,
+Brevo, Scaleway TEM, Cloudflare Email Service, Google Workspace's relay, a
+mailbox provider's SMTP, or your own Postfix, Stalwart or KumoMTA.
+
+- **A local MTA** is how you deliver directly before `direct` exists. Run
+  Postfix or Stalwart next to herald and point an `smtp` provider at it, with
+  herald signing DKIM. v0.2 ships a Compose profile and a guide for this.
+- **Feedback:** bounces come back as DSNs to a VERP return path on
+  `bounces.<your domain>`, which reaches herald through any inbound source
+  (v0.2). A provider's own event webhook can be added when its HTTP adapter
+  lands.
+
+### `http:<provider>`: a provider's API (v0.5)
+
+Adapters for Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare
+Email Service, Resend and the SES v2 API. Their APIs already work through
+`smtp`. An adapter adds native message ids, tags, and the provider's event
+webhook, so delivered, bounced and complained events arrive without DSN
+parsing.
+
+### `cloudflare`: Email Service (v0.5)
+
+Cloudflare's sending service (public beta since April 2026) through its REST
+API. It suits an operator who already runs on Cloudflare. It needs the
+Workers Paid plan and has a 5 MiB message limit. See
+[competitors/cloudflare.md](competitors/cloudflare.md).
+
+### `direct`: herald delivers itself (v0.5)
+
+Herald looks up the recipient's MX and delivers over port 25, with no
+provider in between.
+
+- **Pick it when** you have a clean IP, outbound port 25 open, reverse DNS
+  that matches your HELO name, and modest volume. It suits a home lab, an
+  internal tool, or a team that wants no third party at all.
+- **What herald does:** one queue per destination domain, kept in Postgres
+  like the rest of the outbox. It tries MX hosts in preference order, uses
+  STARTTLS when offered, enforces MTA-STS where a domain publishes it, signs
+  DKIM, and limits concurrency and rate per destination. A `4xx` retries on
+  the RFC 5321 schedule for up to five days. A `5xx` is a bounce at once,
+  with the server's reply on the event.
+- **`herald doctor direct`** checks before the first send: it tests outbound
+  25, reverse DNS and forward-confirmed DNS, that the HELO name matches, that
+  SPF includes the IP, and the common blocklists. The dashboard shows what is
+  missing, and you can still send.
+- IP pools and warm-up schedules for high volume stay
+  [beyond 1.0](../ROADMAP.md#beyond-10--considered-not-committed).
+
+## Submission: apps that only speak SMTP (v0.2)
+
+Many tools can only send over SMTP, for example WordPress, Ghost, Gitea,
+Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
+(implicit TLS).
+
+- **Login:** any username, with an `hk_` key that has the `send` scope as the
+  password. A key that can do more than send is refused, so a leaked app
+  config can't read mail.
+- **Same path as the API:** the message becomes an email record exactly like
+  `POST /v1/emails`. It gets the suppression check, the outbox, events and
+  webhooks. `MAIL FROM` must be on a verified domain of the key's project.
+- **Acknowledges with** `250` after commit, and the reply carries the email
+  id. Within 24 hours the same `Message-ID` from the same key returns the
+  same email, like an idempotency key.
+
+## Feedback: how delivery status comes back
+
+| Provider | Channel | Arrives in |
+|---|---|---|
+| `ses` | SNS notifications, signature-verified | v0.2 |
+| `smtp` | DSNs to the VERP return path, through any inbound source | v0.2 |
+| `http:*` | The provider's event webhook | v0.5 |
+| `direct` | The SMTP reply at once, then DSNs for anything later | v0.5 |
+| any | Complaint reports (ARF) through an inbound source | v0.5 |
+
+Every channel maps onto the same events: `email.delivered`, `email.delayed`,
+`email.bounced` and `email.complained`.
+
+## Choosing
+
+| Your situation | Inbound | Outbound |
+|---|---|---|
+| Laptop or home lab, no public IP | `push` from a Cloudflare Worker, or `imap` | `ses` or `smtp` |
+| A VPS, and no third party on the inbound path | `smtp` (MX) | `ses` or `smtp` |
+| Already on Mailgun, Postmark or SendGrid | `provider`, or `push` | `smtp` now, `http:*` later |
+| Can't change the MX | `imap` | `smtp` through that mailbox's server |
+| A tool that only speaks SMTP | n/a | `submission` into herald, then any provider |
+| Clean IP, low volume, no providers at all | `smtp` (MX) | `direct` |
+| Everything already runs on Cloudflare | `push` from a Worker | `cloudflare` |
+
+## Selecting per domain
+
+- A **receiving domain** lists its sources. Several at once is normal, for
+  example MX plus a push fallback, and the dedupe rule absorbs the overlap.
+- A **sending domain** has a provider and, from v0.5, a failover chain. The
+  resolution order is ROADMAP §4.3. `direct` is one more provider type in
+  that chain.
+- **Configuration** comes from env in v0.1 (one instance default). In v0.2
+  it moves to the API and the dashboard: providers in the `providers` table,
+  sources in an `inbound_sources` table, both with encrypted, write-only
+  credentials. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
+  *Inbound* tab with a setup snippet for each source.
+
+## Building a transport
+
+For contributors and agents. A new transport is a small, self-contained PR.
+
+1. **Contract first.** If the transport adds an API route or config fields,
+   change [`api/openapi.yaml`](../api/openapi.yaml) first. Env-only settings
+   go in `cmd/herald/config.go`.
+2. **Use the seam, never the tables.** An inbound source calls the one
+   inbound accept function and never writes inbound tables itself. An
+   outbound provider implements the one provider interface: send a message
+   and return the provider's id, with errors classed as transient or
+   permanent.
+3. **Pass the shared tests.**
+   - A crash between receiving and acknowledging loses nothing, and the
+     sender's retry creates no duplicate.
+   - Raw bytes come back identical.
+   - Over-size and unauthenticated input stores nothing.
+   - The event names the source or provider.
+4. **Test on the real wire.** SMTP against an in-process server, IMAP
+   against an in-process server, and provider webhooks against recorded
+   fixtures with fictional data. Don't mock herald's own code.
+5. **Document it.** Add the transport to the tables above, add a setup guide,
+   and add its dashboard snippet.
+
+**Libraries.** These are permissive and maintained:
+
+- `github.com/emersion/go-smtp` for SMTP client and server.
+- `github.com/emersion/go-imap/v2` for IMAP.
+- `github.com/emersion/go-msgauth` for DKIM and DMARC.
+- `github.com/emersion/go-message` for MIME.
+- `golang.org/x/crypto/acme/autocert` for certificates.
+
+These are MIT or BSD. Name any new dependency in the PR, per
+[CONTRIBUTING.md](../CONTRIBUTING.md).
+
+## Security
+
+- **No open relay, ever.** The MX accepts only for receiving domains.
+  Submission needs a send-only key and a verified `MAIL FROM` domain.
+- **Credentials** for mailboxes and providers are encrypted with the env key
+  (ROADMAP §7.1), write-only through the API, and never logged.
+- **Personal data:** bodies are never logged. Envelope addresses appear in
+  logs only at debug level.
+- **Limits** on connections, rates and sizes on every listener, plus the RFC
+  timeouts against slow clients.
+
+## Release plan
+
+| Transport | Direction | Release |
+|---|---|---|
+| `push` (HTTPS) | in | v0.1 |
+| `ses`, `smtp` relay | out | v0.1 |
+| `smtp` MX on port 25 | in | v0.2 |
+| `submission` on 587 and 465 | in, for sending | v0.2 |
+| Local MTA profile and guide | out | v0.2 |
+| DSN feedback through VERP, SES feedback over SNS | feedback | v0.2 |
+| `provider` adapters (SES S3, Mailgun, Postmark, SendGrid) | in | v0.4 |
+| `imap` source | in | v0.4 |
+| rspamd hook | in | v0.4 |
+| `http:*` adapters and their event feeds, `cloudflare` | out | v0.5 |
+| `direct` delivery and `herald doctor direct` | out | v0.5 |
+| IP pools and warm-up for high volume | out | beyond 1.0 |
+
+Something you need that is not on this list? Open a
+[Discussion](https://github.com/Dvorinka/herald/discussions) with the
+provider or setup you use. Transports are the easiest place to contribute,
+because each one is a self-contained PR.

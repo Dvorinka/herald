@@ -580,14 +580,21 @@ error.
 
 ### 3.10 Providers - v0.2 (health v0.5)
 
-**Purpose.** Configure how mail leaves herald.
+**Purpose.** Configure how mail leaves herald and, from v0.2, how it comes
+in ([transports.md](../transports.md)).
+
+**Inbound tab (v0.2).** The inbound sources per receiving domain: push
+tokens, the MX listener with the record to publish and its live check, and
+from v0.4 provider webhooks and IMAP mailboxes. Each shows its last message
+and its state, with a setup snippet.
 
 **Layout.** List of providers (type, name, default for, last success, state).
 Detail: credentials as write-only fields (§2.6), send rate, the domains that
 use it, a connection test, and in v0.5 a health panel (error rate, degraded
 windows) and the failover chain editor per domain.
 
-**Actions.** *Add provider* (SES or SMTP, v0.2), *Test connection*, *Set as
+**Actions.** *Add provider* (SES or SMTP in v0.2; provider APIs and direct
+delivery in v0.5), *Add inbound source*, *Test connection*, *Set as
 project default*, *Replace credentials*, *Delete* (blocked while a domain
 uses it, with the list of domains).
 
@@ -642,7 +649,7 @@ broadcast.
 ### 3.14 Triggers - v0.3
 
 **Purpose.** One event in, one email out (no workflow builder, per the
-non-goals).
+not-planned list).
 
 **Layout.** List of rules (event name, filter, delay, template, last fired,
 fires in 24 h). Rule editor as a single sentence of fields: "When
