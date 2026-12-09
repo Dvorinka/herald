@@ -43,6 +43,7 @@ export interface ProjectStore {
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
   idempotency: Map<string, S["SendEmailResponse"]>;
+  extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
 }
@@ -206,6 +207,7 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["E
   if (body.html !== undefined) e.html = body.html;
   e.text = body.text ?? null;
   store.emails.unshift(e);
+  store.extraRecipients.set(e.id, { cc: body.cc ?? [], bcc: body.bcc ?? [] });
   store.outcomes.set(e.id, { at: now });
   store.events.set(e.id, emailEvents(e, now).slice(0, 1));
   return e;
@@ -592,6 +594,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     endpoints: [],
     deliveries: [],
     idempotency: new Map(),
+    extraRecipients: new Map(),
     outcomes: new Map(),
   };
 }

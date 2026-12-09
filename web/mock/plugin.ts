@@ -82,13 +82,16 @@ const isObj = (v: unknown): v is object => typeof v === "object" && v !== null;
 /** One field of a parsed JSON body, still unchecked. */
 const field = (v: object, k: string): unknown => (k in v ? Reflect.get(v, k) : undefined);
 
+const optionalRecipients = (value: unknown) => value === undefined || (Array.isArray(value) && value.length <= 50 && value.every((t) => typeof t === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t)));
+
 function parseSend(v: unknown): S["SendEmailRequest"] {
   if (!isObj(v)) throw new HttpError(422, "invalid_request", "Expected a JSON object.");
-  const [from, to, subject, html, text, tags] = ["from", "to", "subject", "html", "text", "tags"].map((k) => field(v, k));
+  const [from, to, cc, bcc, subject, html, text, tags] = ["from", "to", "cc", "bcc", "subject", "html", "text", "tags"].map((k) => field(v, k));
   if (typeof from !== "string" || from.trim() === "") throw new HttpError(422, "invalid_from", "`from` is required.");
   if (!Array.isArray(to) || to.length === 0 || !to.every((t) => typeof t === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t))) {
     throw new HttpError(422, "invalid_to", "`to` needs at least one valid address.");
   }
+  if (!optionalRecipients(cc) || !optionalRecipients(bcc)) throw new HttpError(422, "invalid_recipient", "cc and bcc need valid addresses.");
   if (typeof subject !== "string" || subject.trim() === "") throw new HttpError(422, "invalid_subject", "`subject` is required.");
   return {
     from,
@@ -96,6 +99,8 @@ function parseSend(v: unknown): S["SendEmailRequest"] {
     subject,
     ...(typeof html === "string" ? { html } : {}),
     ...(typeof text === "string" ? { text } : {}),
+    ...(Array.isArray(cc) ? { cc } : {}),
+    ...(Array.isArray(bcc) ? { bcc } : {}),
     ...(isObj(tags) ? { tags: Object.fromEntries(Object.entries(tags).map(([k, x]) => [k, String(x)])) } : {}),
   };
 }
@@ -131,7 +136,11 @@ const routes: Route[] = [
         const created = new Date(e.created_at).getTime();
         return (after === null || created >= after) && (before === null || created < before);
       })
-      .filter((e) => !q || [e.from, e.subject, ...e.to, ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q)))
+      .filter((e) => {
+        if (!q) return true;
+        const extra = s.extraRecipients.get(e.id);
+        return [e.from, e.subject, ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
+      })
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
