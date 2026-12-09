@@ -22,6 +22,8 @@ interface Props {
   spread?: number;
   clear?: number;
   className?: string;
+  /** Listen mode: called each time a new wavefront leaves the bell. */
+  onWave?: () => void;
 }
 
 /**
@@ -29,12 +31,16 @@ interface Props {
  * the mark. Decorative, so aria-hidden. Only the overview hero and the
  * onboarding rail use it.
  */
-export function Call({ bell, mode, wave = 30, spread = 0.5, clear = 24, className = "" }: Props) {
+export function Call({ bell, mode, wave = 30, spread = 0.5, clear = 24, className = "", onWave }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const st = useRef<{ f: CallField; img: ImageData; buf: Uint32Array; colour: number; w: number } | null>(null);
   const anim = useRef({ phase: 0, reveal: mode === "proclaim" ? 0 : 1, visible: true });
   const reduce = useReducedMotion();
   const { resolved } = useTheme();
+  const waveCb = useRef(onWave);
+  useEffect(() => {
+    waveCb.current = onWave;
+  });
 
   // Reads refs only, so it never changes identity.
   const paint = useCallback(() => {
@@ -108,8 +114,10 @@ export function Call({ bell, mode, wave = 30, spread = 0.5, clear = 24, classNam
   // Listen: one wavefront every 2.4 s while visible.
   useAnimationFrame((_t, delta) => {
     if (mode !== "listen" || reduce || !anim.current.visible || document.hidden) return;
-    anim.current.phase = (anim.current.phase + (delta / 2400) * wave) % wave;
+    const next = anim.current.phase + (delta / 2400) * wave;
+    anim.current.phase = next % wave;
     paint();
+    if (next >= wave) waveCb.current?.();
   });
 
   return <canvas ref={canvas} className={`call ${className}`} aria-hidden="true" data-testid="call" />;

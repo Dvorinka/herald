@@ -6,16 +6,19 @@ on:
     paths:
       - 'web/**'
       - 'api/openapi.yaml'
+      - 'docs/web/screens/**'
       - '.github/workflows/web.yml'
   pull_request:
     paths:
       - 'web/**'
       - 'api/openapi.yaml'
+      - 'docs/web/screens/**'
       - '.github/workflows/web.yml'
 
-# The dashboard: generated client in sync with api/openapi.yaml, lint, types,
-# unit tests, build, then the e2e suite against the production build served
-# with the dev mock. Mirrors `just web-check` (docs/development.md).
+# The dashboard and the landing page: generated client in sync with
+# api/openapi.yaml, lint, types, unit tests, both builds, then the e2e suite
+# against the production builds (the dashboard served with the dev mock).
+# Mirrors `just web-check` (docs/development.md).
 
 defaults:
   run:
@@ -41,6 +44,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm exec vite build --config vite.site.config.ts
       - name: e2e (system Chrome)
         run: pnpm e2e
       - uses: actions/upload-artifact@v4

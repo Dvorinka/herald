@@ -19,5 +19,5 @@
     "baseUrl": ".",
     "paths": { "@/*": ["./src/*"] }
   },
-  "include": ["vite.config.ts", "mock", "e2e", "playwright.config.ts"]
+  "include": ["vite.config.ts", "vite.site.config.ts", "mock", "e2e", "tools/screens.ts", "playwright.config.ts"]
 }

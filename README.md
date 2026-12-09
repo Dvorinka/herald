@@ -38,6 +38,41 @@ Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), 
 - **Notify** — signed outbound webhooks (`email.*`, `inbound.*`) using the Standard Webhooks signature scheme
 - **Verify** — domains with exact SPF/DKIM/DMARC records to publish
 
+## The dashboard
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/overview-dark.webp">
+  <img src="docs/web/screens/overview-light.webp" alt="The herald dashboard overview: messages sent in the last 24 hours, delivery, bounce and complaint rates, and what needs attention">
+</picture>
+
+Each screen leads with one picture of its state and keeps the raw data a click away. Everything you can click is a call to the public API, and the dashboard offers you that call as cURL. Status colour comes from heraldry: each tincture carries its own hatch, so a bounce still reads as a bounce in grayscale or to a colour-blind reader. The dashboard lives in [`web/`](web), and its API client is generated from [`api/openapi.yaml`](api/openapi.yaml).
+
+<table>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/emails-dark.webp"><img src="docs/web/screens/emails-light.webp" alt="The emails list: a strip of the last 160 messages, status filters and the table"></picture><br><b>Emails</b>. Every message herald sent, under a strip of the last 160 where the exceptions stand out.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/email-dark.webp"><img src="docs/web/screens/email-light.webp" alt="One bounced email as a journey from accepted to bounced"></picture><br><b>One email</b>. Its journey, with the provider's answer in plain words above the raw response.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/inbound-raw-dark.webp"><img src="docs/web/screens/inbound-raw-light.webp" alt="Raw view of an inbound message with highlighted header lines"></picture><br><b>Inbound, raw</b>. Byte for byte, checked against the SHA-256 stored when it arrived.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/domains-dark.webp"><img src="docs/web/screens/domains-light.webp" alt="Domain verification with SPF, DKIM and DMARC records to publish"></picture><br><b>Domains</b>. The DNS records to publish, checked live until every one is found.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/webhooks-dark.webp"><img src="docs/web/screens/webhooks-light.webp" alt="A failing webhook endpoint with a countdown before it is switched off"></picture><br><b>Webhooks</b>. A failing endpoint gets a countdown; herald keeps retrying meanwhile.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/palette-dark.webp"><img src="docs/web/screens/palette-light.webp" alt="Command palette open over the emails list"></picture><br><b>Command palette</b>. Every screen and action from the keyboard, named after the API call it makes.</td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/setup-dark.webp"><img src="docs/web/screens/setup-light.webp" alt="Setup, step 3 of 5: add the domain you send from"></picture><br><b>Setup</b>. Five steps from an empty project to the first delivered email, each one a public API call.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/inbound-message-dark.webp"><img src="docs/web/screens/inbound-message-light.webp" alt="An inbound message that failed to parse, with its MIME structure and the failing part marked"></picture><br><b>Inbound message</b>. One that failed to parse is still stored byte for byte, and Reprocess replays it.</td>
+  </tr>
+</table>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/phones-dark.webp">
+  <img src="docs/web/screens/phones-light.webp" alt="Three dashboard screens at phone width: overview, one bounced email, and a failing webhook endpoint">
+</picture>
+
+Composed for a 390 px screen, not squeezed onto one. The screens show the dashboard's development mock with fictional data; `cd web && pnpm screens` takes them again.
+
 ## What it deliberately isn't
 
 Not an MTA — delivery stays on providers that already solved deliverability. Not a workflow builder, not an IMAP mailbox, not a SaaS billing plane. The [non-goals](ROADMAP.md#non-goals) are deliberate; PRs implementing them will be closed kindly but firmly.
@@ -76,6 +111,7 @@ Full contract: [docs/api.md](docs/api.md).
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Design system](docs/design/system.md) and [screens](docs/design/ui.md) — what the dashboard in `web/` is built from
+- [Landing page](web/site) - the project site, built from the same tokens and devices as the dashboard
 - [Roadmap](ROADMAP.md) — what ships when, and what never ships
 - [PROMPT.md](PROMPT.md) — the agent implementation brief
 
