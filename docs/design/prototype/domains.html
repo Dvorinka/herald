@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Domains - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .switcher { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-10); }
+  .switcher .chip { height: 38px; padding: 0 16px 0 14px; }
+  .switcher .chip .sub { color: var(--fg-subtle); font-weight: 400; }
+  .switcher .chip[aria-pressed="true"] .sub { color: inherit; opacity: 0.7; }
+  .switcher .add { border-style: dashed; }
+  .verify { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-12); align-items: center; padding: var(--space-10); }
+  .verify h2 { font-size: var(--text-2xl); line-height: var(--leading-2xl); letter-spacing: -0.02em; }
+  .verify p { color: var(--fg-muted); max-width: 56ch; margin-top: var(--space-3); }
+  .verify .actions { display: flex; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-6); }
+  .verify .when { display: inline-flex; align-items: center; gap: 8px; color: var(--fg-subtle); font-size: var(--text-sm); margin-top: var(--space-5); }
+  .verify .when i { width: 6px; height: 6px; border-radius: 50%; background: var(--azure); box-shadow: 0 0 0 4px color-mix(in oklab, var(--azure) 22%, transparent); }
+  @media (max-width: 720px) {
+    .switcher { flex-wrap: nowrap; overflow-x: auto; margin: 0 calc(var(--gutter) * -1) var(--space-8); padding: 0 var(--gutter); }
+    .verify { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); padding: var(--space-6); justify-items: start; }
+    .verify .seal { width: 160px; }
+  }
+</style>
+</head>
+<body data-page="domains" data-crumbs="Domains>domains.html|news.acme.test">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="page-head" style="margin-bottom: var(--space-6)">
+        <div>
+          <h1>Domains</h1>
+          <p class="sub">Where herald sends from and receives at.</p>
+        </div>
+      </div>
+
+      <nav class="switcher" aria-label="Domains">
+        <button class="chip" type="button" aria-pressed="false"><span data-s="verified" data-mark-only></span>mail.acme.test</button>
+        <button class="chip" type="button" aria-pressed="true"><span data-s="pending" data-mark-only></span>news.acme.test</button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="verified" data-mark-only></span>acme.test</button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="verified" data-mark-only></span>in.acme.test <span class="sub">receiving</span></button>
+        <button class="chip add" type="button"><span data-i="plus" data-cls="i-sm"></span>Add domain</button>
+      </nav>
+
+      <section class="card verify" aria-label="Verification">
+        <div class="seal t-vert" data-of="5" data-done="4" role="img" aria-label="4 of 5 required records found">
+          <div class="read"><div class="figure">4<small>/5</small></div><div class="figure-l">records found</div></div>
+        </div>
+        <div>
+          <div class="eyebrow-st"><span class="pill"><span data-s="pending">Not verified yet</span></span><span class="subtle small">Sending through SES, eu-west-1</span></div>
+          <h2>One DKIM record is missing</h2>
+          <p>Add it at your DNS host. herald starts sending from news.acme.test as soon as all five records resolve. Most hosts publish within minutes, some take up to a day.</p>
+          <div class="actions">
+            <button class="btn btn-primary" type="button"><span data-i="refresh-cw"></span>Check DNS now</button>
+            <button class="btn btn-secondary" type="button"><span data-i="file-text"></span>Copy as zone file</button>
+          </div>
+          <div class="when"><i></i>Checked 40 s ago. Rechecking every minute while this page is open.</div>
+        </div>
+      </section>
+
+      <section class="section">
+        <div class="section-head"><h2>DNS records</h2><span class="meta">5 required, 1 recommended</span></div>
+        <ol class="recs">
+          <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+            <div><div class="what">Bounce return path</div><div class="host"><b>MX</b>bounce.news.acme.test</div></div>
+            <div class="val"><code>10 feedback-smtp.eu-west-1.amazonses.com</code><button type="button" data-copy="10 feedback-smtp.eu-west-1.amazonses.com" aria-label="Copy value"></button></div></li>
+          <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+            <div><div class="what">SPF</div><div class="host"><b>TXT</b>bounce.news.acme.test</div></div>
+            <div class="val"><code>v=spf1 include:amazonses.com ~all</code><button type="button" data-copy="v=spf1 include:amazonses.com ~all" aria-label="Copy value"></button></div></li>
+          <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+            <div><div class="what">DKIM key 1</div><div class="host"><b>CNAME</b>k7x2q._domainkey.news.acme.test</div></div>
+            <div class="val"><code>k7x2q.dkim.amazonses.com</code><button type="button" data-copy="k7x2q.dkim.amazonses.com" aria-label="Copy value"></button></div></li>
+          <li><span class="mk"><span data-s="verified" data-mark-only>Found</span></span>
+            <div><div class="what">DKIM key 2</div><div class="host"><b>CNAME</b>p3m9w._domainkey.news.acme.test</div></div>
+            <div class="val"><code>p3m9w.dkim.amazonses.com</code><button type="button" data-copy="p3m9w.dkim.amazonses.com" aria-label="Copy value"></button></div></li>
+          <li class="missing"><span class="mk"><span data-s="pending" data-mark-only>Not found</span></span>
+            <div><div class="what">DKIM key 3</div><div class="host"><b>CNAME</b>t5r1z._domainkey.news.acme.test</div></div>
+            <div><div class="val"><code>t5r1z.dkim.amazonses.com</code><button type="button" data-copy="t5r1z.dkim.amazonses.com" aria-label="Copy value"></button></div>
+              <div class="note">Nothing at this name yet, from 1.1.1.1 and 8.8.8.8.</div></div></li>
+          <li><span class="mk"><span data-s="warn" data-mark-only>Differs</span></span>
+            <div><div class="what">DMARC <span class="subtle" style="font-weight: 400">recommended</span></div><div class="host"><b>TXT</b>_dmarc.acme.test</div></div>
+            <div><div class="val"><code>v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test</code><button type="button" data-copy="v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test" aria-label="Copy value"></button></div>
+              <dl class="diff"><dt>Found</dt><dd>v=DMARC1; p=none</dd><dt>Expected</dt><dd>v=DMARC1; p=none; <ins>rua=mailto:dmarc@in.acme.test</ins></dd></dl>
+              <div class="note">Sending works without it. The <span class="mono">rua</span> tag lets herald collect DMARC reports for you.</div></div></li>
+        </ol>
+      </section>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
+</body>
+</html>

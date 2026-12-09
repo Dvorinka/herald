@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Email em_2xK9fQ7mRw4k - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .head-meta { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--fg-muted); margin-top: var(--space-2); }
+  .head-meta b { font-weight: 500; color: var(--fg); }
+  .mail-frame { border: 1px solid var(--border); border-radius: var(--radius-xl); background: #ffffff; color: #111111; padding: 40px; max-width: 600px; font-family: Georgia, serif; }
+  .mail-frame h2 { font-family: var(--font-sans); font-size: 20px; margin-bottom: 12px; }
+  .mail-frame p { margin-bottom: 12px; font-size: 15px; line-height: 1.55; }
+  .mail-frame .btn-mail { display: inline-block; background: #111; color: #fff; padding: 10px 16px; border-radius: 6px; font-family: var(--font-sans); font-size: 14px; }
+  .journey { margin: var(--space-2) 0 var(--space-10); }
+  .more { color: var(--fg-subtle); font-size: var(--text-sm); display: inline-flex; gap: 6px; align-items: center; margin-top: var(--space-2); }
+</style>
+</head>
+<body data-page="emails" data-crumbs="Emails>emails.html|em_2xK9fQ7mRw4k">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="eyebrow-st"><span class="pill t-gules"><span data-s="bounced">Bounced</span></span><span class="subtle small">hard bounce, 2 h ago</span></div>
+      <div class="page-head" style="margin-bottom: var(--space-8)">
+        <div style="min-width: 0">
+          <h1>Your invoice INV-2026-0142 is ready</h1>
+          <div class="head-meta">
+            <span>To <b>jordan.lee@example.com</b></span>
+            <span class="hide-sm">From <b>billing@mail.acme.test</b></span>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn btn-secondary btn-icon hide-sm" type="button" aria-label="Copy as cURL" title="Copy as cURL"><span data-i="terminal"></span></button>
+          <button class="btn btn-secondary" type="button" title="Creates a new email with the same content"><span data-i="rotate-cw"></span>Send again</button>
+          <button class="btn btn-secondary btn-icon" type="button" aria-label="More actions"><span data-i="ellipsis"></span></button>
+        </div>
+      </div>
+
+      <ol class="journey" aria-label="Lifecycle">
+        <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Accepted</div><div class="t">16:41:02</div></li>
+        <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Not suppressed</div><div class="t">1 of 1 allowed</div></li>
+        <li class="jstep"><span class="node"><span data-s="sending" data-mark-only>Done</span></span><div class="k">Sending</div><div class="t">2 attempts, 30.9 s</div></li>
+        <li class="jstep"><span class="node"><span data-s="sent" data-mark-only>Done</span></span><div class="k">Sent</div><div class="t">16:41:33 via SES</div></li>
+        <li class="jstep terminal t-gules"><span class="node"><span data-s="bounced" data-mark-only></span></span><div class="k">Bounced</div><div class="t">16:41:34, final</div></li>
+      </ol>
+
+      <div class="notice t-gules" style="margin-bottom: var(--space-10)">
+        <div class="title">The mailbox does not exist</div>
+        <p class="text">example.com rejected jordan.lee@example.com for good (550 5.1.1). herald suppressed the address, so later sends to it are skipped and your bounce rate stays clean.</p>
+        <div class="actions"><a class="btn btn-secondary btn-sm" href="#"><span data-i="ban" data-cls="i-sm"></span>View suppression</a><a class="btn btn-ghost btn-sm" href="#">What 5.1.1 means</a></div>
+      </div>
+
+      <div class="grid-2">
+        <div style="min-width: 0">
+          <div class="tabs" role="tablist" aria-label="Email sections">
+            <button class="tab" role="tab" data-tab="timeline" aria-selected="true" aria-controls="p-timeline">Timeline <span class="n">6</span></button>
+            <button class="tab" role="tab" data-tab="preview" aria-selected="false" aria-controls="p-preview">Preview</button>
+            <button class="tab" role="tab" data-tab="headers" aria-selected="false" aria-controls="p-headers">Headers</button>
+            <button class="tab" role="tab" data-tab="recipients" aria-selected="false" aria-controls="p-recipients">Recipients <span class="n">1</span></button>
+            <button class="tab" role="tab" data-tab="json" aria-selected="false" aria-controls="p-json">API object</button>
+          </div>
+
+          <div id="p-timeline" data-tabpanel role="tabpanel">
+            <ol class="timeline">
+              <li class="ev">
+                <div class="rail"><span data-s="queued" data-mark-only></span></div>
+                <div>
+                  <div class="head"><span class="summary">Accepted from the API</span><span class="type">email.queued</span></div>
+                  <div class="detail">Key <b>Billing service</b>, idempotency key <span class="mono">inv-2026-0142</span></div>
+                </div>
+                <div class="when">16:41:02.114</div>
+              </li>
+              <li class="ev quiet">
+                <div class="rail"><span data-s="retrying" data-mark-only>Retrying</span></div>
+                <div>
+                  <div class="head"><span class="summary">Attempt 1 timed out, retried in 30 s</span><span class="type">email.attempted</span></div>
+                  <div class="resp">421 4.4.2 Timeout waiting for data from client</div>
+                </div>
+                <div class="when">+416 ms</div>
+              </li>
+              <li class="ev quiet">
+                <div class="rail"><span data-s="sending" data-mark-only></span></div>
+                <div><div class="head"><span class="summary">Attempt 2 accepted by SES</span><span class="type">email.attempted</span></div></div>
+                <div class="when">+30.5 s</div>
+              </li>
+              <li class="ev">
+                <div class="rail"><span data-s="sent" data-mark-only></span></div>
+                <div><div class="head"><span class="summary">Handed to SES</span><span class="type">email.sent</span></div></div>
+                <div class="when">16:41:33.002</div>
+              </li>
+              <li class="ev">
+                <div class="rail"><span data-s="bounced" data-mark-only></span></div>
+                <div>
+                  <div class="head"><span class="summary">Hard bounce from example.com</span><span class="type">email.bounced</span></div>
+                  <div class="resp">550 5.1.1 &lt;jordan.lee@example.com&gt;: Recipient address rejected: User unknown in virtual mailbox table</div>
+                  <div class="detail" style="margin-top: var(--space-2)">Address suppressed automatically. Webhook sent to 2 endpoints.</div>
+                </div>
+                <div class="when">16:41:34.871</div>
+              </li>
+              <li class="ev late">
+                <div class="rail"><span data-s="delayed" data-mark-only></span></div>
+                <div>
+                  <div class="head"><span class="summary">SES reported a delay</span><span class="type">email.delayed</span></div>
+                  <div class="note"><span data-i="info" data-cls="i-sm"></span>Arrived after the final status. Recorded; status stays Bounced.</div>
+                </div>
+                <div class="when">+2 m 35 s</div>
+              </li>
+            </ol>
+          </div>
+
+          <div id="p-preview" data-tabpanel role="tabpanel" hidden>
+            <div class="row" style="margin-bottom: var(--space-3)">
+              <div class="seg" role="group" aria-label="Viewport"><button type="button" aria-pressed="true"><span data-i="monitor" data-cls="i-sm"></span>Desktop</button><button type="button" aria-pressed="false"><span data-i="smartphone" data-cls="i-sm"></span>Mobile</button></div>
+              <div class="seg" role="group" aria-label="Text part"><button type="button" aria-pressed="true">HTML</button><button type="button" aria-pressed="false">Plain text</button></div>
+              <span class="subtle" style="margin-left: auto; font-size: var(--text-xs)">Rendered in a sandboxed frame. Remote images blocked.</span>
+            </div>
+            <div class="mail-frame">
+              <h2>Invoice INV-2026-0142</h2>
+              <p>Hi Jordan, your invoice for November is ready. The total is 1,240.00 EUR, due on December 22.</p>
+              <p><span class="btn-mail">View invoice</span></p>
+              <p style="color: #555; font-size: 13px">Acme Billing, 1 Example Street, Example City</p>
+            </div>
+          </div>
+
+          <div id="p-headers" data-tabpanel role="tabpanel" hidden>
+<pre class="code"><span class="k">Message-ID:</span> &lt;em_2xK9fQ7mRw4k@mail.acme.test&gt;
+<span class="k">From:</span> Acme Billing &lt;billing@mail.acme.test&gt;
+<span class="k">To:</span> jordan.lee@example.com
+<span class="k">Subject:</span> Your invoice INV-2026-0142 is ready
+<span class="k">Date:</span> Tue, 08 Dec 2026 16:41:02 +0000
+<span class="k">MIME-Version:</span> 1.0
+<span class="k">Content-Type:</span> multipart/mixed; boundary="hrld-7c1f"
+<span class="k">X-Herald-Email-Id:</span> em_2xK9fQ7mRw4k</pre>
+          </div>
+
+          <div id="p-recipients" data-tabpanel role="tabpanel" hidden>
+            <div><table class="table table-plain">
+              <thead><tr><th>Recipient</th><th style="width: 80px">Field</th><th style="width: 140px">Status</th><th>Last response</th></tr></thead>
+              <tbody><tr><td>jordan.lee@example.com</td><td class="muted">to</td><td><span data-s="bounced"></span></td><td class="mono subtle trunc">550 5.1.1 User unknown</td></tr></tbody>
+            </table></div>
+          </div>
+
+          <div id="p-json" data-tabpanel role="tabpanel" hidden>
+<pre class="code"><span class="c">// GET /v1/emails/em_2xK9fQ7mRw4k</span>
+{
+  "id": "em_2xK9fQ7mRw4k",
+  "status": "bounced",
+  "last_event": "email.bounced",
+  "from": "Acme Billing &lt;billing@mail.acme.test&gt;",
+  "to": ["jordan.lee@example.com"],
+  "subject": "Your invoice INV-2026-0142 is ready",
+  "tags": { "invoice": "INV-2026-0142" },
+  "created_at": "2026-12-08T16:41:02.114Z",
+  "sent_at": "2026-12-08T16:41:33.002Z"
+}</pre>
+          </div>
+        </div>
+
+        <aside aria-label="Details">
+          <div class="card">
+            <div class="card-head" style="margin-bottom: var(--space-2)"><h2>Details</h2></div>
+            <dl class="dl">
+              <dt>ID</dt><dd><span class="mono">em_2xK9fQ7mRw4k</span><button type="button" data-copy="em_2xK9fQ7mRw4k" aria-label="Copy ID"></button></dd>
+              <dt>Tag</dt><dd><span class="tag">invoice=<b>INV-2026-0142</b></span></dd>
+              <dt>Provider</dt><dd>SES, eu-west-1</dd>
+              <dt>API key</dt><dd>Billing service</dd>
+              <dt>Created</dt><dd class="tabular">Dec 8, 16:41:02 UTC</dd>
+              <dt>Body kept</dt><dd>until Jan 7</dd>
+            </dl>
+            <a class="more" href="#">All 14 fields <span data-i="chevron-down" data-cls="i-sm"></span></a>
+          </div>
+        </aside>
+      </div>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
+</body>
+</html>

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Design system - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  body { overflow: auto; }
+  .sheet { max-width: 1240px; margin: 0 auto; padding: var(--space-8) var(--gutter) 96px; }
+  .sys-hero { min-height: 360px; display: flex; flex-direction: column; justify-content: flex-end; }
+  .sys-hero .glyph { right: 9%; top: 44%; width: 220px; height: 220px; translate: 0 -50%; }
+  .sys-hero { padding-bottom: calc(var(--space-10) + 18px); }
+  .bordure { position: absolute; left: 0; right: 0; bottom: 0; height: 18px; display: grid; grid-template-columns: repeat(7, 1fr); }
+  .bordure i { color: var(--hue); background: var(--pat), color-mix(in oklab, var(--hue) 35%, var(--hero-bg)); }
+  .bordure i.t-argent { background: var(--chart-base); }
+  .bordure i.t-sable { color: var(--hero-fg); background: var(--pat), color-mix(in oklab, var(--hero-fg) 18%, var(--hero-bg)); }
+  .sys-hero h1 { font-size: var(--text-5xl); line-height: var(--leading-5xl); letter-spacing: -0.035em; margin-top: var(--space-2); }
+  .sys-hero p { color: var(--hero-muted); max-width: 54ch; margin-top: var(--space-4); font-size: var(--text-lg); line-height: 26px; }
+  .sys-hero .tog { position: absolute; top: var(--space-5); right: var(--space-5); color: var(--hero-fg); }
+  .sec { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--space-10); margin-top: 88px; }
+  .sec > h2 { font-size: var(--text-xl); line-height: var(--leading-xl); letter-spacing: -0.015em; }
+  .sec > h2 small { display: block; font-weight: 400; color: var(--fg-muted); font-size: var(--text-md); line-height: var(--leading-md); margin-top: var(--space-2); letter-spacing: 0; }
+  .tcs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-5); }
+  .tc { display: grid; gap: 4px; align-content: start; }
+  .tc b { margin-top: var(--space-3); font-size: var(--text-lg); }
+  .tc .m { font-weight: 500; }
+  .tc .s, .tc .h { color: var(--fg-subtle); font-size: var(--text-sm); }
+  .shield { width: 100%; aspect-ratio: 5 / 6; border-radius: 10px 10px 50% 50% / 10px 10px 46% 46%; box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--hue) 55%, transparent); }
+  .shield.t-argent { box-shadow: none; }
+  .marks { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--border); }
+  .marks li { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: var(--space-5); padding: var(--space-4) 0; border-bottom: 1px solid var(--border); align-items: center; }
+  .marks .who { display: inline-flex; gap: 10px; align-items: center; font-weight: 500; }
+  .marks .set { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-6); }
+  .devs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }
+  .dev { display: grid; gap: var(--space-6); align-content: start; }
+  .dev .cap b { display: block; font-weight: 600; }
+  .dev .cap span { color: var(--fg-muted); font-size: var(--text-sm); }
+  .dev .stage { height: 180px; display: grid; place-items: center; }
+  .dev-wide .stage { height: auto; }
+  .dev-wide { grid-column: 1 / -1; }
+  .blazon.big { width: 44px; height: 51px; }
+  .peak-demo { position: relative; height: 120px; margin-top: 40px; }
+  .peak-demo svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .peak-demo .fill { fill: color-mix(in oklab, var(--fg) 7%, transparent); }
+  .peak-demo .line { fill: none; stroke: var(--fg); stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .mini-call { position: relative; height: 180px; border-radius: var(--radius-lg); background: var(--hero-bg); overflow: hidden; isolation: isolate; width: 100%; }
+  .mini-call canvas { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--hero-fg); z-index: -1; }
+  .mini-call img { position: absolute; left: 20px; top: 50%; width: 84px; height: 84px; translate: 0 -52%; }
+  .dev .seal { width: 160px; }
+  .dev .gauge { width: 240px; }
+  .dev .gauge .read .figure { font-size: var(--text-3xl); }
+  .type-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); align-items: baseline; gap: var(--space-5); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
+  .type-row .k { color: var(--fg-subtle); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+  .demo-row { display: flex; gap: var(--space-3); flex-wrap: wrap; align-items: center; }
+  .states { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+  @media (max-width: 1080px) { .tcs { grid-template-columns: repeat(4, minmax(0, 1fr)); } .devs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 720px) {
+    .sys-hero h1 { font-size: var(--text-4xl); line-height: var(--leading-4xl); }
+    .sys-hero .glyph { width: 88px; height: 88px; top: 30%; right: 10%; }
+    .sec { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); margin-top: 56px; }
+    .tcs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .devs, .states { grid-template-columns: minmax(0, 1fr); }
+    .marks li { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+  }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <section class="hero on-ink sys-hero" aria-label="herald design system">
+    <img class="glyph" src="../../../assets/icon-white.svg" alt="">
+    <div class="bordure" aria-hidden="true"><i class="t-argent"></i><i class="t-azure"></i><i class="t-vert"></i><i class="t-or"></i><i class="t-gules"></i><i class="t-purpure"></i><i class="t-sable"></i></div>
+    <button class="btn btn-ghost btn-icon tog" type="button" data-theme-toggle aria-label="Toggle theme"><span data-i="sun" data-cls="i-light"></span><span data-i="moon" data-cls="i-dark"></span></button>
+    <div class="k">herald design system</div>
+    <h1>Heraldry for mail</h1>
+    <p>Ink and paper from the brand. Status speaks in heraldic tinctures, each with its own hatching, so it holds up in grayscale, in print and for colour-blind readers.</p>
+  </section>
+
+  <section class="sec">
+    <h2>Tinctures<small>Six colours and ink. A tincture names a class of outcome, never a series. Each fill carries its hatch, from the Petra Sancta system heralds use to print colour in black and white.</small></h2>
+    <div class="tcs"><div class="tc t-argent"><div class="shield tinct t-argent"></div><b>Argent</b><span class="m">Neutral</span><span class="s">queued, suppressed, disabled</span><span class="h"><span class="mono">#858585</span>, plain</span></div><div class="tc t-azure"><div class="shield tinct t-azure"></div><b>Azure</b><span class="m">In flight</span><span class="s">sending, sent, processing</span><span class="h"><span class="mono">#2d6be4</span>, horizontal lines</span></div><div class="tc t-vert"><div class="shield tinct t-vert"></div><b>Vert</b><span class="m">Done</span><span class="s">delivered, verified, routed</span><span class="h"><span class="mono">#1a9651</span>, diagonal lines</span></div><div class="tc t-or"><div class="shield tinct t-or"></div><b>Or</b><span class="m">Transient</span><span class="s">delayed, retrying, failing</span><span class="h"><span class="mono">#b57800</span>, dots</span></div><div class="tc t-gules"><div class="shield tinct t-gules"></div><b>Gules</b><span class="m">Rejected</span><span class="s">bounced, failed</span><span class="h"><span class="mono">#de3b30</span>, vertical lines</span></div><div class="tc t-purpure"><div class="shield tinct t-purpure"></div><b>Purpure</b><span class="m">Complaint</span><span class="s">complained</span><span class="h"><span class="mono">#8e55e6</span>, reverse diagonal</span></div><div class="tc t-sable"><div class="shield tinct t-sable"></div><b>Sable</b><span class="m">Ink</span><span class="s">the brand, the expected</span><span class="h"><span class="mono">#111111</span>, crosshatch</span></div></div>
+  </section>
+
+  <section class="sec">
+    <h2>Status marks<small>Shape says the class, tincture repeats it, the label is always there. Dot means done, ring means waiting, triangle means transient, square, cross and diamond mean no.</small></h2>
+    <ul class="marks"><li><span class="who"><i class="swatch tinct t-argent"></i>Argent</span><span class="set"><span data-s="queued"></span><span data-s="scheduled"></span><span data-s="suppressed"></span><span data-s="dropped"></span><span data-s="disabled"></span><span data-s="pending"></span><span data-s="draft"></span></span></li><li><span class="who"><i class="swatch tinct t-azure"></i>Azure</span><span class="set"><span data-s="sending"></span><span data-s="sent"></span><span data-s="processing"></span><span data-s="info"></span></span></li><li><span class="who"><i class="swatch tinct t-vert"></i>Vert</span><span class="set"><span data-s="delivered"></span><span data-s="received"></span><span data-s="routed"></span><span data-s="verified"></span><span data-s="succeeded"></span><span data-s="completed"></span></span></li><li><span class="who"><i class="swatch tinct t-or"></i>Or</span><span class="set"><span data-s="delayed"></span><span data-s="soft-bounced"></span><span data-s="retrying"></span><span data-s="failing"></span><span data-s="degraded"></span><span data-s="paused"></span></span></li><li><span class="who"><i class="swatch tinct t-gules"></i>Gules</span><span class="set"><span data-s="bounced"></span><span data-s="failed"></span><span data-s="mismatch"></span><span data-s="error"></span></span></li><li><span class="who"><i class="swatch tinct t-purpure"></i>Purpure</span><span class="set"><span data-s="complained"></span></span></li></ul>
+  </section>
+
+  <section class="sec">
+    <h2>Devices<small>The few visuals herald uses. One per screen carries the page; the rest stay quiet.</small></h2>
+    <div class="devs">
+      <div class="card dev"><div class="stage"><div class="mini-call"><canvas class="dither" data-field="call" data-wave="22" data-spread="0.6" data-clear="16" aria-hidden="true"></canvas><img src="../../../assets/icon-white.svg" alt="" data-bell></div></div>
+        <div class="cap"><b>The call</b><span>Ordered dither in waves from the trumpet's bell. Only the overview hero and the onboarding rail; nowhere else.</span></div></div>
+      <div class="card dev"><div class="stage"><div class="seal t-vert" data-of="5" data-done="3" role="img" aria-label="Example: 3 of 5 found"><div class="read"><div class="figure">3<small>/5</small></div></div></div></div>
+        <div class="cap"><b>Seal</b><span>One segment per required item, hatched when done. DNS records, setup steps.</span></div></div>
+      <div class="card dev"><div class="stage"><div class="gauge t-sable" data-value="1.1" data-max="4" data-threshold="2" role="img" aria-label="Example: 1.1%, alert at 2%"><div class="read"><div class="figure">1.1<small>%</small></div></div></div></div>
+        <div class="cap"><b>Gauge</b><span>Rate against a limit. The ink tick is the alert threshold.</span></div></div>
+      <div class="card dev"><div class="stage" style="place-items: stretch; align-content: center; gap: var(--space-4)">
+          <div class="meter meter-lg" role="img" aria-label="Example: mostly delivered, a few bounced, complained and stopped"><i class="tinct t-argent" style="flex: 1"></i><i class="tinct t-purpure" style="flex: 0 0 6px"></i><i class="tinct t-gules" style="flex: 0 0 18px"></i><i class="tinct t-sable" style="flex: 0 0 10px"></i></div>
+          <div class="legend"><span><i class="swatch tinct t-argent"></i>Delivered</span><span><i class="swatch tinct t-gules"></i>Bounced</span><span><i class="swatch tinct t-sable"></i>Stopped</span></div></div>
+        <div class="cap"><b>Hatched meter</b><span>Parts of a whole. The expected outcome is plain argent, exceptions carry their hatch.</span></div></div>
+      <div class="card dev"><div class="stage" style="place-items: stretch; align-content: center"><div class="ticks" role="img" aria-label="Example tick strip"><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-or"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-gules"></i><i class="t-gules"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-gules"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i><i class="t-vert"></i></div></div>
+        <div class="cap"><b>Tick strip</b><span>One mark per interval or message. Webhook history, the email pulse.</span></div></div>
+      <div class="card dev"><div class="stage" style="align-content: center; gap: var(--space-4)">
+          <div class="demo-row" style="justify-content: center"><span class="tag">invoice=<b>INV-2026-0142</b></span><span class="tag">email.bounced</span></div>
+          <div class="demo-row" style="justify-content: center"><span class="pill"><span data-s="failed">Failed</span></span><span class="pill"><span data-s="verified">Verified</span></span></div></div>
+        <div class="cap"><b>Pennant and pill</b><span>Tags fly as swallowtail pennants. Pills hold one status at the top of a detail page.</span></div></div>
+      <div class="card dev"><div class="stage"><div class="demo-row" style="gap: 14px; flex-wrap: nowrap"><span class="blazon big" data-blazon="Acme Billing"></span><span class="blazon big" data-blazon="Northwind"></span><span class="blazon big" data-blazon="Globex Mail"></span><span class="blazon big" data-blazon="Vandelay"></span></div></div>
+        <div class="cap"><b>Blazon</b><span>Each project's coat of arms, generated from its name in ink and paper. The project switcher wears it.</span></div></div>
+      <div class="card dev"><div class="stage" style="place-items: stretch"><div class="peak-demo"><svg viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true"><path class="fill" d="M0 92 C40 90 60 70 90 40 C110 20 130 12 150 18 C180 28 200 60 240 70 L240 100 L0 100Z"/><path class="line" d="M0 92 C40 90 60 70 90 40 C110 20 130 12 150 18 C180 28 200 60 240 70"/></svg><div class="peak" style="left: 57%; top: 14%"><span class="flag">Peak 908 at 10:00</span><span class="pole"></span></div></div></div>
+        <div class="cap"><b>Peak flag</b><span>A chart marks its one notable point with a pennant instead of a tooltip you have to hunt for.</span></div></div>
+      <div class="card dev"><div class="stage"><div class="quiet-trumpet" aria-hidden="true"><i class="herald-glyph"></i><svg viewBox="0 0 108 88" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 6"><path d="M14 28a22 22 0 0 1 0 28"/><path d="M30 18a38 38 0 0 1 0 48"/><path d="M48 8a56 56 0 0 1 0 68"/></svg></div></div>
+        <div class="cap"><b>Quiet trumpet</b><span>Empty states: the mark at rest, its call drawn as dashed arcs that have not sounded yet.</span></div></div>
+      <div class="card dev dev-wide">
+        <ol class="journey" aria-label="Example journey">
+          <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Accepted</div><div class="t">10:42:07</div></li>
+          <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Not suppressed</div><div class="t">checked</div></li>
+          <li class="jstep"><span class="node"><span data-s="ok" data-mark-only>Done</span></span><div class="k">Sent</div><div class="t">via SES</div></li>
+          <li class="jstep terminal t-gules"><span class="node"><span data-s="bounced" data-mark-only></span></span><div class="k">Bounced</div><div class="t">5.1.1</div></li>
+        </ol>
+        <div class="cap"><b>Journey</b><span>Milestones of one message, ending in a hatched terminal node in its tincture.</span></div></div>
+      <div class="dev dev-wide">
+        <div class="notice t-gules"><div class="title">The mailbox does not exist</div><p class="text">The receiving server answered 550 5.1.1. herald added the address to suppressions so it will not try again.</p></div>
+        <div class="cap"><b>Notice</b><span>A plain-language diagnosis with the tincture's hatch on its edge. One per page, under the head.</span></div></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Type<small>Inter for the interface, IBM Plex Mono only for literal machine values. One headline number per screen.</small></h2>
+    <div>
+      <div class="type-row"><span class="k">5xl 72/72</span><span style="font-size: 72px; line-height: 72px; font-weight: 600; letter-spacing: -0.035em; font-variant-numeric: tabular-nums">12,482</span></div>
+      <div class="type-row"><span class="k">4xl 44/48</span><span style="font-size: 44px; line-height: 48px; font-weight: 600; letter-spacing: -0.03em">98.6%</span></div>
+      <div class="type-row"><span class="k">3xl 30/36</span><span style="font-size: 30px; line-height: 36px; font-weight: 600; letter-spacing: -0.022em">Invoice 88213 for November</span></div>
+      <div class="type-row"><span class="k">xl 20/28</span><span style="font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em">One DKIM record is missing</span></div>
+      <div class="type-row"><span class="k">md 14/22</span><span>Reprocess replays the message from the stored bytes.</span></div>
+      <div class="type-row"><span class="k">sm 13/20</span><span class="small muted">Checked 40 s ago, rechecking every minute while open</span></div>
+      <div class="type-row"><span class="k">mono 12.5</span><span class="mono" style="font-size: 12.5px">em_2xK9fQ7mRw4k  550 5.1.1  v=spf1 include:amazonses.com ~all</span></div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Controls<small>Pill-shaped, one primary per view. Primary is ink on paper, inverted in dark.</small></h2>
+    <div class="stack">
+      <div class="demo-row">
+        <button class="btn btn-primary" type="button"><span data-i="send"></span>Send email</button>
+        <button class="btn btn-secondary" type="button"><span data-i="rotate-cw"></span>Replay</button>
+        <button class="btn btn-ghost" type="button">Cancel</button>
+        <button class="btn btn-danger" type="button"><span data-i="trash-2"></span>Revoke key</button>
+        <button class="btn btn-primary" type="button" disabled>Continue</button>
+        <span class="kbd">G</span><span class="kbd">E</span><span class="kbd">Ctrl K</span>
+      </div>
+      <div class="demo-row">
+        <label class="input" style="width: 320px"><span data-i="search" data-cls="subtle"></span><span class="ph">Search id, address, subject&hellip;</span></label>
+        <div class="select" style="width: 180px">Last 24 hours<span data-i="chevron-down"></span></div>
+        <div class="seg" role="group"><button type="button" aria-pressed="true">Live</button><button type="button" aria-pressed="false">Test</button></div>
+        <span class="switch on" role="switch" aria-checked="true"></span><span class="switch" role="switch" aria-checked="false"></span>
+      </div>
+      <div class="demo-row">
+        <button class="chip" type="button" aria-pressed="true">All <span class="n">12,482</span></button>
+        <button class="chip" type="button" aria-pressed="false"><span data-s="bounced" data-mark-only></span>Bounced <span class="n">137</span></button>
+        <span class="mono">em_2xK9fQ7mRw4k</span><button type="button" data-copy="em_2xK9fQ7mRw4k" aria-label="Copy"></button>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec">
+    <h2>Empty and error<small>Empty states point at the next action. Errors say what happened and what herald is doing about it.</small></h2>
+    <div class="states">
+      <div class="card empty">
+        <div class="quiet-trumpet" aria-hidden="true"><i class="herald-glyph"></i><svg viewBox="0 0 108 88" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="2 6"><path d="M14 28a22 22 0 0 1 0 28"/><path d="M30 18a38 38 0 0 1 0 48"/><path d="M48 8a56 56 0 0 1 0 68"/></svg></div>
+        <h2>No inbound mail yet</h2>
+        <p>Point a pusher at <span class="mono">POST /v1/inbound</span> with an ingest token. The Cloudflare Worker template takes about five minutes.</p>
+        <div class="row"><button class="btn btn-primary btn-sm" type="button">Create ingest token</button><button class="btn btn-ghost btn-sm" type="button">Pusher guides</button></div>
+      </div>
+      <div class="card empty">
+        <div class="seal t-gules" data-of="1" data-done="0" style="width: 120px" aria-hidden="true"><div class="read"><span data-s="failed" data-mark-only></span></div></div>
+        <h2>Could not load emails</h2>
+        <p>The API answered 503 <span class="mono">database_unavailable</span>. herald keeps accepting mail; this view retries in 10 s.</p>
+        <div class="row"><button class="btn btn-secondary btn-sm" type="button"><span data-i="refresh-cw"></span>Retry now</button><span class="subtle mono" style="font-size: 11.5px">req_9Fh2kL</span></div>
+      </div>
+    </div>
+  </section>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
+</body>
+</html>

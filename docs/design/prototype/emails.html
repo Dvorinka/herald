@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Emails - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .pulse { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-6); margin-bottom: var(--space-8); }
+  .pulse .k { font-size: var(--text-sm); color: var(--fg-muted); }
+  .pulse .k b { display: block; color: var(--fg); font-size: var(--text-xl); line-height: 28px; font-weight: 600; letter-spacing: -0.015em; font-variant-numeric: tabular-nums; }
+  .ticks > i.t-argent { background: var(--chart-base); opacity: 0.55; }
+  .ticks > i.t-sable { background: var(--fg); }
+  .ticks > i.t-gules { background: var(--gules); }
+  .ticks > i.t-purpure { background: var(--purpure); }
+  @media (max-width: 720px) { .pulse .ticks { gap: 2px; } .pulse .ticks > i:nth-child(-n+100) { display: none; } }
+  .show-sm { display: none; } @media (max-width: 720px) { .show-sm { display: inline; } }
+  .newbar { display: flex; justify-content: center; margin: calc(-1 * var(--space-2)) 0 var(--space-3); }
+  .search .q { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+  .list { border-top: 1px solid var(--border); }
+  .list .table th { border-bottom-color: var(--border); }
+</style>
+</head>
+<body data-page="emails" data-crumbs="Emails">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="page-head">
+        <div>
+          <h1>Emails</h1>
+          <p class="sub">Every message herald sent for you, and where it is now.</p>
+        </div>
+        <div class="actions">
+          <button class="btn btn-secondary btn-icon hide-sm" type="button" aria-label="Copy as cURL" title="Copy the API request behind this view"><span data-i="terminal"></span></button>
+          <button class="btn btn-primary" type="button"><span data-i="send"></span>Send email</button>
+        </div>
+      </div>
+
+      <section class="pulse" aria-label="Last 160 emails">
+        <div class="k"><b>12,482</b>last 24 hours</div>
+        <div>
+          <div class="ticks" role="img" aria-label="Last 160 emails, oldest on the left: 4 bounced, 1 complained, 1 failed, 2 delayed, 6 in flight, the rest delivered"><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-or"></i><i class="t-argent"></i><i class="t-purpure"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-sable"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-or"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-purpure"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-gules"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-or"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-gules"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-or"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-or"></i><i class="t-gules"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-gules"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-argent"></i><i class="t-gules"></i><i class="t-argent"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i><i class="t-none"></i></div>
+          <div class="row subtle small" style="justify-content: space-between; margin-top: 8px"><span><span class="hide-sm">160</span><span class="show-sm">60</span> emails ago</span><span class="live">Now</span></div>
+        </div>
+      </section>
+
+      <div class="filterbar">
+        <label class="input search">
+          <span data-i="search"></span>
+          <span class="q"><span class="query-token"><i>domain:</i>mail.acme.test</span><span class="ph">Search by id, address or subject</span></span>
+          <span class="kbd">/</span>
+        </label>
+        <div class="select hide-sm">Last 24 hours <span data-i="chevron-down"></span></div>
+        <div class="facets" role="group" aria-label="Status" style="flex-basis: 100%; margin-top: var(--space-2)">
+          <button class="chip" type="button" aria-pressed="true">All <span class="n">12,482</span></button>
+          <button class="chip" type="button" aria-pressed="false"><span data-s="delivered" data-mark-only></span>Delivered <span class="n">12,301</span></button>
+          <button class="chip" type="button" aria-pressed="false"><span data-s="sending" data-mark-only></span>In flight <span class="n">393</span></button>
+          <button class="chip" type="button" aria-pressed="false"><span data-s="delayed" data-mark-only></span>Delayed <span class="n">4</span></button>
+          <button class="chip" type="button" aria-pressed="false"><span data-s="bounced" data-mark-only></span>Bounced <span class="n">118</span></button>
+          <button class="chip" type="button" aria-pressed="false"><span data-s="complained" data-mark-only></span>Complained <span class="n">3</span></button>
+          <button class="chip" type="button" aria-pressed="false"><span data-s="failed" data-mark-only></span>Failed <span class="n">2</span></button>
+          <button class="chip" type="button" aria-pressed="false"><span data-s="suppressed" data-mark-only></span>Suppressed <span class="n">7</span></button>
+        </div>
+      </div>
+
+      <div class="newbar"><button class="btn btn-secondary btn-sm" type="button"><span data-i="arrow-up" data-cls="i-sm"></span>3 new emails</button></div>
+
+      <div class="list">
+        <table class="table table-stack" data-nav aria-label="Emails">
+          <colgroup><col style="width: 150px"><col><col style="width: 240px"><col style="width: 130px"></colgroup>
+          <thead><tr><th>Status</th><th>Recipient and subject</th><th>Tag</th><th class="num">Sent</th></tr></thead>
+          <tbody>
+<tr data-href="email.html"><td><span data-s="sent"></span></td><td><div class="two"><span>r.okafor@example.org</span><span class="s">Your receipt from Acme Billing</span></div></td><td data-sm="hide"><span class="tag">type=<b>receipt</b></span></td><td class="num subtle" data-sm="end">18:42</td></tr>
+<tr data-href="email.html"><td><span data-s="queued"></span></td><td><div class="two"><span>finance@customer.example</span><span class="s">Invoice INV-2026-0157 is ready</span></div></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0157</b></span></td><td class="num subtle" data-sm="end">18:42</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td><div class="two"><span>h.svoboda@example.cz</span><span class="s">Reset your password</span></div></td><td data-sm="hide"><span class="tag">type=<b>auth</b></span></td><td class="num subtle" data-sm="end">18:41</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td><div class="two"><span>ana.ruiz@example.com</span><span class="s">Your receipt from Acme Billing</span></div></td><td data-sm="hide"><span class="tag">type=<b>receipt</b></span></td><td class="num subtle" data-sm="end">18:41</td></tr>
+<tr data-href="email.html"><td><span data-s="delayed"></span></td><td><div class="two"><span>ops@partner.example</span><span class="s">Weekly usage report</span></div></td><td data-sm="hide"><span class="tag">type=<b>report</b></span></td><td class="num subtle" data-sm="end">18:40</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td><div class="two"><span>k.tanaka@example.net</span><span class="s">Payment received for INV-2026-0149</span></div></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0149</b></span></td><td class="num subtle" data-sm="end">18:39</td></tr>
+<tr data-href="email.html"><td><span data-s="scheduled"></span></td><td><div class="two"><span>team@customer.example</span><span class="s">December product update</span></div></td><td data-sm="hide"><span class="tag">broadcast=<b>dec-update</b></span></td><td class="num subtle" data-sm="end">Dec 9, 18:00</td></tr>
+<tr data-href="email.html" aria-selected="true"><td><span data-s="bounced"></span></td><td><div class="two"><span>jordan.lee@example.com</span><span class="s">Your invoice INV-2026-0142 is ready</span></div></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0142</b></span></td><td class="num subtle" data-sm="end">16:41</td></tr>
+<tr data-href="email.html"><td><span data-s="bounced"></span></td><td><div class="two"><span>m.ortega@example.net</span><span class="s">Your invoice INV-2026-0141 is ready</span></div></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0141</b></span></td><td class="num subtle" data-sm="end">16:40</td></tr>
+<tr data-href="email.html"><td><span data-s="complained"></span></td><td><div class="two"><span>pat@customer.example</span><span class="s">Weekly usage report</span></div></td><td data-sm="hide"><span class="tag">type=<b>report</b></span></td><td class="num subtle" data-sm="end">15:58</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td><div class="two"><span>e.moreau@example.fr</span><span class="s">Your invoice INV-2026-0139 is ready</span></div></td><td data-sm="hide"><span class="tag">invoice=<b>INV-2026-0139</b></span></td><td class="num subtle" data-sm="end">15:31</td></tr>
+<tr data-href="email.html"><td><span data-s="suppressed"></span></td><td><div class="two"><span>old-list@example.org</span><span class="s">Weekly usage report</span></div></td><td data-sm="hide"><span class="tag">type=<b>report</b></span></td><td class="num subtle" data-sm="end">13:58</td></tr>
+<tr data-href="email.html"><td><span data-s="failed"></span></td><td><div class="two"><span>ops@acme.test</span><span class="s">Daily digest</span></div></td><td data-sm="hide"><span class="tag">type=<b>digest</b></span></td><td class="num subtle" data-sm="end">09:40</td></tr>
+<tr data-href="email.html"><td><span data-s="delivered"></span></td><td><div class="two"><span>c.lindqvist@example.se</span><span class="s">Your receipt from Acme Billing</span></div></td><td data-sm="hide"><span class="tag">type=<b>receipt</b></span></td><td class="num subtle" data-sm="end">09:22</td></tr>
+          </tbody>
+        </table>
+        <div class="list-foot">
+          <span>14 of 12,482 &middot; <a class="link" href="#">Load more</a></span>
+          <span class="keys hide-sm"><span><span class="kbd">J</span><span class="kbd">K</span> Move</span><span><span class="kbd">Enter</span> Open</span></span>
+        </div>
+      </div>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
+</body>
+</html>

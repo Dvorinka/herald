@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>herald dashboard prototype</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .idx { max-width: 880px; margin: 0 auto; padding: var(--space-12) var(--space-6); }
+  .idx header { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
+  .idx header img { width: 36px; height: 36px; }
+  .idx h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
+  .idx header .btn { margin-left: auto; }
+  .idx .lead { color: var(--fg-muted); max-width: 64ch; margin-bottom: var(--space-8); font-size: var(--text-md); line-height: 22px; }
+  .idx table td { white-space: normal; height: 44px; }
+  .idx .rel { font-variant-numeric: tabular-nums; color: var(--fg-subtle); }
+  #not-mocked { margin-top: var(--space-8); scroll-margin-top: var(--space-8); }
+</style>
+</head>
+<body style="overflow: auto">
+<div class="idx">
+  <header>
+    <img src="../../../assets/icon-badge.svg" alt="">
+    <h1>Dashboard prototype</h1>
+    <button class="btn btn-ghost btn-icon" type="button" data-theme-toggle aria-label="Toggle theme"><span data-i="sun" data-cls="i-light"></span><span data-i="moon" data-cls="i-dark"></span></button>
+  </header>
+  <p class="lead">Static HTML and CSS, no build step. Every screen works in light and dark (toggle top right, or add <span class="mono">?theme=dark</span>). Data is fictional. The written proposal is <a class="link" href="../ui.md">ui.md</a>, the tokens and components are <a class="link" href="../system.md">system.md</a>.</p>
+
+  <div>
+    <table class="table table-plain">
+      <colgroup><col style="width: 34%"><col><col style="width: 72px"></colgroup>
+      <thead><tr><th>Screen</th><th>What it shows</th><th>From</th></tr></thead>
+      <tbody>
+        <tr><td><a class="link" href="overview.html">Overview</a></td><td class="muted">The call hero, needs attention, outcomes meter, rate gauges, volume with a peak flag</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="overview.html?palette=1">Command palette</a></td><td class="muted">Search by id, address or subject across emails, suppressions, contacts and actions</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="emails.html">Emails</a></td><td class="muted">Pulse strip, status facets, query tokens, roomy two-line rows</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="email.html">Email detail</a></td><td class="muted">Journey to a bounced end, plain-language notice, quiet timeline with retries and a late event</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="inbound.html">Inbound detail</a></td><td class="muted">Failed parse with nothing lost, journey, MIME tree, raw MIME (<a class="link" href="inbound.html?tab=raw">tab</a>), reprocess</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="domains.html">Domains</a></td><td class="muted">Domain switcher, verification seal, records with copy, found-versus-expected diff</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="webhooks.html">Webhook endpoint</a></td><td class="muted">Countdown to auto-disable, 24-hour delivery strip, retry ladder, request and response</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="onboarding.html">Onboarding</a></td><td class="muted">Ink rail with the call, DNS step with a live seal</td><td class="rel">v0.2</td></tr>
+        <tr><td><a class="link" href="broadcast.html">Broadcast composer</a></td><td class="muted">Audience figure and hatched meter, the one check that needs you, message, preview</td><td class="rel">v0.3</td></tr>
+        <tr><td><a class="link" href="system.html">Design system sheet</a></td><td class="muted">Tinctures and hatching, status marks, devices, type, controls, empty and error</td><td class="rel">-</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <section id="not-mocked">
+    <h2 style="font-size: var(--text-xl)">Screens described but not mocked</h2>
+    <p class="muted" style="margin-top: 6px; max-width: 64ch">Routes, templates, sandbox, contacts, segments and topics, triggers, providers, suppressions, analytics, API keys, event log and settings are specified in ui.md. Their navigation links land here.</p>
+  </section>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

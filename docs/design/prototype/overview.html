@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Overview - herald</title>
+<link rel="icon" href="../../../assets/icon-badge.svg">
+<link rel="stylesheet" href="css/tokens.css">
+<link rel="stylesheet" href="css/app.css">
+<script src="js/theme.js"></script>
+<style>
+  .hero .glyph { left: 55%; top: 50%; width: 150px; height: 150px; translate: 0 -52%; }
+  .hero-copy { position: relative; max-width: 58%; }
+  .hero .live { color: var(--hero-muted); }
+  .attn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }
+  .attn a { display: grid; gap: var(--space-2); padding: var(--space-5) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-xl); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+  .attn a:hover { border-color: var(--border-strong); background: var(--bg-sunken); }
+  .attn a { position: relative; overflow: hidden; padding-left: calc(var(--space-6) + 6px); }
+  .attn a::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; color: var(--hue); background: var(--pat), color-mix(in oklab, var(--hue) 22%, var(--bg)); }
+  .attn a.t-argent::before { background: repeating-linear-gradient(0deg, var(--border-strong) 0 4px, transparent 4px 8px); }
+  .attn .t { font-weight: 600; display: flex; align-items: center; gap: 10px; }
+  .attn .d { color: var(--fg-muted); font-size: var(--text-sm); }
+  .attn .go { color: var(--fg-subtle); font-size: var(--text-sm); display: inline-flex; align-items: center; gap: 4px; margin-top: var(--space-1); }
+  .gauge-card { display: grid; gap: var(--space-2); }
+  .gauge-card .foot { text-align: center; color: var(--fg-muted); font-size: var(--text-sm); display: flex; justify-content: center; gap: 8px; align-items: center; }
+  .vol { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: var(--space-3); position: relative; }
+  .vol .y { display: flex; flex-direction: column; justify-content: space-between; text-align: right; font-size: var(--text-xs); color: var(--fg-subtle); font-variant-numeric: tabular-nums; }
+  .vol .plot { position: relative; }
+  .vol .plot .g { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; pointer-events: none; }
+  .vol .plot .g i { height: 1px; background: var(--border); display: block; }
+  .vol svg.area { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .vol svg.area .fill { fill: color-mix(in oklab, var(--fg) 7%, transparent); }
+  .vol svg.area .line { fill: none; stroke: var(--fg); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+  .exc { display: flex; align-items: flex-end; gap: 6px; height: 100%; position: relative; }
+  .exc .col { flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; height: 100%; }
+  .exc .col > i { display: block; min-height: 3px; }
+  .exc .col > i:last-child { border-radius: 3px 3px 0 0; }
+  .xlab { display: flex; font-size: var(--text-xs); color: var(--fg-subtle); font-variant-numeric: tabular-nums; margin-top: var(--space-2); }
+  .xlab span { flex: 1; text-align: left; }
+  .plot-label { font-size: var(--text-sm); color: var(--fg-muted); margin: var(--space-6) 0 var(--space-3) 56px; display: flex; gap: var(--space-5); align-items: center; flex-wrap: wrap; }
+  .plot-label b { color: var(--fg); font-weight: 600; }
+  .hit { position: absolute; inset: 0 0 0 56px; display: flex; gap: 6px; }
+  .hit i { flex: 1; border-radius: 4px; }
+  .hit i:hover { background: var(--fg); opacity: 0.05; }
+  @media (max-width: 720px) {
+    .hero { padding-top: 156px; }
+    .hero .dither { height: 140px; bottom: auto; }
+    .hero-copy { max-width: none; }
+    .hero .glyph { left: 20px; top: 26px; width: 84px; height: 84px; translate: none; }
+    .hero-facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); margin-top: var(--space-6); }
+    .attn { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+    .plot-label { margin-left: 0; }
+  }
+</style>
+</head>
+<body data-page="overview" data-crumbs="Overview">
+<div class="app">
+  <nav class="sidebar" id="sidebar"></nav>
+  <div class="main-col">
+    <header class="topbar" id="topbar"></header>
+    <main class="main"><div class="main-inner">
+
+      <div class="page-head">
+        <div>
+          <h1>Overview</h1>
+          <p class="sub">Acme Billing, all domains</p>
+        </div>
+        <div class="actions">
+          <div class="seg" role="group" aria-label="Range">
+            <button type="button" aria-pressed="true">24 h</button><button type="button" aria-pressed="false">7 d</button><button type="button" aria-pressed="false">30 d</button>
+          </div>
+          <button class="btn btn-primary" type="button"><span data-i="send"></span>Send test email</button>
+        </div>
+      </div>
+
+      <section class="hero on-ink" aria-label="Last 24 hours">
+        <canvas class="dither" data-field="call" data-wave="30" data-spread="0.5" aria-hidden="true"></canvas>
+        <img class="glyph" src="../../../assets/icon-white.svg" alt="" data-bell>
+        <div class="hero-copy">
+          <div class="row-3"><span class="k">Sent in the last 24 hours</span><span class="live">Live</span></div>
+          <div class="big">12,482</div>
+          <div class="hero-facts">
+            <div class="hero-fact"><div class="v"><span data-s="delivered" data-mark-only></span>98.6%</div><div class="l">Delivered</div></div>
+            <div class="hero-fact"><div class="v"><span data-s="bounced" data-mark-only></span>1.1%</div><div class="l">Bounced</div></div>
+            <div class="hero-fact"><div class="v"><span data-s="complained" data-mark-only></span>0.02%</div><div class="l">Complaints</div></div>
+            <div class="hero-fact"><div class="v">1,204</div><div class="l">Received</div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" aria-labelledby="attn-title">
+        <div class="section-head"><h2 id="attn-title">Needs attention</h2><span class="meta">3 open</span></div>
+        <div class="attn">
+          <a href="webhooks.html" class="t-or">
+            <span class="t"><span data-s="failing" data-mark-only></span>Billing app webhook is failing</span>
+            <span class="d">502 for 2 h 14 m. 37 deliveries waiting.</span>
+            <span class="go">Inspect deliveries <span data-i="arrow-right" data-cls="i-sm"></span></span>
+          </a>
+          <a href="inbound.html" class="t-gules">
+            <span class="t"><span data-s="failed" data-mark-only></span>2 inbound messages failed</span>
+            <span class="d">Raw MIME is stored. Nothing was lost.</span>
+            <span class="go">Review and reprocess <span data-i="arrow-right" data-cls="i-sm"></span></span>
+          </a>
+          <a href="domains.html" class="t-argent">
+            <span class="t"><span data-s="pending" data-mark-only></span>news.acme.test is not verified</span>
+            <span class="d">One DKIM record is missing.</span>
+            <span class="go">Check DNS <span data-i="arrow-right" data-cls="i-sm"></span></span>
+          </a>
+        </div>
+      </section>
+
+      <section class="section cols cols-3" aria-label="Delivery health">
+        <div class="card">
+          <div class="card-head"><h2>Outcomes</h2><span class="meta">12,476 with feedback</span></div>
+          <div class="figure">98.6<small>%</small></div>
+          <div class="figure-l">delivered</div>
+          <div class="meter meter-lg" style="margin: var(--space-6) 0 var(--space-5)" role="img" aria-label="12,301 delivered, 137 bounced, 3 complained, 35 failed or suppressed">
+            <i class="tinct t-argent" style="flex: 12301"></i><i class="tinct t-purpure" style="flex: 0 0 4px"></i><i class="tinct t-gules" style="flex: 0 0 14px"></i><i class="tinct t-sable" style="flex: 0 0 8px"></i>
+          </div>
+          <div class="legend" style="display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-2) var(--space-4)">
+            <span><i class="swatch tinct t-argent"></i>Delivered <b>12,301</b></span>
+            <span><i class="swatch tinct t-gules"></i>Bounced <b>137</b></span>
+            <span><i class="swatch tinct t-purpure"></i>Complained <b>3</b></span>
+            <span><i class="swatch tinct t-sable"></i>Stopped <b>35</b></span>
+          </div>
+        </div>
+        <div class="card gauge-card">
+          <div class="card-head"><h2>Bounce rate</h2><span class="meta">alert at 2%</span></div>
+          <div class="gauge t-sable" data-value="1.1" data-max="4" data-threshold="2" role="img" aria-label="Bounce rate 1.1%, alert at 2%">
+            <div class="read"><div class="figure">1.1<small>%</small></div></div>
+          </div>
+          <div class="foot"><span data-s="warn" data-mark-only></span>Peaked at 3.1% at 14:00</div>
+        </div>
+        <div class="card gauge-card">
+          <div class="card-head"><h2>Complaint rate</h2><span class="meta">alert at 0.1%</span></div>
+          <div class="gauge t-sable" data-value="0.02" data-max="0.2" data-threshold="0.1" role="img" aria-label="Complaint rate 0.02%, alert at 0.1%">
+            <div class="read"><div class="figure">0.02<small>%</small></div></div>
+          </div>
+          <div class="foot"><span data-s="ok" data-mark-only></span>3 complaints, under the limit</div>
+        </div>
+      </section>
+
+      <section class="section card" aria-labelledby="vol-title">
+        <div class="card-head">
+          <h2 id="vol-title">Sent per hour</h2><span class="meta">volume above, what went wrong below, same hours</span>
+          <div class="actions"><button class="btn btn-ghost btn-sm" type="button" id="as-table">Show as table</button></div>
+        </div>
+        <div style="position: relative" id="chart">
+          <div class="vol" style="height: 200px">
+            <div class="y"><span>1,000</span><span>500</span><span>0</span></div>
+            <div class="plot" id="vol" role="img" aria-label="Emails sent per hour, last 24 hours, peak 908 at 10:00"><div class="g"><i></i><i></i><i></i></div></div>
+          </div>
+          <div class="plot-label">
+            <span><b>Exceptions</b></span>
+            <span class="row"><i class="swatch tinct t-gules"></i>Bounced</span>
+            <span class="row"><i class="swatch tinct t-purpure"></i>Complained</span>
+            <span class="row"><i class="swatch tinct t-sable"></i>Failed or suppressed</span>
+          </div>
+          <div class="vol" style="height: 110px">
+            <div class="y"><span>30</span><span>15</span><span>0</span></div>
+            <div class="plot"><div class="g"><i></i><i></i><i></i></div><div class="exc" id="exc"></div></div>
+          </div>
+          <div class="vol"><div></div><div class="xlab" id="xlab"></div></div>
+          <div class="hit" id="hit"></div>
+          <div class="tip" id="tip"></div>
+        </div>
+      </section>
+
+    </div></main>
+  </div>
+</div>
+<script src="js/icons.js"></script>
+<script src="js/shell.js"></script>
+<script src="js/brand.js"></script>
+<script>
+  // Hourly outcomes for the last 24 h (fictional). Volume is an ink line with a peak flag;
+  // exceptions get their own scale below it (two charts, never two axes).
+  (function () {
+    var hours = ["19","20","21","22","23","00","01","02","03","04","05","06","07","08","09","10","11","12","13","14","15","16","17","18"];
+    var delivered = [210,160,120,90,70,60,55,50,60,90,180,320,560,780,860,900,880,820,760,690,720,700,610,340];
+    var complained = [0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,1,0,0,0,1,0,0,0];
+    var bounced = [2,1,1,1,0,0,0,0,1,1,2,3,5,7,8,7,6,7,6,22,8,6,5,3];
+    var stopped = [1,0,0,0,0,0,0,0,0,0,1,1,1,2,1,1,2,1,1,4,1,1,1,1];
+    var total = delivered.map(function (d, i) { return d + bounced[i] + complained[i] + stopped[i]; });
+    // Volume: smooth ink line over a faint area; the peak flies a pennant.
+    var pts = total.map(function (v, i) { return [(i + 0.5) / 24 * 240, 100 - v / 1000 * 100]; });
+    var d = "M" + pts[0][0] + " " + pts[0][1];
+    for (var k = 0; k < pts.length - 1; k++) {
+      var p0 = pts[k - 1] || pts[k], p1 = pts[k], p2 = pts[k + 1], p3 = pts[k + 2] || p2;
+      d += " C" + (p1[0] + (p2[0] - p0[0]) / 6).toFixed(2) + " " + Math.min(100, p1[1] + (p2[1] - p0[1]) / 6).toFixed(2) + " " +
+        (p2[0] - (p3[0] - p1[0]) / 6).toFixed(2) + " " + Math.min(100, p2[1] - (p3[1] - p1[1]) / 6).toFixed(2) + " " + p2[0].toFixed(2) + " " + p2[1].toFixed(2);
+    }
+    var last = pts[pts.length - 1];
+    var vol = document.getElementById("vol"), pk = total.indexOf(Math.max.apply(null, total));
+    vol.insertAdjacentHTML("beforeend", '<svg class="area" viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true"><path class="fill" d="' + d + " L" + last[0] + " 100 L" + pts[0][0] + ' 100Z"/><path class="line" d="' + d + '"/></svg>' +
+      '<div class="peak" style="left:' + (pts[pk][0] / 2.4) + '%; top:' + pts[pk][1] + '%"><span class="flag">Peak ' + total[pk] + " at " + hours[pk] + ':00</span><span class="pole"></span></div>');
+    var exc = document.getElementById("exc"), hit = document.getElementById("hit"), xl = document.getElementById("xlab");
+    hours.forEach(function (h, i) {
+      var col = '<div class="col">';
+      [[bounced, "t-gules"], [complained, "t-purpure"], [stopped, "t-sable"]].forEach(function (s) {
+        if (s[0][i]) col += '<i class="tinct ' + s[1] + '" style="height:' + (s[0][i] / 30 * 100) + '%"></i>';
+      });
+      exc.insertAdjacentHTML("beforeend", col + "</div>");
+      hit.insertAdjacentHTML("beforeend", '<i data-h="' + i + '"></i>');
+      xl.insertAdjacentHTML("beforeend", "<span>" + (i % 3 === 0 ? h + ":00" : "") + "</span>");
+    });
+    var tip = document.getElementById("tip");
+    hit.addEventListener("mouseover", function (e) {
+      var i = e.target.getAttribute("data-h"); if (i === null) return; i = +i;
+      tip.innerHTML = '<div class="h">' + hours[i] + ":00 &middot; " + total[i].toLocaleString("en-US") + " sent</div>" +
+        [["Delivered", delivered, "t-argent"], ["Bounced", bounced, "t-gules"], ["Complained", complained, "t-purpure"], ["Failed or suppressed", stopped, "t-sable"]].map(function (s) {
+          return '<div class="r"><i class="swatch tinct ' + s[2] + '"></i>' + s[0] + "<b>" + s[1][i] + "</b></div>"; }).join("");
+      tip.style.left = Math.min(e.target.offsetLeft + 80, hit.clientWidth - 160) + "px"; tip.style.top = "0px"; tip.classList.add("on");
+    });
+    hit.addEventListener("mouseleave", function () { tip.classList.remove("on"); });
+    document.getElementById("as-table").addEventListener("click", function () {
+      var c = document.getElementById("chart");
+      c.innerHTML = '<table class="table table-compact table-plain"><thead><tr><th>Hour</th><th class="num">Sent</th><th class="num">Delivered</th><th class="num">Bounced</th><th class="num">Complained</th><th class="num">Failed or suppressed</th></tr></thead><tbody>' +
+        hours.map(function (h, i) { return "<tr><td>" + h + ':00</td><td class="num">' + total[i] + '</td><td class="num">' + delivered[i] + '</td><td class="num">' + bounced[i] + '</td><td class="num">' + complained[i] + '</td><td class="num">' + stopped[i] + "</td></tr>"; }).join("") + "</tbody></table>";
+    });
+  })();
+</script>
+</body>
+</html>
