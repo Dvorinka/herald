@@ -37,6 +37,9 @@ func do(t *testing.T, h http.Handler, method, path string, header map[string]str
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
+	if rec.Header().Get("X-Request-Id") == "" {
+		t.Fatalf("%s %s: %d without X-Request-Id", method, path, rec.Code)
+	}
 	var body errorBody
 	if rec.Code >= 400 {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.Error.Code == "" {
