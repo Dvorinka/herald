@@ -6,7 +6,7 @@ Proposal for the v0.2 dashboard (ROADMAP §6), up for review.
 |---|---|
 | [system.md](system.md) | The direction (heraldry for mail), tokens for both themes with measured contrast, tinctures and hatching, status marks, the devices, type, motion, and the component inventory mapped to shadcn/ui |
 | [ui.md](ui.md) | Navigation, shared patterns, every screen area with its release, the critical flows, proposals beyond the roadmap, decisions to confirm, API gaps |
-| [prototype/](prototype/index.html) | Static HTML/CSS prototype; open `index.html` from disk, no build |
+| [prototype/](prototype/index.html) | Static HTML/CSS prototype; open `prototype/index.html` from disk, no build |
 | [screens/](screens/) | PNG renders of the prototype, light and dark, desktop and phone |
 | [render.sh](render.sh) | Re-renders `screens/` with headless Chrome; [shrink.py](shrink.py) palettises the PNGs without shifting token colours |
 

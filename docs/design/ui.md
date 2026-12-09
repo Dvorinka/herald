@@ -836,7 +836,7 @@ be dropped without affecting the rest of the design.
 |---|---|---|
 | D1 | **Event names not in the §9 catalog.** The timeline uses `email.attempted` (one per provider handoff attempt, carrying the error), `inbound.stored` (raw committed, 202 sent) and `inbound.duplicate` (dedupe hit). | Add all three to the catalog. Without `email.attempted` the timeline cannot show retries or their errors. Alternative: render attempts from a separate attempts table. |
 | D2 | **Message status with several recipients.** `email_recipients` has per-recipient status; the list shows one status per email. | Show the least successful recipient's status, plus "1 of 3" in the row, and per-recipient status on the Recipients tab. |
-| D3 | **Wordmark in `logo.svg` is live text.** It clips or changes font when Inter is not installed (seen while rendering). | Outline the wordmark to paths in `logo.svg` and `logo-dark.svg`. The app composes glyph + text until then. |
+| D3 | **Wordmark in `assets/logo.svg` is live text.** It clips or changes font when Inter is not installed (seen while rendering). | Outline the wordmark to paths in `assets/logo.svg` and `assets/logo-dark.svg`. The app composes glyph + text until then. |
 | D4 | **Fonts:** Inter + IBM Plex Mono, self-hosted (about 78 KB for latin on first load, 190 KB with latin-ext). | Keep them; Inter is already the wordmark face. Fallback is the system stack. |
 | D5 | **Timeline order:** oldest first on detail pages (reads as a story); lists newest first. | As proposed. |
 | D6 | **Charts draw delivered mail in grey,** not green. | As proposed (system.md §3.4). |

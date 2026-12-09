@@ -45,8 +45,8 @@ magnet.
 
 ## Development setup
 
-See [docs/development.md](docs/development.md). Short version: Go 1.2x,
-PostgreSQL, `just`, Docker Compose for dev dependencies.
+See [docs/development.md](docs/development.md). Short version: Go, PostgreSQL,
+`just`, Docker Compose for dev dependencies; `web/` also needs Node 24+ and pnpm.
 
 ## Workflow
 

@@ -1,8 +1,8 @@
 # Development setup
 
-> **Status note:** herald is pre-alpha. The server skeleton is in place
-> (config, logging, health, API-key auth, migrations); the v0.1 features
-> land on top of it in the order of [PROMPT.md](../PROMPT.md).
+> **Status note:** herald is pre-alpha. The server skeleton, dashboard and
+> landing page are in place; the current release's features land on top in
+> the order of [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md).
 
 ## Prerequisites
 
@@ -12,6 +12,8 @@
 | PostgreSQL | 16+ | Only datastore; goose manages schema |
 | Docker + Compose | recent | Dev Postgres without polluting your system |
 | just | recent | Task runner — `just --list` shows everything |
+| Node.js | 24+ (`web/package.json`) | Dashboard and landing page |
+| pnpm | pinned in `web/package.json` | Dashboard package manager |
 | direnv | optional | `.envrc` auto-loads dev config |
 
 ## First run
@@ -41,17 +43,19 @@ internal/apikey/    hk_ keys: generate, hash, scopes
 internal/id/        prefixed, time-sorted ids
 internal/testdb/    scratch Postgres database per test
 migrations/         goose SQL, embedded, timestamped, append-only
-web/                the dashboard
+web/                the dashboard; web/site/ is the landing page
+web/mock/           dev /v1 mock (inside web/)
+assets/             logo, hero and other brand images
 docs/               this file, architecture, api, design
+docs/web/screens/   README and landing page screenshots
 ```
 
-Coming with their features: `internal/provider/` (ses and smtp adapters
-behind one interface), `internal/outbox/` (delivery worker),
-`internal/inbound/` (ingest parsing), `internal/webhook/` (dispatcher and
-signing).
+Coming with their features: provider adapters (`ses` and `smtp` behind one
+interface), the delivery worker, inbound parsing, webhook dispatch and
+signing.
 
 Small packages, dependencies point inward, no circular imports. If you feel
-the urge to add `internal/util` — resist it; put the function next to its
+the urge to add a generic `util` package — resist it; put the function next to its
 only caller.
 
 ## Daily workflow
@@ -104,7 +108,8 @@ without the Go server. It behaves like the API: projects scoped by the
 `Herald-Project` header, cursor pagination, `Idempotency-Key` on sends, DNS
 records that appear over a few seconds, a webhook endpoint that keeps failing.
 It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
-production bundle never contains it.
+production bundle never contains it. Web-only switches live in the same
+`.env`: `HERALD_API_URL`, `HERALD_MOCK` and `SITE_BASE` (see `.env.example`).
 
 **Tests.** `pnpm test` runs vitest on the pure logic (formatting, MIME part
 numbering, zone files, journeys, the dither field). `pnpm e2e` builds, serves

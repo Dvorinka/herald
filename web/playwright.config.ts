@@ -26,7 +26,7 @@ export default defineConfig({
   webServer: [
     {
       command: `pnpm exec vite build && pnpm exec vite preview --port ${PORT} --strictPort`,
-      env: { HERALD_MOCK: "1" },
+      env: { HERALD_MOCK: "1", HERALD_API_URL: "" },
       url: `http://localhost:${PORT}`,
       reuseExistingServer: !process.env["CI"],
       timeout: 180_000,

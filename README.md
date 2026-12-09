@@ -15,15 +15,15 @@ Self-hosted email, done properly. **Send** transactional and bulk mail through S
 
 ## Start here
 
-Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), the server skeleton and the dashboard are in place, and the v0.1 features are being built on top. [First run](docs/development.md#first-run) gets a local instance up in a few commands. The fastest way in depends on who you are:
+Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), the server skeleton, dashboard and landing page are in place, and the v0.1 features are being built on top. [First run](docs/development.md#first-run) gets a local instance up in a few commands. The fastest way in depends on who you are:
 
 1. **Build it with an agent.** Clone the repo, open it in your coding agent, and paste:
 
    ```text
-   Read PROMPT.md in this repository and follow it exactly. It is a
-   self-contained brief for implementing herald v0.1. Read the docs it
-   references before writing code, implement the milestones in order,
-   and verify each one the way the brief specifies.
+   Read PROMPT.md and AGENTS.md in this repository and follow them. Check
+   ROADMAP.md for the current release, read the docs they reference before
+   writing code, implement the next smallest reviewable slice, and verify it
+   the way the brief specifies.
    ```
 
 2. **Contribute as a human.** Pick anything unchecked in [ROADMAP.md](ROADMAP.md), or bring your own idea. Say hello in an issue so nobody builds the same thing twice; we answer every one. [CONTRIBUTING.md](CONTRIBUTING.md) has the two rules that matter: small diffs, and the clean-room license policy.
@@ -128,7 +128,7 @@ Full contract: [docs/api.md](docs/api.md).
 - [Design system](docs/design/system.md) and [screens](docs/design/ui.md) — what the dashboard in `web/` is built from
 - [herald.tdvorak.dev](https://herald.tdvorak.dev) - the project site ([source](web/site)), built from the same tokens and devices as the dashboard
 - [Roadmap](ROADMAP.md) — what ships when, and what never ships
-- [PROMPT.md](PROMPT.md) — the agent implementation brief
+- [PROMPT.md](PROMPT.md) — the agent brief
 
 ## Contributing
 

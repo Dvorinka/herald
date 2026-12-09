@@ -228,7 +228,7 @@ and two measures on different scales get two charts, never two axes.
 
 Stack order is fixed: delivered, complained, bounced, failed/suppressed,
 awaiting. There is no vert series; delivered is the neutral baseline.
-Validated with the dataviz palette checker (`validate_palette.js`): CVD
+Validated with the dataviz palette checker: CVD
 separation of adjacent pairs is ΔE 20.6 or more (light) and 19.8 or more
 (dark), and the normal-vision floor is 21.9 (light) and 21.8 (dark). The
 checker's single "fail" is the chroma floor on `chart-base`, which is the
@@ -457,7 +457,7 @@ primary action. Status marks are herald's own glyphs, not Lucide icons.
   from the mark.
 - **Never:** recolour, rotate or redraw the mark; put it on a busy or coloured
   surface; use it as a spinner; place the dither over text.
-- **Finding, needs a decision:** `logo.svg` and `logo-dark.svg` set the
+- **Finding, needs a decision:** `assets/logo.svg` and `assets/logo-dark.svg` set the
   wordmark as live SVG `<text>` in Inter. In an `<img>` the page's web fonts do
   not apply, so on any machine without Inter installed the fallback font is
   wider and the word is clipped at the viewBox edge. Proposal: outline the
@@ -575,9 +575,9 @@ pick them up unchanged; hatches become utilities:
 }
 ```
 
-The prototype's [`tokens.css`](prototype/css/tokens.css) is the copy-paste
+The prototype's [tokens.css](prototype/css/tokens.css) is the copy-paste
 source for the variable values in both themes, and
-[`brand.js`](prototype/js/brand.js) is the reference for the dither, gauge,
+[brand.js](prototype/js/brand.js) is the reference for the dither, gauge,
 seal and blazon drawing. Theme preference is stored per user through the API (so it
 follows the person between machines), with the OS preference as default and a
 `<head>` script applying it before first paint.
