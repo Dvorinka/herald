@@ -191,7 +191,8 @@ any source: HTTPS push (v0.1) · herald's MX on :25 (v0.2)
         ▼
   parse headers → match recipient → domain → project → route
         │
-  dedupe on Message-ID + content hash (pushers retry; herald must not double-fire)
+  exact SHA-256 retries dedupe; shifted copies dedupe only when Message-ID
+  and the end-to-end content fingerprint match (pushers retry; herald must not double-fire)
         │
   thread: In-Reply-To / References → link to outbound email if ours   [v0.4]
         │
@@ -305,7 +306,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 
 **Receive**
 - [x] `POST /v1/inbound` — `message/rfc822` and JSON/base64 shapes, `hk_` key with `inbound` scope
-- [x] Persist-before-202, size limit (default 40 MB), dedupe on Message-ID + hash
+- [x] Persist-before-202, size limit (default 40 MB), safe dedupe: exact SHA-256 retries collapse; transport-shifted copies require Message-ID plus the end-to-end content fingerprint and are stored as duplicate rows
 - [x] Minimal header parse: from, to, cc, subject, date, message-id, in-reply-to, size
 - [x] `GET /v1/inbound/:id`, `GET /v1/inbound/:id/raw` (byte-identical), `GET /v1/inbound`
 - [x] `POST /v1/inbound/:id/reprocess`
@@ -642,6 +643,8 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `email.opened` / `email.clicked` | Tracking enabled only | v0.3 |
 | `email.replied` | Inbound reply matched to this email | v0.4 |
 | `inbound.received` | Raw stored and processed | v0.1 |
+| `inbound.stored` | Raw committed before the source was acknowledged | v0.1 |
+| `inbound.duplicate` | Shifted copy stored without firing a second logical receive | v0.1 |
 | `inbound.failed` | Processing failed (raw still stored) | v0.1 |
 | `inbound.routed` | Route rule matched and action ran | v0.4 |
 | `contact.created` / `contact.updated` / `contact.deleted` | Audience changes | v0.3 |

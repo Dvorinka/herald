@@ -15,6 +15,7 @@ const FACETS: { value: Status | ""; label: string }[] = [
   { value: "", label: "All" },
   { value: "routed", label: "Routed" },
   { value: "parsed", label: "Parsed" },
+  { value: "duplicate", label: "Duplicates" },
   { value: "failed", label: "Failed" },
 ];
 const isStatus = (v: string | null): v is Status => FACETS.some((f) => f.value !== "" && f.value === v);

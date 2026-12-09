@@ -55,9 +55,12 @@ Auth: `Authorization: Bearer hk_...` with the `inbound` scope (per-project,
 shown once). Reference pushers live in [`examples/`](../examples/).
 
 `202 Accepted` → `{ "id": "in_...", "duplicate": false }`. Raw MIME is persisted
-**before** this response — durability rule from architecture.md. Retries are
-deduplicated by SHA-256 and by Message-ID, so a changed copy of the same
-message still returns the first inbound id.
+**before** this response — durability rule from architecture.md. Byte-identical
+retries are deduplicated by SHA-256 and return the existing id. A transport-shifted
+copy is stored as a duplicate row only when its Message-ID and end-to-end content
+fingerprint (non-transport headers plus exact body bytes) both match; the response
+then carries the copy's `id`, `duplicate: true`, and `duplicate_of` for the canonical
+message. Distinct content under the same Message-ID is accepted and processed as new mail.
 
 Messages are limited to 40 MiB by default. Operators can tune the byte limit
 with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
@@ -98,7 +101,7 @@ Signature: Standard Webhooks scheme — `webhook-id`, `webhook-timestamp`,
 `webhook-signature` headers, HMAC-SHA256 over `{id}.{timestamp}.{body}`.
 
 Events: `email.queued|sent|delivered|bounced|complained|failed`,
-`inbound.received`, `webhook.test`.
+`inbound.received`, `inbound.stored`, `inbound.duplicate`, `webhook.test`.
 
 ## Domains
 

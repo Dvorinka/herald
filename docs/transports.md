@@ -51,7 +51,7 @@ ship.
 |---|---|---|
 | Durability | Acknowledge only after the raw bytes are committed: the `202`, the `250` to `DATA`, the IMAP flag or delete. On any failure, answer so the sender retries. | The message is in the outbox before the first attempt. A crash mid-send retries, it never loses the message. |
 | Suppressions | n/a | Checked on every recipient before handoff, whichever provider it is (ROADMAP §4.7). |
-| Duplicates | Dedupe on SHA-256 of the raw bytes and on `Message-ID` (either match is a retry). Pushers and MTAs both retry. | `Idempotency-Key` on the API, `Message-ID` on submission. |
+| Duplicates | Byte-identical retries dedupe on SHA-256. A shifted copy is stored as a duplicate only when `Message-ID` and the end-to-end content fingerprint (non-transport headers plus exact body) both match; distinct content under the same Message-ID is processed as new mail. | `Idempotency-Key` on the API, `Message-ID` on submission. |
 | Events | `inbound.received` and `inbound.failed`, with `data.source` naming the source. | The `email.*` events, with `data.provider` naming the provider. |
 | Raw | `GET /v1/inbound/:id/raw` is byte-identical, whatever the source. | The provider's raw response is kept on the event. |
 | Errors | Size and auth failures store nothing and are refused at the door. | Every error is classed as transient (retry with backoff) or permanent (`failed`). |

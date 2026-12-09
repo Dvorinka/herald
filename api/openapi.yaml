@@ -200,7 +200,7 @@ paths:
       tags: [inbound]
       operationId: acceptInbound
       summary: Accept a raw RFC 822 message pushed by an inbound source
-      description: Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A retry is deduplicated when its SHA-256 hash matches, or when its Message-ID matches a different copy of the same message.
+      description: Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -800,11 +800,16 @@ components:
       type: object
       required: [id]
       properties:
-        id: { type: string }
+        id:
+          type: string
+          description: The stored row id; for a byte-identical retry, the existing row id
         duplicate:
           type: boolean
           default: false
-          description: True when the Message-ID or SHA-256 hash matched an existing inbound message
+          description: True for a byte-identical retry or a stored shifted copy whose Message-ID and end-to-end content fingerprint match
+        duplicate_of:
+          type: string
+          description: The canonical inbound message id, present when this response describes a stored shifted duplicate copy
 
     SuppressionType:
       type: string
@@ -905,6 +910,7 @@ components:
         - email.suppressed
         - inbound.received
         - inbound.stored
+        - inbound.duplicate
         - inbound.parsed
         - inbound.parse_failed
         - inbound.routed
@@ -935,7 +941,7 @@ components:
 
     InboundStatus:
       type: string
-      enum: [received, parsed, routed, failed]
+      enum: [received, parsed, duplicate, routed, failed]
 
     AuthResult:
       type: string
@@ -984,6 +990,9 @@ components:
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
+            duplicate_of:
+              type: [string, "null"]
+              description: The canonical inbound message when this row is a stored shifted duplicate copy
             sha256: { type: string, description: Of the stored raw message }
             auth:
               type: object

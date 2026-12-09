@@ -79,31 +79,118 @@ func addressList(h mail.Header, name string) ([]string, error) {
 	return out, nil
 }
 
-// Accept persists raw before acknowledging the source. The Message-ID is
-// read before the insert because it is one of the dedupe signals; all other
-// parse results are still written only after the raw commit. A duplicate
-// retry returns the original row without firing another event.
+// transportHeaders are added or rewritten while a message crosses a transport.
+// They are evidence about the copy's path, not part of the author's message.
+// Unknown headers stay in the fingerprint: failure to dedupe is safer than
+// collapsing distinct content.
+var transportHeaders = map[string]bool{
+	"received":                   true,
+	"received-spf":               true,
+	"authentication-results":     true,
+	"arc-seal":                   true,
+	"arc-message-signature":      true,
+	"arc-authentication-results": true,
+	"return-path":                true,
+	"delivered-to":               true,
+	"x-original-to":              true,
+}
+
+// DedupeHash fingerprints the author's end-to-end content: every header except
+// transport trace headers, in order, plus the exact body bytes. It deliberately
+// does not try to canonicalise MIME parts. A transport rewrite this misses may
+// double-fire; a rewrite it accepts still has identical end-to-end content.
+func DedupeHash(raw []byte) []byte {
+	head, body := splitHeadBody(raw)
+	type field struct{ name, value string }
+	var fields []field
+	for _, line := range bytes.Split(head, []byte{'\n'}) {
+		line = bytes.TrimSuffix(line, []byte{'\r'})
+		if len(line) == 0 {
+			continue
+		}
+		if line[0] == ' ' || line[0] == '\t' {
+			if len(fields) > 0 {
+				fields[len(fields)-1].value += string(line)
+			}
+			continue
+		}
+		colon := bytes.IndexByte(line, ':')
+		if colon <= 0 {
+			continue
+		}
+		name := strings.ToLower(strings.TrimSpace(string(line[:colon])))
+		fields = append(fields, field{name: name, value: strings.TrimSpace(string(line[colon+1:]))})
+	}
+	if len(fields) == 0 {
+		return nil
+	}
+	h := sha256.New()
+	for _, f := range fields {
+		if transportHeaders[f.name] {
+			continue
+		}
+		h.Write([]byte(strings.TrimSpace(f.name)))
+		h.Write([]byte{0})
+		h.Write([]byte(strings.TrimSpace(f.value)))
+		h.Write([]byte{0})
+	}
+	h.Write([]byte{0xff})
+	h.Write(body)
+	sum := h.Sum(nil)
+	return sum
+}
+
+func splitHeadBody(raw []byte) ([]byte, []byte) {
+	crlf := bytes.Index(raw, []byte("\r\n\r\n"))
+	lf := bytes.Index(raw, []byte("\n\n"))
+	if crlf >= 0 && (lf < 0 || crlf < lf) {
+		return raw[:crlf], raw[crlf+4:]
+	}
+	if lf >= 0 {
+		return raw[:lf], raw[lf+2:]
+	}
+	return raw, nil
+}
+
+// Accept persists raw before acknowledging the source. The Message-ID and
+// content fingerprint are read before the insert because they are the dedupe
+// signals; all other parse results are still written only after the raw
+// commit. A byte-identical retry returns the existing row. A shifted copy is
+// stored as a duplicate row when its end-to-end content matches, so its bytes
+// survive without a second logical inbound.received event.
 func Accept(ctx context.Context, st *store.Store, projectID, source string, recipients []string, raw []byte) (store.InboundMessage, bool, error) {
 	if len(recipients) == 0 {
 		return store.InboundMessage{}, false, fmt.Errorf("at least one envelope recipient is required")
 	}
 	parsed := Parse(raw)
 	sha := sha256.Sum256(raw)
-	m, dup, err := st.StoreInboundRaw(ctx, projectID, source, recipients, raw, sha[:], parsed.MessageID)
-	if err != nil || dup {
+	m, dup, err := st.StoreInboundRaw(ctx, projectID, source, recipients, raw, sha[:], DedupeHash(raw), parsed.MessageID)
+	if err != nil {
 		return m, dup, err
+	}
+	applyParsed := func() {
+		m.From, m.To, m.Cc, m.Subject, m.MessageID, m.InReplyTo, m.HeaderDate, m.Headers = parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, parsed.Headers
+		m.ParseError = parsed.ParseError
+		now := time.Now()
+		m.ProcessedAt = &now
+	}
+	if dup {
+		if m.Status == "duplicate" && m.ProcessedAt == nil {
+			if err := st.CompleteDuplicateParse(ctx, m.ID, parsed); err != nil {
+				return m, true, err
+			}
+			applyParsed()
+		}
+		return m, true, nil
 	}
 	if err := st.CompleteInboundParse(ctx, m.ID, parsed); err != nil {
 		return m, false, err
 	}
 	if parsed.ParseError != nil {
 		m.Status = "failed"
-		m.ParseError = parsed.ParseError
 	} else {
 		m.Status = "parsed"
 	}
-	m.From, m.To, m.Cc, m.Subject, m.MessageID, m.InReplyTo, m.HeaderDate, m.Headers = parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, parsed.Headers
-	now := time.Now()
-	m.ProcessedAt = &now
+	applyParsed()
 	return m, false, nil
 }

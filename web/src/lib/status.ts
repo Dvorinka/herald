@@ -18,6 +18,7 @@ const S = {
   suppressed: ["slash", "argent", "Suppressed"],
   canceled: ["slash", "argent", "Canceled"],
   received: ["ring-dot", "azure", "Received"],
+  duplicate: ["ring-dashed", "argent", "Duplicate"],
   parsed: ["dot", "vert", "Parsed"],
   routed: ["dot", "vert", "Routed"],
   verified: ["dot", "vert", "Verified"],

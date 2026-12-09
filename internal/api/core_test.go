@@ -141,29 +141,84 @@ func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
 		t.Fatalf("inbound metadata %+v", detail)
 	}
 
-	req2 := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
-	req2.Header.Set("Authorization", "Bearer "+key)
-	req2.Header.Set("Content-Type", "message/rfc822")
-	req2.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
-	rec2 := httptest.NewRecorder()
-	r.ServeHTTP(rec2, req2)
-	var duplicate struct {
-		ID        string `json:"id"`
-		Duplicate bool   `json:"duplicate"`
+	post := func(message []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(message))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "message/rfc822")
+		req.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		return rec
 	}
-	if err := json.Unmarshal(rec2.Body.Bytes(), &duplicate); err != nil || duplicate.ID != accepted.ID || !duplicate.Duplicate {
-		t.Fatalf("duplicate response %q", rec2.Body)
+	var duplicate struct {
+		ID          string `json:"id"`
+		Duplicate   bool   `json:"duplicate"`
+		DuplicateOf string `json:"duplicate_of"`
+	}
+	rec2 := post(raw)
+	if err := json.Unmarshal(rec2.Body.Bytes(), &duplicate); err != nil || duplicate.ID != accepted.ID || !duplicate.Duplicate || duplicate.DuplicateOf != "" {
+		t.Fatalf("byte-identical duplicate response %q", rec2.Body)
 	}
 
-	changedCopy := bytes.Replace(raw, []byte("Subject: Round trip"), []byte("Subject: Changed copy"), 1)
-	req3 := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(changedCopy))
-	req3.Header.Set("Authorization", "Bearer "+key)
-	req3.Header.Set("Content-Type", "message/rfc822")
-	req3.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
-	rec3 := httptest.NewRecorder()
-	r.ServeHTTP(rec3, req3)
-	if err := json.Unmarshal(rec3.Body.Bytes(), &duplicate); err != nil || duplicate.ID != accepted.ID || !duplicate.Duplicate {
-		t.Fatalf("message-id duplicate response %q", rec3.Body)
+	shiftedCopy := append([]byte("Return-Path: <sender@example.com>\r\nReceived: from mx.example.net by mail.example.com\r\n\twith esmtp id abc123\r\nAuthentication-Results: mx.example.net; spf=pass\r\n"), raw...)
+	rec3 := post(shiftedCopy)
+	if err := json.Unmarshal(rec3.Body.Bytes(), &duplicate); err != nil || duplicate.ID == "" || duplicate.ID == accepted.ID || !duplicate.Duplicate || duplicate.DuplicateOf != accepted.ID {
+		t.Fatalf("shifted duplicate response %q", rec3.Body)
+	}
+	shiftedCopyID := duplicate.ID
+	shiftedRaw := httptest.NewRecorder()
+	getShiftedRaw := httptest.NewRequest("GET", "/v1/inbound/"+duplicate.ID+"/raw", nil)
+	getShiftedRaw.Header.Set("Authorization", "Bearer "+key)
+	r.ServeHTTP(shiftedRaw, getShiftedRaw)
+	if shiftedRaw.Code != http.StatusOK || !bytes.Equal(shiftedRaw.Body.Bytes(), shiftedCopy) {
+		t.Fatalf("shifted duplicate raw round trip: status=%d equal=%v", shiftedRaw.Code, bytes.Equal(shiftedRaw.Body.Bytes(), shiftedCopy))
+	}
+	shiftedDetailRec := jsonRequest(t, r, "GET", "/v1/inbound/"+duplicate.ID, key, nil, nil)
+	var shiftedDetail struct {
+		Status      string `json:"status"`
+		DuplicateOf string `json:"duplicate_of"`
+	}
+	if err := json.Unmarshal(shiftedDetailRec.Body.Bytes(), &shiftedDetail); err != nil || shiftedDetail.Status != "duplicate" || shiftedDetail.DuplicateOf != accepted.ID {
+		t.Fatalf("shifted duplicate detail %q", shiftedDetailRec.Body)
+	}
+
+	rec4 := post(shiftedCopy)
+	if err := json.Unmarshal(rec4.Body.Bytes(), &duplicate); err != nil || duplicate.ID != shiftedCopyID || !duplicate.Duplicate || duplicate.DuplicateOf != accepted.ID {
+		t.Fatalf("byte-identical shifted retry response %q", rec4.Body)
+	}
+
+	distinctContent := bytes.Replace(raw, []byte("Subject: Round trip"), []byte("Subject: Attacker controlled distinct content"), 1)
+	rec5 := post(distinctContent)
+	if err := json.Unmarshal(rec5.Body.Bytes(), &duplicate); err != nil || duplicate.ID == "" || duplicate.ID == accepted.ID || duplicate.Duplicate {
+		t.Fatalf("distinct same-message-id response %q", rec5.Body)
+	}
+	distinctID := duplicate.ID
+	distinctRaw := httptest.NewRecorder()
+	getDistinctRaw := httptest.NewRequest("GET", "/v1/inbound/"+distinctID+"/raw", nil)
+	getDistinctRaw.Header.Set("Authorization", "Bearer "+key)
+	r.ServeHTTP(distinctRaw, getDistinctRaw)
+	if distinctRaw.Code != http.StatusOK || !bytes.Equal(distinctRaw.Body.Bytes(), distinctContent) {
+		t.Fatalf("distinct content raw round trip: status=%d equal=%v", distinctRaw.Code, bytes.Equal(distinctRaw.Body.Bytes(), distinctContent))
+	}
+
+	reprocessDuplicate := jsonRequest(t, r, "POST", "/v1/inbound/"+shiftedCopyID+"/reprocess", key, nil, nil)
+	if reprocessDuplicate.Code != http.StatusAccepted || !strings.Contains(reprocessDuplicate.Body.String(), `"status":"duplicate"`) {
+		t.Fatalf("reprocess duplicate copy: %d %s", reprocessDuplicate.Code, reprocessDuplicate.Body)
+	}
+
+	var stored, receivedEvents, duplicateEvents int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM inbound_messages`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE type = 'inbound.received'`).Scan(&receivedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE type = 'inbound.duplicate'`).Scan(&duplicateEvents); err != nil {
+		t.Fatal(err)
+	}
+	if stored != 3 || receivedEvents != 2 || duplicateEvents != 1 {
+		t.Fatalf("stored=%d received events=%d duplicate events=%d; want 3/2/1", stored, receivedEvents, duplicateEvents)
 	}
 }
 
