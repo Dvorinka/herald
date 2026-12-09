@@ -90,9 +90,8 @@ product's own devices (journey, ladder, hatches), and the UI shots are real scre
 
 ## Assumptions to confirm
 
-- Hosted on GitHub Pages at `https://dvorinka.github.io/herald/` (canonical, OG, sitemap).
-  `.github/workflows/site.yml` deploys from main only after the owner sets Pages to
-  "GitHub Actions" and adds the repository variable `HERALD_PAGES=true`.
+- Hosted at `https://herald.tdvorak.dev` (canonical, OG, sitemap) as a static Runway
+  project. `pnpm deploy:site` builds and uploads it.
 - The ledger and the meter use illustrative events and numbers, labelled as examples.
 
 ## QA

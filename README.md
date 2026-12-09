@@ -126,7 +126,7 @@ Full contract: [docs/api.md](docs/api.md).
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Design system](docs/design/system.md) and [screens](docs/design/ui.md) — what the dashboard in `web/` is built from
-- [Landing page](web/site) - the project site, built from the same tokens and devices as the dashboard
+- [herald.tdvorak.dev](https://herald.tdvorak.dev) - the project site ([source](web/site)), built from the same tokens and devices as the dashboard
 - [Roadmap](ROADMAP.md) — what ships when, and what never ships
 - [PROMPT.md](PROMPT.md) — the agent implementation brief
 

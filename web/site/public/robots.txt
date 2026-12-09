@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://dvorinka.github.io/herald/sitemap.xml
+Sitemap: https://herald.tdvorak.dev/sitemap.xml
