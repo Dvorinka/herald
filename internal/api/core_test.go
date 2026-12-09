@@ -261,7 +261,12 @@ func TestWebhookEndpointUpdateAndSecretRotation(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 
-	rec := jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": "http://8.8.8.8/hook", "events": []string{"email.*"}, "description": "first"}, nil)
+	rec := jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": "http://8.8.8.8/hook", "events": []string{"email.*"}, "description": strings.Repeat("d", 1025)}, nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+		t.Fatalf("overlong create description: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": "http://8.8.8.8/hook", "events": []string{"email.*"}, "description": "first"}, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create webhook endpoint: %d %s", rec.Code, rec.Body)
 	}
@@ -284,6 +289,10 @@ func TestWebhookEndpointUpdateAndSecretRotation(t *testing.T) {
 	rec = jsonRequest(t, r, "PATCH", "/v1/webhook-endpoints/"+created.ID, key, map[string]any{"events": []string{"no.such.event"}}, nil)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_event_filter") {
 		t.Fatalf("bad event filter patch: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/webhook-endpoints/"+created.ID, key, map[string]any{"description": strings.Repeat("d", 1025)}, nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+		t.Fatalf("overlong description patch: %d %s", rec.Code, rec.Body)
 	}
 
 	rec = jsonRequest(t, r, "PATCH", "/v1/webhook-endpoints/"+created.ID, key, map[string]any{

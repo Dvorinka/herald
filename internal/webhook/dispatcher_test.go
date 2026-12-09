@@ -228,6 +228,55 @@ func TestDispatcherSignsEveryUnexpiredRotatedSecret(t *testing.T) {
 	}
 }
 
+func TestDispatcherSkipsUndecryptablePredecessor(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	type captured struct {
+		id, timestamp, sig string
+		body               []byte
+	}
+	got := make(chan captured, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- captured{id: r.Header.Get("webhook-id"), timestamp: r.Header.Get("webhook-timestamp"), sig: r.Header.Get("webhook-signature"), body: body}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	key := secret.Key{}
+	firstSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, firstSec))
+	secondSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxyzabcdef"))
+	thirdSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"))
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, secondSec), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, thirdSec), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		UPDATE webhook_endpoint_previous_secrets SET secret_encrypted = 'corrupt'
+		WHERE id = (SELECT min(id) FROM webhook_endpoint_previous_secrets WHERE endpoint_id = $1)`, ep.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	c := <-got
+	parts := strings.Split(c.sig, " ")
+	if len(parts) != 2 {
+		t.Fatalf("signature count with one corrupt predecessor = %d, want current plus the valid predecessor", len(parts))
+	}
+	if parts[0] != expectedSignature(t, thirdSec, c.id, c.timestamp, c.body) || parts[1] != expectedSignature(t, secondSec, c.id, c.timestamp, c.body) {
+		t.Fatalf("signatures with corrupt predecessor %q", c.sig)
+	}
+}
+
 func TestDispatcherUsesUpdatedURLForAlreadyQueuedDelivery(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)

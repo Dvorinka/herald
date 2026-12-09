@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
+
+const webhookDescriptionMaxChars = 1024
 
 type createWebhookEndpointRequest struct {
 	URL         string   `json:"url"`
@@ -97,6 +100,10 @@ func validWebhookURL(raw string) bool {
 	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
 }
 
+func validWebhookDescription(description string) bool {
+	return utf8.RuneCountInString(description) <= webhookDescriptionMaxChars
+}
+
 func invalidEventFilter(events []string) string {
 	for _, filter := range events {
 		if !validEventFilter(filter) {
@@ -114,6 +121,10 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 	}
 	if !validWebhookURL(req.URL) || len(req.Events) == 0 {
 		fail(c, http.StatusBadRequest, "invalid_request", "url must be http or https and events must not be empty.")
+		return
+	}
+	if !validWebhookDescription(req.Description) {
+		fail(c, http.StatusBadRequest, "invalid_request", "description must be at most 1024 characters.")
 		return
 	}
 	if err := h.webhookGuard.ValidateURL(c.Request.Context(), req.URL); err != nil {
@@ -174,6 +185,10 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 	}
 	if req.URL == nil && req.Events == nil && req.Description == nil {
 		fail(c, http.StatusBadRequest, "invalid_request", "At least one of url, events or description is required.")
+		return
+	}
+	if req.Description != nil && !validWebhookDescription(*req.Description) {
+		fail(c, http.StatusBadRequest, "invalid_request", "description must be at most 1024 characters.")
 		return
 	}
 	if req.URL != nil {

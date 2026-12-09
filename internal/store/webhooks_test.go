@@ -59,6 +59,10 @@ func TestUpdateWebhookEndpointLeavesOmittedFields(t *testing.T) {
 		t.Fatalf("partial update: %+v", got)
 	}
 
+	if _, err := s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, nil, nil, []string{}); err == nil {
+		t.Fatal("empty non-nil event filter accepted by the store")
+	}
+
 	url := "https://hooks.example.net/updated"
 	events := []string{"inbound.*", "webhook.endpoint_disabled"}
 	got, err = s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &url, nil, events)
@@ -126,6 +130,27 @@ func TestRotateWebhookEndpointSecretKeepsBoundedPredecessor(t *testing.T) {
 	}
 	if _, err := s.RotateWebhookEndpointSecret(ctx, projectID, "we_missing", []byte("x"), expiresAt); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing endpoint rotation error %v, want ErrNotFound", err)
+	}
+}
+
+func TestRotateWebhookEndpointSecretReportsLatestActiveExpiry(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	projectID := webhookProject(t, s)
+	ep := createEndpoint(t, s, projectID, []string{"email.*"})
+
+	later := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
+	if _, err := s.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, []byte("second"), later); err != nil {
+		t.Fatal(err)
+	}
+	earlier := time.Now().UTC().Add(time.Hour)
+	got, err := s.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, []byte("third"), earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.PreviousSecretExpiresAt == nil || !got.PreviousSecretExpiresAt.Equal(later) {
+		t.Fatalf("latest active expiry %v, want %s", got.PreviousSecretExpiresAt, later)
 	}
 }
 

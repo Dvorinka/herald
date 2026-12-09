@@ -90,7 +90,8 @@ Suppression is checked on every send; suppressed recipients fail fast with
 - `GET /v1/webhook-endpoints`, `GET /v1/webhook-endpoints/:id`,
   `DELETE /v1/webhook-endpoints/:id`
 - `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events` and
-  `description`; a changed URL passes the same SSRF validation as creation
+  `description` (maximum 1024 characters); a changed URL passes the same SSRF
+  validation as creation
 - `POST /v1/webhook-endpoints/:id/rotate-secret` — returns the replacement
   `secret` once and keeps every replaced secret as an additional signature for
   24 h

@@ -89,6 +89,9 @@ func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, descr
 // UpdateWebhookEndpoint changes only mutable endpoint fields. Nil arguments
 // leave their column unchanged.
 func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID string, url, description *string, events []string) (WebhookEndpoint, error) {
+	if events != nil && len(events) == 0 {
+		return WebhookEndpoint{}, errors.New("webhook endpoint events must not be empty")
+	}
 	ep, err := scanEndpoint(s.db.QueryRow(ctx, `
 		UPDATE webhook_endpoints
 		SET url = COALESCE($3::text, url),
@@ -126,15 +129,19 @@ func (s *Store) RotateWebhookEndpointSecret(ctx context.Context, projectID, endp
 		return WebhookEndpoint{}, fmt.Errorf("lock webhook endpoint secret: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
-		UPDATE webhook_endpoints
-		SET secret_encrypted = $3, previous_secret_expires_at = $4
-		WHERE project_id = $1 AND id = $2`, projectID, endpointID, newSecretEncrypted, expiresAt); err != nil {
-		return WebhookEndpoint{}, fmt.Errorf("install webhook endpoint secret: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `
 		INSERT INTO webhook_endpoint_previous_secrets (endpoint_id, secret_encrypted, expires_at)
 		VALUES ($1, $2, $3)`, endpointID, replacedSecret, expiresAt); err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("retain replaced webhook secret: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE webhook_endpoints
+		SET secret_encrypted = $3,
+		    previous_secret_expires_at = (
+		        SELECT max(expires_at) FROM webhook_endpoint_previous_secrets
+		        WHERE endpoint_id = $2 AND expires_at > now()
+		    )
+		WHERE project_id = $1 AND id = $2`, projectID, endpointID, newSecretEncrypted); err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("install webhook endpoint secret: %w", err)
 	}
 	if _, err := tx.Exec(ctx, `
 		DELETE FROM webhook_endpoint_previous_secrets

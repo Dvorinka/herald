@@ -85,13 +85,16 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 	start := time.Now()
 	sec, err := secret.Open(d.secretKey, endpoint.SecretEncrypted)
 	secrets := []string{string(sec)}
-	for _, rotated := range endpoint.PreviousSecrets {
-		if err != nil || !start.Before(rotated.ExpiresAt) || bytes.Equal(rotated.SecretEncrypted, endpoint.SecretEncrypted) {
-			continue
-		}
-		var previous []byte
-		previous, err = secret.Open(d.secretKey, rotated.SecretEncrypted)
-		if err == nil {
+	if err == nil {
+		for _, rotated := range endpoint.PreviousSecrets {
+			if !start.Before(rotated.ExpiresAt) || bytes.Equal(rotated.SecretEncrypted, endpoint.SecretEncrypted) {
+				continue
+			}
+			previous, openErr := secret.Open(d.secretKey, rotated.SecretEncrypted)
+			if openErr != nil {
+				d.log.WarnContext(ctx, "skipping undecryptable rotated webhook secret", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", openErr)
+				continue
+			}
 			secrets = append(secrets, string(previous))
 		}
 	}

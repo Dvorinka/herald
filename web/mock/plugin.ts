@@ -117,6 +117,13 @@ function webhookURL(raw: string): string | null {
   return null;
 }
 
+function endpointOut(ep: S["WebhookEndpoint"]) {
+  if (ep.old_secret_expires_at != null && Date.parse(ep.old_secret_expires_at) <= Date.now()) {
+    ep.old_secret_expires_at = null;
+  }
+  return ep;
+}
+
 function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
   const out: S["UpdateWebhookEndpointRequest"] = {};
@@ -143,6 +150,7 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   if (description !== undefined) {
     present = true;
     if (typeof description !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    if ([...description].length > 1024) throw new HttpError(400, "invalid_request", "description must be at most 1024 characters.");
     out.description = description;
   }
   if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events or description is required.");
@@ -236,7 +244,7 @@ const routes: Route[] = [
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
   }],
-  ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints }]],
+  ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
     const s = storeFor(req);
     const body = endpointFields(await readJson(req), false);
@@ -255,11 +263,11 @@ const routes: Route[] = [
     s.endpoints.unshift(ep);
     return [201, { ...ep, secret: webhookSecret() }];
   }],
-  ["GET", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).endpoints, id, "webhook endpoint")]],
+  ["GET", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => [200, endpointOut(find(storeFor(req).endpoints, id, "webhook endpoint"))]],
   ["PATCH", /^\/v1\/webhook-endpoints\/([\w-]+)$/, async ([, id = ""], req) => {
     const ep = find(storeFor(req).endpoints, id, "webhook endpoint");
     Object.assign(ep, endpointFields(await readJson(req), true));
-    return [200, ep];
+    return [200, endpointOut(ep)];
   }],
   ["DELETE", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -270,7 +278,7 @@ const routes: Route[] = [
   ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/rotate-secret$/, ([, id = ""], req) => {
     const ep = find(storeFor(req).endpoints, id, "webhook endpoint");
     ep.old_secret_expires_at = iso(Date.now() + 24 * 60 * 60_000);
-    return [200, { ...ep, secret: webhookSecret() }];
+    return [200, { ...endpointOut(ep), secret: webhookSecret() }];
   }],
   ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/test$/, ([, id = ""], req) => {
     const s = storeFor(req);

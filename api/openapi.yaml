@@ -892,7 +892,7 @@ components:
           format: uri
           description: Public http(s) destination. Private, loopback, link-local and metadata-service addresses are rejected unless the operator explicitly allowlists them.
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
-        description: { type: string, default: "" }
+        description: { type: string, default: "", maxLength: 1024 }
 
     UpdateWebhookEndpointRequest:
       type: object
@@ -903,7 +903,7 @@ components:
           format: uri
           description: Replacement public http(s) destination, validated against SSRF protections before it is stored.
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
-        description: { type: string }
+        description: { type: string, maxLength: 1024 }
 
     WebhookEndpointSecretResponse:
       allOf:
@@ -1136,7 +1136,7 @@ components:
       properties:
         id: { type: string, examples: [we_01JE70] }
         url: { type: string, format: uri }
-        description: { type: string }
+        description: { type: string, maxLength: 1024 }
         events: { type: array, items: { type: string, examples: ["email.*"] } }
         status: { type: string, enum: [enabled, failing, disabled] }
         failing_since: { type: [string, "null"], format: date-time }
