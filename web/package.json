@@ -19,6 +19,7 @@
     "e2e": "playwright test",
     "screens": "vite build && node tools/screens.ts",
     "build:site": "tsc -b && vite build --config vite.site.config.ts",
+    "deploy:site": "pnpm build:site && runway deploy --root dist-site",
     "dev:site": "vite --config vite.site.config.ts"
   },
   "dependencies": {

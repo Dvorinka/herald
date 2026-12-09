@@ -115,10 +115,12 @@ raw MIME, reprocess, replay a webhook, and setup from domain to first delivery.
 
 **Landing page.** `web/site/` is the project site: a second Vite entry that
 reuses the dashboard's tokens, devices and screenshots. `pnpm dev:site`
-serves it at http://localhost:5173/herald/, `pnpm build:site` writes
-`web/dist-site/` (set `SITE_BASE` to host it somewhere other than
-`/herald/`). The e2e suite covers it too. Its brief and concept are in
-`web/site/DESIGN.md`.
+serves it at http://localhost:5173/, `pnpm build:site` writes
+`web/dist-site/` (set `SITE_BASE` to host it under a subpath). The e2e suite
+covers it too. It runs at https://herald.tdvorak.dev on Runway as a static
+project; `pnpm deploy:site` builds it and uploads `dist-site/` (needs the
+`runway` CLI logged in and `web/` linked to the `herald` project). Its brief
+and concept are in `web/site/DESIGN.md`.
 
 **Screenshots.** `pnpm screens` builds the dashboard, serves it with the mock
 and writes every screen to `docs/web/screens/` as WebP, 1440 px wide at 2x,

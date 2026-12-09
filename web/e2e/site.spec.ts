@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-// The landing page (web/site), served from its production build at /herald/.
+// The landing page (web/site), served from its production build at /.
 
 function watchErrors(page: Page) {
   const errors: string[] = [];
@@ -58,6 +58,6 @@ test("unknown addresses get the designed 404", async ({ page }) => {
   const errors = watchErrors(page);
   await page.goto("./404.html");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nothing was announced here");
-  await expect(page.getByRole("link", { name: "Go to the front page" })).toHaveAttribute("href", "/herald/");
+  await expect(page.getByRole("link", { name: "Go to the front page" })).toHaveAttribute("href", "/");
   expect(errors).toEqual([]);
 });
