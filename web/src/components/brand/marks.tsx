@@ -21,7 +21,8 @@ const SHAPES: Record<Shape, ReactNode> = {
 export function Mark({ status, label, className = "" }: { status: string; label?: string; className?: string }) {
   const s = statusOf(status);
   return (
-    <svg className={`mark t-${s.tincture} ${className}`} viewBox="0 0 12 12" role="img" aria-label={label ?? s.label}>
+    // An empty label means the word sits next to the mark; hide the shape instead of announcing an unnamed image.
+    <svg className={`mark t-${s.tincture} ${className}`} viewBox="0 0 12 12" {...(label === "" ? { "aria-hidden": true } : { role: "img", "aria-label": label ?? s.label })}>
       {SHAPES[s.shape]}
     </svg>
   );

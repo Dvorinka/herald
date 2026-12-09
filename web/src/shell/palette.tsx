@@ -1,5 +1,5 @@
 import { Command } from "cmdk";
-import { ArrowRight, CornerDownLeft, Globe, Moon, Search, Send } from "lucide-react";
+import { ArrowRight, CornerDownLeft, Globe, Moon, Search, Send, Sun } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -65,7 +65,7 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
                 <Globe size={18} strokeWidth={1.5} /> <span>Add a sending domain</span><span className="s">POST /v1/domains</span>
               </Command.Item>
               <Command.Item value="toggle theme dark light" onSelect={() => { toggle(); onOpenChange(false); }} className="palette-item">
-                <Moon size={18} strokeWidth={1.5} /> <span>Switch to {resolved === "dark" ? "light" : "dark"} theme</span>
+                {resolved === "dark" ? <Sun size={18} strokeWidth={1.5} /> : <Moon size={18} strokeWidth={1.5} />} <span>Switch to {resolved === "dark" ? "light" : "dark"} theme</span>
               </Command.Item>
             </Command.Group>
             {(me.data?.projects.length ?? 0) > 1 && (

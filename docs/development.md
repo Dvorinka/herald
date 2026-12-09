@@ -113,6 +113,18 @@ the build with the mock, and drives the system Chrome through every screen at
 the main flows: send a test email, open an id from the palette, byte-identical
 raw MIME, reprocess, replay a webhook, and setup from domain to first delivery.
 
+**Landing page.** `web/site/` is the project site: a second Vite entry that
+reuses the dashboard's tokens, devices and screenshots. `pnpm dev:site`
+serves it at http://localhost:5173/herald/, `pnpm build:site` writes
+`web/dist-site/` (set `SITE_BASE` to host it somewhere other than
+`/herald/`). The e2e suite covers it too. Its brief and concept are in
+`web/site/DESIGN.md`.
+
+**Screenshots.** `pnpm screens` builds the dashboard, serves it with the mock
+and writes every screen to `docs/web/screens/` as WebP, 1440 px wide at 2x,
+in both themes, plus a strip of three phone screens. The README and the
+landing page both use them, so take them again after a visible change.
+
 **Lint.** oxlint with five rules vendored from
 [anti-slop](https://github.com/dmmulroy/anti-slop) (MIT, `web/tools/oxlint/`):
 type assertions carry a `// SAFETY:` line, no widening of known values, no

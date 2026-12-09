@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>herald: self-hosted email that announces every step</title>
+    <meta name="description" content="Open-source email platform you run yourself. Send through SES or any SMTP relay, receive raw mail over HTTPS, and get a signed webhook every time a message moves. One Go binary and PostgreSQL, MIT licensed." />
+    <!-- Absolute URLs assume the GitHub Pages deploy in .github/workflows/site.yml (repo variable HERALD_PAGES=true). Change them with SITE_BASE if the site moves. -->
+    <link rel="canonical" href="https://dvorinka.github.io/herald/" />
+    <link rel="icon" href="%BASE_URL%favicon.svg" type="image/svg+xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="herald" />
+    <meta property="og:title" content="herald: self-hosted email that announces every step" />
+    <meta property="og:description" content="Send, receive and hear about every delivery transition. One Go binary and PostgreSQL, MIT licensed." />
+    <meta property="og:url" content="https://dvorinka.github.io/herald/" />
+    <meta property="og:image" content="https://dvorinka.github.io/herald/og.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#111111" />
+    <script src="%BASE_URL%theme.js"></script>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareSourceCode",
+        "name": "herald",
+        "description": "Open-source, self-hosted email control plane: send through SES or any SMTP relay, receive raw RFC822 mail over HTTPS, signed webhooks for every delivery transition.",
+        "codeRepository": "https://github.com/Dvorinka/herald",
+        "programmingLanguage": ["Go", "TypeScript"],
+        "license": "https://opensource.org/licenses/MIT",
+        "url": "https://dvorinka.github.io/herald/"
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>
+      <p style="padding: 24px; font-family: system-ui">herald is an open-source, self-hosted email platform. The code and docs are on <a href="https://github.com/Dvorinka/herald">GitHub</a>.</p>
+    </noscript>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

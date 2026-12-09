@@ -16,7 +16,10 @@
     "typecheck": "tsc -b",
     "lint": "oxlint --threads=1",
     "test": "vitest run",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "screens": "vite build && node tools/screens.ts",
+    "build:site": "tsc -b && vite build --config vite.site.config.ts",
+    "dev:site": "vite --config vite.site.config.ts"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
