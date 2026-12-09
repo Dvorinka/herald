@@ -1,0 +1,41 @@
+# Local development stack.
+#   docker compose up -d --wait db   Postgres only, for `just dev` on the host
+#   docker compose up --build        Postgres, migrations, then the API on :8080
+#
+# The credentials below are for this local stack only; real deployments set
+# HERALD_DATABASE_URL from their own secret store.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: herald
+      POSTGRES_PASSWORD: herald
+      POSTGRES_DB: herald
+    ports: ["127.0.0.1:${HERALD_DB_PORT:-5432}:5432"]
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U herald -d herald"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  migrate:
+    build: .
+    command: ["migrate", "up"]
+    environment:
+      HERALD_DATABASE_URL: postgres://herald:herald@db:5432/herald?sslmode=disable
+    depends_on:
+      db: { condition: service_healthy }
+
+  api:
+    build: .
+    command: ["serve"]
+    environment:
+      HERALD_DATABASE_URL: postgres://herald:herald@db:5432/herald?sslmode=disable
+      HERALD_LOG_LEVEL: ${HERALD_LOG_LEVEL:-info}
+    ports: ["127.0.0.1:${HERALD_PORT:-8080}:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+volumes:
+  db:

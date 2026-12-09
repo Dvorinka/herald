@@ -1,0 +1,150 @@
+// Command herald is the herald email control plane.
+//
+//	herald serve                    run the API
+//	herald migrate up|down|status   manage the database schema
+//	herald init <slug> [name]       create the first project and print its API key once
+//
+// Configuration comes from the environment; see .env.example.
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"regexp"
+	"syscall"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Dvorinka/herald/internal/api"
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/migrations"
+)
+
+const usage = `usage:
+  herald serve                    run the API
+  herald migrate up|down|status   manage the database schema
+  herald init <slug> [name]       create the first project and print its API key once`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout); err != nil {
+		fmt.Fprintln(os.Stderr, "herald:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	cfg, err := loadConfig(getenv)
+	if err != nil {
+		return err
+	}
+	log := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: cfg.logLevel}))
+
+	pool, err := pgxpool.New(ctx, cfg.databaseURL)
+	if err != nil {
+		return fmt.Errorf("database: %w", err)
+	}
+	defer pool.Close()
+
+	switch args[0] {
+	case "serve":
+		return serve(ctx, cfg, log, pool)
+	case "migrate":
+		return migrate(ctx, args[1:], pool, stdout)
+	case "init":
+		return initProject(ctx, args[1:], pool, stdout)
+	default:
+		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+	}
+}
+
+func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
+	if pending, err := migrations.Pending(ctx, pool); err == nil && pending {
+		log.Warn("database needs migrating; /readyz stays 503 until `herald migrate up` runs")
+	}
+	srv := &http.Server{
+		Addr:              cfg.addr,
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: store.New(pool)}),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+	}
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ListenAndServe() }()
+	log.Info("listening", "addr", cfg.addr)
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("shutting down")
+	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return srv.Shutdown(shutdown)
+}
+
+func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	if len(args) != 1 {
+		return errors.New(usage)
+	}
+	p, err := migrations.Provider(pool)
+	if err != nil {
+		return err
+	}
+	defer p.Close()
+	switch args[0] {
+	case "up":
+		res, err := p.Up(ctx)
+		for _, r := range res {
+			fmt.Fprintf(stdout, "applied %s (%s)\n", r.Source.Path, r.Duration.Round(time.Millisecond))
+		}
+		if err == nil && len(res) == 0 {
+			fmt.Fprintln(stdout, "already up to date")
+		}
+		return err
+	case "down":
+		r, err := p.Down(ctx)
+		if r != nil {
+			fmt.Fprintf(stdout, "rolled back %s\n", r.Source.Path)
+		}
+		return err
+	case "status":
+		all, err := p.Status(ctx)
+		for _, s := range all {
+			fmt.Fprintf(stdout, "%-8s %s\n", s.State, s.Source.Path)
+		}
+		return err
+	default:
+		return fmt.Errorf("unknown migrate command %q\n%s", args[0], usage)
+	}
+}
+
+var slug = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
+
+func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	if len(args) < 1 || len(args) > 2 || !slug.MatchString(args[0]) {
+		return errors.New("init needs a slug of lowercase letters, digits and dashes, like `herald init acme \"Acme Inc\"`")
+	}
+	name := args[0]
+	if len(args) == 2 && args[1] != "" {
+		name = args[1]
+	}
+	p, _, key, err := store.New(pool).CreateProject(ctx, args[0], name, []apikey.Scope{apikey.Admin})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Created project %s (%s).\n\nIts admin API key, shown this once. Store it now:\n\n  %s\n\n", p.Slug, p.ID, key)
+	return nil
+}

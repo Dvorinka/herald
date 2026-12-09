@@ -1,0 +1,26 @@
+// Package store is herald's Postgres access: handwritten pgx queries, one
+// file per entity. Handlers call it; it never calls back up.
+package store
+
+import (
+	"errors"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+var (
+	// ErrNotFound means no row matched.
+	ErrNotFound = errors.New("not found")
+	// ErrExists means a unique value is already taken.
+	ErrExists = errors.New("already exists")
+)
+
+type Store struct{ db *pgxpool.Pool }
+
+func New(db *pgxpool.Pool) *Store { return &Store{db: db} }
+
+func isUniqueViolation(err error) bool {
+	var pg *pgconn.PgError
+	return errors.As(err, &pg) && pg.Code == "23505"
+}

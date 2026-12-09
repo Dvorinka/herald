@@ -36,9 +36,11 @@ de-facto conventions; all implementations must be original. MIT license.
 
 Implement in this order, each step compiling and tested before the next:
 
-1. **Skeleton**: module layout, config from env, slog, health endpoint
-   (`GET /healthz`), goose migration runner, first migration creating
-   `projects`, `api_keys`, `emails`, `events` tables.
+1. **Skeleton** (done): module layout, config from env, slog, `GET /healthz`
+   and `GET /readyz`, goose migration runner, a base migration with the
+   tables every step shares (`projects`, `api_keys`, `events`), API-key auth
+   middleware, `herald init`. Each step below adds its own tables in its own
+   migration (`AGENTS.md`, "Parallel tracks").
 2. **Send API**: `POST /v1/emails` (single; `to` array; idempotency key),
    `GET /v1/emails/:id`, `GET /v1/emails` — persist `queued`, return 202.
 3. **Outbound worker**: outbox drain loop → provider interface with `ses`
@@ -57,9 +59,10 @@ Implement in this order, each step compiling and tested before the next:
    (`webhook-id`, `webhook-timestamp`, `webhook-signature`, HMAC-SHA256).
 8. **Domain records**: `domains` table + `GET /v1/domains/:id/records`
    returning SPF/DKIM/DMARC values to publish + `POST /:id/verify` DNS check.
-9. **Auth**: `hk_...` API keys (hashed at rest, shown once), Bearer auth
-   middleware, per-project scoping. v0.1 may bootstrap a single project via
-   env/CLI — multi-project UI comes later.
+9. **Auth**: `hk_...` keys (hashed at rest, shown once), Bearer middleware
+   with scopes, per-project scoping and the `herald init` bootstrap exist
+   since the skeleton. What remains is managing keys over the API, once the
+   spec has those operations.
 
 ## Hard rules
 

@@ -1,0 +1,8 @@
+# Only what the Go build needs.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!migrations/
+**/*_test.go
