@@ -75,6 +75,9 @@ func signature(secret string, id string, timestamp int64, body []byte) (string, 
 }
 
 func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
+	if err := d.store.DisableOverdueWebhookEndpoints(ctx); err != nil {
+		return false, err
+	}
 	delivery, endpoint, ok, err := d.store.ClaimWebhookDelivery(ctx)
 	if err != nil || !ok {
 		return ok, err

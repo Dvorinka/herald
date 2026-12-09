@@ -24,6 +24,7 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "inbound.routed": ["Routed", "routed"],
   "inbound.route_failed": ["Route failed", "failed"],
   "webhook.test": ["Test event", "neutral"],
+  "webhook.endpoint_disabled": ["Endpoint switched off after continuous failure", "disabled"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.

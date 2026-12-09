@@ -100,8 +100,13 @@ network can allow exact hostnames, IPs or CIDRs with
 Signature: Standard Webhooks scheme — `webhook-id`, `webhook-timestamp`,
 `webhook-signature` headers, HMAC-SHA256 over `{id}.{timestamp}.{body}`.
 
+Retries are immediate, then 5 s, 5 m, 30 m, 2 h, 5 h, 10 h and 10 h. An
+endpoint that fails continuously for five days is disabled and herald records
+`webhook.endpoint_disabled` once.
+
 Events: `email.queued|sent|delivered|bounced|complained|failed`,
-`inbound.received`, `inbound.stored`, `inbound.duplicate`, `webhook.test`.
+`inbound.received`, `inbound.stored`, `inbound.duplicate`, `webhook.test`,
+`webhook.endpoint_disabled`.
 
 ## Domains
 
