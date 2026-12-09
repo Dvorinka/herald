@@ -3,6 +3,7 @@ module github.com/Dvorinka/herald
 go 1.27.0
 
 require (
+	github.com/emersion/go-msgauth v0.7.1
 	github.com/gin-gonic/gin v1.12.0
 	github.com/goccy/go-yaml v1.19.2
 	github.com/jackc/pgx/v5 v5.13.0

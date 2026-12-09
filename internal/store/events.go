@@ -1,0 +1,208 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+)
+
+type Event struct {
+	ID          string
+	ProjectID   string
+	Type        string
+	SubjectType string
+	SubjectID   string
+	Data        map[string]any
+	CreatedAt   time.Time
+}
+
+func eventMatches(patterns []string, typ string) bool {
+	for _, p := range patterns {
+		if p == typ || p == "*" {
+			return true
+		}
+		if strings.HasSuffix(p, ".*") && strings.HasPrefix(typ, strings.TrimSuffix(p, "*")) {
+			return true
+		}
+	}
+	return false
+}
+
+func insertEventTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectType, subjectID string, data map[string]any) (Event, error) {
+	if data == nil {
+		data = map[string]any{}
+	}
+	e := Event{ID: id.New("ev"), ProjectID: projectID, Type: typ, SubjectType: subjectType, SubjectID: subjectID, Data: data}
+	raw, err := json.Marshal(data)
+	if err != nil {
+		return Event{}, fmt.Errorf("event data: %w", err)
+	}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO events (id, project_id, type, subject_type, subject_id, data)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING created_at`, e.ID, projectID, typ, subjectType, subjectID, string(raw),
+	).Scan(&e.CreatedAt)
+	if err != nil {
+		return Event{}, fmt.Errorf("insert event: %w", err)
+	}
+
+	// Fan out here, inside the same transaction as the state change. The
+	// dispatcher only reads webhook_deliveries; no handler can forget to notify.
+	rows, err := tx.Query(ctx, `
+		SELECT id, events FROM webhook_endpoints
+		WHERE project_id = $1 AND status <> 'disabled'`, projectID)
+	if err != nil {
+		return Event{}, fmt.Errorf("event webhooks: %w", err)
+	}
+	defer rows.Close()
+	type endpoint struct {
+		id      string
+		filters []string
+	}
+	var endpoints []endpoint
+	for rows.Next() {
+		var ep endpoint
+		if err := rows.Scan(&ep.id, &ep.filters); err != nil {
+			return Event{}, fmt.Errorf("scan webhook endpoint: %w", err)
+		}
+		endpoints = append(endpoints, ep)
+	}
+	if err := rows.Err(); err != nil {
+		return Event{}, err
+	}
+	for _, ep := range endpoints {
+		if typ == "webhook.test" {
+			if ep.id != subjectID {
+				continue
+			}
+		} else if !eventMatches(ep.filters, typ) {
+			continue
+		}
+		deliveryID := id.New("wd")
+		body, err := json.Marshal(map[string]any{
+			"type":        typ,
+			"occurred_at": e.CreatedAt.UTC().Format(time.RFC3339Nano),
+			"data": map[string]any{
+				"event_id":     e.ID,
+				"subject_type": subjectType,
+				"subject_id":   subjectID,
+				"fields":       data,
+			},
+		})
+		if err != nil {
+			return Event{}, fmt.Errorf("webhook body: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO webhook_deliveries (id, project_id, endpoint_id, event_id, event_type, request_body)
+			VALUES ($1, $2, $3, $4, $5, $6)`, deliveryID, projectID, ep.id, e.ID, typ, string(body)); err != nil {
+			return Event{}, fmt.Errorf("queue webhook delivery: %w", err)
+		}
+	}
+	return e, nil
+}
+
+// RecordEvent appends one immutable event and queues matching webhook deliveries atomically.
+func (s *Store) RecordEvent(ctx context.Context, projectID, typ, subjectType, subjectID string, data map[string]any) (Event, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Event{}, err
+	}
+	defer tx.Rollback(ctx)
+	e, err := insertEventTx(ctx, tx, projectID, typ, subjectType, subjectID, data)
+	if err != nil {
+		return Event{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Event{}, fmt.Errorf("commit event: %w", err)
+	}
+	return e, nil
+}
+
+func scanEvent(row pgx.Row) (Event, error) {
+	var e Event
+	var raw []byte
+	err := row.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt)
+	if err != nil {
+		return Event{}, err
+	}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &e.Data); err != nil {
+			return Event{}, fmt.Errorf("event data json: %w", err)
+		}
+	}
+	if e.Data == nil {
+		e.Data = map[string]any{}
+	}
+	return e, nil
+}
+
+// ListEvents pages newest first, or oldest first when subjectID is set.
+func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, cursor string, limit int) ([]Event, string, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args := []any{projectID}
+	where := "project_id = $1"
+	if subjectID != "" {
+		args = append(args, subjectID)
+		where += fmt.Sprintf(" AND subject_id = $%d", len(args))
+	}
+	asc := subjectID != ""
+	if cursor != "" {
+		var ok bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&ok); err != nil {
+			return nil, "", err
+		}
+		if !ok {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, cursor)
+		if asc {
+			where += fmt.Sprintf(" AND id > $%d", len(args))
+		} else {
+			where += fmt.Sprintf(" AND id < $%d", len(args))
+		}
+	}
+	dir := "DESC"
+	if asc {
+		dir = "ASC"
+	}
+	args = append(args, limit+1)
+	rows, err := s.db.Query(ctx, `
+		SELECT id, type, subject_type, subject_id, data, created_at
+		FROM events WHERE `+where+`
+		ORDER BY id `+dir+` LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("list events: %w", err)
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var raw []byte
+		if err := rows.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt); err != nil {
+			return nil, "", fmt.Errorf("scan event: %w", err)
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &e.Data); err != nil {
+				return nil, "", fmt.Errorf("event data json: %w", err)
+			}
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		next = out[limit-1].ID
+		out = out[:limit]
+	}
+	return out, next, nil
+}

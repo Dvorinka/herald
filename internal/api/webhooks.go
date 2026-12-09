@@ -1,0 +1,220 @@
+package api
+
+import (
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+type createWebhookEndpointRequest struct {
+	URL         string   `json:"url"`
+	Events      []string `json:"events"`
+	Description string   `json:"description"`
+}
+
+func endpointJSON(ep store.WebhookEndpoint) gin.H {
+	var disableAt any
+	if ep.FailingSince != nil {
+		disableAt = ep.FailingSince.Add(24 * time.Hour)
+	}
+	return gin.H{"id": ep.ID, "url": ep.URL, "description": ep.Description, "events": ep.Events,
+		"status": ep.Status, "failing_since": ep.FailingSince, "disable_at": disableAt,
+		"waiting": ep.Waiting, "created_at": ep.CreatedAt}
+}
+
+func deliveryJSON(d store.WebhookDelivery) gin.H {
+	attempts := []gin.H{}
+	for _, a := range d.Attempts {
+		attempts = append(attempts, gin.H{"n": a.N, "at": a.At, "status_code": a.StatusCode,
+			"duration_ms": a.DurationMS, "error": a.Error})
+	}
+	return gin.H{"id": d.ID, "endpoint_id": d.EndpointID, "event_id": d.EventID, "event_type": d.EventType,
+		"status": d.Status, "attempts": attempts, "max_attempts": d.MaxAttempts,
+		"next_attempt_at": d.NextAttemptAt, "created_at": d.CreatedAt, "request_body": d.RequestBody,
+		"response_body": d.ResponseBody}
+}
+
+func validEventFilter(v string) bool {
+	if v == "*" || v == "webhook.test" {
+		return true
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) != 2 || (parts[0] != "email" && parts[0] != "inbound") {
+		return false
+	}
+	if parts[1] == "*" {
+		return true
+	}
+	if parts[0] == "email" {
+		switch parts[1] {
+		case "scheduled", "queued", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed":
+			return true
+		}
+	}
+	if parts[0] == "inbound" {
+		switch parts[1] {
+		case "received", "stored", "parsed", "parse_failed", "routed", "route_failed":
+			return true
+		}
+	}
+	return false
+}
+
+func newWebhookSecret() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return "whsec_" + base64.StdEncoding.EncodeToString(b)
+}
+
+func (h *handlers) createWebhookEndpoint(c *gin.Context) {
+	var req createWebhookEndpointRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid webhook endpoint JSON.")
+		return
+	}
+	u, err := url.Parse(req.URL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || len(req.Events) == 0 {
+		fail(c, http.StatusBadRequest, "invalid_request", "url must be http or https and events must not be empty.")
+		return
+	}
+	for _, filter := range req.Events {
+		if !validEventFilter(filter) {
+			fail(c, http.StatusBadRequest, "invalid_event_filter", filter+" is not a valid event filter.")
+			return
+		}
+	}
+	sec := newWebhookSecret()
+	sealed, err := secret.Seal(h.secretKey, []byte(sec))
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
+		return
+	}
+	ep, err := h.store.CreateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, req.URL, req.Description, req.Events, sealed)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the webhook endpoint. Try again shortly.")
+		return
+	}
+	out := endpointJSON(ep)
+	out["secret"] = sec
+	c.JSON(http.StatusCreated, out)
+}
+
+func (h *handlers) listWebhookEndpoints(c *gin.Context) {
+	eps, err := h.store.ListWebhookEndpoints(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list webhook endpoints. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, ep := range eps {
+		data = append(data, endpointJSON(ep))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+func (h *handlers) getWebhookEndpoint(c *gin.Context) {
+	ep, err := h.store.GetWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the webhook endpoint. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, endpointJSON(ep))
+}
+
+func (h *handlers) deleteWebhookEndpoint(c *gin.Context) {
+	err := h.store.DeleteWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the webhook endpoint. Try again shortly.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) testWebhookEndpoint(c *gin.Context) {
+	projectID, endpointID := keyOf(c).ProjectID, c.Param("id")
+	ep, err := h.store.GetWebhookEndpoint(c.Request.Context(), projectID, endpointID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the webhook endpoint. Try again shortly.")
+		return
+	}
+	ev, err := h.store.RecordEvent(c.Request.Context(), projectID, "webhook.test", "webhook_endpoint", ep.ID, map[string]any{
+		"detail": "A test event requested through the API", "endpoint_id": ep.ID,
+	})
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the test event. Try again shortly.")
+		return
+	}
+	d, err := h.store.DeliveryForEvent(c.Request.Context(), projectID, ep.ID, ev.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "The test delivery could not be read. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusAccepted, deliveryJSON(d))
+}
+
+func (h *handlers) listWebhookDeliveries(c *gin.Context) {
+	projectID, endpointID := keyOf(c).ProjectID, c.Param("id")
+	if _, err := h.store.GetWebhookEndpoint(c.Request.Context(), projectID, endpointID); errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
+		return
+	}
+	ds, next, err := h.store.ListWebhookDeliveries(c.Request.Context(), projectID, endpointID, c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list webhook deliveries. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, d := range ds {
+		data = append(data, deliveryJSON(d))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
+func (h *handlers) replayWebhookDelivery(c *gin.Context) {
+	d, err := h.store.ReplayWebhookDelivery(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook delivery with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not replay the webhook delivery. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusAccepted, deliveryJSON(d))
+}
+
+func (h *handlers) registerWebhookRoutes(v1 *gin.RouterGroup) {
+	v1.POST("/webhook-endpoints", need(apikey.Admin), h.createWebhookEndpoint)
+	v1.GET("/webhook-endpoints", need(apikey.Read), h.listWebhookEndpoints)
+	v1.GET("/webhook-endpoints/:id", need(apikey.Read), h.getWebhookEndpoint)
+	v1.DELETE("/webhook-endpoints/:id", need(apikey.Admin), h.deleteWebhookEndpoint)
+	v1.POST("/webhook-endpoints/:id/test", need(apikey.Admin), h.testWebhookEndpoint)
+	v1.GET("/webhook-endpoints/:id/deliveries", need(apikey.Read), h.listWebhookDeliveries)
+	v1.POST("/webhook-deliveries/:id/replay", need(apikey.Admin), h.replayWebhookDelivery)
+}

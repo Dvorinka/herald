@@ -24,7 +24,11 @@ import (
 
 	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/outbox"
+	mailprovider "github.com/Dvorinka/herald/internal/provider"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/webhook"
 	"github.com/Dvorinka/herald/migrations"
 )
 
@@ -70,13 +74,39 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	}
 }
 
+func outboundProvider(cfg config) (mailprovider.Provider, error) {
+	switch cfg.provider {
+	case "ses":
+		return mailprovider.NewSES(cfg.sesRegion, cfg.awsAccess, cfg.awsSecret)
+	case "smtp":
+		return mailprovider.NewSMTP("smtp", mailprovider.SMTPConfig{
+			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
+		})
+	case "":
+		return nil, errors.New("HERALD_OUTBOUND_PROVIDER is not set; choose ses or smtp (see .env.example)")
+	default:
+		return nil, fmt.Errorf("HERALD_OUTBOUND_PROVIDER %q: use ses or smtp", cfg.provider)
+	}
+}
+
 func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
 	if pending, err := migrations.Pending(ctx, pool); err == nil && pending {
 		log.Warn("database needs migrating; /readyz stays 503 until `herald migrate up` runs")
 	}
+	key, err := secret.ParseKey(cfg.secretKey)
+	if err != nil {
+		return err
+	}
+	provider, err := outboundProvider(cfg)
+	if err != nil {
+		return err
+	}
+	st := store.New(pool)
+	go outbox.NewWorker(st, provider, log, key).Run(ctx)
+	go webhook.NewDispatcher(st, log, key).Run(ctx)
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: store.New(pool)}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

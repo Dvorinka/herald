@@ -1,0 +1,106 @@
+// Package webhook delivers signed event copies to operator endpoints.
+package webhook
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+type Dispatcher struct {
+	store     *store.Store
+	log       *slog.Logger
+	secretKey secret.Key
+	client    *http.Client
+	interval  time.Duration
+}
+
+func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key) *Dispatcher {
+	return &Dispatcher{store: st, log: log, secretKey: key, client: &http.Client{Timeout: 10 * time.Second}, interval: time.Second}
+}
+
+func (d *Dispatcher) Run(ctx context.Context) {
+	for {
+		for {
+			processed, err := d.ProcessOnce(ctx)
+			if err != nil {
+				d.log.ErrorContext(ctx, "webhook pass", "error", err)
+			}
+			if !processed || ctx.Err() != nil {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(d.interval):
+		}
+	}
+}
+
+func hmacKey(secret string) []byte {
+	encoded := strings.TrimPrefix(secret, "whsec_")
+	if key, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+		return key
+	}
+	return []byte(secret) // tolerate legacy/nonstandard secrets rather than dropping events
+}
+
+func signature(secret string, id string, timestamp int64, body []byte) string {
+	mac := hmac.New(sha256.New, hmacKey(secret))
+	_, _ = mac.Write([]byte(fmt.Sprintf("%s.%d.", id, timestamp)))
+	_, _ = mac.Write(body)
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
+	delivery, endpoint, ok, err := d.store.ClaimWebhookDelivery(ctx)
+	if err != nil || !ok {
+		return ok, err
+	}
+	start := time.Now()
+	sec, err := secret.Open(d.secretKey, endpoint.SecretEncrypted)
+	var status *int
+	var responseBody string
+	var deliverErr error
+	if err != nil {
+		deliverErr = err
+	} else {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(delivery.RequestBody)))
+		if err != nil {
+			deliverErr = err
+		} else {
+			ts := time.Now().Unix()
+			body := []byte(delivery.RequestBody)
+			req.Header.Set("content-type", "application/json")
+			req.Header.Set("webhook-id", delivery.ID)
+			req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
+			req.Header.Set("webhook-signature", signature(string(sec), delivery.ID, ts, body))
+			resp, err := d.client.Do(req)
+			if err != nil {
+				deliverErr = err
+			} else {
+				code := resp.StatusCode
+				status = &code
+				b, _ := io.ReadAll(io.LimitReader(resp.Body, 4097))
+				_ = resp.Body.Close()
+				responseBody = string(b)
+			}
+		}
+	}
+	if err := d.store.FinishWebhookDelivery(ctx, delivery.ID, status, responseBody, deliverErr, time.Since(start)); err != nil {
+		return true, err
+	}
+	return true, nil
+}

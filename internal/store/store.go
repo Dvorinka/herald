@@ -14,6 +14,10 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrExists means a unique value is already taken.
 	ErrExists = errors.New("already exists")
+	// ErrInvalidCursor means a pagination cursor does not belong to this project or list.
+	ErrInvalidCursor = errors.New("invalid cursor")
+	// ErrIdempotencyConflict means an idempotency key was reused with a different body.
+	ErrIdempotencyConflict = errors.New("idempotency conflict")
 )
 
 type Store struct{ db *pgxpool.Pool }

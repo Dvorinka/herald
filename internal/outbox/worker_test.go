@@ -1,0 +1,251 @@
+package outbox
+
+import (
+	"bufio"
+	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/provider"
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+type smtpSink struct {
+	host string
+	port int
+	raw  chan string
+}
+
+func startSMTPSink(t *testing.T) smtpSink {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	s := smtpSink{raw: make(chan string, 1)}
+	fmt.Sscanf(ln.Addr().String(), "127.0.0.1:%d", &s.port)
+	s.host = "127.0.0.1"
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				r := bufio.NewReader(conn)
+				write := func(format string, args ...any) { _, _ = fmt.Fprintf(conn, format+"\r\n", args...) }
+				write("220 sink.test ESMTP")
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					upper := strings.ToUpper(strings.TrimSpace(line))
+					switch {
+					case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
+						write("250-sink.test\r\n250 OK")
+					case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
+						write("250 OK")
+					case upper == "DATA":
+						write("354 End data with <CR><LF>.<CR><LF>")
+						var b strings.Builder
+						for {
+							l, err := r.ReadString('\n')
+							if err != nil {
+								return
+							}
+							if l == ".\r\n" {
+								break
+							}
+							b.WriteString(l)
+						}
+						s.raw <- b.String()
+						write("250 2.0.0 Ok: queued as sink-message-1")
+					case upper == "QUIT":
+						write("221 Bye")
+						return
+					default:
+						write("502 unsupported")
+					}
+				}
+			}(conn)
+		}
+	}()
+	return s
+}
+
+func TestSendThroughRealSMTPListener(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "hello over smtp"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "Sender <sender@example.com>", Subject: "Sink test",
+		Text: &text, To: []string{"to@example.com"}, BCC: []string{"hidden@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSink(t)
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	processed, err := w.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	select {
+	case raw := <-sink.raw:
+		if !strings.Contains(raw, "Subject: Sink test") || !strings.Contains(raw, "To: to@example.com") {
+			t.Fatalf("raw message missing headers:\n%s", raw)
+		}
+		if strings.Contains(raw, "hidden@example.com") {
+			t.Fatalf("bcc leaked into headers:\n%s", raw)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("smtp sink received no message")
+	}
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sent" || got.ProviderMessageID == nil || !strings.Contains(*got.ProviderMessageID, "sink-message-1") {
+		t.Fatalf("email after send: status=%s provider id=%v", got.Status, got.ProviderMessageID)
+	}
+	var events int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.sent'`, e.ID).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != 1 {
+		t.Fatalf("email.sent events=%d", events)
+	}
+}
+
+func TestSuppressionIsEnforcedBeforeProviderHandoff(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "do not send"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Suppressed", Text: &text, To: []string{"blocked@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := "blocked@example.com"
+	if _, err := st.CreateSuppression(ctx, projectID, "manual", &addr, nil, "test", nil); err != nil {
+		t.Fatal(err)
+	}
+	// Port 9 is discard and normally closed. If the worker wrongly attempts a
+	// handoff, the provider errors transiently and the row stays queued instead
+	// of becoming suppressed.
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: "127.0.0.1", Port: 9, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	processed, err := w.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "suppressed" {
+		t.Fatalf("status=%s, want suppressed", got.Status)
+	}
+	var recipientStatus string
+	if err := pool.QueryRow(ctx, `SELECT status FROM email_recipients WHERE email_id = $1`, e.ID).Scan(&recipientStatus); err != nil {
+		t.Fatal(err)
+	}
+	if recipientStatus != "suppressed" {
+		t.Fatalf("recipient status=%s", recipientStatus)
+	}
+}
+
+func TestDomainPrivateKeySignsDKIM(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	sealed, err := secret.Seal(secret.Key{}, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.CreateDomain(ctx, projectID, "example.com", nil, nil, sealed, base64.StdEncoding.EncodeToString(pubDER)); err != nil {
+		t.Fatal(err)
+	}
+	text := "signed"
+	if _, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Signed", Text: &text, To: []string{"to@example.net"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSink(t)
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}).ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	select {
+	case raw := <-sink.raw:
+		if !strings.HasPrefix(raw, "DKIM-Signature:") || !strings.Contains(raw, "d=example.com") || !strings.Contains(raw, "s=herald") {
+			t.Fatalf("missing expected DKIM signature:\n%s", raw)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("smtp sink received no message")
+	}
+}

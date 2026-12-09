@@ -20,7 +20,7 @@
 
 ```bash
 git clone https://github.com/Dvorinka/herald.git && cd herald
-cp .env.example .env        # defaults match the docker compose database
+cp .env.example .env        # then fill HERALD_SECRET_KEY and one outbound transport
 just db                     # Postgres in Docker
 just migrate                # goose up
 just init acme "Acme Inc"   # first project; prints its admin API key once
@@ -29,8 +29,10 @@ curl localhost:8080/readyz  # {"status":"ready"}
 ```
 
 Or everything in containers: `docker compose up --build` (Postgres, a
-one-shot `migrate`, then the API). Ports move with `HERALD_DB_PORT` and
-`HERALD_PORT` if 5432 or 8080 are taken.
+one-shot `migrate`, then the API). The API refuses to boot until
+`HERALD_SECRET_KEY` and one outbound transport (`ses` or `smtp`) are set;
+there is deliberately no fake default provider. Ports move with `HERALD_DB_PORT`
+and `HERALD_PORT` if 5432 or 8080 are taken.
 
 ## Repository layout
 
@@ -50,7 +52,7 @@ docs/               this file, architecture, api, design
 docs/web/screens/   README and landing page screenshots
 ```
 
-Coming with their features: provider adapters (`ses` and `smtp` behind one
+The v0.1 pipeline adds provider adapters (`ses` and `smtp` behind one
 interface), the delivery worker, inbound parsing, webhook dispatch and
 signing.
 

@@ -24,3 +24,22 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal("bad HERALD_LOG_LEVEL accepted")
 	}
 }
+
+func TestOutboundProviderConfig(t *testing.T) {
+	if _, err := outboundProvider(config{}); err == nil {
+		t.Fatal("missing provider accepted")
+	}
+	if _, err := outboundProvider(config{provider: "carrier-pigeon"}); err == nil {
+		t.Fatal("unknown provider accepted")
+	}
+	if _, err := outboundProvider(config{provider: "smtp"}); err == nil {
+		t.Fatal("smtp without host accepted")
+	}
+	p, err := outboundProvider(config{provider: "smtp", smtpHost: "127.0.0.1", smtpSecurity: "none"})
+	if err != nil || p.Name() != "smtp" {
+		t.Fatalf("smtp provider: %v %#v", err, p)
+	}
+	if _, err := outboundProvider(config{provider: "ses"}); err == nil {
+		t.Fatal("ses without credentials accepted")
+	}
+}

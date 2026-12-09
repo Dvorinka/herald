@@ -1,0 +1,105 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+)
+
+type Domain struct {
+	ID                   string
+	ProjectID            string
+	Name                 string
+	Status               string
+	Sending              bool
+	Receiving            bool
+	Provider             *string
+	Region               *string
+	DKIMSelector         string
+	DKIMPrivateEncrypted []byte
+	DKIMPublicKey        string
+	CheckedAt            *time.Time
+	CreatedAt            time.Time
+}
+
+func scanDomain(row pgx.Row) (Domain, error) {
+	var d Domain
+	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.Region,
+		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.CreatedAt)
+	return d, err
+}
+
+const domainColumns = `id, project_id, name, status, sending, receiving, provider, region, dkim_selector,
+	dkim_private_encrypted, dkim_public_key, checked_at, created_at`
+
+func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, region *string, privateEncrypted []byte, publicKey string) (Domain, error) {
+	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
+		Provider: provider, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO domains (id, project_id, name, provider, region, dkim_private_encrypted, dkim_public_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at`, d.ID, projectID, name, provider, region, privateEncrypted, publicKey,
+	).Scan(&d.CreatedAt)
+	if isUniqueViolation(err) {
+		return Domain{}, ErrExists
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("create domain: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Store) ListDomains(ctx context.Context, projectID string) ([]Domain, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+domainColumns+` FROM domains WHERE project_id = $1 ORDER BY name`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list domains: %w", err)
+	}
+	defer rows.Close()
+	var out []Domain
+	for rows.Next() {
+		d, err := scanDomain(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan domain: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetDomain(ctx context.Context, projectID, domainID string) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE project_id = $1 AND id = $2`, projectID, domainID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("read domain: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Store) DomainByName(ctx context.Context, projectID, name string) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `SELECT `+domainColumns+` FROM domains WHERE project_id = $1 AND lower(name) = lower($2)`, projectID, name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("read domain by name: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE domains SET status = $2, checked_at = now() WHERE id = $1`, domainID, status)
+	if err != nil {
+		return fmt.Errorf("mark domain checked: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

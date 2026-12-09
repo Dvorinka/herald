@@ -1,0 +1,341 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+)
+
+type WebhookEndpoint struct {
+	ID              string
+	ProjectID       string
+	URL             string
+	Description     string
+	Events          []string
+	SecretEncrypted []byte
+	Status          string
+	FailingSince    *time.Time
+	CreatedAt       time.Time
+	Waiting         int
+}
+
+type DeliveryAttempt struct {
+	N          int       `json:"n"`
+	At         time.Time `json:"at"`
+	StatusCode *int      `json:"status_code"`
+	DurationMS int64     `json:"duration_ms"`
+	Error      *string   `json:"error"`
+}
+
+type WebhookDelivery struct {
+	ID            string
+	ProjectID     string
+	EndpointID    string
+	EventID       string
+	EventType     string
+	Status        string
+	RequestBody   string
+	ResponseBody  *string
+	Attempts      []DeliveryAttempt
+	MaxAttempts   int
+	NextAttemptAt *time.Time
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+func scanEndpoint(row pgx.Row) (WebhookEndpoint, error) {
+	var ep WebhookEndpoint
+	err := row.Scan(&ep.ID, &ep.ProjectID, &ep.URL, &ep.Description, &ep.Events, &ep.SecretEncrypted,
+		&ep.Status, &ep.FailingSince, &ep.CreatedAt)
+	return ep, err
+}
+
+const endpointColumns = `id, project_id, url, description, events, secret_encrypted, status, failing_since, created_at`
+
+func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, description string, events []string, secretEncrypted []byte) (WebhookEndpoint, error) {
+	ep := WebhookEndpoint{ID: id.New("we"), ProjectID: projectID, URL: url, Description: description, Events: events, SecretEncrypted: secretEncrypted, Status: "enabled"}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO webhook_endpoints (id, project_id, url, description, events, secret_encrypted)
+		VALUES ($1, $2, $3, $4, $5, $6)
+		RETURNING created_at`, ep.ID, projectID, url, description, events, secretEncrypted,
+	).Scan(&ep.CreatedAt)
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("create webhook endpoint: %w", err)
+	}
+	return ep, nil
+}
+
+func (s *Store) listEndpoints(ctx context.Context, projectID string) ([]WebhookEndpoint, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+endpointColumns+` FROM webhook_endpoints WHERE project_id = $1 ORDER BY created_at DESC, id DESC`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list webhook endpoints: %w", err)
+	}
+	defer rows.Close()
+	var out []WebhookEndpoint
+	for rows.Next() {
+		ep, err := scanEndpoint(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan webhook endpoint: %w", err)
+		}
+		out = append(out, ep)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListWebhookEndpoints(ctx context.Context, projectID string) ([]WebhookEndpoint, error) {
+	eps, err := s.listEndpoints(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range eps {
+		if err := s.db.QueryRow(ctx, `
+			SELECT count(*) FROM webhook_deliveries
+			WHERE endpoint_id = $1 AND status IN ('pending', 'retrying')`, eps[i].ID,
+		).Scan(&eps[i].Waiting); err != nil {
+			return nil, fmt.Errorf("count webhook deliveries: %w", err)
+		}
+	}
+	return eps, nil
+}
+
+func (s *Store) GetWebhookEndpoint(ctx context.Context, projectID, endpointID string) (WebhookEndpoint, error) {
+	ep, err := scanEndpoint(s.db.QueryRow(ctx, `SELECT `+endpointColumns+` FROM webhook_endpoints WHERE project_id = $1 AND id = $2`, projectID, endpointID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WebhookEndpoint{}, ErrNotFound
+	}
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("read webhook endpoint: %w", err)
+	}
+	if err := s.db.QueryRow(ctx, `
+		SELECT count(*) FROM webhook_deliveries
+		WHERE endpoint_id = $1 AND status IN ('pending', 'retrying')`, ep.ID,
+	).Scan(&ep.Waiting); err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("count webhook deliveries: %w", err)
+	}
+	return ep, nil
+}
+
+func (s *Store) DeleteWebhookEndpoint(ctx context.Context, projectID, endpointID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM webhook_endpoints WHERE project_id = $1 AND id = $2`, projectID, endpointID)
+	if err != nil {
+		return fmt.Errorf("delete webhook endpoint: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func scanDelivery(row pgx.Row) (WebhookDelivery, error) {
+	var d WebhookDelivery
+	var attemptsRaw []byte
+	err := row.Scan(&d.ID, &d.ProjectID, &d.EndpointID, &d.EventID, &d.EventType, &d.Status,
+		&d.RequestBody, &d.ResponseBody, &attemptsRaw, &d.MaxAttempts, &d.NextAttemptAt, &d.CreatedAt, &d.UpdatedAt)
+	if err != nil {
+		return WebhookDelivery{}, err
+	}
+	d.Attempts = []DeliveryAttempt{}
+	if len(attemptsRaw) > 0 {
+		if err := json.Unmarshal(attemptsRaw, &d.Attempts); err != nil {
+			return WebhookDelivery{}, fmt.Errorf("delivery attempts json: %w", err)
+		}
+	}
+	return d, nil
+}
+
+const deliveryColumns = `id, project_id, endpoint_id, event_id, event_type, status, request_body, response_body,
+	attempts, max_attempts, next_attempt_at, created_at, updated_at`
+
+func (s *Store) DeliveryForEvent(ctx context.Context, projectID, endpointID, eventID string) (WebhookDelivery, error) {
+	d, err := scanDelivery(s.db.QueryRow(ctx, `SELECT `+deliveryColumns+`
+		FROM webhook_deliveries WHERE project_id = $1 AND endpoint_id = $2 AND event_id = $3`, projectID, endpointID, eventID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WebhookDelivery{}, ErrNotFound
+	}
+	if err != nil {
+		return WebhookDelivery{}, fmt.Errorf("read webhook delivery: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Store) GetWebhookDelivery(ctx context.Context, projectID, deliveryID string) (WebhookDelivery, error) {
+	d, err := scanDelivery(s.db.QueryRow(ctx, `SELECT `+deliveryColumns+`
+		FROM webhook_deliveries WHERE project_id = $1 AND id = $2`, projectID, deliveryID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WebhookDelivery{}, ErrNotFound
+	}
+	if err != nil {
+		return WebhookDelivery{}, fmt.Errorf("read webhook delivery: %w", err)
+	}
+	return d, nil
+}
+
+func (s *Store) ListWebhookDeliveries(ctx context.Context, projectID, endpointID, cursor string, limit int) ([]WebhookDelivery, string, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args := []any{projectID, endpointID}
+	where := "project_id = $1 AND endpoint_id = $2"
+	if cursor != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+			return nil, "", err
+		}
+		if !exists {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, cursor)
+		where += fmt.Sprintf(" AND id < $%d", len(args))
+	}
+	args = append(args, limit+1)
+	rows, err := s.db.Query(ctx, `SELECT `+deliveryColumns+` FROM webhook_deliveries WHERE `+where+`
+		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("list webhook deliveries: %w", err)
+	}
+	defer rows.Close()
+	var out []WebhookDelivery
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, "", fmt.Errorf("scan webhook delivery: %w", err)
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		next = out[limit-1].ID
+		out = out[:limit]
+	}
+	return out, next, nil
+}
+
+// ClaimWebhookDelivery atomically picks one due delivery. Attempt recording is
+// separate so a crash neither blocks the queue forever nor marks a remote call
+// that may not have happened as successful.
+func (s *Store) ClaimWebhookDelivery(ctx context.Context) (WebhookDelivery, WebhookEndpoint, bool, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+	}
+	defer tx.Rollback(ctx)
+	var deliveryID, endpointID string
+	err = tx.QueryRow(ctx, `
+		SELECT d.id, d.endpoint_id FROM webhook_deliveries d
+		JOIN webhook_endpoints e ON e.id = d.endpoint_id
+		WHERE d.status IN ('pending', 'retrying') AND d.next_attempt_at <= now() AND e.status <> 'disabled'
+		ORDER BY d.next_attempt_at, d.created_at
+		LIMIT 1
+		FOR UPDATE OF d SKIP LOCKED`,
+	).Scan(&deliveryID, &endpointID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WebhookDelivery{}, WebhookEndpoint{}, false, nil
+	}
+	if err != nil {
+		return WebhookDelivery{}, WebhookEndpoint{}, false, fmt.Errorf("claim webhook delivery: %w", err)
+	}
+	// There is no "sending" delivery state in the API contract, so the lease is
+	// a short invisible hold on next_attempt_at. FinishWebhookDelivery replaces
+	// it with either nothing (terminal) or the real backoff.
+	if _, err := tx.Exec(ctx, `
+		UPDATE webhook_deliveries SET next_attempt_at = now() + interval '30 seconds', updated_at = now()
+		WHERE id = $1`, deliveryID); err != nil {
+		return WebhookDelivery{}, WebhookEndpoint{}, false, fmt.Errorf("lease webhook delivery: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+	}
+	d, err := scanDelivery(s.db.QueryRow(ctx, `SELECT `+deliveryColumns+` FROM webhook_deliveries WHERE id = $1`, deliveryID))
+	if err != nil {
+		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+	}
+	ep, err := scanEndpoint(s.db.QueryRow(ctx, `SELECT `+endpointColumns+` FROM webhook_endpoints WHERE id = $1`, endpointID))
+	if err != nil {
+		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+	}
+	return d, ep, true, nil
+}
+
+var webhookRetrySchedule = []time.Duration{5 * time.Second, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 5 * time.Hour, 10 * time.Hour, 10 * time.Hour}
+
+func (s *Store) FinishWebhookDelivery(ctx context.Context, deliveryID string, statusCode *int, responseBody string, deliverErr error, duration time.Duration) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	d, err := scanDelivery(tx.QueryRow(ctx, `SELECT `+deliveryColumns+` FROM webhook_deliveries WHERE id = $1 FOR UPDATE`, deliveryID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	var errText *string
+	if deliverErr != nil {
+		x := deliverErr.Error()
+		errText = &x
+	}
+	d.Attempts = append(d.Attempts, DeliveryAttempt{N: len(d.Attempts) + 1, At: time.Now().UTC(), StatusCode: statusCode, DurationMS: duration.Milliseconds(), Error: errText})
+	success := deliverErr == nil && statusCode != nil && *statusCode >= 200 && *statusCode < 300
+	newStatus := "retrying"
+	var next *time.Time
+	if success {
+		newStatus = "delivered"
+	} else if len(d.Attempts) >= d.MaxAttempts {
+		newStatus = "failed"
+	} else {
+		idx := len(d.Attempts) - 1
+		if idx >= len(webhookRetrySchedule) {
+			idx = len(webhookRetrySchedule) - 1
+		}
+		t := time.Now().Add(webhookRetrySchedule[idx])
+		next = &t
+	}
+	attemptsRaw, _ := json.Marshal(d.Attempts)
+	if len(responseBody) > 4096 {
+		responseBody = responseBody[:4096]
+	}
+	_, err = tx.Exec(ctx, `
+		UPDATE webhook_deliveries SET status = $2, attempts = $3, response_body = $4, next_attempt_at = $5, updated_at = now()
+		WHERE id = $1`, deliveryID, newStatus, string(attemptsRaw), responseBody, next)
+	if err != nil {
+		return fmt.Errorf("finish webhook delivery: %w", err)
+	}
+	if success {
+		if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET status = 'enabled', failing_since = NULL WHERE id = $1`, d.EndpointID); err != nil {
+			return err
+		}
+	} else {
+		if _, err := tx.Exec(ctx, `
+			UPDATE webhook_endpoints
+			SET failing_since = coalesce(failing_since, now()),
+				status = CASE WHEN coalesce(failing_since, now()) < now() - interval '24 hours' THEN 'disabled' ELSE 'failing' END
+			WHERE id = $1`, d.EndpointID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) ReplayWebhookDelivery(ctx context.Context, projectID, deliveryID string) (WebhookDelivery, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = now(), updated_at = now()
+		WHERE project_id = $1 AND id = $2`, projectID, deliveryID)
+	if err != nil {
+		return WebhookDelivery{}, fmt.Errorf("replay webhook delivery: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return WebhookDelivery{}, ErrNotFound
+	}
+	return s.GetWebhookDelivery(ctx, projectID, deliveryID)
+}
