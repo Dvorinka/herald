@@ -1,0 +1,10 @@
+name = "herald-inbound-push"
+main = "src/index.js"
+compatibility_date = "2025-11-12"
+
+[[r2_buckets]]
+binding = "RAW_MAIL"
+bucket_name = "herald-inbound-raw"
+
+[vars]
+HERALD_URL = "https://herald.example.com"

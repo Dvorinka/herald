@@ -45,6 +45,7 @@ internal/apikey/    hk_ keys: generate, hash, scopes
 internal/id/        prefixed, time-sorted ids
 internal/testdb/    scratch Postgres database per test
 migrations/         goose SQL, embedded, timestamped, append-only
+examples/           reference inbound pushers (Cloudflare Worker, SES Lambda)
 web/                the dashboard; web/site/ is the landing page
 web/mock/           dev /v1 mock (inside web/)
 assets/             logo, hero and other brand images

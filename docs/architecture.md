@@ -121,8 +121,9 @@ contract is the product — herald doesn't care who pushes, or whether the
 mail came by push at all. Keep the persist-then-acknowledge logic in one
 function that every source calls, so a new source never re-implements it.
 
-Inbound auth: per-project ingest token (`Authorization: Bearer` or
-`X-Herald-Signature` HMAC). Tokens are shown once, stored hashed.
+Inbound auth in v0.1 is a per-project `hk_` API key with the `inbound` scope
+(`Authorization: Bearer`). Keys are shown once and stored hashed. Reference
+pushers live in [`examples/`](../examples/).
 
 ## Data model (sketch)
 

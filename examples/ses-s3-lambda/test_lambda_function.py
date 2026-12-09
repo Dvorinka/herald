@@ -1,0 +1,170 @@
+import http.server
+import io
+import json
+import os
+import sys
+import threading
+import types
+import unittest
+
+import lambda_function
+
+
+class LambdaFunctionTest(unittest.TestCase):
+    def test_inbound_url_keeps_base_path(self):
+        self.assertEqual(
+            lambda_function.inbound_url("https://mail.example.test/herald/"),
+            "https://mail.example.test/herald/v1/inbound",
+        )
+
+    def test_inbound_url_refuses_plain_http_off_loopback(self):
+        with self.assertRaises(ValueError):
+            lambda_function.inbound_url("http://mail.example.test")
+
+    def test_s3_reference_uses_envelope_recipients_and_exact_object_key(self):
+        notification = {
+            "notificationType": "Received",
+            "mail": {"destination": ["inbound@example.com"], "messageId": "ses-message"},
+            "receipt": {
+                "recipients": ["inbound@example.com", "archive@example.com"],
+                "action": {
+                    "type": "S3",
+                    "bucketName": "mail-bucket",
+                    "objectKeyPrefix": "inbound",
+                    "objectKey": "inbound/ses-message",
+                }
+            },
+        }
+        self.assertEqual(
+            lambda_function.s3_reference(notification),
+            ("mail-bucket", "inbound/ses-message", ["inbound@example.com", "archive@example.com"]),
+        )
+
+    def test_s3_reference_rejects_notifications_without_durable_s3_storage(self):
+        with self.assertRaises(lambda_function.InvalidNotification):
+            lambda_function.s3_reference({"notificationType": "Received", "mail": {}, "receipt": {"action": {"type": "SNS"}}})
+
+    def test_notifications_unwrap_sns_and_recognize_setup_notification(self):
+        inner = {"notificationType": "Received", "mail": {"messageId": "AMAZON_SES_SETUP_NOTIFICATION"}}
+        event = {"Records": [{"Sns": {"Message": json.dumps(inner)}}]}
+        notifications = list(lambda_function.notifications_from(event))
+        self.assertEqual(notifications, [inner])
+        self.assertTrue(lambda_function.is_setup_notification(notifications[0]))
+
+    def test_post_to_herald_sends_byte_identical_raw_and_envelope(self):
+        raw = b"From: sender@example.com\r\nTo: inbound@example.com\r\nSubject: SES\r\n\r\nbody \x01\r\n"
+        seen = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                seen["path"] = self.path
+                seen["authorization"] = self.headers["Authorization"]
+                seen["content_type"] = self.headers["Content-Type"]
+                seen["recipient"] = self.headers["X-Herald-Rcpt-To"]
+                seen["body"] = self.rfile.read(length)
+                body = json.dumps({"id": "in_test"}).encode()
+                self.send_response(202)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            result = lambda_function.post_to_herald(
+                raw,
+                ["inbound@example.com", "archive@example.com"],
+                f"http://127.0.0.1:{server.server_port}",
+                "hk_test_inbound",
+            )
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+        self.assertEqual(result, {"id": "in_test"})
+        self.assertEqual(seen["path"], "/v1/inbound")
+        self.assertEqual(seen["authorization"], "Bearer hk_test_inbound")
+        self.assertEqual(seen["content_type"], "message/rfc822")
+        self.assertEqual(seen["recipient"], "inbound@example.com,archive@example.com")
+        self.assertEqual(seen["body"], raw)
+
+    def test_lambda_handler_fetches_exact_s3_object_then_posts_it(self):
+        raw = b"From: sender@example.com\r\nTo: inbound@example.com\r\nSubject: Handler\r\n\r\nbody \x01\r\n"
+        inner = {
+            "notificationType": "Received",
+            "mail": {"destination": ["header-only@example.com"], "messageId": "ses-message"},
+            "receipt": {
+                "recipients": ["inbound@example.com", "archive@example.com"],
+                "action": {"type": "S3", "bucketName": "mail-bucket", "objectKey": "inbound/ses-message"},
+            },
+        }
+        event = {"Records": [{"Sns": {"Message": json.dumps(inner)}}]}
+        seen = {"order": []}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                seen["order"].append("herald")
+                seen["recipient"] = self.headers["X-Herald-Rcpt-To"]
+                seen["body"] = self.rfile.read(length)
+                body = json.dumps({"id": "in_handler"}).encode()
+                self.send_response(202)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        class FakeS3:
+            def get_object(self, Bucket, Key):
+                seen["order"].append("s3")
+                seen["s3"] = (Bucket, Key)
+                return {"Body": io.BytesIO(raw)}
+
+        fake_boto3 = types.ModuleType("boto3")
+        fake_boto3.client = lambda service: FakeS3()
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        old_boto3 = sys.modules.get("boto3")
+        old_url = os.environ.get("HERALD_URL")
+        old_key = os.environ.get("HERALD_API_KEY")
+        sys.modules["boto3"] = fake_boto3
+        os.environ["HERALD_URL"] = f"http://127.0.0.1:{server.server_port}"
+        os.environ["HERALD_API_KEY"] = "hk_test_inbound"
+        try:
+            result = lambda_function.lambda_handler(event, None)
+        finally:
+            if old_boto3 is None:
+                sys.modules.pop("boto3", None)
+            else:
+                sys.modules["boto3"] = old_boto3
+            if old_url is None:
+                os.environ.pop("HERALD_URL", None)
+            else:
+                os.environ["HERALD_URL"] = old_url
+            if old_key is None:
+                os.environ.pop("HERALD_API_KEY", None)
+            else:
+                os.environ["HERALD_API_KEY"] = old_key
+            server.shutdown()
+            server.server_close()
+            thread.join()
+
+        self.assertEqual(result, {"pushed": [{"bucket": "mail-bucket", "key": "inbound/ses-message", "id": "in_handler"}], "setup_notifications": 0})
+        self.assertEqual(seen["order"], ["s3", "herald"])
+        self.assertEqual(seen["s3"], ("mail-bucket", "inbound/ses-message"))
+        self.assertEqual(seen["recipient"], "inbound@example.com,archive@example.com")
+        self.assertEqual(seen["body"], raw)
+
+
+if __name__ == "__main__":
+    unittest.main()
