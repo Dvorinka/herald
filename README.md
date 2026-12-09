@@ -74,7 +74,8 @@ Full contract: [docs/api.md](docs/api.md).
 
 - [Architecture](docs/architecture.md) — positioning, clean-room policy, data model
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
-- [Development setup](docs/development.md) — stack, layout, testing philosophy
+- [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
+- [Design system](docs/design/system.md) and [screens](docs/design/ui.md) — what the dashboard in `web/` is built from
 - [Roadmap](ROADMAP.md) — what ships when, and what never ships
 - [PROMPT.md](PROMPT.md) — the agent implementation brief
 

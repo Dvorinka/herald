@@ -1,0 +1,53 @@
+import type { Schemas } from "@/api/client";
+import { Mark } from "@/components/brand/marks";
+import { formatTime } from "@/lib/format";
+
+type Ev = Schemas["Event"];
+
+// One line in plain words per event type, and the mark it wears on the rail.
+const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
+  "email.scheduled": ["Scheduled", "scheduled"],
+  "email.queued": ["Accepted from the API", "queued"],
+  "email.suppression_checked": ["Suppression check passed", "ok"],
+  "email.sent": ["Handed to the provider", "sent"],
+  "email.delayed": ["Delivery delayed", "delayed"],
+  "email.delivered": ["Delivered", "delivered"],
+  "email.bounced": ["Bounced", "bounced"],
+  "email.complained": ["Marked as spam", "complained"],
+  "email.failed": ["Failed", "failed"],
+  "email.suppressed": ["Not sent: the address is suppressed", "suppressed"],
+  "inbound.received": ["Received", "received"],
+  "inbound.stored": ["Stored, 202 returned", "ok"],
+  "inbound.parsed": ["Parsed", "parsed"],
+  "inbound.parse_failed": ["Could not parse", "failed"],
+  "inbound.routed": ["Routed", "routed"],
+  "inbound.route_failed": ["Route failed", "failed"],
+  "webhook.test": ["Test event", "neutral"],
+};
+
+// Routine bookkeeping reads quieter than the steps that matter.
+const QUIET = new Set<Ev["type"]>(["email.suppression_checked", "inbound.received"]);
+
+export function Timeline({ events }: { events: Ev[] }) {
+  return (
+    <ol className="timeline" data-testid="timeline">
+      {events.map((ev) => {
+        const [summary, status] = SUMMARY[ev.type];
+        return (
+          <li key={ev.id} className={`ev ${QUIET.has(ev.type) ? "quiet" : ""}`}>
+            <div className="rail"><Mark status={status} /></div>
+            <div className="min-w-0">
+              <div className="head">
+                <span className="summary">{summary}</span>
+                <span className="type">{ev.type}</span>
+              </div>
+              {ev.detail && <div className="detail">{ev.detail}</div>}
+              {ev.response && <div className="resp">{ev.response}</div>}
+            </div>
+            <div className="when" title={ev.created_at}>{formatTime(ev.created_at)}</div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}

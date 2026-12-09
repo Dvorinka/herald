@@ -1,0 +1,27 @@
+import { describe, expect, it } from "vitest";
+
+import { ApiError, unwrap } from "./client";
+
+const res = (status: number, headers: Record<string, string> = {}) => new Response(null, { status, headers });
+
+describe("unwrap", () => {
+  it("returns data", async () => {
+    await expect(unwrap(Promise.resolve({ data: { ok: true }, response: res(200) }))).resolves.toEqual({ ok: true });
+  });
+
+  it("keeps the API's error code and request id", async () => {
+    const error = { error: { code: "domain_exists", message: "mail.example.com is already in this project.", request_id: "req_1" } };
+    const p = unwrap(Promise.resolve({ error, response: res(409) }));
+    await expect(p).rejects.toBeInstanceOf(ApiError);
+    await expect(p).rejects.toMatchObject({ status: 409, code: "domain_exists", requestId: "req_1" });
+  });
+
+  it("falls back to the status and the x-request-id header", async () => {
+    const p = unwrap(Promise.resolve({ error: "Bad Gateway", response: res(502, { "x-request-id": "req_2" }) }));
+    await expect(p).rejects.toMatchObject({ code: "http_502", requestId: "req_2" });
+  });
+
+  it("names a network failure", async () => {
+    await expect(unwrap(Promise.reject(new TypeError("Failed to fetch")))).rejects.toMatchObject({ status: 0, code: "network_error" });
+  });
+});

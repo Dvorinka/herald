@@ -1,0 +1,262 @@
+import { ArrowRight, Send } from "lucide-react";
+import { motion } from "motion/react";
+import { useRef, useState } from "react";
+import { Link } from "react-router";
+
+import type { Schemas } from "@/api/client";
+import { useDomains, useInboundList, useMe, useStats, useWebhookEndpoints } from "@/api/queries";
+import { Call } from "@/components/brand/call";
+import { CountUp } from "@/components/brand/count-up";
+import { Gauge, Meter, Swatch } from "@/components/brand/devices";
+import { Glyph, Mark } from "@/components/brand/marks";
+import { VolumeChart } from "@/components/brand/volume-chart";
+import { ErrorState, PageHead, Seg } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatCountdown, formatNumber, formatPercent } from "@/lib/format";
+import { useFirstTime } from "@/lib/motion";
+import { useProject } from "@/lib/project";
+import { useShell } from "@/shell/shell-context";
+
+type Range = Schemas["StatsRange"];
+const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+
+function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
+  const glyph = useRef<SVGSVGElement>(null);
+  const play = useFirstTime("proclamation");
+  const t = stats.totals;
+  const rate = (n: number) => (t.sent > 0 ? n / t.sent : 0);
+  const facts = [
+    { status: "delivered", v: `${formatPercent(rate(t.delivered))}%`, l: "Delivered" },
+    { status: "bounced", v: `${formatPercent(rate(t.bounced))}%`, l: "Bounced" },
+    { status: "complained", v: `${formatPercent(rate(t.complained))}%`, l: "Complaints" },
+    { status: "", v: formatNumber(stats.received), l: "Received" },
+  ];
+  return (
+    <section className="hero on-ink" aria-label={`Last ${RANGE_WORDS[range]}`} data-testid="hero">
+      <Call bell={glyph} mode={play ? "proclaim" : "still"} wave={30} spread={0.5} />
+      <Glyph ref={glyph} className="glyph" />
+      <div className="hero-copy">
+        <div className="row-3">
+          <span className="k">Sent in the last {RANGE_WORDS[range]}</span>
+          <span className="live">Live</span>
+        </div>
+        <div className="big" data-testid="hero-figure">
+          <CountUp value={t.sent} play={play} />
+        </div>
+        <div className="hero-facts">
+          {facts.map((f, i) => (
+            <motion.div
+              key={f.l}
+              className="hero-fact"
+              initial={play ? { opacity: 0, y: 6 } : false}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, delay: 0.5 + i * 0.08, ease: [0.2, 0, 0, 1] }}
+            >
+              <div className="v">
+                {f.status && <Mark status={f.status} label="" />}
+                {f.v}
+              </div>
+              <div className="l">{f.l}</div>
+            </motion.div>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function Attention() {
+  const project = useProject();
+  const hooks = useWebhookEndpoints();
+  const failed = useInboundList("failed");
+  const domains = useDomains();
+  const items: { key: string; tincture: string; status: string; title: string; text: string; go: string; to: string }[] = [];
+  for (const e of hooks.data?.data ?? []) {
+    if (e.status !== "failing") continue;
+    items.push({
+      key: e.id,
+      tincture: "or",
+      status: "failing",
+      title: `${e.description || e.url} webhook is failing`,
+      text: `${e.waiting ?? 0} deliveries waiting.${e.disable_at ? ` Disabled in ${formatCountdown(e.disable_at)} if it keeps failing.` : ""}`,
+      go: "Inspect deliveries",
+      to: `/p/${project}/webhooks/${e.id}`,
+    });
+  }
+  const nFailed = failed.data?.pages[0]?.data.length ?? 0;
+  if (nFailed > 0) {
+    items.push({
+      key: "inbound",
+      tincture: "gules",
+      status: "failed",
+      title: `${nFailed} inbound ${nFailed === 1 ? "message" : "messages"} failed`,
+      text: "Raw MIME is stored. Nothing was lost.",
+      go: "Review and reprocess",
+      to: `/p/${project}/inbound?status=failed`,
+    });
+  }
+  for (const d of domains.data?.data ?? []) {
+    if (d.status === "verified") continue;
+    const missing = d.records_required - d.records_found;
+    items.push({
+      key: d.id,
+      tincture: "argent",
+      status: "pending",
+      title: `${d.name} is not verified`,
+      text: missing === 1 ? "One DNS record is missing." : `${missing} DNS records are missing.`,
+      go: "Check DNS",
+      to: `/p/${project}/domains/${d.id}`,
+    });
+  }
+  const noDomains = domains.isSuccess && domains.data.data.length === 0;
+  return (
+    <section className="section" aria-labelledby="attn-title">
+      <div className="section-head">
+        <h2 id="attn-title">{noDomains ? "Set up herald" : "Needs attention"}</h2>
+        {!noDomains && <span className="meta">{items.length === 0 ? "nothing open" : `${items.length} open`}</span>}
+      </div>
+      {noDomains ? (
+        <div className="attn">
+          <Link to={`/p/${project}/setup`} className="t-argent" data-testid="attn-setup">
+            <span className="t"><Mark status="pending" label="" />Add a sending domain</span>
+            <span className="d">herald sends from a domain you own once its DNS records are in place.</span>
+            <span className="go">Start setup <ArrowRight size={15} /></span>
+          </Link>
+        </div>
+      ) : items.length === 0 ? (
+        <p className="text-fg-muted">Every domain is verified, every endpoint answers and every inbound message was processed.</p>
+      ) : (
+        <div className="attn">
+          {items.slice(0, 3).map((it) => (
+            <Link key={it.key} to={it.to} className={`t-${it.tincture}`} data-testid="attn-card">
+              <span className="t"><Mark status={it.status} label="" />{it.title}</span>
+              <span className="d">{it.text}</span>
+              <span className="go">{it.go} <ArrowRight size={15} /></span>
+            </Link>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Health({ stats }: { stats: Schemas["Stats"] }) {
+  const t = stats.totals;
+  const stopped = t.failed + t.suppressed;
+  const rate = (n: number) => (t.sent > 0 ? n / t.sent : 0);
+  const bounce = rate(t.bounced) * 100;
+  const complaint = rate(t.complained) * 100;
+  const bTh = stats.thresholds.bounce_rate * 100;
+  const cTh = stats.thresholds.complaint_rate * 100;
+  const peakBucket = stats.buckets
+    .filter((b) => b.sent >= 50)
+    .reduce<{ r: number; at: string } | null>((best, b) => {
+      const r = (b.bounced / b.sent) * 100;
+      return !best || r > best.r ? { r, at: b.start } : best;
+    }, null);
+  const peakWhen = peakBucket
+    ? stats.range === "24h"
+      ? `at ${new Date(peakBucket.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
+      : `on ${new Date(peakBucket.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+    : "";
+  return (
+    <section className="section cols cols-3" aria-label="Delivery health">
+      <div className="card">
+        <div className="card-head"><h2>Outcomes</h2><span className="meta">{formatNumber(t.sent)} with feedback</span></div>
+        <div className="figure">{formatPercent(rate(t.delivered))}<small>%</small></div>
+        <div className="figure-l">delivered</div>
+        <div style={{ margin: "var(--space-6) 0 var(--space-5)" }}>
+          <Meter
+            label={`${formatNumber(t.delivered)} delivered, ${formatNumber(t.bounced)} bounced, ${formatNumber(t.complained)} complained, ${formatNumber(stopped)} failed or suppressed`}
+            parts={[
+              { key: "d", label: "Delivered", value: t.delivered, tincture: "argent" },
+              { key: "c", label: "Complained", value: t.complained, tincture: "purpure" },
+              { key: "b", label: "Bounced", value: t.bounced, tincture: "gules" },
+              { key: "s", label: "Stopped", value: stopped, tincture: "sable" },
+            ]}
+          />
+        </div>
+        <div className="legend grid grid-cols-2 gap-x-4 gap-y-2">
+          <span><Swatch tincture="argent" />Delivered <b>{formatNumber(t.delivered)}</b></span>
+          <span><Swatch tincture="gules" />Bounced <b>{formatNumber(t.bounced)}</b></span>
+          <span><Swatch tincture="purpure" />Complained <b>{formatNumber(t.complained)}</b></span>
+          <span><Swatch tincture="sable" />Stopped <b>{formatNumber(stopped)}</b></span>
+        </div>
+      </div>
+      <div className="card gauge-card">
+        <div className="card-head"><h2>Bounce rate</h2><span className="meta">alert at {formatPercent(stats.thresholds.bounce_rate)}%</span></div>
+        <Gauge value={bounce} max={bTh * 2} threshold={bTh} label={`Bounce rate ${formatPercent(rate(t.bounced))}%, alert at ${formatPercent(stats.thresholds.bounce_rate)}%`}>
+          <div className="figure">{formatPercent(rate(t.bounced))}<small>%</small></div>
+        </Gauge>
+        {peakBucket && (
+          <div className="foot">
+            <Mark status={peakBucket.r > bTh ? "warn" : "ok"} label="" />
+            {peakBucket.r > bTh ? `Peaked at ${peakBucket.r.toFixed(1)}% ${peakWhen}` : `Peak ${peakBucket.r.toFixed(1)}% ${peakWhen}, under the limit`}
+          </div>
+        )}
+      </div>
+      <div className="card gauge-card">
+        <div className="card-head"><h2>Complaint rate</h2><span className="meta">alert at {formatPercent(stats.thresholds.complaint_rate)}%</span></div>
+        <Gauge value={complaint} max={cTh * 2} threshold={cTh} label={`Complaint rate ${formatPercent(rate(t.complained))}%, alert at ${formatPercent(stats.thresholds.complaint_rate)}%`}>
+          <div className="figure">{formatPercent(rate(t.complained))}<small>%</small></div>
+        </Gauge>
+        <div className="foot">
+          <Mark status={complaint > cTh ? "warn" : "ok"} label="" />
+          {complaint > cTh
+            ? `${formatNumber(t.complained)} complaints, over the limit`
+            : `${formatNumber(t.complained)} ${t.complained === 1 ? "complaint" : "complaints"}, under the limit`}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+export default function Overview() {
+  const project = useProject();
+  const { openSendTest } = useShell();
+  const [range, setRange] = useState<Range>("24h");
+  const stats = useStats(range);
+  const me = useMe();
+  const projectName = me.data?.projects.find((p) => p.slug === project)?.name ?? project;
+  return (
+    <>
+      <PageHead
+        title="Overview"
+        sub={`${projectName}, all domains`}
+        actions={
+          <>
+            <Seg
+              label="Range"
+              value={range}
+              onChange={setRange}
+              options={[
+                { value: "24h", label: "24 h" },
+                { value: "7d", label: "7 d" },
+                { value: "30d", label: "30 d" },
+              ]}
+            />
+            <Button onClick={openSendTest} data-testid="send-test-open">
+              <Send />
+              Send test email
+            </Button>
+          </>
+        }
+      />
+      {stats.isError ? (
+        <ErrorState error={stats.error} retry={() => void stats.refetch()} />
+      ) : !stats.data ? (
+        <Skeleton className="h-[300px] w-full rounded-[20px] bg-bg-hover" />
+      ) : (
+        <Hero stats={stats.data} range={range} />
+      )}
+      <Attention />
+      {stats.data && stats.data.totals.sent > 0 && (
+        <>
+          <Health stats={stats.data} />
+          <VolumeChart buckets={stats.data.buckets} hourly={range === "24h"} />
+        </>
+      )}
+    </>
+  );
+}

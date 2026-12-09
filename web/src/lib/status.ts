@@ -1,0 +1,58 @@
+// Status marks: shape carries the class of outcome, the tincture reinforces it,
+// the word says it (system.md section 4). Never colour alone.
+export type Shape =
+  | "ring" | "ring-dashed" | "half" | "ring-dot" | "dot"
+  | "triangle" | "square" | "diamond" | "cross" | "slash";
+export type Tincture = "argent" | "azure" | "vert" | "or" | "gules" | "purpure" | "sable";
+
+const S = {
+  queued: ["ring", "argent", "Queued"],
+  scheduled: ["ring-dashed", "argent", "Scheduled"],
+  sending: ["half", "azure", "Sending"],
+  sent: ["ring-dot", "azure", "Sent"],
+  delivered: ["dot", "vert", "Delivered"],
+  delayed: ["triangle", "or", "Delayed"],
+  bounced: ["square", "gules", "Bounced"],
+  complained: ["diamond", "purpure", "Complained"],
+  failed: ["cross", "gules", "Failed"],
+  suppressed: ["slash", "argent", "Suppressed"],
+  canceled: ["slash", "argent", "Canceled"],
+  received: ["ring-dot", "azure", "Received"],
+  parsed: ["dot", "vert", "Parsed"],
+  routed: ["dot", "vert", "Routed"],
+  verified: ["dot", "vert", "Verified"],
+  pending: ["ring-dashed", "argent", "Pending"],
+  found: ["dot", "vert", "Found"],
+  missing: ["ring-dashed", "argent", "Missing"],
+  mismatch: ["cross", "gules", "Mismatch"],
+  healthy: ["dot", "vert", "Healthy"],
+  degraded: ["triangle", "or", "Degraded"],
+  down: ["cross", "gules", "Down"],
+  enabled: ["dot", "vert", "Enabled"],
+  failing: ["triangle", "or", "Failing"],
+  disabled: ["slash", "argent", "Disabled"],
+  retrying: ["triangle", "or", "Retrying"],
+  ok: ["dot", "vert", "Passed"],
+  warn: ["triangle", "or", "Warning"],
+  pass: ["dot", "vert", "Pass"],
+  fail: ["cross", "gules", "Fail"],
+  softfail: ["triangle", "or", "Soft fail"],
+  none: ["ring", "argent", "None"],
+  next: ["ring-dashed", "argent", "Next"],
+  neutral: ["ring", "argent", ""],
+} as const satisfies Record<string, readonly [Shape, Tincture, string]>;
+
+export type StatusKey = keyof typeof S;
+
+const isStatusKey = (k: string): k is StatusKey => Object.hasOwn(S, k);
+
+export interface StatusInfo {
+  shape: Shape;
+  tincture: Tincture;
+  label: string;
+}
+
+export function statusOf(key: string): StatusInfo {
+  const s = isStatusKey(key) ? S[key] : S.neutral;
+  return { shape: s[0], tincture: s[1], label: s[2] };
+}

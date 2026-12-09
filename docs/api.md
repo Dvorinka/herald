@@ -6,6 +6,11 @@ Conventions: JSON in/out · idempotency via `Idempotency-Key` header on POST ·
 errors as `{ "error": { "code": "...", "message": "..." } }` · all timestamps
 RFC 3339.
 
+The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
+(OpenAPI 3.1). It also carries the endpoints the dashboard needs beyond v0.1;
+each operation says which with `x-herald-since: v0.1` or `proposed`. The
+dashboard's TypeScript client is generated from it, never written by hand.
+
 ## Outbound
 
 ### `POST /v1/emails`

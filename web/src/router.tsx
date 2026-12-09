@@ -1,0 +1,74 @@
+import { lazy, Suspense } from "react";
+import { createBrowserRouter, Navigate, useRouteError } from "react-router";
+
+import { useMe } from "@/api/queries";
+import { ErrorState, Loading } from "@/components/common";
+import { AppShell } from "@/shell/app-shell";
+
+const Overview = lazy(() => import("@/routes/overview"));
+const Emails = lazy(() => import("@/routes/emails"));
+const EmailDetail = lazy(() => import("@/routes/email"));
+const Inbound = lazy(() => import("@/routes/inbound"));
+const InboundMessage = lazy(() => import("@/routes/inbound-message"));
+const Domains = lazy(() => import("@/routes/domains"));
+const Webhooks = lazy(() => import("@/routes/webhooks"));
+const Setup = lazy(() => import("@/routes/setup"));
+
+/** "/" opens the first project the user can see. */
+function Home() {
+  const me = useMe();
+  if (me.isError) return <div className="mx-auto max-w-xl p-10"><ErrorState error={me.error} retry={() => void me.refetch()} /></div>;
+  const first = me.data?.projects[0];
+  if (!me.data) return <div className="p-10"><Loading /></div>;
+  if (!first) return <div className="mx-auto max-w-xl p-10 text-fg-muted">This account has no projects yet.</div>;
+  return <Navigate to={`/p/${first.slug}/overview`} replace />;
+}
+
+/** A render error inside a screen: say so, keep the request id, offer a reload. */
+function Crashed() {
+  const error = useRouteError();
+  return (
+    <div className="mx-auto max-w-xl p-10">
+      <ErrorState error={error instanceof Error ? error : new Error("This screen failed to render.")} retry={() => window.location.reload()} />
+    </div>
+  );
+}
+
+function NotFound() {
+  return (
+    <div className="mx-auto max-w-xl p-10">
+      <h1 className="mb-2 text-2xl font-semibold">Nothing here</h1>
+      <p className="text-fg-muted">This address is not a page in herald. <a className="link" href="/">Go to the overview</a>.</p>
+    </div>
+  );
+}
+
+export const router = createBrowserRouter([
+  { path: "/", element: <Home /> },
+  { path: "/p/:project/setup", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Setup /></Suspense>, errorElement: <Crashed /> },
+  {
+    path: "/p/:project",
+    element: <AppShell />,
+    errorElement: <Crashed />,
+    children: [
+      {
+        // Keeps the shell when one screen fails to render.
+        errorElement: <Crashed />,
+        children: [
+          { index: true, element: <Navigate to="overview" replace /> },
+          { path: "overview", element: <Overview /> },
+          { path: "emails", element: <Emails /> },
+          { path: "emails/:id", element: <EmailDetail /> },
+          { path: "inbound", element: <Inbound /> },
+          { path: "inbound/:id", element: <InboundMessage /> },
+          { path: "domains", element: <Domains /> },
+          { path: "domains/:id", element: <Domains /> },
+          { path: "webhooks", element: <Webhooks /> },
+          { path: "webhooks/:id", element: <Webhooks /> },
+          { path: "*", element: <NotFound /> },
+        ],
+      },
+    ],
+  },
+  { path: "*", element: <NotFound /> },
+]);

@@ -1,0 +1,135 @@
+import { ChevronsUpDown, Search } from "lucide-react";
+import { LayoutGroup, motion } from "motion/react";
+import { NavLink, useNavigate } from "react-router";
+
+import { useHealth, useInboundList, useMe, useWebhookEndpoints } from "@/api/queries";
+import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { springLayout } from "@/lib/motion";
+import { useProject } from "@/lib/project";
+
+import { NAV } from "./nav";
+import { useShell } from "./shell-context";
+
+function ProjectSwitcher() {
+  const slug = useProject();
+  const me = useMe();
+  const navigate = useNavigate();
+  const projects = me.data?.projects ?? [];
+  const current = projects.find((p) => p.slug === slug);
+  const name = current?.name ?? slug;
+  const sub = current ? `${current.domains} ${current.domains === 1 ? "domain" : "domains"}` : "";
+  const head = (
+    <>
+      <Blazon name={name} />
+      <span className="min-w-0 flex-1 text-left">
+        <span className="proj-name block truncate">{name}</span>
+        <span className="proj-sub block truncate">{sub}</span>
+      </span>
+    </>
+  );
+  if (projects.length < 2) return <div className="proj" data-testid="project">{head}</div>;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className="proj w-[calc(100%-24px)] border-0 bg-transparent" data-testid="project">
+        {head}
+        <ChevronsUpDown size={16} className="text-fg-subtle" />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="min-w-60">
+        <DropdownMenuGroup>
+          <DropdownMenuLabel>Projects</DropdownMenuLabel>
+          {projects.map((p) => (
+            <DropdownMenuItem key={p.slug} onClick={() => void navigate(`/p/${p.slug}/overview`)} className="gap-3 py-2">
+              <Blazon name={p.name} />
+              <span className="flex-1">{p.name}</span>
+              <span className="text-xs text-fg-subtle capitalize">{p.role}</span>
+            </DropdownMenuItem>
+          ))}
+        </DropdownMenuGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function Counts({ k }: { k: string }) {
+  const failedInbound = useInboundList("failed");
+  const hooks = useWebhookEndpoints();
+  if (k === "inbound") {
+    const n = failedInbound.data?.pages[0]?.data.length ?? 0;
+    return n > 0 ? <span className="count"><Mark status="failed" label={`${n} failed`} />{n}</span> : null;
+  }
+  if (k === "webhooks") {
+    const n = hooks.data?.data.filter((e) => e.status === "failing").length ?? 0;
+    return n > 0 ? <span className="count"><Mark status="failing" label={`${n} failing`} />{n}</span> : null;
+  }
+  return null;
+}
+
+function Health() {
+  const h = useHealth();
+  if (!h.data) return <div className="health"><span className="subtle">Checking workers</span></div>;
+  const { status, version, workers, queue_depth, oldest_job_seconds } = h.data;
+  const word = status === "healthy" ? "Workers healthy" : status === "degraded" ? "Workers degraded" : "Workers down";
+  return (
+    <Tooltip>
+      <TooltipTrigger render={<button type="button" className="health" data-testid="health" />}>
+        <Mark status={status} label="" />
+        <span>{word}</span>
+        <span className="v"><Glyph className="mr-1 size-4" />v{version.split("-")[0]}</span>
+      </TooltipTrigger>
+      <TooltipContent side="right">
+        {workers.running} of {workers.total} workers running. {queue_depth} jobs queued, oldest {oldest_job_seconds} s. herald v{version}.
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
+  const project = useProject();
+  const me = useMe();
+  const { openPalette } = useShell();
+  const user = me.data?.user;
+  const role = me.data?.projects.find((p) => p.slug === project)?.role;
+  return (
+    <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
+    <nav className="sidebar h-full" aria-label="Main">
+      <ProjectSwitcher />
+      <button type="button" className="jump" onClick={openPalette} data-testid="jump">
+        <Search size={16} />
+        <span className="lbl">Search or jump to</span>
+        <Kbd>Ctrl K</Kbd>
+      </button>
+      <div className="nav">
+        {NAV.map((g, gi) => (
+          <div className="nav-group" key={g.label ?? gi}>
+            {g.label && <div className="nav-label">{g.label}</div>}
+            {g.items.map((it) => (
+              <NavLink key={it.key} to={`/p/${project}/${it.path}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
+                {({ isActive }) => (
+                  <>
+                    {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
+                    <it.icon size={17} strokeWidth={1.5} />
+                    <span>{it.label}</span>
+                    <Counts k={it.key} />
+                  </>
+                )}
+              </NavLink>
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="side-foot">
+        <Health />
+        {user && (
+          <div className="me">
+            <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
+            <span className="truncate">{user.name}</span>
+            {role && <span className="role capitalize">{role}</span>}
+          </div>
+        )}
+      </div>
+    </nav>
+    </LayoutGroup>
+  );
+}

@@ -55,6 +55,44 @@ just smoke         # send a real .eml through /v1/inbound, verify round-trip
 Before pushing, the full gate: build + vet + tests + `goose up`/`down` on a
 scratch database. CI runs the same — see `.github/workflows/ci.yml`.
 
+## Dashboard (`web/`)
+
+React 19, Vite, strict TypeScript, Tailwind v4, shadcn/ui on Base UI, and
+[Motion](https://motion.dev) for the few orchestrated moments. It follows
+[docs/design/system.md](design/system.md) and [docs/design/ui.md](design/ui.md).
+Every screen action is a public API call; the client in `web/src/api/` is
+generated from [`api/openapi.yaml`](../api/openapi.yaml).
+
+Needs Node 24+ and pnpm (the version is pinned in `web/package.json`).
+
+```bash
+cd web && pnpm install
+just web-dev                                   # http://localhost:5173, /v1 answered by the mock
+HERALD_API_URL=http://localhost:8080 just web-dev   # proxy /v1 to a running herald instead
+just web-generate                              # after editing api/openapi.yaml
+just web-check                                 # lint, types, unit, build, e2e - same as CI
+```
+
+**The mock.** `web/mock/` is a Vite plugin that answers `/v1` from seeded,
+obviously fictional data (`example.com`, `acme.test`) so the dashboard runs
+without the Go server. It behaves like the API: projects scoped by the
+`Herald-Project` header, cursor pagination, `Idempotency-Key` on sends, DNS
+records that appear over a few seconds, a webhook endpoint that keeps failing.
+It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
+production bundle never contains it.
+
+**Tests.** `pnpm test` runs vitest on the pure logic (formatting, MIME part
+numbering, zone files, journeys, the dither field). `pnpm e2e` builds, serves
+the build with the mock, and drives the system Chrome through every screen at
+1440 and 390 px in both themes (no console errors, no sideways scroll), plus
+the main flows: send a test email, open an id from the palette, byte-identical
+raw MIME, reprocess, replay a webhook, and setup from domain to first delivery.
+
+**Lint.** oxlint with five rules vendored from
+[anti-slop](https://github.com/dmmulroy/anti-slop) (MIT, `web/tools/oxlint/`):
+type assertions carry a `// SAFETY:` line, no widening of known values, no
+`unknown` dictionaries.
+
 ## Testing philosophy
 
 - **Unit tests** for pure logic: MIME parsing, webhook signing, idempotency,
