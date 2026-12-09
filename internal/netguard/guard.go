@@ -1,0 +1,222 @@
+// Package netguard keeps outbound connections away from local network targets
+// unless the operator explicitly allows one.
+package netguard
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+)
+
+const lookupTimeout = 3 * time.Second
+
+type lookupFunc func(context.Context, string) ([]netip.Addr, error)
+
+type Guard struct {
+	lookup   lookupFunc
+	hosts    map[string]struct{}
+	prefixes []netip.Prefix
+}
+
+func New(privateAllowlist string) (*Guard, error) {
+	g := &Guard{lookup: lookupSystem, hosts: map[string]struct{}{}}
+	for _, item := range strings.Split(privateAllowlist, ",") {
+		item = strings.TrimSpace(strings.ToLower(item))
+		if item == "" {
+			continue
+		}
+		if prefix, err := netip.ParsePrefix(item); err == nil {
+			g.prefixes = append(g.prefixes, prefix.Masked())
+			continue
+		}
+		if addr, err := netip.ParseAddr(item); err == nil {
+			addr = addr.Unmap()
+			g.prefixes = append(g.prefixes, netip.PrefixFrom(addr, addr.BitLen()))
+			continue
+		}
+		if strings.ContainsAny(item, "/\\@") {
+			return nil, fmt.Errorf("webhook private allowlist item %q is not a hostname, IP or CIDR", item)
+		}
+		host := normalizeHost(item)
+		if host == "" || len(host) > 253 {
+			return nil, fmt.Errorf("webhook private allowlist item %q is not a valid hostname", item)
+		}
+		g.hosts[host] = struct{}{}
+	}
+	return g, nil
+}
+
+func NewDefault() *Guard {
+	g, _ := New("")
+	return g
+}
+
+func lookupSystem(ctx context.Context, host string) ([]netip.Addr, error) {
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]netip.Addr, 0, len(ips))
+	for _, ip := range ips {
+		if addr, ok := netip.AddrFromSlice(ip); ok {
+			out = append(out, addr.Unmap())
+		}
+	}
+	return out, nil
+}
+
+func normalizeHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(host), ".")
+}
+
+func (g *Guard) allowed(host string, addr netip.Addr) bool {
+	if _, ok := g.hosts[host]; ok {
+		return true
+	}
+	for _, prefix := range g.prefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+var blockedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("2001:db8::/32"),
+}
+
+func embeddedIPv4(addr netip.Addr) (netip.Addr, bool) {
+	if addr.Is4() {
+		return netip.Addr{}, false
+	}
+	b := addr.As16()
+	asV4 := func(i int, xor bool) netip.Addr {
+		v := [4]byte{b[i], b[i+1], b[i+2], b[i+3]}
+		if xor {
+			for j := range v {
+				v[j] ^= 0xff
+			}
+		}
+		return netip.AddrFrom4(v)
+	}
+	if b[0] == 0x00 && b[1] == 0x64 && b[2] == 0xff && b[3] == 0x9b && [8]byte(b[4:12]) == [8]byte{} {
+		return asV4(12, false), true // NAT64 well-known prefix
+	}
+	if b[0] == 0x20 && b[1] == 0x02 {
+		return asV4(2, false), true // 6to4
+	}
+	if b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0 {
+		return asV4(12, true), true // Teredo external address, inverted
+	}
+	return netip.Addr{}, false
+}
+
+func blocked(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.IsValid() || addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return true
+	}
+	for _, prefix := range blockedPrefixes {
+		if prefix.Contains(addr) {
+			return true
+		}
+	}
+	if v4, ok := embeddedIPv4(addr); ok && blocked(v4) {
+		return true
+	}
+	return false
+}
+
+func (g *Guard) resolveAndValidate(ctx context.Context, host string) ([]netip.Addr, error) {
+	host = normalizeHost(host)
+	if host == "" {
+		return nil, errors.New("webhook URL host is empty")
+	}
+	var ips []netip.Addr
+	if addr, err := netip.ParseAddr(host); err == nil {
+		ips = []netip.Addr{addr.Unmap()}
+	} else {
+		lookupCtx, cancel := context.WithTimeout(ctx, lookupTimeout)
+		resolved, err := g.lookup(lookupCtx, host)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("resolve webhook host %q: %w", host, err)
+		}
+		ips = resolved
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("webhook host %q has no IP addresses", host)
+	}
+	for _, addr := range ips {
+		addr = addr.Unmap()
+		if blocked(addr) && !g.allowed(host, addr) {
+			return nil, fmt.Errorf("webhook host %q resolves to a private, local or non-public address", host)
+		}
+	}
+	return ips, nil
+}
+
+func (g *Guard) ValidateURL(ctx context.Context, rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.Hostname() == "" {
+		return errors.New("webhook URL must be http or https with a host")
+	}
+	_, err = g.resolveAndValidate(ctx, u.Hostname())
+	return err
+}
+
+func (g *Guard) HTTPClient(timeout time.Duration) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		Transport: &http.Transport{
+			Proxy:                 nil,
+			DialContext:           g.dialContext,
+			ForceAttemptHTTP2:     true,
+			MaxIdleConns:          100,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   5 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		},
+	}
+}
+
+func (g *Guard) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := g.resolveAndValidate(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	var last error
+	for _, ip := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if last == nil {
+		last = errors.New("webhook host has no usable public address")
+	}
+	return nil, last
+}

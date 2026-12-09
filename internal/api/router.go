@@ -15,6 +15,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/migrations"
@@ -26,6 +27,7 @@ type Deps struct {
 	Store           *store.Store
 	SecretKey       secret.Key
 	InboundMaxBytes int64
+	WebhookGuard    *netguard.Guard
 }
 
 type handlers struct {
@@ -33,6 +35,7 @@ type handlers struct {
 	store           *store.Store
 	secretKey       secret.Key
 	inboundMaxBytes int64
+	webhookGuard    *netguard.Guard
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -57,7 +60,11 @@ func New(d Deps) *gin.Engine {
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes}
+	webhookGuard := d.WebhookGuard
+	if webhookGuard == nil {
+		webhookGuard = netguard.NewDefault()
+	}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerInboundRoutes(v1)

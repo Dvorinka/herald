@@ -573,7 +573,10 @@ export interface components {
             notes?: string;
         };
         CreateWebhookEndpointRequest: {
-            /** Format: uri */
+            /**
+             * Format: uri
+             * @description Public http(s) destination. Private, loopback, link-local and metadata-service addresses are rejected unless the operator explicitly allowlists them.
+             */
             url: string;
             events: string[];
             /** @default  */

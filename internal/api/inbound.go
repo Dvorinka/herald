@@ -14,6 +14,8 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 )
 
+const maxInboundRecipients = 100
+
 type inboundJSONRequest struct {
 	Raw        []byte   `json:"raw"`
 	Recipients []string `json:"recipients"`
@@ -116,6 +118,10 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 	}
 	if len(raw) == 0 || len(recipients) == 0 {
 		fail(c, http.StatusBadRequest, "invalid_request", "A raw message and at least one recipient are required.")
+		return
+	}
+	if len(recipients) > maxInboundRecipients {
+		fail(c, http.StatusBadRequest, "invalid_recipient", "At most 100 envelope recipients are accepted.")
 		return
 	}
 	if _, err := parseAddressList(recipients); err != nil {

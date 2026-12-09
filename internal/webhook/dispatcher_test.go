@@ -10,18 +10,22 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
-func TestDispatcherPostsStandardWebhooksSignature(t *testing.T) {
+func testProjectID(t *testing.T, pool *pgxpool.Pool, st *store.Store) string {
+	t.Helper()
 	ctx := context.Background()
-	pool := testdb.New(t)
-	st := store.New(pool)
 	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
 	if err != nil {
 		t.Fatal(err)
@@ -30,6 +34,45 @@ func TestDispatcherPostsStandardWebhooksSignature(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
 		t.Fatal(err)
 	}
+	return projectID
+}
+
+func sealSecret(t *testing.T, key secret.Key, plaintext string) []byte {
+	t.Helper()
+	sealed, err := secret.Seal(key, []byte(plaintext))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sealed
+}
+
+func newTestDispatcher(t *testing.T, st *store.Store, key secret.Key, allowlist string) *Dispatcher {
+	t.Helper()
+	guard, err := netguard.New(allowlist)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return NewDispatcher(st, slog.New(slog.NewTextHandler(io.Discard, nil)), key, guard)
+}
+
+func queueEndpointEvent(t *testing.T, st *store.Store, projectID, url string, sealed []byte) store.WebhookEndpoint {
+	t.Helper()
+	ctx := context.Background()
+	ep, err := st.CreateWebhookEndpoint(ctx, projectID, url, "test", []string{"email.*"}, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordEvent(ctx, projectID, "email.sent", "email", "em_test", map[string]any{"detail": "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	return ep
+}
+
+func TestDispatcherPostsStandardWebhooksSignature(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
 	type captured struct {
 		id, timestamp, sig string
 		body               []byte
@@ -44,18 +87,8 @@ func TestDispatcherPostsStandardWebhooksSignature(t *testing.T) {
 
 	key := secret.Key{}
 	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
-	sealed, err := secret.Seal(key, []byte(sec))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ep, err := st.CreateWebhookEndpoint(ctx, projectID, server.URL, "test", []string{"email.*"}, sealed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := st.RecordEvent(ctx, projectID, "email.sent", "email", "em_test", map[string]any{"detail": "sent"}); err != nil {
-		t.Fatal(err)
-	}
-	d := NewDispatcher(st, slog.New(slog.NewTextHandler(io.Discard, nil)), key)
+	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, sec))
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
 	processed, err := d.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -77,5 +110,46 @@ func TestDispatcherPostsStandardWebhooksSignature(t *testing.T) {
 	}
 	if deliveries[0].Status != "delivered" || len(deliveries[0].Attempts) != 1 || deliveries[0].Attempts[0].StatusCode == nil || *deliveries[0].Attempts[0].StatusCode != 204 {
 		t.Fatalf("delivery after post: %+v", deliveries[0])
+	}
+}
+
+func TestDispatcherBlocksPrivateDestination(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	var hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, sec))
+	d := newTestDispatcher(t, st, key, "")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	if hits.Load() != 0 {
+		t.Fatalf("private destination received %d requests", hits.Load())
+	}
+	deliveries, _, err := st.ListWebhookDeliveries(ctx, projectID, ep.ID, "", 10)
+	if err != nil || len(deliveries) != 1 {
+		t.Fatalf("deliveries len=%d err=%v", len(deliveries), err)
+	}
+	attempts := deliveries[0].Attempts
+	if deliveries[0].Status != "retrying" || len(attempts) != 1 || attempts[0].Error == nil || !strings.Contains(*attempts[0].Error, "private, local or non-public") {
+		t.Fatalf("blocked delivery: %+v", deliveries[0])
+	}
+}
+
+func TestHmacKeyRejectsMalformedSecret(t *testing.T) {
+	for _, sec := range []string{"whsec_%%%", base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901")), "whsec_" + base64.StdEncoding.EncodeToString([]byte("short"))} {
+		if _, err := hmacKey(sec); err == nil {
+			t.Errorf("%q accepted", sec)
+		}
 	}
 }

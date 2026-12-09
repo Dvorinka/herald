@@ -11,11 +11,12 @@ import (
 // config is everything herald reads from the environment. Secrets come only
 // from here and are never logged.
 type config struct {
-	addr            string     // HERALD_ADDR, default ":8080"
-	databaseURL     string     // HERALD_DATABASE_URL, required
-	logLevel        slog.Level // HERALD_LOG_LEVEL: debug | info | warn | error, default info
-	secretKey       string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
-	inboundMaxBytes int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
+	addr                    string     // HERALD_ADDR, default ":8080"
+	databaseURL             string     // HERALD_DATABASE_URL, required
+	logLevel                slog.Level // HERALD_LOG_LEVEL: debug | info | warn | error, default info
+	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
+	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
+	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
 
 	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp
 	sesRegion    string // HERALD_SES_REGION
@@ -34,7 +35,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		provider: strings.ToLower(getenv("HERALD_OUTBOUND_PROVIDER")), sesRegion: getenv("HERALD_SES_REGION"),
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
-		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")),
+		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)

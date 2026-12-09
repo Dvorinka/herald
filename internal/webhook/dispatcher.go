@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -23,11 +24,15 @@ type Dispatcher struct {
 	log       *slog.Logger
 	secretKey secret.Key
 	client    *http.Client
+	guard     *netguard.Guard
 	interval  time.Duration
 }
 
-func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key) *Dispatcher {
-	return &Dispatcher{store: st, log: log, secretKey: key, client: &http.Client{Timeout: 10 * time.Second}, interval: time.Second}
+func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key, guard *netguard.Guard) *Dispatcher {
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
+	return &Dispatcher{store: st, log: log, secretKey: key, client: guard.HTTPClient(10 * time.Second), guard: guard, interval: time.Second}
 }
 
 func (d *Dispatcher) Run(ctx context.Context) {
@@ -49,19 +54,24 @@ func (d *Dispatcher) Run(ctx context.Context) {
 	}
 }
 
-func hmacKey(secret string) []byte {
-	encoded := strings.TrimPrefix(secret, "whsec_")
-	if key, err := base64.StdEncoding.DecodeString(encoded); err == nil {
-		return key
+func hmacKey(secret string) ([]byte, error) {
+	encoded, ok := strings.CutPrefix(secret, "whsec_")
+	key, err := base64.StdEncoding.DecodeString(encoded)
+	if !ok || err != nil || len(key) != 32 {
+		return nil, fmt.Errorf("webhook secret is not a whsec_ base64 32-byte key")
 	}
-	return []byte(secret) // tolerate legacy/nonstandard secrets rather than dropping events
+	return key, nil
 }
 
-func signature(secret string, id string, timestamp int64, body []byte) string {
-	mac := hmac.New(sha256.New, hmacKey(secret))
+func signature(secret string, id string, timestamp int64, body []byte) (string, error) {
+	key, err := hmacKey(secret)
+	if err != nil {
+		return "", err
+	}
+	mac := hmac.New(sha256.New, key)
 	_, _ = mac.Write([]byte(fmt.Sprintf("%s.%d.", id, timestamp)))
 	_, _ = mac.Write(body)
-	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
 func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
@@ -76,6 +86,8 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 	var deliverErr error
 	if err != nil {
 		deliverErr = err
+	} else if err := d.guard.ValidateURL(ctx, endpoint.URL); err != nil {
+		deliverErr = err
 	} else {
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(delivery.RequestBody)))
 		if err != nil {
@@ -83,19 +95,24 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 		} else {
 			ts := time.Now().Unix()
 			body := []byte(delivery.RequestBody)
-			req.Header.Set("content-type", "application/json")
-			req.Header.Set("webhook-id", delivery.ID)
-			req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
-			req.Header.Set("webhook-signature", signature(string(sec), delivery.ID, ts, body))
-			resp, err := d.client.Do(req)
+			sig, err := signature(string(sec), delivery.ID, ts, body)
 			if err != nil {
 				deliverErr = err
 			} else {
-				code := resp.StatusCode
-				status = &code
-				b, _ := io.ReadAll(io.LimitReader(resp.Body, 4097))
-				_ = resp.Body.Close()
-				responseBody = string(b)
+				req.Header.Set("content-type", "application/json")
+				req.Header.Set("webhook-id", delivery.ID)
+				req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
+				req.Header.Set("webhook-signature", sig)
+				resp, err := d.client.Do(req)
+				if err != nil {
+					deliverErr = err
+				} else {
+					code := resp.StatusCode
+					status = &code
+					b, _ := io.ReadAll(io.LimitReader(resp.Body, 4097))
+					_ = resp.Body.Close()
+					responseBody = string(b)
+				}
 			}
 		}
 	}
