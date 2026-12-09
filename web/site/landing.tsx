@@ -1,14 +1,14 @@
-import { AnimatePresence, LayoutGroup, MotionConfig, motion, useInView, useReducedMotion, useScroll, useTransform } from "motion/react";
-import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, LayoutGroup, MotionConfig, motion, useReducedMotion, useScroll, useTransform } from "motion/react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Call } from "@/components/brand/call";
-import { Journey, type JourneyStep } from "@/components/brand/devices";
 import { Glyph } from "@/components/brand/marks";
 
-import { NAV, NOT, RECEIVE_CURL, REPO, RUN, SCREENS, SEND_CURL, WEBHOOK_REQUEST, doc, type ScreenId } from "./content";
-import { Bordure, CallButton, Code, Ladder, LineButton, Receipt, Terminal, Tinctures } from "./devices";
+import { NAV, NOT, REPO, RUN, RUN_FACTS, SCREENS, doc, type ScreenId } from "./content";
+import { Arms, Bordure, CallButton, Folio, LineButton, Terminal, Tinctures, tabKeys } from "./devices";
 import { Hero } from "./hero";
 import { Routes } from "./routes";
+import { Walk } from "./walk";
 
 // Only the screens the page shows, so the build ships nothing it never loads.
 const shots = import.meta.glob<string>("../../docs/web/screens/{overview,email,inbound-raw,domains,webhooks,palette,phones}-{light,dark}.webp", {
@@ -63,14 +63,18 @@ const NAV_IDS = NAV.map((n) => n.id);
 function Nav() {
   const active = useSection(NAV_IDS);
   const overHero = useOverHero();
+  const [open, setOpen] = useState(false);
+  // How far down the page you are, drawn as a bordure that fills the bar's lower edge.
+  const { scrollYProgress } = useScroll();
+  const width = useTransform(scrollYProgress, (v) => `${Math.min(1, Math.max(0, v)) * 100}%`);
   return (
-    <header className={overHero ? "bar on-ink" : "bar"}>
+    <header className={`bar${overHero && !open ? " on-ink" : ""}`}>
       <div className="wrap bar-in">
-        <a className="brand" href="#top">
+        <a className="brand" href="#top" onClick={() => setOpen(false)}>
           <Glyph className="brand-glyph" />
           <span>herald</span>
         </a>
-        <nav aria-label="Sections">
+        <nav aria-label="Sections" className="bar-nav">
           <LayoutGroup>
             <ul>
               {NAV.map((n) => (
@@ -87,87 +91,44 @@ function Nav() {
         <a className="bar-gh" href={REPO}>
           GitHub
         </a>
+        <button type="button" className="bar-menu" aria-expanded={open} aria-controls="menu" onClick={() => setOpen((o) => !o)}>
+          {open ? "Close" : "Menu"}
+        </button>
+      </div>
+      <nav id="menu" className="sheet" aria-label="Menu" hidden={!open}>
+        {NAV.map((n) => (
+          <a key={n.id} href={`#${n.id}`} onClick={() => setOpen(false)}>
+            {n.label}
+          </a>
+        ))}
+        <a href={doc("ROADMAP.md")}>Roadmap</a>
+      </nav>
+      <div className="bar-progress" aria-hidden="true">
+        <motion.i style={{ width }} />
       </div>
     </header>
   );
 }
 
-const SEND_STEPS: JourneyStep[] = [
-  { key: "a", label: "Accepted", meta: "202, em_01M9…", status: "queued", state: "done" },
-  { key: "c", label: "Checked", meta: "not suppressed", status: "delivered", state: "done" },
-  { key: "q", label: "Queued", meta: "Postgres outbox", status: "queued", state: "done" },
-  { key: "s", label: "Sent", meta: "via SES", status: "sent", state: "done" },
-  { key: "d", label: "Delivered", meta: "250 2.0.0 OK", status: "delivered", state: "terminal", tincture: "vert" },
-];
-
-function SendJourney() {
-  const ref = useRef<HTMLDivElement>(null);
-  const seen = useInView(ref, { once: true, margin: "0px 0px -20% 0px" });
+/** A section's opening: its plate, its headline, one line of what it is. */
+function Head({ n, tag, id, title, children }: { n: string; tag: string; id: string; title: string; children: ReactNode }) {
   return (
-    <div ref={ref} className="device-card">
-      <div className="device-head">One email, start to finish</div>
-      {seen ? <Journey steps={SEND_STEPS} play /> : <div className="journey-space" />}
-    </div>
+    <header className="sec-head">
+      <Folio n={n}>{tag}</Folio>
+      <h2 id={id}>{title}</h2>
+      <p>{children}</p>
+    </header>
   );
 }
 
-function How() {
+function Doors() {
   return (
-    <section className="how" id="how" aria-labelledby="how-title">
+    <section className="routes" id="routes" aria-labelledby="routes-title">
       <div className="wrap">
-        <header className="sec-head">
-          <h2 id="how-title">Out and in, on the record</h2>
-          <p>
-            herald owns everything around delivery: the API, the outbox, inbound storage, suppressions and the event log. How mail
-            travels is your choice, and every route lands in the same place.
-          </p>
-        </header>
-
+        <Head n="01" tag="Routes" id="routes-title" title="Any door in. Any door out.">
+          How mail travels is your choice, per domain: a provider pushing over HTTPS, your own port 25, SES, any relay. Every route lands in the same place.
+        </Head>
         <Routes />
-
-        <article className="split">
-          <div className="split-text">
-            <h3>Send</h3>
-            <p>
-              One request. herald checks the suppression list before anything leaves, keeps the message in a Postgres outbox, and
-              hands it to your provider. Transient errors back off on their own, and an <code>Idempotency-Key</code> means a retried
-              request never sends twice.
-            </p>
-            <Code label="Send an email">{SEND_CURL}</Code>
-          </div>
-          <SendJourney />
-        </article>
-
-        <article className="split split-flip">
-          <div className="split-text">
-            <h3>Receive</h3>
-            <p>
-              Pick the door. Keep port 25 closed and let a provider push the raw message over HTTPS: a Cloudflare Email Worker, SES,
-              anything that can POST. Or point your MX at herald and it listens on port 25 itself. Either way the message is stored
-              before it is acknowledged, and you can fetch it back byte for byte.
-            </p>
-            <Code label="Push an inbound message">{RECEIVE_CURL}</Code>
-          </div>
-          <div className="device-card">
-            <div className="device-head">Stored before it is acknowledged</div>
-            <Receipt />
-          </div>
-        </article>
-
-        <article className="notify">
-          <div className="notify-text">
-            <h3>Tell your app</h3>
-            <p>
-              Every transition is an event your app can subscribe to, signed with the Standard Webhooks scheme. When your endpoint is
-              down, herald keeps trying on a schedule, and after five days of failure it switches the endpoint off and says so.
-            </p>
-          </div>
-          <div className="device-card notify-ladder">
-            <div className="device-head">Retries after a failed delivery</div>
-            <Ladder />
-          </div>
-          <Code label="A signed webhook">{WEBHOOK_REQUEST}</Code>
-        </article>
       </div>
     </section>
   );
@@ -175,14 +136,15 @@ function How() {
 
 function Status() {
   return (
-    <section className="bw" aria-labelledby="bw-title">
+    <section className="bw" id="status" aria-labelledby="bw-title">
       <Bordure />
       <div className="wrap bw-grid">
         <header className="bw-head">
+          <Folio n="03">Status colour</Folio>
           <h2 id="bw-title">Readable in black and white</h2>
           <p>
-            Status colour in herald comes from heraldry. Each tincture carries its own hatch, after the convention heralds used to
-            print colour in plain ink, so a bounce still reads as a bounce in grayscale, on paper, or to a colour-blind reader.
+            Status colour in herald comes from heraldry. Each tincture carries its own hatch, the way heralds printed colour in plain ink, so a bounce
+            still reads as a bounce on paper, in grayscale or to a colour-blind reader.
           </p>
           <p className="quiet">Delivered mail stays plain. Only the exceptions carry a texture, so they are the loudest thing on screen.</p>
         </header>
@@ -192,11 +154,15 @@ function Status() {
   );
 }
 
-function Screen({ id, alt, lazy = true }: { id: string; alt: string; lazy?: boolean }) {
+const SCREEN_IDS = SCREENS.map((s) => s.id);
+
+function Screen({ file, alt }: { file: string; alt: string }) {
+  const phones = file === "phones";
+  const [w, h] = phones ? [2880, 1944] : [2880, 1800];
   return (
     <>
-      <img className="only-light" src={shot(`${id}-light`)} alt={alt} width={2880} height={1800} loading={lazy ? "lazy" : "eager"} decoding="async" />
-      <img className="only-dark" src={shot(`${id}-dark`)} alt={alt} width={2880} height={1800} loading="lazy" decoding="async" />
+      <img className="only-light" src={shot(`${file}-light`)} alt={alt} width={w} height={h} loading="lazy" decoding="async" />
+      <img className="only-dark" src={shot(`${file}-dark`)} alt={alt} width={w} height={h} loading="lazy" decoding="async" />
     </>
   );
 }
@@ -204,49 +170,48 @@ function Screen({ id, alt, lazy = true }: { id: string; alt: string; lazy?: bool
 function Dashboard() {
   const [cur, setCur] = useState<ScreenId>("overview");
   const s = SCREENS.find((x) => x.id === cur) ?? SCREENS[0];
-  // The screen lies back on its way in and sits up flat by the time it is read.
-  const stage = useRef<HTMLDivElement>(null);
-  const { scrollYProgress } = useScroll({ target: stage, offset: ["start end", "start 30%"] });
-  const rotateX = useTransform(scrollYProgress, [0, 1], [16, 0]);
-  const scale = useTransform(scrollYProgress, [0, 1], [0.93, 1]);
+  if (!s) return null;
+  const onKey = tabKeys("tab", SCREEN_IDS, cur, setCur);
   return (
     <section className="dash" id="dashboard" aria-labelledby="dash-title">
       <div className="wrap">
-        <header className="sec-head sec-head-wide">
-          <h2 id="dash-title">A dashboard that leads with what happened</h2>
-          <p>
-            Each screen opens with one picture of its state and keeps the raw data a click away. Everything you can click is a call to
-            the public API, and the dashboard offers you that call as cURL.
-          </p>
-        </header>
+        <Head n="04" tag="Dashboard" id="dash-title" title="See what happened first">
+          Each screen opens with one picture of its state and keeps the raw data a click away. Everything you can click is a call to the public API.
+        </Head>
 
-        <div className="tabs-l" role="tablist" aria-label="Dashboard screens">
-          {SCREENS.map((x) => (
-            <button key={x.id} type="button" role="tab" id={`tab-${x.id}`} aria-selected={cur === x.id} aria-controls="screen-panel" onClick={() => setCur(x.id)}>
-              {cur === x.id && <motion.span layoutId="tab-pennant" className="tab-pennant" transition={{ type: "spring", duration: 0.4, bounce: 0 }} />}
-              <span>{x.label}</span>
-            </button>
-          ))}
+        <div className="screens-bar">
+          <div className="tabs-l" role="tablist" aria-label="Dashboard screens">
+            {SCREENS.map((x) => (
+              <button
+                key={x.id}
+                type="button"
+                role="tab"
+                id={`tab-${x.id}`}
+                aria-selected={cur === x.id}
+                aria-controls="screen-panel"
+                tabIndex={cur === x.id ? 0 : -1}
+                onClick={() => setCur(x.id)}
+                onKeyDown={onKey}
+              >
+                {cur === x.id && <motion.span layoutId="tab-pennant" className="tab-pennant" transition={{ type: "spring", duration: 0.4, bounce: 0 }} />}
+                <span>{x.label}</span>
+              </button>
+            ))}
+          </div>
+          <p className="screen-desc" aria-live="polite">
+            {s.desc}
+          </p>
         </div>
 
-        <figure className="frame" id="screen-panel" role="tabpanel" aria-labelledby={`tab-${cur}`}>
-          <motion.div ref={stage} className="frame-img" style={{ rotateX, scale, transformPerspective: 1600 }}>
+        <div className={`frame${s.id === "phone" ? " frame-phones" : ""}`} id="screen-panel" role="tabpanel" aria-labelledby={`tab-${cur}`}>
+          <div className="frame-img">
             <AnimatePresence initial={false} mode="popLayout">
               <motion.div key={cur} className="frame-layer" initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}>
-                <Screen id={s.id} alt={`herald dashboard, ${s.label.toLowerCase()} screen: ${s.caption}`} />
+                <Screen file={s.file} alt={`herald dashboard, ${s.label.toLowerCase()}: ${s.desc}`} />
               </motion.div>
             </AnimatePresence>
-          </motion.div>
-          <figcaption>{s.caption}</figcaption>
-        </figure>
-
-        <figure className="phones">
-          <img className="only-light" src={shot("phones-light")} alt="Three dashboard screens on a phone: overview, one bounced email, and a failing webhook endpoint" width={2880} height={1944} loading="lazy" decoding="async" />
-          <img className="only-dark" src={shot("phones-dark")} alt="Three dashboard screens on a phone: overview, one bounced email, and a failing webhook endpoint" width={2880} height={1944} loading="lazy" decoding="async" />
-          <figcaption>
-            Composed for a 390 px screen, not squeezed onto one. Screens show sample data from the dashboard&apos;s development mock.
-          </figcaption>
-        </figure>
+          </div>
+        </div>
       </div>
     </section>
   );
@@ -254,9 +219,10 @@ function Dashboard() {
 
 function Run() {
   return (
-    <section className="run" id="run" aria-labelledby="run-title">
+    <section className="run island" id="run" aria-labelledby="run-title">
       <div className="wrap run-grid">
-        <div>
+        <div className="run-main">
+          <Folio n="05">Run it</Folio>
           <h2 id="run-title">Yours to run</h2>
           <p className="run-lede">
             Docker and a terminal are enough. Then <code>herald init</code> makes your first project and prints its API key once.
@@ -264,25 +230,15 @@ function Run() {
           <Terminal lines={RUN} out={'{"status":"ready"}'} />
         </div>
         <dl className="facts">
-          <div>
-            <dt>One Go binary and PostgreSQL</dt>
-            <dd>No queue, no cache, no second service. A Postgres outbox does the work, so a second replica is safe.</dd>
-          </div>
-          <div>
-            <dt>Your mail stays in your database</dt>
-            <dd>Raw inbound messages, events and suppressions live in your Postgres. Nothing reports back anywhere.</dd>
-          </div>
-          <div>
-            <dt>The contract comes first</dt>
-            <dd>
-              The <a href={doc("api/openapi.yaml")}>OpenAPI spec</a> is written before the code, and the dashboard&apos;s client is
-              generated from it.
-            </dd>
-          </div>
-          <div>
-            <dt>MIT, written clean-room</dt>
-            <dd>No code taken from the projects it learned from. Dependencies stay MIT, Apache or BSD.</dd>
-          </div>
+          {RUN_FACTS.map((f, i) => (
+            <div key={f.k}>
+              <dt>
+                <span className="fn">{String(i + 1).padStart(2, "0")}</span>
+                {f.k}
+              </dt>
+              <dd>{f.v}</dd>
+            </div>
+          ))}
         </dl>
       </div>
     </section>
@@ -309,7 +265,10 @@ function Not() {
   return (
     <section className="not" aria-labelledby="not-title">
       <div className="wrap">
-        <h2 id="not-title">What herald will never do</h2>
+        <header className="not-head">
+          <Folio n="06">The rules</Folio>
+          <h2 id="not-title">What herald will never do</h2>
+        </header>
         <ul>
           {NOT.map((n) => (
             <Struck key={n.what} what={n.what} why={n.why} />
@@ -320,28 +279,30 @@ function Not() {
   );
 }
 
-/** The bookend: the page closes the way it opened, with the call sounding. */
+/** The bookend: the page closes the way it opened, with the call sounding, now from herald's own arms. */
 function Close() {
   const glyph = useRef<SVGSVGElement>(null);
   const reduce = useReducedMotion();
   return (
-    <section className="close on-ink" aria-labelledby="close-title">
+    <section className="close island" aria-labelledby="close-title">
       <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
-        <Glyph ref={glyph} className="close-glyph" />
-        <h2 id="close-title">Follow v0.1 as it lands</h2>
-        <p>
-          The first install replaces a hosted email API for a production app. v0.1 ships once it has carried that app&apos;s mail for
-          two weeks without losing or duplicating a message.
-        </p>
-        <div className="ctas">
-          <CallButton href={doc("ROADMAP.md")} onInk>
-            Read the roadmap
-          </CallButton>
-          <LineButton href={REPO} onInk>
-            View on GitHub
-          </LineButton>
+        <div className="close-copy">
+          <h2 id="close-title">Follow v0.1 as it lands</h2>
+          <p>
+            The first install replaces a hosted email API for a production app. v0.1 ships once it has carried that app&apos;s mail for two weeks without
+            losing or duplicating a message.
+          </p>
+          <div className="ctas">
+            <CallButton href={doc("ROADMAP.md")} onInk>
+              Read the roadmap
+            </CallButton>
+            <LineButton href={REPO} onInk>
+              View on GitHub
+            </LineButton>
+          </div>
         </div>
+        <Arms glyph={glyph} />
       </div>
     </section>
   );
@@ -349,7 +310,7 @@ function Close() {
 
 function Footer() {
   return (
-    <footer className="foot">
+    <footer className="foot island">
       <div className="wrap foot-grid">
         <div className="foot-brand">
           <Glyph className="brand-glyph" />
@@ -371,6 +332,7 @@ function Footer() {
           <a href={doc("docs/design/system.md")}>Design system</a>
         </nav>
       </div>
+      <Bordure className="bordure-foot" count={56} />
     </footer>
   );
 }
@@ -387,13 +349,14 @@ export function Site() {
 function Landing() {
   return (
     <>
-      <a className="skip" href="#how">
-        Skip to how it works
+      <a className="skip" href="#routes">
+        Skip to the routes
       </a>
       <Nav />
       <main>
         <Hero />
-        <How />
+        <Doors />
+        <Walk />
         <Status />
         <Dashboard />
         <Run />

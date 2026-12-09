@@ -35,8 +35,8 @@
   </head>
   <body>
     <div id="root"></div>
-    <!-- #root holds the prerendered page. Without script, show what would otherwise wait for an entrance animation. -->
-    <noscript><style>#root [style*="opacity:0"] { opacity: 1 !important; transform: none !important; } #root .strike { transform: none !important; }</style></noscript>
+    <!-- #root holds the prerendered page. Without script, show what would otherwise wait for an entrance animation or a tab. The panel rule sits in the earliest cascade layer because Tailwind's preflight forces [hidden] away with !important, and for !important an earlier layer wins. -->
+    <noscript><style>#root [style*="opacity:0"] { opacity: 1 !important; transform: none !important; } #root .strike { transform: none !important; } @layer theme { #root [role="tabpanel"][hidden] { display: grid !important; } } #root .c-more { grid-template-rows: 1fr !important; margin-top: 12px !important; } #root .c-more > span { opacity: 1 !important; } #root .stage-card > [role="tabpanel"] { min-height: 0 !important; }</style></noscript>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>
