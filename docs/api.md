@@ -98,6 +98,11 @@ Suppression is checked on every send; suppressed recipients fail fast with
 - `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
 - `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
 
+Endpoint updates do not rewrite history. Event-filter changes affect only
+events fanned out after the update. A queued delivery keeps the event body fixed
+when it was created, but uses the endpoint URL and signing state visible when
+the delivery is claimed.
+
 Webhook URLs must be public HTTP(S) destinations at creation or update time and
 again on every delivery attempt. Private, loopback, link-local, metadata-service
 and other non-public addresses are refused, including DNS answers that change

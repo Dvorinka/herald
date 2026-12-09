@@ -228,6 +228,46 @@ func TestDispatcherSignsEveryUnexpiredRotatedSecret(t *testing.T) {
 	}
 }
 
+func TestDispatcherUsesUpdatedURLForAlreadyQueuedDelivery(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	var originalHits atomic.Int32
+	original := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		originalHits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer original.Close()
+	updatedHits := make(chan struct{}, 1)
+	updated := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		updatedHits <- struct{}{}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer updated.Close()
+
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	ep := queueEndpointEvent(t, st, projectID, original.URL, sealSecret(t, key, sec))
+	if _, err := st.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &updated.URL, nil, []string{"webhook.test"}); err != nil {
+		t.Fatal(err)
+	}
+
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	select {
+	case <-updatedHits:
+	case <-time.After(time.Second):
+		t.Fatal("updated endpoint did not receive the already queued delivery")
+	}
+	if got := originalHits.Load(); got != 0 {
+		t.Fatalf("original endpoint received %d requests after the URL update", got)
+	}
+}
+
 func TestDispatcherBlocksPrivateDestination(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)

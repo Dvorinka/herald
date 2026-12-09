@@ -307,7 +307,7 @@ export interface paths {
         head?: never;
         /**
          * Update mutable webhook endpoint fields
-         * @description Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation.
+         * @description Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
          */
         patch: operations["updateWebhookEndpoint"];
         trace?: never;
