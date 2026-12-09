@@ -8,6 +8,8 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'migrations/**'
+      - 'api/openapi.yaml'
+      - 'Dockerfile'
       - '.github/workflows/ci.yml'
   pull_request:
     paths:
@@ -15,11 +17,15 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'migrations/**'
+      - 'api/openapi.yaml'
+      - 'Dockerfile'
       - '.github/workflows/ci.yml'
 
-# Paths-filtered: herald is pre-alpha and this workflow activates with the
-# first Go implementation PR. Jobs mirror the local verification gate
-# documented in docs/development.md.
+# The backend gate, same as `just check` (docs/development.md): format, vet,
+# build, tests against real Postgres (each test makes and drops its own
+# scratch database; the migrations test runs up, down to zero, and up again),
+# then the container image builds. api/openapi.yaml is in the paths because
+# TestRoutesAreInTheSpec reads it.
 
 jobs:
   build-test:
@@ -45,9 +51,17 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - name: gofmt
+        run: test -z "$(gofmt -l cmd internal migrations)" || (gofmt -l cmd internal migrations && exit 1)
       - name: vet
         run: go vet ./...
       - name: build
         run: go build ./...
       - name: test
         run: go test ./... -race -count=1
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t herald:ci .

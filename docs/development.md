@@ -1,43 +1,54 @@
 # Development setup
 
-> **Status note:** herald is pre-alpha — implementation of v0.1 is in progress
-> (see [PROMPT.md](../PROMPT.md) and [ROADMAP.md](../ROADMAP.md)). This guide
-> documents the locked stack and the intended workflow; exact commands become
-> real as the first implementation PRs land.
+> **Status note:** herald is pre-alpha. The server skeleton is in place
+> (config, logging, health, API-key auth, migrations); the v0.1 features
+> land on top of it in the order of [PROMPT.md](../PROMPT.md).
 
 ## Prerequisites
 
 | Tool | Version | Why |
 |---|---|---|
-| Go | 1.2x (see `go.mod` once present) | Backend language — single static binary, CGO-free |
+| Go | 1.27+ (`go.mod`) | Backend language — single static binary, CGO-free |
 | PostgreSQL | 16+ | Only datastore; goose manages schema |
 | Docker + Compose | recent | Dev Postgres without polluting your system |
 | just | recent | Task runner — `just --list` shows everything |
 | direnv | optional | `.envrc` auto-loads dev config |
 
-## First run (once v0.1 lands)
+## First run
 
 ```bash
 git clone https://github.com/Dvorinka/herald.git && cd herald
-cp .env.example .env        # adjust if needed — sane defaults target docker-compose
-docker compose up -d        # postgres
+cp .env.example .env        # defaults match the docker compose database
+just db                     # Postgres in Docker
 just migrate                # goose up
-just dev                    # api on :8080 with live-ish reload loop
+just init acme "Acme Inc"   # first project; prints its admin API key once
+just dev                    # API on :8080 (HERALD_ADDR)
+curl localhost:8080/readyz  # {"status":"ready"}
 ```
 
-## Repository layout (target)
+Or everything in containers: `docker compose up --build` (Postgres, a
+one-shot `migrate`, then the API). Ports move with `HERALD_DB_PORT` and
+`HERALD_PORT` if 5432 or 8080 are taken.
+
+## Repository layout
 
 ```
-cmd/herald/         main — config load, wire, serve
-internal/api/       HTTP handlers + middleware (Gin)
-internal/store/     pgx queries, one file per domain entity
-internal/provider/  outbound adapters (ses, smtp) behind one interface
-internal/inbound/   ingest parsing + persistence
-internal/webhook/   outbound webhook dispatcher + signing
-internal/outbox/    delivery worker draining the outbox
-migrations/         goose SQL, append-only
-docs/               this file, architecture, api spec
+api/openapi.yaml    the contract; the dashboard client and the route check read it
+cmd/herald/         the binary: serve, migrate, init; env config
+internal/api/       Gin: router, middleware (errors, request ids, auth), one file per feature
+internal/store/     pgx queries, one file per entity
+internal/apikey/    hk_ keys: generate, hash, scopes
+internal/id/        prefixed, time-sorted ids
+internal/testdb/    scratch Postgres database per test
+migrations/         goose SQL, embedded, timestamped, append-only
+web/                the dashboard
+docs/               this file, architecture, api, design
 ```
+
+Coming with their features: `internal/provider/` (ses and smtp adapters
+behind one interface), `internal/outbox/` (delivery worker),
+`internal/inbound/` (ingest parsing), `internal/webhook/` (dispatcher and
+signing).
 
 Small packages, dependencies point inward, no circular imports. If you feel
 the urge to add `internal/util` — resist it; put the function next to its
@@ -46,14 +57,28 @@ only caller.
 ## Daily workflow
 
 ```bash
-just test          # go test ./... (unit + integration against test postgres)
-just lint          # go vet + gofmt check
-just migrate       # goose up against dev database
-just smoke         # send a real .eml through /v1/inbound, verify round-trip
+just test                 # go test ./... -race, against the database in .env
+just lint                 # gofmt + go vet
+just migration add_emails # new timestamped file in migrations/
+just migrate              # goose up; just migrate-down rolls back one
+just check                # the full gate, same as CI
 ```
 
-Before pushing, the full gate: build + vet + tests + `goose up`/`down` on a
-scratch database. CI runs the same — see `.github/workflows/ci.yml`.
+Tests that touch Postgres call `testdb.New(t)`, which creates a scratch
+database through `HERALD_DATABASE_URL`, migrates it and drops it afterwards,
+so tests run in parallel and never see your dev data. Without the variable
+they fail with a hint instead of skipping. The migrations test applies
+every migration, rolls all of them back, and applies them again.
+
+**Errors** use one shape everywhere, `{"error": {"code", "message",
+"request_id"}}`, written by `fail` in `internal/api/middleware.go`. Every
+response carries `X-Request-Id`, and the access log line for the request has
+the same id; logs never include headers or bodies.
+
+**Auth.** `/v1` routes sit behind `Authorization: Bearer hk_...`. Keys are
+stored as SHA-256 only and shown once; scopes are `send`, `read`,
+`inbound` and `admin` (admin passes every check). `herald init` makes the
+first project and an admin key.
 
 ## Dashboard (`web/`)
 
@@ -68,7 +93,7 @@ Needs Node 24+ and pnpm (the version is pinned in `web/package.json`).
 ```bash
 cd web && pnpm install
 just web-dev                                   # http://localhost:5173, /v1 answered by the mock
-HERALD_API_URL=http://localhost:8080 just web-dev   # proxy /v1 to a running herald instead
+HERALD_API_URL=http://localhost:8080 just web-dev   # proxy /v1 to a running herald (once it serves what a screen needs)
 just web-generate                              # after editing api/openapi.yaml
 just web-check                                 # lint, types, unit, build, e2e - same as CI
 ```

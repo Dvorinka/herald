@@ -1,5 +1,49 @@
 # herald tasks. `just --list` shows everything.
 
+set dotenv-load
+
+# --- backend --------------------------------------------------------------
+
+# Postgres in Docker, for `just dev` and the tests.
+db:
+    docker compose up -d --wait db
+
+# The API on the host, against the database in .env.
+dev:
+    go run ./cmd/herald serve
+
+# Apply pending migrations.
+migrate:
+    go run ./cmd/herald migrate up
+
+# Roll back the newest migration.
+migrate-down:
+    go run ./cmd/herald migrate down
+
+# New timestamped migration in migrations/: just migration add_emails
+migration name:
+    go run github.com/pressly/goose/v3/cmd/goose@v3.30.2 -dir migrations create {{name}} sql
+
+# Create the first project and print its admin API key once: just init acme "Acme Inc"
+init slug name="":
+    go run ./cmd/herald init {{quote(slug)}} {{quote(name)}}
+
+# Unit and integration tests (needs `just db`).
+test:
+    go test ./... -race -count=1
+
+# gofmt and go vet.
+lint:
+    @test -z "$(gofmt -l cmd internal migrations)" || (gofmt -l cmd internal migrations; echo "run gofmt -w on the files above"; exit 1)
+    go vet ./...
+
+# The backend gate, same as CI: format, vet, build, tests (migrations up/down included).
+check: lint
+    go build ./...
+    go test ./... -race -count=1
+
+# --- dashboard ------------------------------------------------------------
+
 # Dashboard dev server; /v1 answered by the in-memory mock unless HERALD_API_URL is set.
 web-dev:
     cd web && pnpm dev

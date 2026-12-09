@@ -276,9 +276,9 @@ The smallest thing that replaces a hosted email API for a real app.
 Implementation order is in [PROMPT.md](PROMPT.md).
 
 **Skeleton**
-- [ ] Go module, Gin, `slog` JSON, env config, `GET /healthz` + `GET /readyz`
-- [ ] goose embedded migrations, pgx/v5, `just` tasks, Docker Compose dev stack
-- [ ] Single-project bootstrap: `herald init` CLI creates project + first API key
+- [x] Go module, Gin, `slog` JSON, env config, `GET /healthz` + `GET /readyz`
+- [x] goose embedded migrations, pgx/v5, `just` tasks, Docker Compose dev stack
+- [x] Single-project bootstrap: `herald init` CLI creates project + first API key
 
 **Send**
 - [ ] `POST /v1/emails` — to/cc/bcc, html/text, reply_to, headers, tags
