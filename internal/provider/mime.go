@@ -1,0 +1,115 @@
+package provider
+
+import (
+	"bytes"
+	"encoding/base64"
+	"fmt"
+	"mime"
+	netmail "net/mail"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+var controlledHeaders = map[string]bool{
+	"from": true, "to": true, "cc": true, "bcc": true, "subject": true, "date": true,
+	"message-id": true, "reply-to": true, "mime-version": true, "content-type": true,
+	"content-transfer-encoding": true, "dkim-signature": true,
+}
+
+func cleanHeader(v string) bool { return !strings.ContainsAny(v, "\r\n") }
+
+func encodeHeader(v string) string {
+	if strings.IndexFunc(v, func(r rune) bool { return r > 127 }) >= 0 {
+		return mime.QEncoding.Encode("utf-8", v)
+	}
+	return v
+}
+
+func b64lines(s string) string {
+	var b strings.Builder
+	for len(s) > 76 {
+		b.WriteString(s[:76])
+		b.WriteString("\r\n")
+		s = s[76:]
+	}
+	b.WriteString(s)
+	b.WriteString("\r\n")
+	return b.String()
+}
+
+func writePart(buf *bytes.Buffer, contentType, body string) {
+	fmt.Fprintf(buf, "Content-Type: %s; charset=utf-8\r\n", contentType)
+	buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+	buf.WriteString(b64lines(base64.StdEncoding.EncodeToString([]byte(body))))
+}
+
+// BuildMIME makes the exact RFC 822 message handed to the provider. Bcc is an
+// envelope recipient and intentionally never appears in the headers.
+func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
+	for _, v := range append([]string{e.Sender, e.Subject}, to...) {
+		if !cleanHeader(v) {
+			return nil, fmt.Errorf("header contains a newline")
+		}
+	}
+	for k, v := range e.Headers {
+		if controlledHeaders[strings.ToLower(k)] || !cleanHeader(k) || !cleanHeader(v) {
+			return nil, fmt.Errorf("custom header %q is not allowed", k)
+		}
+	}
+	var buf bytes.Buffer
+	fmt.Fprintf(&buf, "From: %s\r\n", encodeHeader(e.Sender))
+	fmt.Fprintf(&buf, "To: %s\r\n", encodeHeader(strings.Join(to, ", ")))
+	if len(cc) > 0 {
+		fmt.Fprintf(&buf, "Cc: %s\r\n", encodeHeader(strings.Join(cc, ", ")))
+	}
+	fmt.Fprintf(&buf, "Subject: %s\r\n", encodeHeader(e.Subject))
+	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
+	messageDomain := "herald.local"
+	if a, err := netmail.ParseAddress(e.Sender); err == nil {
+		if at := strings.LastIndex(a.Address, "@"); at >= 0 && at+1 < len(a.Address) {
+			messageDomain = strings.ToLower(a.Address[at+1:])
+		}
+	}
+	fmt.Fprintf(&buf, "Message-ID: <%s@%s>\r\n", e.ID, messageDomain)
+	if e.ReplyTo != nil && *e.ReplyTo != "" {
+		fmt.Fprintf(&buf, "Reply-To: %s\r\n", encodeHeader(*e.ReplyTo))
+	}
+	headerKeys := make([]string, 0, len(e.Headers))
+	for k := range e.Headers {
+		headerKeys = append(headerKeys, k)
+	}
+	sort.Strings(headerKeys)
+	for _, k := range headerKeys {
+		fmt.Fprintf(&buf, "%s: %s\r\n", k, encodeHeader(e.Headers[k]))
+	}
+	buf.WriteString("MIME-Version: 1.0\r\n")
+
+	html, text := "", ""
+	if e.HTML != nil {
+		html = *e.HTML
+	}
+	if e.Text != nil {
+		text = *e.Text
+	}
+	if html != "" && text != "" {
+		boundary := "herald-" + e.ID
+		fmt.Fprintf(&buf, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
+		fmt.Fprintf(&buf, "--%s\r\n", boundary)
+		writePart(&buf, "text/plain", text)
+		fmt.Fprintf(&buf, "--%s\r\n", boundary)
+		writePart(&buf, "text/html", html)
+		fmt.Fprintf(&buf, "--%s--\r\n", boundary)
+	} else {
+		contentType, body := "text/plain", text
+		if html != "" {
+			contentType, body = "text/html", html
+		}
+		fmt.Fprintf(&buf, "Content-Type: %s; charset=utf-8\r\n", contentType)
+		buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+		buf.WriteString(b64lines(base64.StdEncoding.EncodeToString([]byte(body))))
+	}
+	return buf.Bytes(), nil
+}

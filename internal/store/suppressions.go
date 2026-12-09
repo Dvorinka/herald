@@ -1,0 +1,141 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+)
+
+type Suppression struct {
+	ID        string
+	ProjectID string
+	Type      string
+	Address   *string
+	Domain    *string
+	Reason    string
+	Notes     *string
+	CreatedAt time.Time
+}
+
+func (s *Store) CreateSuppression(ctx context.Context, projectID, typ string, address, domain *string, reason string, notes *string) (Suppression, error) {
+	sup := Suppression{ID: id.New("sup"), ProjectID: projectID, Type: typ, Address: address, Domain: domain, Reason: reason, Notes: notes}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO suppressions (id, project_id, type, address, domain, reason, notes)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at`, sup.ID, projectID, typ, address, domain, reason, notes,
+	).Scan(&sup.CreatedAt)
+	if isUniqueViolation(err) {
+		return Suppression{}, ErrExists
+	}
+	if err != nil {
+		return Suppression{}, fmt.Errorf("create suppression: %w", err)
+	}
+	return sup, nil
+}
+
+func (s *Store) ListSuppressions(ctx context.Context, projectID, typ string) ([]Suppression, error) {
+	where := "project_id = $1"
+	args := []any{projectID}
+	if typ != "" {
+		args = append(args, typ)
+		where += fmt.Sprintf(" AND type = $%d", len(args))
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT id, project_id, type, address, domain, reason, notes, created_at
+		FROM suppressions WHERE `+where+` ORDER BY created_at DESC, id DESC`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list suppressions: %w", err)
+	}
+	defer rows.Close()
+	var out []Suppression
+	for rows.Next() {
+		var sup Suppression
+		if err := rows.Scan(&sup.ID, &sup.ProjectID, &sup.Type, &sup.Address, &sup.Domain, &sup.Reason, &sup.Notes, &sup.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan suppression: %w", err)
+		}
+		out = append(out, sup)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) DeleteSuppression(ctx context.Context, projectID, suppressionID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM suppressions WHERE project_id = $1 AND id = $2`, projectID, suppressionID)
+	if err != nil {
+		return fmt.Errorf("delete suppression: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func addressDomain(address string) string {
+	if i := strings.LastIndexByte(address, '@'); i >= 0 && i+1 < len(address) {
+		return strings.ToLower(address[i+1:])
+	}
+	return ""
+}
+
+// SuppressedAddresses returns the matching suppression for each address.
+// Exact address entries and domain entries both block; an exact entry wins.
+func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addresses []string) (map[string]Suppression, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, project_id, type, address, domain, reason, notes, created_at
+		FROM suppressions WHERE project_id = $1`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("read suppressions: %w", err)
+	}
+	defer rows.Close()
+	var entries []Suppression
+	for rows.Next() {
+		var sup Suppression
+		if err := rows.Scan(&sup.ID, &sup.ProjectID, &sup.Type, &sup.Address, &sup.Domain, &sup.Reason, &sup.Notes, &sup.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan suppression: %w", err)
+		}
+		entries = append(entries, sup)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := map[string]Suppression{}
+	for _, addr := range addresses {
+		lower := strings.ToLower(addr)
+		domain := addressDomain(lower)
+		var domainHit *Suppression
+		for _, sup := range entries {
+			if sup.Address != nil && strings.ToLower(*sup.Address) == lower {
+				out[addr] = sup
+				break
+			}
+			if sup.Domain != nil && strings.ToLower(*sup.Domain) == domain && domainHit == nil {
+				copy := sup
+				domainHit = &copy
+			}
+		}
+		if _, ok := out[addr]; !ok && domainHit != nil {
+			out[addr] = *domainHit
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) suppressionByID(ctx context.Context, projectID, suppressionID string) (Suppression, error) {
+	var sup Suppression
+	err := s.db.QueryRow(ctx, `
+		SELECT id, project_id, type, address, domain, reason, notes, created_at
+		FROM suppressions WHERE project_id = $1 AND id = $2`, projectID, suppressionID,
+	).Scan(&sup.ID, &sup.ProjectID, &sup.Type, &sup.Address, &sup.Domain, &sup.Reason, &sup.Notes, &sup.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Suppression{}, ErrNotFound
+	}
+	if err != nil {
+		return Suppression{}, fmt.Errorf("read suppression: %w", err)
+	}
+	return sup, nil
+}

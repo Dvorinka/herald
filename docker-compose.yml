@@ -33,6 +33,16 @@ services:
     environment:
       HERALD_DATABASE_URL: postgres://herald:herald@db:5432/herald?sslmode=disable
       HERALD_LOG_LEVEL: ${HERALD_LOG_LEVEL:-info}
+      HERALD_SECRET_KEY: ${HERALD_SECRET_KEY:-}
+      HERALD_OUTBOUND_PROVIDER: ${HERALD_OUTBOUND_PROVIDER:-}
+      HERALD_SES_REGION: ${HERALD_SES_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      HERALD_SMTP_HOST: ${HERALD_SMTP_HOST:-}
+      HERALD_SMTP_PORT: ${HERALD_SMTP_PORT:-587}
+      HERALD_SMTP_USERNAME: ${HERALD_SMTP_USERNAME:-}
+      HERALD_SMTP_PASSWORD: ${HERALD_SMTP_PASSWORD:-}
+      HERALD_SMTP_SECURITY: ${HERALD_SMTP_SECURITY:-starttls}
     ports: ["127.0.0.1:${HERALD_PORT:-8080}:8080"]
     depends_on:
       migrate: { condition: service_completed_successfully }

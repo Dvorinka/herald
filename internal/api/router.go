@@ -15,14 +15,22 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/migrations"
 )
 
 type Deps struct {
-	Log   *slog.Logger
-	DB    *pgxpool.Pool
-	Store *store.Store
+	Log       *slog.Logger
+	DB        *pgxpool.Pool
+	Store     *store.Store
+	SecretKey secret.Key
+}
+
+type handlers struct {
+	log       *slog.Logger
+	store     *store.Store
+	secretKey secret.Key
 }
 
 func New(d Deps) *gin.Engine {
@@ -38,10 +46,17 @@ func New(d Deps) *gin.Engine {
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
 
-	// The public API. Each feature registers its routes here as it ships,
-	// for example: v1.POST("/emails", need(apikey.Send), h.sendEmail)
+	// The public API. Every route here is in api/openapi.yaml and backed by
+	// the store; TestRoutesAreInTheSpec keeps the contract honest.
 	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
-	_ = v1 // no /v1 operation has shipped yet
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey}
+	h.registerEmailRoutes(v1)
+	h.registerEventRoutes(v1)
+	h.registerInboundRoutes(v1)
+	h.registerSuppressionRoutes(v1)
+	h.registerWebhookRoutes(v1)
+	h.registerDomainRoutes(v1)
+	h.registerAPIKeyRoutes(v1)
 
 	return r
 }

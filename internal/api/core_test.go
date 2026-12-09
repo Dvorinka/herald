@@ -1,0 +1,194 @@
+package api
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+func jsonRequest(t *testing.T, h http.Handler, method, path, token string, body any, headers map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	if body != nil {
+		if err := json.NewEncoder(&buf).Encode(body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func projectAndKey(t *testing.T, d Deps) string {
+	t.Helper()
+	_, _, key, err := d.Store.CreateProject(context.Background(), "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestSendIdempotency(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	payload := map[string]any{
+		"from": "Sender <sender@example.com>", "to": []string{"customer@example.com"},
+		"subject": "Hello", "text": "body",
+	}
+	first := jsonRequest(t, r, "POST", "/v1/emails", key, payload, map[string]string{"Idempotency-Key": "invoice-1"})
+	if first.Code != http.StatusAccepted {
+		t.Fatalf("first send: %d %s", first.Code, first.Body)
+	}
+	second := jsonRequest(t, r, "POST", "/v1/emails", key, payload, map[string]string{"Idempotency-Key": "invoice-1"})
+	if second.Code != http.StatusAccepted {
+		t.Fatalf("repeat send: %d %s", second.Code, second.Body)
+	}
+	var a, b struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &a); err != nil || json.Unmarshal(second.Body.Bytes(), &b) != nil {
+		t.Fatal("bad send response")
+	}
+	if a.ID == "" || a.ID != b.ID {
+		t.Fatalf("idempotent repeat ids %q and %q", a.ID, b.ID)
+	}
+	payload["subject"] = "Different"
+	conflict := jsonRequest(t, r, "POST", "/v1/emails", key, payload, map[string]string{"Idempotency-Key": "invoice-1"})
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("changed payload with same key: %d %s", conflict.Code, conflict.Body)
+	}
+	var count int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM emails`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("emails stored=%d, want 1", count)
+	}
+}
+
+func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	raw := []byte("From: Sender <sender@example.com>\r\nTo: rcpt@example.com\r\nSubject: Round trip\r\nMessage-ID: <roundtrip@example.com>\r\n\r\nbody bytes \x01\r\n")
+	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "message/rfc822")
+	req.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("inbound accept: %d %s", rec.Code, rec.Body)
+	}
+	var accepted struct {
+		ID        string `json:"id"`
+		Duplicate bool   `json:"duplicate"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil || accepted.ID == "" || accepted.Duplicate {
+		t.Fatalf("accept response %q", rec.Body)
+	}
+
+	get := httptest.NewRequest("GET", "/v1/inbound/"+accepted.ID+"/raw", nil)
+	get.Header.Set("Authorization", "Bearer "+key)
+	got := httptest.NewRecorder()
+	r.ServeHTTP(got, get)
+	if got.Code != http.StatusOK || !bytes.Equal(got.Body.Bytes(), raw) {
+		t.Fatalf("raw round trip: status=%d equal=%v", got.Code, bytes.Equal(got.Body.Bytes(), raw))
+	}
+
+	req2 := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
+	req2.Header.Set("Authorization", "Bearer "+key)
+	req2.Header.Set("Content-Type", "message/rfc822")
+	req2.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
+	rec2 := httptest.NewRecorder()
+	r.ServeHTTP(rec2, req2)
+	var duplicate struct {
+		ID        string `json:"id"`
+		Duplicate bool   `json:"duplicate"`
+	}
+	if err := json.Unmarshal(rec2.Body.Bytes(), &duplicate); err != nil || duplicate.ID != accepted.ID || !duplicate.Duplicate {
+		t.Fatalf("duplicate response %q", rec2.Body)
+	}
+}
+
+func TestManagementEndpoints(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/api-keys", key, map[string]any{"name": "sender", "scopes": []string{"send"}}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create api key: %d %s", rec.Code, rec.Body)
+	}
+	var createdKey struct {
+		ID  string `json:"id"`
+		Key string `json:"key"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &createdKey); err != nil || createdKey.ID == "" || len(createdKey.Key) < 8 || createdKey.Key[:4] != "hk_l" {
+		t.Fatalf("create api key response %q", rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/api-keys", key, nil, nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), createdKey.Key) {
+		t.Fatalf("list api keys exposes secret or failed: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "DELETE", "/v1/api-keys/"+createdKey.ID, key, nil, nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke api key: %d %s", rec.Code, rec.Body)
+	}
+
+	suppression := map[string]any{"type": "manual", "address": "bad@example.com", "reason": "test"}
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, suppression, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create suppression: %d %s", rec.Code, rec.Body)
+	}
+	var sup struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &sup)
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, suppression, nil)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("duplicate suppression: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "DELETE", "/v1/suppressions/"+sup.ID, key, nil, nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete suppression: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": "http://example.com/hook", "events": []string{"email.*"}}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create webhook endpoint: %d %s", rec.Code, rec.Body)
+	}
+	var ep struct {
+		ID     string `json:"id"`
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &ep); err != nil || ep.ID == "" || !strings.HasPrefix(ep.Secret, "whsec_") {
+		t.Fatalf("webhook endpoint response %q", rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/webhook-endpoints/"+ep.ID, key, nil, nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), ep.Secret) {
+		t.Fatalf("get webhook endpoint exposes secret or failed: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints/"+ep.ID+"/test", key, nil, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("test webhook endpoint: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "DELETE", "/v1/webhook-endpoints/"+ep.ID, key, nil, nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete webhook endpoint: %d %s", rec.Code, rec.Body)
+	}
+}

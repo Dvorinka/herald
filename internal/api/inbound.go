@@ -1,0 +1,195 @@
+package api
+
+import (
+	"encoding/hex"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/inbound"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+type inboundJSONRequest struct {
+	Raw        []byte   `json:"raw"`
+	Recipients []string `json:"recipients"`
+}
+
+func inboundSummary(m store.InboundMessage) gin.H {
+	to := ""
+	if len(m.EnvelopeRecipients) > 0 {
+		to = m.EnvelopeRecipients[0]
+	}
+	from, subject := "", ""
+	if m.From != nil {
+		from = *m.From
+	}
+	if m.Subject != nil {
+		subject = *m.Subject
+	}
+	return gin.H{"id": m.ID, "status": m.Status, "from": from, "to": to, "subject": subject,
+		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt}
+}
+
+func inboundDetail(m store.InboundMessage) gin.H {
+	out := inboundSummary(m)
+	headers := []gin.H{}
+	for _, h := range m.Headers {
+		headers = append(headers, gin.H{"name": h["name"], "value": h["value"]})
+	}
+	messageID := ""
+	if m.MessageID != nil {
+		messageID = *m.MessageID
+	}
+	out["message_id"] = messageID
+	out["sha256"] = hex.EncodeToString(m.SHA256)
+	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
+	out["parts"] = []gin.H{}
+	out["headers"] = headers
+	out["route"] = nil
+	if m.ParseError != nil {
+		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": nil}
+	} else {
+		out["error"] = nil
+	}
+	return out
+}
+
+func parseRecipientsHeader(v string) []string {
+	var out []string
+	for _, part := range strings.Split(v, ",") {
+		if x := strings.TrimSpace(part); x != "" {
+			out = append(out, strings.ToLower(x))
+		}
+	}
+	return out
+}
+
+// acceptInbound is push transport v0.1. Its important property is invisible:
+// inbound.Accept commits raw before this handler is allowed to answer 202.
+func (h *handlers) acceptInbound(c *gin.Context) {
+	var raw []byte
+	var recipients []string
+	ct := c.ContentType()
+	if ct == "message/rfc822" {
+		var err error
+		raw, err = io.ReadAll(io.LimitReader(c.Request.Body, 25<<20+1))
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_body", "The raw message could not be read.")
+			return
+		}
+		if len(raw) > 25<<20 {
+			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "Inbound messages are limited to 25 MiB in v0.1.")
+			return
+		}
+		recipients = parseRecipientsHeader(c.GetHeader("X-Herald-Rcpt-To"))
+	} else if ct == "application/json" {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 35<<20)
+		var req inboundJSONRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound JSON.")
+			return
+		}
+		raw, recipients = req.Raw, req.Recipients
+		if len(raw) > 25<<20 {
+			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "Inbound messages are limited to 25 MiB in v0.1.")
+			return
+		}
+	} else {
+		fail(c, http.StatusUnsupportedMediaType, "unsupported_media_type", "Use message/rfc822 or application/json.")
+		return
+	}
+	if len(raw) == 0 || len(recipients) == 0 {
+		fail(c, http.StatusBadRequest, "invalid_request", "A raw message and at least one recipient are required.")
+		return
+	}
+	if _, err := parseAddressList(recipients); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
+		return
+	}
+	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")
+		return
+	}
+	c.JSON(http.StatusAccepted, gin.H{"id": m.ID, "duplicate": duplicate})
+}
+
+func (h *handlers) listInbound(c *gin.Context) {
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "list inbound", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list inbound mail. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, m := range msgs {
+		data = append(data, inboundSummary(m))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
+func (h *handlers) getInbound(c *gin.Context) {
+	m, err := h.store.GetInbound(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get inbound", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, inboundDetail(m))
+}
+
+func (h *handlers) getInboundRaw(c *gin.Context) {
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get inbound raw", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
+		return
+	}
+	c.Data(http.StatusOK, "message/rfc822", raw)
+}
+
+func (h *handlers) reprocessInbound(c *gin.Context) {
+	projectID, messageID := keyOf(c).ProjectID, c.Param("id")
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), projectID, messageID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
+		return
+	}
+	if err := h.store.CompleteInboundParse(c.Request.Context(), messageID, inbound.Parse(raw)); err != nil {
+		h.log.ErrorContext(c.Request.Context(), "reprocess inbound", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not reparse the message. Try again shortly.")
+		return
+	}
+	m, _ := h.store.GetInbound(c.Request.Context(), projectID, messageID)
+	c.JSON(http.StatusAccepted, inboundSummary(m))
+}
+
+func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
+	v1.POST("/inbound", need(apikey.Inbound), h.acceptInbound)
+	v1.GET("/inbound", need(apikey.Read), h.listInbound)
+	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
+	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)
+	v1.POST("/inbound/:id/reprocess", need(apikey.Admin), h.reprocessInbound)
+}

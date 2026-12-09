@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 )
 
@@ -13,10 +14,34 @@ type config struct {
 	addr        string     // HERALD_ADDR, default ":8080"
 	databaseURL string     // HERALD_DATABASE_URL, required
 	logLevel    slog.Level // HERALD_LOG_LEVEL: debug | info | warn | error, default info
+	secretKey   string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
+
+	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp
+	sesRegion    string // HERALD_SES_REGION
+	awsAccess    string // AWS_ACCESS_KEY_ID
+	awsSecret    string // AWS_SECRET_ACCESS_KEY
+	smtpHost     string // HERALD_SMTP_HOST
+	smtpPort     int    // HERALD_SMTP_PORT, default 587
+	smtpUser     string // HERALD_SMTP_USERNAME
+	smtpPass     string // HERALD_SMTP_PASSWORD
+	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
-	c := config{addr: getenv("HERALD_ADDR"), databaseURL: getenv("HERALD_DATABASE_URL")}
+	c := config{
+		addr: getenv("HERALD_ADDR"), databaseURL: getenv("HERALD_DATABASE_URL"), secretKey: getenv("HERALD_SECRET_KEY"),
+		provider: strings.ToLower(getenv("HERALD_OUTBOUND_PROVIDER")), sesRegion: getenv("HERALD_SES_REGION"),
+		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
+		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
+		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")),
+	}
+	if port := getenv("HERALD_SMTP_PORT"); port != "" {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return config{}, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
+		}
+		c.smtpPort = n
+	}
 	if c.addr == "" {
 		c.addr = ":8080"
 	}

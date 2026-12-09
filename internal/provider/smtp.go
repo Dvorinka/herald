@@ -1,0 +1,190 @@
+package provider
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/base64"
+	"fmt"
+	"net"
+	"net/textproto"
+	"strings"
+	"time"
+)
+
+type SMTPConfig struct {
+	Host     string
+	Port     int
+	Username string
+	Password string
+	Security string // starttls | tls | none
+	HELO     string
+}
+
+type SMTP struct {
+	name string
+	cfg  SMTPConfig
+}
+
+func NewSMTP(name string, cfg SMTPConfig) (*SMTP, error) {
+	if cfg.Host == "" {
+		return nil, fmt.Errorf("smtp host is not configured")
+	}
+	if cfg.Port == 0 {
+		cfg.Port = 587
+	}
+	if cfg.Security == "" {
+		cfg.Security = "starttls"
+	}
+	if cfg.Security != "starttls" && cfg.Security != "tls" && cfg.Security != "none" {
+		return nil, fmt.Errorf("smtp security must be starttls, tls or none")
+	}
+	if cfg.HELO == "" {
+		cfg.HELO = "localhost"
+	}
+	return &SMTP{name: name, cfg: cfg}, nil
+}
+
+func (s *SMTP) Name() string { return s.name }
+
+func (s *SMTP) Send(ctx context.Context, msg Message) (string, error) {
+	c, err := s.connect(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer c.close()
+	if err := c.mail(msg.From); err != nil {
+		return "", err
+	}
+	for _, rcpt := range append(append(append([]string{}, msg.To...), msg.CC...), msg.BCC...) {
+		if err := c.rcpt(rcpt); err != nil {
+			return "", err
+		}
+	}
+	return c.data(msg.Raw)
+}
+
+type smtpConn struct {
+	conn net.Conn
+	tp   *textproto.Conn
+	cfg  SMTPConfig
+}
+
+func (s *SMTP) connect(ctx context.Context) (*smtpConn, error) {
+	addr := net.JoinHostPort(s.cfg.Host, fmt.Sprint(s.cfg.Port))
+	d := net.Dialer{Timeout: 10 * time.Second}
+	raw, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return nil, Transient(fmt.Errorf("connect smtp: %w", err))
+	}
+	c := &smtpConn{conn: raw, tp: textproto.NewConn(raw), cfg: s.cfg}
+	_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
+	if s.cfg.Security == "tls" {
+		if err := c.wrapTLS(); err != nil {
+			c.close()
+			return nil, err
+		}
+	}
+	if err := c.expect(220); err != nil {
+		c.close()
+		return nil, err
+	}
+	if err := c.cmdExpect(250, "EHLO "+s.cfg.HELO); err != nil {
+		c.close()
+		return nil, err
+	}
+	if s.cfg.Security == "starttls" {
+		if err := c.cmdExpect(220, "STARTTLS"); err != nil {
+			c.close()
+			return nil, err
+		}
+		if err := c.wrapTLS(); err != nil {
+			c.close()
+			return nil, err
+		}
+		if err := c.cmdExpect(250, "EHLO "+s.cfg.HELO); err != nil {
+			c.close()
+			return nil, err
+		}
+	}
+	if s.cfg.Username != "" {
+		auth := base64.StdEncoding.EncodeToString([]byte("\x00" + s.cfg.Username + "\x00" + s.cfg.Password))
+		if err := c.cmdExpect(235, "AUTH PLAIN "+auth); err != nil {
+			c.close()
+			return nil, err
+		}
+	}
+	return c, nil
+}
+
+func (c *smtpConn) wrapTLS() error {
+	t := tls.Client(c.conn, &tls.Config{ServerName: c.cfg.Host, MinVersion: tls.VersionTLS12})
+	if err := t.Handshake(); err != nil {
+		return Transient(fmt.Errorf("smtp tls: %w", err))
+	}
+	c.conn = t
+	c.tp = textproto.NewConn(t)
+	_ = c.conn.SetDeadline(time.Now().Add(30 * time.Second))
+	return nil
+}
+
+func (c *smtpConn) close() {
+	_ = c.tp.PrintfLine("QUIT")
+	_ = c.conn.Close()
+}
+
+func (c *smtpConn) expect(want int) error {
+	code, msg, err := c.tp.ReadResponse(want)
+	if err != nil {
+		if code == 0 {
+			return Transient(fmt.Errorf("smtp read: %w", err))
+		}
+		return classifySMTP(code, msg)
+	}
+	return nil
+}
+
+func (c *smtpConn) cmdExpect(want int, command string) error {
+	if err := c.tp.PrintfLine("%s", command); err != nil {
+		return Transient(fmt.Errorf("smtp write: %w", err))
+	}
+	return c.expect(want)
+}
+
+func (c *smtpConn) mail(from string) error {
+	if from == "" {
+		return Permanent(fmt.Errorf("empty envelope sender"))
+	}
+	return c.cmdExpect(250, fmt.Sprintf("MAIL FROM:<%s>", from))
+}
+
+func (c *smtpConn) rcpt(to string) error {
+	return c.cmdExpect(250, fmt.Sprintf("RCPT TO:<%s>", to))
+}
+
+func (c *smtpConn) data(raw []byte) (string, error) {
+	if err := c.cmdExpect(354, "DATA"); err != nil {
+		return "", err
+	}
+	w := c.tp.DotWriter()
+	if _, err := w.Write(raw); err != nil {
+		_ = w.Close()
+		return "", Transient(fmt.Errorf("smtp write message: %w", err))
+	}
+	if err := w.Close(); err != nil {
+		return "", Transient(fmt.Errorf("smtp finish message: %w", err))
+	}
+	code, msg, err := c.tp.ReadResponse(250)
+	if err != nil {
+		if code == 0 {
+			return "", Transient(fmt.Errorf("smtp read acceptance: %w", err))
+		}
+		return "", classifySMTP(code, msg)
+	}
+	// Providers put their queue/message id in the 250 text. Keep the whole
+	// answer when there is no clearer token; losing it is worse than being vague.
+	fields := strings.Fields(msg)
+	if len(fields) > 1 {
+		return strings.Join(fields[1:], " "), nil
+	}
+	return strings.TrimSpace(msg), nil
+}
