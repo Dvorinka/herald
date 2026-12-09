@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"strings"
 	"testing"
@@ -24,19 +25,24 @@ import (
 )
 
 type smtpSink struct {
-	host string
-	port int
-	raw  chan string
+	host       string
+	port       int
+	raw        chan string
+	rejectData bool
 }
 
 func startSMTPSink(t *testing.T) smtpSink {
+	return startSMTPSinkWithReject(t, false)
+}
+
+func startSMTPSinkWithReject(t *testing.T, rejectData bool) smtpSink {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	s := smtpSink{raw: make(chan string, 1)}
+	s := smtpSink{raw: make(chan string, 1), rejectData: rejectData}
 	fmt.Sscanf(ln.Addr().String(), "127.0.0.1:%d", &s.port)
 	s.host = "127.0.0.1"
 	go func() {
@@ -62,6 +68,10 @@ func startSMTPSink(t *testing.T) smtpSink {
 					case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
 						write("250 OK")
 					case upper == "DATA":
+						if s.rejectData {
+							write("451 4.3.0 temporary failure")
+							continue
+						}
 						write("354 End data with <CR><LF>.<CR><LF>")
 						var b strings.Builder
 						for {
@@ -143,6 +153,77 @@ func TestSendThroughRealSMTPListener(t *testing.T) {
 	}
 	if events != 1 {
 		t.Fatalf("email.sent events=%d", events)
+	}
+}
+
+func TestTransientRetriesFollowScheduleThenFail(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "retry me"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Retry", Text: &text, To: []string{"to@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSinkWithReject(t, true)
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+
+	delays := []float64{30, 120, 600, 1800, 7200, 21600}
+	for attempt := 1; attempt <= len(delays)+1; attempt++ {
+		if attempt > 1 {
+			if _, err := pool.Exec(ctx, `UPDATE emails SET next_attempt_at = now() - interval '1 second' WHERE id = $1`, e.ID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		processed, err := w.ProcessOnce(ctx)
+		if err != nil || !processed {
+			t.Fatalf("attempt %d ProcessOnce processed=%v err=%v", attempt, processed, err)
+		}
+		got, err := st.GetEmail(ctx, projectID, e.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if attempt <= len(delays) {
+			if got.Status != "queued" {
+				t.Fatalf("attempt %d status=%s, want queued", attempt, got.Status)
+			}
+			var delay float64
+			if err := pool.QueryRow(ctx, `SELECT extract(epoch from next_attempt_at - updated_at) FROM emails WHERE id = $1`, e.ID).Scan(&delay); err != nil {
+				t.Fatal(err)
+			}
+			if math.Abs(delay-delays[attempt-1]) > 2 {
+				t.Fatalf("attempt %d retry delay %.3fs, want %.0fs", attempt, delay, delays[attempt-1])
+			}
+			continue
+		}
+		if got.Status != "failed" {
+			t.Fatalf("final attempt status=%s, want failed", got.Status)
+		}
+	}
+
+	var delayed, failed int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.delayed'`, e.ID).Scan(&delayed); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.failed'`, e.ID).Scan(&failed); err != nil {
+		t.Fatal(err)
+	}
+	if delayed != len(delays) || failed != 1 {
+		t.Fatalf("events delayed=%d failed=%d, want %d and 1", delayed, failed, len(delays))
 	}
 }
 
