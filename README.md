@@ -122,6 +122,7 @@ Full contract: [docs/api.md](docs/api.md).
 
 - [Architecture](docs/architecture.md) — positioning, clean-room policy, data model
 - [Transports](docs/transports.md) - every way mail gets in and out, and how to add one
+- [Inbound pusher examples](examples/) - Cloudflare Email Worker (R2-first) and SES → Lambda (S3-first)
 - [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard

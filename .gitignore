@@ -20,3 +20,7 @@ coverage.out
 # local data
 tmp/
 .cache/
+
+# python examples
+__pycache__/
+*.pyc

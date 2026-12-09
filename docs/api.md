@@ -51,7 +51,8 @@ Authenticated push of a raw message. Two accepted shapes:
   `X-Herald-Rcpt-To` header (comma-separated envelope recipients)
 - `application/json` — `{ "raw": "<base64 RFC822>", "recipients": ["a@b.c"] }`
 
-Auth: `Authorization: Bearer <ingest-token>` (per-project, shown once).
+Auth: `Authorization: Bearer hk_...` with the `inbound` scope (per-project,
+shown once). Reference pushers live in [`examples/`](../examples/).
 
 `202 Accepted` → `{ "id": "in_..." }`. Raw MIME is persisted **before** this
 response — durability rule from architecture.md.

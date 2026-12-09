@@ -69,11 +69,15 @@ See [docs/api.md](api.md#inbound).
   home lab, a platform without inbound TCP, or a provider already holds your
   MX.
 - **Pushers:** a Cloudflare Email Routing Worker (free on every Cloudflare
-  plan), SES with a Lambda, a cron script, or `curl`. Importing old mail is
-  just pushing it: a script that posts each `.eml` file.
+  plan), SES with a Lambda, a cron script, or `curl`. Reference
+  implementations live in [`examples/`](../examples/): the
+  [Cloudflare Worker](../examples/cloudflare-email-worker/) writes to R2
+  first, and the [SES Lambda](../examples/ses-s3-lambda/) reads the raw object
+  SES wrote to S3 first. Importing old mail is just pushing it: a script that
+  posts each `.eml` file.
 - **Acknowledges with** `202` after commit. A pusher retries on anything
-  else. The Cloudflare Worker template also writes to its own R2 bucket
-  first, so herald being down means a delay, not a loss.
+  else. Both reference pushers keep an independent object copy before calling
+  herald, so herald being down means a delay, not a loss.
 
 ### `smtp`: herald is your MX (v0.2)
 
