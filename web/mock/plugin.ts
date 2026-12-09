@@ -133,7 +133,7 @@ const routes: Route[] = [
     const status = url.searchParams.get("status");
     const list = s.inbound
       .filter((m) => !status || m.status === status)
-      .map(({ id, status: st, from, to, subject, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, subject, size_bytes, received_at }));
+      .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
@@ -145,7 +145,7 @@ const routes: Route[] = [
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const m = reprocess(s, find(s.inbound, id, "inbound message"));
-    return [202, { id: m.id, status: m.status, from: m.from, to: m.to, subject: m.subject, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
+    return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
     const s = storeFor(req);

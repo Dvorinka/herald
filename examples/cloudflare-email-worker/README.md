@@ -9,13 +9,13 @@ The failure behavior matters:
 2. If herald does not answer 2xx, the Worker throws after the R2 object is
    safely stored.
 3. Cloudflare turns that exception into a temporary SMTP error, so the sending
-   server retries. Herald's hash dedupe absorbs a byte-identical retry; the R2
-   object remains the operator's backup if the bytes change between attempts.
+   server retries. Herald's hash and Message-ID dedupe absorbs the retry; the
+   R2 object remains the operator's backup if the bytes change between attempts.
 
 Cloudflare invokes the Worker once per envelope recipient. This reference
 passes the recipient for that invocation and does not attempt cross-invocation
 batching: if one SMTP transaction has several matching recipients, herald's
-byte-hash dedupe returns the first accepted inbound id for the later pushes.
+dedupe returns the first accepted inbound id for the later pushes.
 
 No message body or API key is logged.
 

@@ -101,7 +101,7 @@ export default function Inbound() {
                       <span className="s">{m.subject}</span>
                     </a>
                   </td>
-                  <td data-sm="hide" className="subtle">{m.to}</td>
+                  <td data-sm="hide" className="subtle">{m.to.join(", ")}</td>
                   <td data-sm="hide" className="num subtle">{formatBytes(m.size_bytes)}</td>
                   <td className="num subtle" data-sm="end" title={new Date(m.received_at).toLocaleString()}>
                     {now - new Date(m.received_at).getTime() < 86_400_000 ? formatHour(m.received_at) : formatRelative(m.received_at, now)}

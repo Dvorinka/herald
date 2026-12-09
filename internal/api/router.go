@@ -21,17 +21,21 @@ import (
 )
 
 type Deps struct {
-	Log       *slog.Logger
-	DB        *pgxpool.Pool
-	Store     *store.Store
-	SecretKey secret.Key
+	Log             *slog.Logger
+	DB              *pgxpool.Pool
+	Store           *store.Store
+	SecretKey       secret.Key
+	InboundMaxBytes int64
 }
 
 type handlers struct {
-	log       *slog.Logger
-	store     *store.Store
-	secretKey secret.Key
+	log             *slog.Logger
+	store           *store.Store
+	secretKey       secret.Key
+	inboundMaxBytes int64
 }
+
+const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
 
 func New(d Deps) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
@@ -49,7 +53,11 @@ func New(d Deps) *gin.Engine {
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
 	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey}
+	inboundMaxBytes := d.InboundMaxBytes
+	if inboundMaxBytes <= 0 {
+		inboundMaxBytes = defaultInboundMaxBytes
+	}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerInboundRoutes(v1)

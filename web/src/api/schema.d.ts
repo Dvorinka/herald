@@ -122,7 +122,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a raw RFC 822 message pushed by an inbound source
-         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`.
+         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A retry is deduplicated when its SHA-256 hash matches, or when its Message-ID matches a different copy of the same message.
          */
         post: operations["acceptInbound"];
         delete?: never;
@@ -541,7 +541,10 @@ export interface components {
         };
         AcceptInboundResponse: {
             id: string;
-            /** @default false */
+            /**
+             * @description True when the Message-ID or SHA-256 hash matched an existing inbound message
+             * @default false
+             */
             duplicate: boolean;
         };
         /** @enum {string} */
@@ -628,10 +631,20 @@ export interface components {
             /** @example in_01JE6Y0B2K */
             id: string;
             status: components["schemas"]["InboundStatus"];
+            /** @description The From header as received */
             from: string;
-            /** @description Envelope recipient */
-            to: string;
+            /** @description Mailbox addresses parsed from the To header */
+            to: string[];
+            /** @description Mailbox addresses parsed from the Cc header */
+            cc: string[];
+            /** @description Envelope recipients supplied by the inbound source */
+            recipients: string[];
             subject: string;
+            /**
+             * Format: date-time
+             * @description Parsed Date header
+             */
+            date: string | null;
             size_bytes: number;
             /** Format: date-time */
             received_at: string;
@@ -648,6 +661,7 @@ export interface components {
         };
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
+            in_reply_to: string;
             /** @description Of the stored raw message */
             sha256: string;
             auth: {

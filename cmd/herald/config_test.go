@@ -10,12 +10,15 @@ func TestLoadConfig(t *testing.T) {
 	const url = "postgres://herald@localhost/herald"
 
 	c, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url}))
-	if err != nil || c.addr != ":8080" || c.logLevel != slog.LevelInfo || c.databaseURL != url {
+	if err != nil || c.addr != ":8080" || c.logLevel != slog.LevelInfo || c.databaseURL != url || c.inboundMaxBytes != 40<<20 {
 		t.Fatalf("defaults: %+v, %v", c, err)
 	}
-	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_ADDR": "127.0.0.1:9000", "HERALD_LOG_LEVEL": "DEBUG"}))
-	if err != nil || c.addr != "127.0.0.1:9000" || c.logLevel != slog.LevelDebug {
+	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_ADDR": "127.0.0.1:9000", "HERALD_LOG_LEVEL": "DEBUG", "HERALD_INBOUND_MAX_BYTES": "1024"}))
+	if err != nil || c.addr != "127.0.0.1:9000" || c.logLevel != slog.LevelDebug || c.inboundMaxBytes != 1024 {
 		t.Fatalf("overrides: %+v, %v", c, err)
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_INBOUND_MAX_BYTES": "0"})); err == nil {
+		t.Fatal("bad HERALD_INBOUND_MAX_BYTES accepted")
 	}
 	if _, err := loadConfig(env(nil)); err == nil {
 		t.Fatal("missing HERALD_DATABASE_URL accepted")

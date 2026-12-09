@@ -200,7 +200,7 @@ paths:
       tags: [inbound]
       operationId: acceptInbound
       summary: Accept a raw RFC 822 message pushed by an inbound source
-      description: Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`.
+      description: Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A retry is deduplicated when its SHA-256 hash matches, or when its Message-ID matches a different copy of the same message.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -228,7 +228,7 @@ paths:
       tags: [inbound]
       operationId: getInbound
       summary: One received message, parsed, with its MIME tree and headers
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -262,7 +262,7 @@ paths:
       tags: [inbound]
       operationId: reprocessInbound
       summary: Parse and route the stored message again
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -797,7 +797,10 @@ components:
       required: [id]
       properties:
         id: { type: string }
-        duplicate: { type: boolean, default: false }
+        duplicate:
+          type: boolean
+          default: false
+          description: True when the Message-ID or SHA-256 hash matched an existing inbound message
 
     SuppressionType:
       type: string
@@ -933,13 +936,25 @@ components:
 
     InboundSummary:
       type: object
-      required: [id, status, from, to, subject, size_bytes, received_at]
+      required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at]
       properties:
         id: { type: string, examples: [in_01JE6Y0B2K] }
         status: { $ref: "#/components/schemas/InboundStatus" }
-        from: { type: string }
-        to: { type: string, description: Envelope recipient }
+        from: { type: string, description: The From header as received }
+        to:
+          type: array
+          items: { type: string, format: email }
+          description: Mailbox addresses parsed from the To header
+        cc:
+          type: array
+          items: { type: string, format: email }
+          description: Mailbox addresses parsed from the Cc header
+        recipients:
+          type: array
+          items: { type: string, format: email }
+          description: Envelope recipients supplied by the inbound source
         subject: { type: string }
+        date: { type: [string, "null"], format: date-time, description: Parsed Date header }
         size_bytes: { type: integer }
         received_at: { type: string, format: date-time }
 
@@ -958,9 +973,10 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, sha256, auth, parts, headers]
+          required: [message_id, in_reply_to, sha256, auth, parts, headers]
           properties:
             message_id: { type: string }
+            in_reply_to: { type: string }
             sha256: { type: string, description: Of the stored raw message }
             auth:
               type: object

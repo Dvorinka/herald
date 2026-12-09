@@ -304,11 +304,11 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [ ] Provider adapters: `ses` (SMTP interface, SigV4-derived credentials) and `smtp` (STARTTLS / implicit TLS)
 
 **Receive**
-- [ ] `POST /v1/inbound` — `message/rfc822` and JSON/base64 shapes, ingest-token auth
-- [ ] Persist-before-202, size limit (default 40 MB), dedupe on Message-ID + hash
-- [ ] Minimal header parse: from, to, cc, subject, date, message-id, in-reply-to, size
-- [ ] `GET /v1/inbound/:id`, `GET /v1/inbound/:id/raw` (byte-identical), `GET /v1/inbound`
-- [ ] `POST /v1/inbound/:id/reprocess`
+- [x] `POST /v1/inbound` — `message/rfc822` and JSON/base64 shapes, `hk_` key with `inbound` scope
+- [x] Persist-before-202, size limit (default 40 MB), dedupe on Message-ID + hash
+- [x] Minimal header parse: from, to, cc, subject, date, message-id, in-reply-to, size
+- [x] `GET /v1/inbound/:id`, `GET /v1/inbound/:id/raw` (byte-identical), `GET /v1/inbound`
+- [x] `POST /v1/inbound/:id/reprocess`
 - [x] Reference pushers in `examples/`: Cloudflare Email Worker (R2-first) and SES → Lambda
 
 **Protect and notify**

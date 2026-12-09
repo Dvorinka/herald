@@ -215,7 +215,7 @@ export default function InboundMessage() {
         sub={
           <div className="head-meta">
             <span>From <b>{m.from}</b></span>
-            <span className="hide-sm">To <b>{m.to}</b></span>
+            <span className="hide-sm">To <b>{m.to.join(", ")}</b></span>
           </div>
         }
         actions={

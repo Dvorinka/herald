@@ -19,6 +19,8 @@ type InboundMessage struct {
 	Source             string
 	EnvelopeRecipients []string
 	From               *string
+	To                 []string
+	Cc                 []string
 	Subject            *string
 	MessageID          *string
 	InReplyTo          *string
@@ -32,16 +34,25 @@ type InboundMessage struct {
 	ProcessedAt        *time.Time
 }
 
-const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, subject, message_id,
+const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
 	in_reply_to, header_date, headers, size_bytes, sha256, parse_error, received_at, processed_at`
 
 func scanInbound(row pgx.Row) (InboundMessage, error) {
 	var m InboundMessage
 	var headersRaw []byte
-	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.Subject,
+	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.To, &m.Cc, &m.Subject,
 		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt)
 	if err != nil {
 		return InboundMessage{}, err
+	}
+	if m.EnvelopeRecipients == nil {
+		m.EnvelopeRecipients = []string{}
+	}
+	if m.To == nil {
+		m.To = []string{}
+	}
+	if m.Cc == nil {
+		m.Cc = []string{}
 	}
 	m.Headers = []map[string]string{}
 	if len(headersRaw) > 0 {
@@ -52,25 +63,25 @@ func scanInbound(row pgx.Row) (InboundMessage, error) {
 	return m, nil
 }
 
-// StoreInboundRaw commits the raw bytes and envelope before anything parses
-// or acknowledges the source. The boolean reports a duplicate retry.
-func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha []byte) (InboundMessage, bool, error) {
-	m := InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients, SizeBytes: len(raw), SHA256: sha, Raw: raw}
+// StoreInboundRaw commits the raw bytes and envelope before acknowledging
+// the source. The boolean reports a duplicate retry.
+func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha []byte, messageID *string) (InboundMessage, bool, error) {
+	m := InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients, MessageID: messageID, SizeBytes: len(raw), SHA256: sha, Raw: raw}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return InboundMessage{}, false, err
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, size_bytes, sha256, raw)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		RETURNING received_at`, m.ID, projectID, m.Status, source, recipients, m.SizeBytes, sha, raw,
+		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, raw)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		RETURNING received_at`, m.ID, projectID, m.Status, source, recipients, messageID, m.SizeBytes, sha, raw,
 	).Scan(&m.ReceivedAt)
 	if isUniqueViolation(err) {
 		if err := tx.Rollback(ctx); err != nil {
 			return InboundMessage{}, false, err
 		}
-		existing, err := s.inboundByHash(ctx, projectID, sha)
+		existing, err := s.inboundDuplicate(ctx, projectID, sha, messageID)
 		if err != nil {
 			return InboundMessage{}, false, err
 		}
@@ -93,8 +104,11 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 	return m, false, nil
 }
 
-func (s *Store) inboundByHash(ctx context.Context, projectID string, sha []byte) (InboundMessage, error) {
-	m, err := scanInbound(s.db.QueryRow(ctx, `SELECT `+inboundColumns+` FROM inbound_messages WHERE project_id = $1 AND sha256 = $2`, projectID, sha))
+func (s *Store) inboundDuplicate(ctx context.Context, projectID string, sha []byte, messageID *string) (InboundMessage, error) {
+	m, err := scanInbound(s.db.QueryRow(ctx, `
+		SELECT `+inboundColumns+` FROM inbound_messages
+		WHERE project_id = $1 AND (sha256 = $2 OR ($3::text IS NOT NULL AND message_id = $3))
+		ORDER BY received_at ASC, id ASC LIMIT 1`, projectID, sha, messageID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InboundMessage{}, ErrNotFound
 	}
@@ -106,6 +120,8 @@ func (s *Store) inboundByHash(ctx context.Context, projectID string, sha []byte)
 
 type InboundParsed struct {
 	From       *string
+	To         []string
+	Cc         []string
 	Subject    *string
 	MessageID  *string
 	InReplyTo  *string
@@ -117,6 +133,12 @@ type InboundParsed struct {
 // CompleteInboundParse records the parse result after the raw commit. A parse
 // failure never deletes or mutates the raw bytes.
 func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, parsed InboundParsed) error {
+	if parsed.To == nil {
+		parsed.To = []string{}
+	}
+	if parsed.Cc == nil {
+		parsed.Cc = []string{}
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -129,10 +151,10 @@ func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, pars
 	}
 	var projectID string
 	err = tx.QueryRow(ctx, `
-		UPDATE inbound_messages SET status = $2, mail_from = $3, subject = $4, message_id = $5,
-			in_reply_to = $6, header_date = $7, headers = $8, parse_error = $9, processed_at = now()
+		UPDATE inbound_messages SET status = $2, mail_from = $3, mail_to = $4, mail_cc = $5, subject = $6, message_id = $7,
+			in_reply_to = $8, header_date = $9, headers = $10, parse_error = $11, processed_at = now()
 		WHERE id = $1 RETURNING project_id`,
-		messageID, status, parsed.From, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
+		messageID, status, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
 	).Scan(&projectID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
