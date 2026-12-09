@@ -20,10 +20,6 @@ type inboundJSONRequest struct {
 }
 
 func inboundSummary(m store.InboundMessage) gin.H {
-	to := ""
-	if len(m.EnvelopeRecipients) > 0 {
-		to = m.EnvelopeRecipients[0]
-	}
 	from, subject := "", ""
 	if m.From != nil {
 		from = *m.From
@@ -31,8 +27,13 @@ func inboundSummary(m store.InboundMessage) gin.H {
 	if m.Subject != nil {
 		subject = *m.Subject
 	}
-	return gin.H{"id": m.ID, "status": m.Status, "from": from, "to": to, "subject": subject,
-		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt}
+	var date any
+	if m.HeaderDate != nil {
+		date = m.HeaderDate.UTC()
+	}
+	return gin.H{"id": m.ID, "status": m.Status, "from": from, "to": m.To, "cc": m.Cc,
+		"recipients": m.EnvelopeRecipients, "subject": subject, "date": date,
+		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
 func inboundDetail(m store.InboundMessage) gin.H {
@@ -41,11 +42,15 @@ func inboundDetail(m store.InboundMessage) gin.H {
 	for _, h := range m.Headers {
 		headers = append(headers, gin.H{"name": h["name"], "value": h["value"]})
 	}
-	messageID := ""
+	messageID, inReplyTo := "", ""
 	if m.MessageID != nil {
 		messageID = *m.MessageID
 	}
+	if m.InReplyTo != nil {
+		inReplyTo = *m.InReplyTo
+	}
 	out["message_id"] = messageID
+	out["in_reply_to"] = inReplyTo
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
 	out["parts"] = []gin.H{}
@@ -77,26 +82,32 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 	ct := c.ContentType()
 	if ct == "message/rfc822" {
 		var err error
-		raw, err = io.ReadAll(io.LimitReader(c.Request.Body, 25<<20+1))
+		raw, err = io.ReadAll(io.LimitReader(c.Request.Body, h.inboundMaxBytes+1))
 		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_body", "The raw message could not be read.")
 			return
 		}
-		if len(raw) > 25<<20 {
-			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "Inbound messages are limited to 25 MiB in v0.1.")
+		if int64(len(raw)) > h.inboundMaxBytes {
+			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The inbound message is over the configured size limit.")
 			return
 		}
 		recipients = parseRecipientsHeader(c.GetHeader("X-Herald-Rcpt-To"))
 	} else if ct == "application/json" {
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 35<<20)
+		jsonLimit := ((h.inboundMaxBytes+2)/3)*4 + 64*1024 // base64 inflation plus recipients and JSON punctuation
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, jsonLimit)
 		var req inboundJSONRequest
 		if err := c.ShouldBindJSON(&req); err != nil {
-			fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound JSON.")
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The inbound message is over the configured size limit.")
+			} else {
+				fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound JSON.")
+			}
 			return
 		}
 		raw, recipients = req.Raw, req.Recipients
-		if len(raw) > 25<<20 {
-			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "Inbound messages are limited to 25 MiB in v0.1.")
+		if int64(len(raw)) > h.inboundMaxBytes {
+			fail(c, http.StatusRequestEntityTooLarge, "message_too_large", "The inbound message is over the configured size limit.")
 			return
 		}
 	} else {

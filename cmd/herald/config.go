@@ -11,10 +11,11 @@ import (
 // config is everything herald reads from the environment. Secrets come only
 // from here and are never logged.
 type config struct {
-	addr        string     // HERALD_ADDR, default ":8080"
-	databaseURL string     // HERALD_DATABASE_URL, required
-	logLevel    slog.Level // HERALD_LOG_LEVEL: debug | info | warn | error, default info
-	secretKey   string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
+	addr            string     // HERALD_ADDR, default ":8080"
+	databaseURL     string     // HERALD_DATABASE_URL, required
+	logLevel        slog.Level // HERALD_LOG_LEVEL: debug | info | warn | error, default info
+	secretKey       string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
+	inboundMaxBytes int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 
 	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp
 	sesRegion    string // HERALD_SES_REGION
@@ -41,6 +42,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
 		}
 		c.smtpPort = n
+	}
+	c.inboundMaxBytes = 40 << 20
+	if limit := getenv("HERALD_INBOUND_MAX_BYTES"); limit != "" {
+		n, err := strconv.ParseInt(limit, 10, 64)
+		if err != nil || n < 1 || n > (1<<31)-1 {
+			return config{}, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
+		}
+		c.inboundMaxBytes = n
 	}
 	if c.addr == "" {
 		c.addr = ":8080"

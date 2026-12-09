@@ -54,8 +54,13 @@ Authenticated push of a raw message. Two accepted shapes:
 Auth: `Authorization: Bearer hk_...` with the `inbound` scope (per-project,
 shown once). Reference pushers live in [`examples/`](../examples/).
 
-`202 Accepted` → `{ "id": "in_..." }`. Raw MIME is persisted **before** this
-response — durability rule from architecture.md.
+`202 Accepted` → `{ "id": "in_...", "duplicate": false }`. Raw MIME is persisted
+**before** this response — durability rule from architecture.md. Retries are
+deduplicated by SHA-256 and by Message-ID, so a changed copy of the same
+message still returns the first inbound id.
+
+Messages are limited to 40 MiB by default. Operators can tune the byte limit
+with `HERALD_INBOUND_MAX_BYTES`.
 
 ### `GET /v1/inbound/:id/raw`
 
@@ -63,7 +68,8 @@ Returns the stored RFC822 verbatim (`message/rfc822`).
 
 ### `GET /v1/inbound?limit=&cursor=`
 
-List with parsed metadata (from, subject, date, recipient, size) — not bodies.
+List with parsed metadata (`from`, structured `to` and `cc` address lists,
+`subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 
 ## Suppressions
 

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -80,11 +81,20 @@ func TestSendIdempotency(t *testing.T) {
 	}
 }
 
+func sameInstant(got, want string) bool {
+	g, err := time.Parse(time.RFC3339, got)
+	if err != nil {
+		return false
+	}
+	w, err := time.Parse(time.RFC3339, want)
+	return err == nil && g.Equal(w)
+}
+
 func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
 	r := New(d)
-	raw := []byte("From: Sender <sender@example.com>\r\nTo: rcpt@example.com\r\nSubject: Round trip\r\nMessage-ID: <roundtrip@example.com>\r\n\r\nbody bytes \x01\r\n")
+	raw := []byte("From: Sender <sender@example.com>\r\nTo: First <first@example.com>, second@example.com\r\nCc: copy@example.com\r\nSubject: Round trip\r\nDate: Tue, 09 Dec 2026 10:00:00 +0000\r\nMessage-ID: <roundtrip@example.com>\r\nIn-Reply-To: <root@example.com>\r\n\r\nbody bytes \x01\r\n")
 	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "message/rfc822")
@@ -110,6 +120,27 @@ func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
 		t.Fatalf("raw round trip: status=%d equal=%v", got.Code, bytes.Equal(got.Body.Bytes(), raw))
 	}
 
+	detailRec := jsonRequest(t, r, "GET", "/v1/inbound/"+accepted.ID, key, nil, nil)
+	if detailRec.Code != http.StatusOK {
+		t.Fatalf("inbound detail: %d %s", detailRec.Code, detailRec.Body)
+	}
+	var detail struct {
+		To         []string `json:"to"`
+		Cc         []string `json:"cc"`
+		Recipients []string `json:"recipients"`
+		Date       *string  `json:"date"`
+		InReplyTo  string   `json:"in_reply_to"`
+	}
+	if err := json.Unmarshal(detailRec.Body.Bytes(), &detail); err != nil {
+		t.Fatalf("inbound detail json: %v", err)
+	}
+	if len(detail.To) != 2 || detail.To[0] != "first@example.com" || detail.To[1] != "second@example.com" || len(detail.Cc) != 1 || detail.Cc[0] != "copy@example.com" {
+		t.Fatalf("structured header recipients %+v", detail)
+	}
+	if len(detail.Recipients) != 1 || detail.Recipients[0] != "rcpt@example.com" || detail.Date == nil || !sameInstant(*detail.Date, "2026-12-09T10:00:00Z") || detail.InReplyTo != "<root@example.com>" {
+		t.Fatalf("inbound metadata %+v", detail)
+	}
+
 	req2 := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
 	req2.Header.Set("Authorization", "Bearer "+key)
 	req2.Header.Set("Content-Type", "message/rfc822")
@@ -122,6 +153,34 @@ func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec2.Body.Bytes(), &duplicate); err != nil || duplicate.ID != accepted.ID || !duplicate.Duplicate {
 		t.Fatalf("duplicate response %q", rec2.Body)
+	}
+
+	changedCopy := bytes.Replace(raw, []byte("Subject: Round trip"), []byte("Subject: Changed copy"), 1)
+	req3 := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(changedCopy))
+	req3.Header.Set("Authorization", "Bearer "+key)
+	req3.Header.Set("Content-Type", "message/rfc822")
+	req3.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
+	rec3 := httptest.NewRecorder()
+	r.ServeHTTP(rec3, req3)
+	if err := json.Unmarshal(rec3.Body.Bytes(), &duplicate); err != nil || duplicate.ID != accepted.ID || !duplicate.Duplicate {
+		t.Fatalf("message-id duplicate response %q", rec3.Body)
+	}
+}
+
+func TestInboundHonoursConfiguredSizeLimit(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.InboundMaxBytes = 32
+	key := projectAndKey(t, d)
+	r := New(d)
+	raw := []byte("From: sender@example.com\r\nTo: rcpt@example.com\r\n\r\nthis is over thirty-two bytes\r\n")
+	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "message/rfc822")
+	req.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("over-limit inbound: %d %s", rec.Code, rec.Body)
 	}
 }
 

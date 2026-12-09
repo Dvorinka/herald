@@ -51,7 +51,7 @@ ship.
 |---|---|---|
 | Durability | Acknowledge only after the raw bytes are committed: the `202`, the `250` to `DATA`, the IMAP flag or delete. On any failure, answer so the sender retries. | The message is in the outbox before the first attempt. A crash mid-send retries, it never loses the message. |
 | Suppressions | n/a | Checked on every recipient before handoff, whichever provider it is (ROADMAP §4.7). |
-| Duplicates | Dedupe on `Message-ID` plus SHA-256 of the raw bytes. Pushers and MTAs both retry. | `Idempotency-Key` on the API, `Message-ID` on submission. |
+| Duplicates | Dedupe on SHA-256 of the raw bytes and on `Message-ID` (either match is a retry). Pushers and MTAs both retry. | `Idempotency-Key` on the API, `Message-ID` on submission. |
 | Events | `inbound.received` and `inbound.failed`, with `data.source` naming the source. | The `email.*` events, with `data.provider` naming the provider. |
 | Raw | `GET /v1/inbound/:id/raw` is byte-identical, whatever the source. | The provider's raw response is kept on the event. |
 | Errors | Size and auth failures store nothing and are refused at the door. | Every error is classed as transient (retry with backoff) or permanent (`failed`). |
@@ -62,8 +62,8 @@ ship.
 
 ### `push`: HTTPS (v0.1)
 
-A pusher sends the raw message to `POST /v1/inbound` with an ingest token.
-See [docs/api.md](api.md#inbound).
+A pusher sends the raw message to `POST /v1/inbound` with an API key that has
+the `inbound` scope. See [docs/api.md](api.md#inbound).
 
 - **Pick it when** port 25 is closed or you'd rather not run it: a laptop, a
   home lab, a platform without inbound TCP, or a provider already holds your
