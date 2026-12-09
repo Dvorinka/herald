@@ -73,8 +73,9 @@ the `inbound` scope. See [docs/api.md](api.md#inbound).
   implementations live in [`examples/`](../examples/): the
   [Cloudflare Worker](../examples/cloudflare-email-worker/) writes to R2
   first, and the [SES Lambda](../examples/ses-s3-lambda/) reads the raw object
-  SES wrote to S3 first. Importing old mail is just pushing it: a script that
-  posts each `.eml` file.
+  SES wrote to S3 first. Both reference pushers use the JSON/base64 shape so
+  envelope recipients remain structured data. Importing old mail is just
+  pushing it: a script that posts each `.eml` file.
 - **Acknowledges with** `202` after commit. A pusher retries on anything
   else. Both reference pushers keep an independent object copy before calling
   herald, so herald being down means a delay, not a loss.

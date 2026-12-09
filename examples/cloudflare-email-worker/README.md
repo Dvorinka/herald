@@ -13,9 +13,11 @@ The failure behavior matters:
    R2 object remains the operator's backup if the bytes change between attempts.
 
 Cloudflare invokes the Worker once per envelope recipient. This reference
-passes the recipient for that invocation and does not attempt cross-invocation
-batching: if one SMTP transaction has several matching recipients, herald's
-dedupe returns the first accepted inbound id for the later pushes.
+passes the recipient for that invocation in the JSON recipient array and does
+not attempt cross-invocation batching: if one SMTP transaction has several
+matching recipients, herald's dedupe returns the first accepted inbound id for
+the later pushes. The R2 object key percent-encodes the recipient; the exact
+recipient stays in custom metadata and in the JSON push.
 
 No message body or API key is logged.
 

@@ -309,7 +309,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [x] Minimal header parse: from, to, cc, subject, date, message-id, in-reply-to, size
 - [x] `GET /v1/inbound/:id`, `GET /v1/inbound/:id/raw` (byte-identical), `GET /v1/inbound`
 - [x] `POST /v1/inbound/:id/reprocess`
-- [x] Reference pushers in `examples/`: Cloudflare Email Worker (R2-first) and SES → Lambda
+- [x] Reference pushers in `examples/`: Cloudflare Email Worker (R2-first) and SES → Lambda, both using recipient-safe JSON pushes
 
 **Protect and notify**
 - [ ] Suppressions: auto (hard bounce, complaint) + manual, CRUD API, enforced per §4.7

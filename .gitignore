@@ -24,3 +24,6 @@ tmp/
 # python examples
 __pycache__/
 *.pyc
+
+# node examples
+node_modules/

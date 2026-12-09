@@ -1,4 +1,5 @@
 const DEFAULT_TIMEOUT_MS = 10_000;
+const MAX_RECIPIENT_KEY_CHARS = 160;
 
 export function inboundURL(baseURL) {
 	if (!baseURL) {
@@ -20,10 +21,27 @@ export function inboundURL(baseURL) {
 	return url;
 }
 
+function recipientKeyPart(recipient) {
+	let encoded = "";
+	for (const byte of new TextEncoder().encode(recipient.toLowerCase())) {
+		const ascii = (byte >= 48 && byte <= 57) || (byte >= 97 && byte <= 122) || byte === 45 || byte === 46 || byte === 95;
+		encoded += ascii ? String.fromCharCode(byte) : `%${byte.toString(16).padStart(2, "0").toUpperCase()}`;
+	}
+	return encoded.slice(0, MAX_RECIPIENT_KEY_CHARS) || "unknown";
+}
+
 export function backupKey(message, now = new Date(), random = crypto.randomUUID()) {
 	const day = now.toISOString().slice(0, 10);
-	const recipient = message.to.toLowerCase().replace(/[^a-z0-9@._+-]+/g, "_") || "unknown";
-	return `${day}/${recipient}/${random}.eml`;
+	return `${day}/${recipientKeyPart(message.to)}/${random}.eml`;
+}
+
+function base64Encode(buffer) {
+	const bytes = new Uint8Array(buffer);
+	let binary = "";
+	for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+		binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+	}
+	return btoa(binary);
 }
 
 export async function pushToHerald(raw, recipient, baseURL, apiKey, fetchImpl = fetch) {
@@ -31,10 +49,9 @@ export async function pushToHerald(raw, recipient, baseURL, apiKey, fetchImpl = 
 		method: "POST",
 		headers: {
 			authorization: `Bearer ${apiKey}`,
-			"content-type": "message/rfc822",
-			"x-herald-rcpt-to": recipient,
+			"content-type": "application/json",
 		},
-		body: raw,
+		body: JSON.stringify({ raw: base64Encode(raw), recipients: [recipient] }),
 		signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
 	});
 	if (!response.ok) {
@@ -67,7 +84,13 @@ export async function storeThenPush(message, env, fetchImpl = fetch) {
 			size: String(raw.byteLength),
 		},
 	});
-	const accepted = await pushToHerald(raw, message.to, env.HERALD_URL, env.HERALD_API_KEY, fetchImpl);
+	let accepted;
+	try {
+		accepted = await pushToHerald(raw, message.to, env.HERALD_URL, env.HERALD_API_KEY, fetchImpl);
+	} catch (error) {
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(`herald push failed after R2 backup at ${key}: ${reason}`);
+	}
 	return { key, id: accepted.id };
 }
 
