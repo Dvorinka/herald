@@ -636,6 +636,7 @@ export interface components {
         Project: string;
         Id: string;
         Limit: number;
+        /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
         Cursor: string;
     };
     requestBodies: never;
@@ -716,6 +717,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 status?: components["schemas"]["EmailStatus"];
                 /** @description Matches recipient, sender, subject or tag value. */
@@ -802,6 +804,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
             };
@@ -830,6 +833,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Proposed filter. */
                 status?: components["schemas"]["InboundStatus"];
@@ -1117,6 +1121,7 @@ export interface operations {
         parameters: {
             query?: {
                 limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
             };
             header?: {

@@ -432,6 +432,7 @@ components:
     Cursor:
       name: cursor
       in: query
+      description: The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`.
       schema: { type: string }
 
   responses:

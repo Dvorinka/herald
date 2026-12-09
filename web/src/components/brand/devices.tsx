@@ -80,7 +80,7 @@ export function Meter({ parts, label, minPx = 4 }: { parts: MeterPart[]; label: 
   return (
     <div className="meter meter-lg" role="img" aria-label={label}>
       {parts.filter((p) => p.value > 0).map((p) => {
-        const style: CSSProperties = p.tincture === "argent" ? { flex: p.value } : { flex: `${p.value} 0 ${minPx}px` };
+        const style: CSSProperties = { flex: `${p.value} 1 0%`, minWidth: p.tincture === "argent" ? undefined : minPx };
         return <i key={p.key} className={`tinct t-${p.tincture}`} style={style} />;
       })}
     </div>

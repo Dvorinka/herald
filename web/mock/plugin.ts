@@ -45,6 +45,7 @@ function page<T extends { id: string }>(items: T[], url: URL) {
   const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 50)));
   const cursor = url.searchParams.get("cursor");
   const start = cursor ? items.findIndex((i) => i.id === cursor) + 1 : 0;
+  if (cursor && start === 0) throw new HttpError(400, "invalid_cursor", "That cursor does not match a page. Start again without one.");
   const data = items.slice(start, start + limit);
   const last = data.at(-1);
   return { data, next_cursor: start + limit < items.length && last ? last.id : null };

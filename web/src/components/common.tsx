@@ -133,7 +133,7 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
     `curl -sS -X ${method} "$HERALD_URL${path}"`,
     `  -H "Authorization: Bearer $HERALD_API_KEY"`,
     `  -H "Herald-Project: ${project}"`,
-    ...(body !== undefined ? [`  -H "Content-Type: application/json"`, `  -d '${JSON.stringify(body)}'`] : []),
+    ...(body !== undefined ? [`  -H "Content-Type: application/json"`, `  -d '${JSON.stringify(body).replaceAll("'", "'\\''")}'`] : []),
   ].join(" \\\n");
   return (
     <Button

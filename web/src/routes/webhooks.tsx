@@ -1,5 +1,5 @@
 import { Clock, RotateCw, Send } from "lucide-react";
-import { useMemo, useState } from "react";
+import { Fragment, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
@@ -71,7 +71,7 @@ function subjectOf(d: Delivery): { kind: "emails" | "inbound"; id: string } | nu
 function Countdown({ ep }: { ep: Endpoint }) {
   const now = useNow(60_000);
   if (!ep.failing_since || !ep.disable_at) return null;
-  const [d = "", h = ""] = formatCountdown(ep.disable_at, now).split(" ");
+  const left = formatCountdown(ep.disable_at, now);
   const days = fuseDays(ep.failing_since, ep.disable_at, now);
   const date = new Date(ep.disable_at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
   return (
@@ -84,10 +84,10 @@ function Countdown({ ep }: { ep: Endpoint }) {
           </p>
         </div>
         <div className="clock">
-          <div className="figure">{d.replace(/\D+$/, "")}<small>{d.replace(/^\d+/, "")}</small>{h.replace(/\D+$/, "")}<small>{h.replace(/^\d+/, "")}</small></div>
+          <div className="figure">{left.split(" ").map((part) => <Fragment key={part}>{part.slice(0, -1)}<small>{part.slice(-1)}</small></Fragment>)}</div>
           <div className="figure-l">left to fix it</div>
         </div>
-        <div className="fuse t-or" role="img" aria-label={`${days.length} day disable window, ${formatCountdown(ep.disable_at, now)} left`}>
+        <div className="fuse t-or" role="img" aria-label={`${days.length} day disable window, ${left} left`}>
           <div className="days" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr)) auto` }}>
             {days.map((x) => <span key={x.label} className="day"><i style={{ width: `${x.used * 100}%` }} /></span>)}
             <span className="end">Off</span>
@@ -105,7 +105,7 @@ function Countdown({ ep }: { ep: Endpoint }) {
 function Strip({ ep, deliveries }: { ep: Endpoint; deliveries: Delivery[] }) {
   const now = useNow(60_000);
   const recent = deliveries.filter((d) => now - new Date(d.created_at).getTime() < DAY);
-  const ticks = useMemo(() => slots(recent, now), [recent, now]);
+  const ticks = slots(recent, now);
   const delivered = recent.filter((d) => d.status === "delivered").length;
   const lastOk = deliveries.flatMap((d) => d.attempts).filter((a) => ok(a.status_code)).map((a) => a.at).toSorted().at(-1);
   const axis = [0, 6, 12, 18].map((h) => formatHour(new Date(now - DAY + h * 3_600_000).toISOString()));
