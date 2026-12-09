@@ -60,7 +60,7 @@ deduplicated by SHA-256 and by Message-ID, so a changed copy of the same
 message still returns the first inbound id.
 
 Messages are limited to 40 MiB by default. Operators can tune the byte limit
-with `HERALD_INBOUND_MAX_BYTES`.
+with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
 ### `GET /v1/inbound/:id/raw`
 
@@ -86,6 +86,13 @@ Suppression is checked on every send; suppressed recipients fail fast with
   → returns `secret` once (used to verify `Herald-Signature`)
 - `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/:id`
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
+
+Webhook URLs must be public HTTP(S) destinations at creation time and again on
+every delivery attempt. Private, loopback, link-local, metadata-service and other
+non-public addresses are refused, including DNS answers that change after the
+endpoint is created. Operators who deliberately send hooks inside their own
+network can allow exact hostnames, IPs or CIDRs with
+`HERALD_WEBHOOK_PRIVATE_ALLOWLIST`.
 
 Signature: Standard Webhooks scheme — `webhook-id`, `webhook-timestamp`,
 `webhook-signature` headers, HMAC-SHA256 over `{id}.{timestamp}.{body}`.

@@ -790,7 +790,11 @@ components:
       required: [raw, recipients]
       properties:
         raw: { type: string, format: byte, description: Base64-encoded RFC 822 message }
-        recipients: { type: array, minItems: 1, items: { type: string } }
+        recipients:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { type: string }
 
     AcceptInboundResponse:
       type: object
@@ -838,7 +842,10 @@ components:
       type: object
       required: [url, events]
       properties:
-        url: { type: string, format: uri }
+        url:
+          type: string
+          format: uri
+          description: Public http(s) destination. Private, loopback, link-local and metadata-service addresses are rejected unless the operator explicitly allowlists them.
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
         description: { type: string, default: "" }
 

@@ -167,6 +167,23 @@ func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
 	}
 }
 
+func TestInboundRejectsTooManyRecipients(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	raw := []byte("From: sender@example.com\r\nTo: rcpt@example.com\r\n\r\nbody\r\n")
+	recipients := strings.Repeat("rcpt@example.com,", 100) + "rcpt@example.com"
+	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "message/rfc822")
+	req.Header.Set("X-Herald-Rcpt-To", recipients)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_recipient") {
+		t.Fatalf("101 recipients: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestInboundHonoursConfiguredSizeLimit(t *testing.T) {
 	d := deps(testdb.New(t))
 	d.InboundMaxBytes = 32
@@ -227,7 +244,14 @@ func TestManagementEndpoints(t *testing.T) {
 		t.Fatalf("delete suppression: %d %s", rec.Code, rec.Body)
 	}
 
-	rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": "http://example.com/hook", "events": []string{"email.*"}}, nil)
+	for _, badURL := range []string{"http://127.0.0.1/hook", "http://169.254.169.254/latest/meta-data", "http://10.0.0.8/hook"} {
+		rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": badURL, "events": []string{"email.*"}}, nil)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_webhook_url") {
+			t.Fatalf("private webhook URL %s: %d %s", badURL, rec.Code, rec.Body)
+		}
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": "http://8.8.8.8/hook", "events": []string{"email.*"}}, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create webhook endpoint: %d %s", rec.Code, rec.Body)
 	}

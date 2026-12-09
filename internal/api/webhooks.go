@@ -87,6 +87,10 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "url must be http or https and events must not be empty.")
 		return
 	}
+	if err := h.webhookGuard.ValidateURL(c.Request.Context(), req.URL); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_webhook_url", "The webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.")
+		return
+	}
 	for _, filter := range req.Events {
 		if !validEventFilter(filter) {
 			fail(c, http.StatusBadRequest, "invalid_event_filter", filter+" is not a valid event filter.")
