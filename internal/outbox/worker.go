@@ -132,16 +132,13 @@ func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte) ([
 	return signed.Bytes(), nil
 }
 
-func retryAt(attempts int) time.Time {
-	schedule := []time.Duration{time.Minute, 5 * time.Minute, 15 * time.Minute, time.Hour, 4 * time.Hour, 24 * time.Hour}
-	i := attempts - 1
-	if i < 0 {
-		i = 0
+var retrySchedule = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute, 30 * time.Minute, 2 * time.Hour, 6 * time.Hour}
+
+func retryAt(attempts int) (time.Time, bool) {
+	if attempts < 1 || attempts > len(retrySchedule) {
+		return time.Time{}, false
 	}
-	if i >= len(schedule) {
-		i = len(schedule) - 1
-	}
-	return time.Now().Add(schedule[i])
+	return time.Now().Add(retrySchedule[attempts-1]), true
 }
 
 func (w *Worker) send(ctx context.Context, e store.Email) error {
@@ -188,7 +185,10 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		return w.store.MarkEmailSent(ctx, e.ID, w.provider.Name(), providerID, providerID)
 	}
 	if provider.IsTransient(err) {
-		return w.store.MarkEmailRetry(ctx, e.ID, err.Error(), retryAt(e.Attempts))
+		if next, ok := retryAt(e.Attempts); ok {
+			return w.store.MarkEmailRetry(ctx, e.ID, err.Error(), next)
+		}
+		return w.store.MarkEmailFailed(ctx, e.ID, "The provider could not be reached after every retry.", err.Error())
 	}
 	return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "provider_rejected")
 }
