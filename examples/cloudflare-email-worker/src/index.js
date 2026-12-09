@@ -89,7 +89,7 @@ export async function storeThenPush(message, env, fetchImpl = fetch) {
 		accepted = await pushToHerald(raw, message.to, env.HERALD_URL, env.HERALD_API_KEY, fetchImpl);
 	} catch (error) {
 		const reason = error instanceof Error ? error.message : String(error);
-		throw new Error(`herald push failed after R2 backup at ${key}: ${reason}`);
+		throw new Error(`herald push failed after R2 backup at ${key}: ${reason}`, { cause: error });
 	}
 	return { key, id: accepted.id };
 }

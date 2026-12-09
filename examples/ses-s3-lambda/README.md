@@ -59,15 +59,18 @@ The S3 object key is durable input. Download it and push it with the same
 contract when manual recovery is needed:
 
 ```bash
-curl -X POST "$HERALD_URL/v1/inbound" \
+python3 - <<'PY' | curl -X POST "$HERALD_URL/v1/inbound" \
   -H "Authorization: Bearer $HERALD_API_KEY" \
-  -H "Content-Type: message/rfc822" \
-  -H "X-Herald-Rcpt-To: inbound@example.com" \
-  --data-binary @message.eml
+  -H "Content-Type: application/json" \
+  --data-binary @-
+import base64, json
+raw = base64.b64encode(open("message.eml", "rb").read()).decode("ascii")
+print(json.dumps({"raw": raw, "recipients": ["inbound@example.com"]}))
+PY
 ```
 
-Use the envelope recipients from SES (`receipt.recipients`), not the `To` or
-`Cc` headers or `mail.destination`. Replaying an already accepted
+Use the envelope recipients from SES (`receipt.recipients`) in the JSON array,
+not the `To` or `Cc` headers or `mail.destination`. Replaying an already accepted
 byte-identical message is safe: herald returns the original id with
 `duplicate: true`.
 
