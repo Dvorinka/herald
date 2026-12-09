@@ -76,6 +76,22 @@ test("pressing the trumpet announces the next event", async ({ page }) => {
   await expect(first).not.toHaveText(before ?? "");
 });
 
+test("the never list finishes struck through", async ({ page }) => {
+  await page.goto("./");
+  await page.locator(".not").scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await expect
+    .poll(() =>
+      page.locator(".not .strike").evaluateAll((els) =>
+        els.every((el) => {
+          const transform = getComputedStyle(el).transform;
+          return transform === "none" || new DOMMatrixReadOnly(transform).a > 0.99;
+        }),
+      ),
+    )
+    .toBe(true);
+});
+
 test.describe("without JavaScript", () => {
   test.use({ javaScriptEnabled: false });
 

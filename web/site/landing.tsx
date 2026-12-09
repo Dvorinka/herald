@@ -292,7 +292,7 @@ function Run() {
 /** Struck from the roll as it scrolls up the screen, in step with the scroll. */
 function Struck({ what, why }: { what: string; why: string }) {
   const row = useRef<HTMLLIElement>(null);
-  const { scrollYProgress } = useScroll({ target: row, offset: ["start 88%", "start 48%"] });
+  const { scrollYProgress } = useScroll({ target: row, offset: ["start 90%", "start 60%"] });
   const fade = useTransform(scrollYProgress, [0, 1], [1, 0.5]);
   return (
     <li ref={row}>

@@ -86,6 +86,7 @@ export function Routes() {
     if (!seen || reduce || touched) return;
     let i = 0;
     const t = window.setInterval(() => {
+      if (document.hidden) return;
       i += 1;
       setIn(WAYS_IN[i % WAYS_IN.length]?.id ?? "");
       setOut(WAYS_OUT[(i + Math.floor(i / WAYS_IN.length)) % WAYS_OUT.length]?.id ?? "");

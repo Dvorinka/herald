@@ -1,6 +1,5 @@
 import { motion, useInView, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
-import { flushSync } from "react-dom";
 
 import { CopyButton } from "@/components/brand/copy-button";
 import { Glyph, Mark } from "@/components/brand/marks";
@@ -138,8 +137,8 @@ export function Tinctures() {
   const flip = () => {
     const next = !mono;
     const apply = () => {
-      flushSync(() => setMono(next));
       document.documentElement.toggleAttribute("data-ink-only", next);
+      setMono(next);
     };
     if (reduce || !document.startViewTransition) apply();
     else document.startViewTransition(apply);
