@@ -16,17 +16,23 @@ import (
 // §4.6 before an endpoint is switched off.
 const WebhookDisableAfter = 5 * 24 * time.Hour
 
+// WebhookSecretRotationGrace is how long a replaced signing secret remains
+// valid as a second signature, per ROADMAP §4.6.
+const WebhookSecretRotationGrace = 24 * time.Hour
+
 type WebhookEndpoint struct {
-	ID              string
-	ProjectID       string
-	URL             string
-	Description     string
-	Events          []string
-	SecretEncrypted []byte
-	Status          string
-	FailingSince    *time.Time
-	CreatedAt       time.Time
-	Waiting         int
+	ID                      string
+	ProjectID               string
+	URL                     string
+	Description             string
+	Events                  []string
+	SecretEncrypted         []byte
+	PreviousSecretEncrypted []byte
+	PreviousSecretExpiresAt *time.Time
+	Status                  string
+	FailingSince            *time.Time
+	CreatedAt               time.Time
+	Waiting                 int
 }
 
 type DeliveryAttempt struct {
@@ -56,11 +62,11 @@ type WebhookDelivery struct {
 func scanEndpoint(row pgx.Row) (WebhookEndpoint, error) {
 	var ep WebhookEndpoint
 	err := row.Scan(&ep.ID, &ep.ProjectID, &ep.URL, &ep.Description, &ep.Events, &ep.SecretEncrypted,
-		&ep.Status, &ep.FailingSince, &ep.CreatedAt)
+		&ep.PreviousSecretEncrypted, &ep.PreviousSecretExpiresAt, &ep.Status, &ep.FailingSince, &ep.CreatedAt)
 	return ep, err
 }
 
-const endpointColumns = `id, project_id, url, description, events, secret_encrypted, status, failing_since, created_at`
+const endpointColumns = `id, project_id, url, description, events, secret_encrypted, previous_secret_encrypted, previous_secret_expires_at, status, failing_since, created_at`
 
 func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, description string, events []string, secretEncrypted []byte) (WebhookEndpoint, error) {
 	ep := WebhookEndpoint{ID: id.New("we"), ProjectID: projectID, URL: url, Description: description, Events: events, SecretEncrypted: secretEncrypted, Status: "enabled"}
@@ -71,6 +77,44 @@ func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, descr
 	).Scan(&ep.CreatedAt)
 	if err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("create webhook endpoint: %w", err)
+	}
+	return ep, nil
+}
+
+// UpdateWebhookEndpoint changes only mutable endpoint fields. Nil arguments
+// leave their column unchanged.
+func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID string, url, description *string, events []string) (WebhookEndpoint, error) {
+	ep, err := scanEndpoint(s.db.QueryRow(ctx, `
+		UPDATE webhook_endpoints
+		SET url = COALESCE($3::text, url),
+		    description = COALESCE($4::text, description),
+		    events = COALESCE($5::text[], events)
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+endpointColumns, projectID, endpointID, url, description, events))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WebhookEndpoint{}, ErrNotFound
+	}
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("update webhook endpoint: %w", err)
+	}
+	return ep, nil
+}
+
+// RotateWebhookEndpointSecret installs newSecretEncrypted and keeps the
+// replaced secret as the previous secret until expiresAt.
+func (s *Store) RotateWebhookEndpointSecret(ctx context.Context, projectID, endpointID string, newSecretEncrypted []byte, expiresAt time.Time) (WebhookEndpoint, error) {
+	ep, err := scanEndpoint(s.db.QueryRow(ctx, `
+		UPDATE webhook_endpoints
+		SET previous_secret_encrypted = secret_encrypted,
+		    previous_secret_expires_at = $3,
+		    secret_encrypted = $4
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+endpointColumns, projectID, endpointID, expiresAt, newSecretEncrypted))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return WebhookEndpoint{}, ErrNotFound
+	}
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("rotate webhook endpoint secret: %w", err)
 	}
 	return ep, nil
 }

@@ -43,6 +43,56 @@ func queueWebhookDelivery(t *testing.T, s *store.Store, projectID, endpointID, s
 	return d.ID
 }
 
+func TestUpdateWebhookEndpointLeavesOmittedFields(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	projectID := webhookProject(t, s)
+	ep := createEndpoint(t, s, projectID, []string{"email.*"})
+
+	description := "billing hooks"
+	got, err := s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, nil, &description, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.URL != ep.URL || len(got.Events) != 1 || got.Events[0] != "email.*" || got.Description != description {
+		t.Fatalf("partial update: %+v", got)
+	}
+
+	url := "https://hooks.example.net/updated"
+	events := []string{"inbound.*", "webhook.endpoint_disabled"}
+	got, err = s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &url, nil, events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.URL != url || got.Description != description || len(got.Events) != 2 || got.Events[1] != "webhook.endpoint_disabled" {
+		t.Fatalf("full update: %+v", got)
+	}
+}
+
+func TestRotateWebhookEndpointSecretKeepsBoundedPredecessor(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	projectID := webhookProject(t, s)
+	ep := createEndpoint(t, s, projectID, []string{"email.*"})
+
+	expiresAt := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
+	got, err := s.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, []byte("new sealed"), expiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.SecretEncrypted) != "new sealed" || string(got.PreviousSecretEncrypted) != "sealed" {
+		t.Fatalf("rotation secrets: current %q previous %q", got.SecretEncrypted, got.PreviousSecretEncrypted)
+	}
+	if got.PreviousSecretExpiresAt == nil || !got.PreviousSecretExpiresAt.Equal(expiresAt) {
+		t.Fatalf("previous secret expiry %v, want %s", got.PreviousSecretExpiresAt, expiresAt)
+	}
+	if _, err := s.RotateWebhookEndpointSecret(ctx, projectID, "we_missing", []byte("x"), expiresAt); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("missing endpoint rotation error %v, want ErrNotFound", err)
+	}
+}
+
 func TestFinishWebhookDeliveryKeepsFailingBeforeFiveDays(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)

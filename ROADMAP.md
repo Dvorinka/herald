@@ -315,9 +315,9 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 **Protect and notify**
 - [ ] Suppressions: auto (hard bounce, complaint) + manual, CRUD API, enforced per §4.7
 - [ ] Event log (`events`) written for every transition
-- [ ] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
+- [x] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
 - [x] Webhook endpoint auto-disable after 5 days of continuous failure with `webhook.endpoint_disabled`
-- [ ] `POST /v1/webhook-endpoints/:id/test`, delivery log per endpoint
+- [x] `POST /v1/webhook-endpoints/:id/test`, delivery log per endpoint
 
 **Domains and keys**
 - [ ] Domains: SPF include, DKIM (provider-managed for SES, generated key for SMTP), DMARC suggestion

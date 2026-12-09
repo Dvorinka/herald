@@ -84,6 +84,14 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 	}
 	start := time.Now()
 	sec, err := secret.Open(d.secretKey, endpoint.SecretEncrypted)
+	secrets := []string{string(sec)}
+	if err == nil && endpoint.PreviousSecretEncrypted != nil && endpoint.PreviousSecretExpiresAt != nil && start.Before(*endpoint.PreviousSecretExpiresAt) {
+		var previous []byte
+		previous, err = secret.Open(d.secretKey, endpoint.PreviousSecretEncrypted)
+		if err == nil {
+			secrets = append(secrets, string(previous))
+		}
+	}
 	var status *int
 	var responseBody string
 	var deliverErr error
@@ -96,16 +104,22 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 		if err != nil {
 			deliverErr = err
 		} else {
-			ts := time.Now().Unix()
+			ts := start.Unix()
 			body := []byte(delivery.RequestBody)
-			sig, err := signature(string(sec), delivery.ID, ts, body)
-			if err != nil {
-				deliverErr = err
-			} else {
+			sigs := make([]string, 0, len(secrets))
+			for _, signingSecret := range secrets {
+				sig, signErr := signature(signingSecret, delivery.ID, ts, body)
+				if signErr != nil {
+					deliverErr = signErr
+					break
+				}
+				sigs = append(sigs, sig)
+			}
+			if deliverErr == nil {
 				req.Header.Set("content-type", "application/json")
 				req.Header.Set("webhook-id", delivery.ID)
 				req.Header.Set("webhook-timestamp", fmt.Sprint(ts))
-				req.Header.Set("webhook-signature", sig)
+				req.Header.Set("webhook-signature", strings.Join(sigs, " "))
 				resp, err := d.client.Do(req)
 				if err != nil {
 					deliverErr = err

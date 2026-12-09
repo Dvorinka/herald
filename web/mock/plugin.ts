@@ -3,13 +3,14 @@
 // data.ts; mutations change the in-memory store until the dev server restarts.
 // Not part of the production build (vite.config.ts only adds it to `serve`,
 // and to `preview` when HERALD_MOCK=1 for the e2e smoke).
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, checkDns, me, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
+import { addDomain, addEmail, attempt, checkDns, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -84,6 +85,69 @@ function parseSend(v: unknown): S["SendEmailRequest"] {
     ...(typeof text === "string" ? { text } : {}),
     ...(isObj(tags) ? { tags: Object.fromEntries(Object.entries(tags).map(([k, x]) => [k, String(x)])) } : {}),
   };
+}
+
+const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
+
+function validEventFilter(v: string) {
+  if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
+  const parts = v.split(".");
+  if (parts.length !== 2) return false;
+  const group = parts[0] ?? "";
+  const action = parts[1] ?? "";
+  if (group !== "email" && group !== "inbound" && group !== "webhook") return false;
+  if (action === "*") return true;
+  if (group === "email") return ["scheduled", "queued", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed"].includes(action);
+  if (group === "inbound") return ["received", "stored", "parsed", "parse_failed", "routed", "route_failed"].includes(action);
+  return ["test", "endpoint_disabled"].includes(action);
+}
+
+function webhookURL(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "url must be http or https.";
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.host === "") return "url must be http or https.";
+  const host = u.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || /^((127|0)\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) {
+    return "invalid_webhook_url";
+  }
+  return null;
+}
+
+function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+  const out: S["UpdateWebhookEndpointRequest"] = {};
+  let present = false;
+  const url = field(v, "url");
+  if (url !== undefined) {
+    present = true;
+    if (typeof url !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    const invalid = webhookURL(url);
+    if (invalid === "invalid_webhook_url") throw new HttpError(400, "invalid_webhook_url", "The webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.");
+    if (invalid) throw new HttpError(400, "invalid_request", invalid);
+    out.url = url;
+  }
+  const events = field(v, "events");
+  if (events !== undefined) {
+    present = true;
+    if (!Array.isArray(events) || events.some((x) => typeof x !== "string")) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    if (events.length === 0) throw new HttpError(400, "invalid_request", "events must not be empty.");
+    const bad = events.find((x) => !validEventFilter(String(x)));
+    if (bad) throw new HttpError(400, "invalid_event_filter", `${String(bad)} is not a valid event filter.`);
+    out.events = events.map(String);
+  }
+  const description = field(v, "description");
+  if (description !== undefined) {
+    present = true;
+    if (typeof description !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    out.description = description;
+  }
+  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events or description is required.");
+  if (!partial && (out.url === undefined || out.events === undefined)) throw new HttpError(400, "invalid_request", "url must be http or https and events must not be empty.");
+  return out;
 }
 
 type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
@@ -173,7 +237,41 @@ const routes: Route[] = [
     return [200, checkDns(s, find(s.domains, id, "domain"))];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints }]],
+  ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = endpointFields(await readJson(req), false);
+    const ep: S["WebhookEndpoint"] = {
+      id: newId("we_"),
+      url: body.url ?? "",
+      description: body.description ?? "",
+      events: body.events ?? [],
+      status: "enabled",
+      failing_since: null,
+      old_secret_expires_at: null,
+      disable_at: null,
+      waiting: 0,
+      created_at: iso(Date.now()),
+    };
+    s.endpoints.unshift(ep);
+    return [201, { ...ep, secret: webhookSecret() }];
+  }],
   ["GET", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).endpoints, id, "webhook endpoint")]],
+  ["PATCH", /^\/v1\/webhook-endpoints\/([\w-]+)$/, async ([, id = ""], req) => {
+    const ep = find(storeFor(req).endpoints, id, "webhook endpoint");
+    Object.assign(ep, endpointFields(await readJson(req), true));
+    return [200, ep];
+  }],
+  ["DELETE", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.endpoints, id, "webhook endpoint");
+    s.endpoints = s.endpoints.filter((e) => e.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/rotate-secret$/, ([, id = ""], req) => {
+    const ep = find(storeFor(req).endpoints, id, "webhook endpoint");
+    ep.old_secret_expires_at = iso(Date.now() + 24 * 60 * 60_000);
+    return [200, { ...ep, secret: webhookSecret() }];
+  }],
   ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/test$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, testDelivery(s, find(s.endpoints, id, "webhook endpoint"))];

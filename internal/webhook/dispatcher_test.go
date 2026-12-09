@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -53,6 +54,19 @@ func newTestDispatcher(t *testing.T, st *store.Store, key secret.Key, allowlist 
 		t.Fatal(err)
 	}
 	return NewDispatcher(st, slog.New(slog.NewTextHandler(io.Discard, nil)), key, guard)
+}
+
+func expectedSignature(t *testing.T, whsec, id, timestamp string, body []byte) string {
+	t.Helper()
+	encoded, ok := strings.CutPrefix(whsec, "whsec_")
+	key, err := base64.StdEncoding.DecodeString(encoded)
+	if !ok || err != nil {
+		t.Fatalf("test secret does not decode: %v", err)
+	}
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write([]byte(fmt.Sprintf("%s.%s.", id, timestamp)))
+	_, _ = mac.Write(body)
+	return "v1," + base64.StdEncoding.EncodeToString(mac.Sum(nil))
 }
 
 func queueEndpointEvent(t *testing.T, st *store.Store, projectID, url string, sealed []byte) store.WebhookEndpoint {
@@ -110,6 +124,60 @@ func TestDispatcherPostsStandardWebhooksSignature(t *testing.T) {
 	}
 	if deliveries[0].Status != "delivered" || len(deliveries[0].Attempts) != 1 || deliveries[0].Attempts[0].StatusCode == nil || *deliveries[0].Attempts[0].StatusCode != 204 {
 		t.Fatalf("delivery after post: %+v", deliveries[0])
+	}
+}
+
+func TestDispatcherDualSignsDuringRotationGraceOnly(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	type captured struct {
+		id, timestamp, sig string
+		body               []byte
+	}
+	got := make(chan captured, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- captured{id: r.Header.Get("webhook-id"), timestamp: r.Header.Get("webhook-timestamp"), sig: r.Header.Get("webhook-signature"), body: body}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	key := secret.Key{}
+	oldSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, oldSec))
+	newSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxyzabcdef"))
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, newSec), time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("first ProcessOnce processed=%v err=%v", processed, err)
+	}
+	first := <-got
+	wantNew := expectedSignature(t, newSec, first.id, first.timestamp, first.body)
+	wantOld := expectedSignature(t, oldSec, first.id, first.timestamp, first.body)
+	if first.sig != wantNew+" "+wantOld {
+		t.Fatalf("rotation signatures %q, want current then previous %q %q", first.sig, wantNew, wantOld)
+	}
+
+	if _, err := pool.Exec(ctx, `UPDATE webhook_endpoints SET previous_secret_expires_at = $1 WHERE id = $2`, time.Now().UTC().Add(-time.Minute), ep.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.RecordEvent(ctx, projectID, "email.sent", "email", "em_after_grace", map[string]any{"detail": "sent"}); err != nil {
+		t.Fatal(err)
+	}
+	processed, err = d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("second ProcessOnce processed=%v err=%v", processed, err)
+	}
+	second := <-got
+	wantOnlyNew := expectedSignature(t, newSec, second.id, second.timestamp, second.body)
+	if second.sig != wantOnlyNew {
+		t.Fatalf("post-grace signature %q, want only current %q", second.sig, wantOnlyNew)
 	}
 }
 

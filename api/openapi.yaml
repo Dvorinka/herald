@@ -436,13 +436,35 @@ paths:
       tags: [webhooks]
       operationId: getWebhookEndpoint
       summary: One endpoint with its health
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpoint" }
+        default: { $ref: "#/components/responses/Error" }
+
+    patch:
+      tags: [webhooks]
+      operationId: updateWebhookEndpoint
+      summary: Update mutable webhook endpoint fields
+      description: Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation.
+      x-herald-since: v0.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateWebhookEndpointRequest" }
+      responses:
+        "200":
+          description: Updated
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookEndpoint" }
@@ -477,12 +499,30 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDelivery" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/webhook-endpoints/{id}/rotate-secret:
+    post:
+      tags: [webhooks]
+      operationId: rotateWebhookEndpointSecret
+      summary: Rotate the endpoint signing secret
+      description: Generates a new secret, returns it once, and keeps the replaced secret as a second signature for 24 hours. Consumers must accept either space-delimited signature during that window.
+      x-herald-since: v0.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Rotated; `secret` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpointSecretResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-endpoints/{id}/deliveries:
     get:
       tags: [webhooks]
       operationId: listWebhookDeliveries
       summary: Deliveries to one endpoint, newest first
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -501,7 +541,7 @@ paths:
       tags: [webhooks]
       operationId: replayWebhookDelivery
       summary: Deliver the same event again, now
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -854,13 +894,27 @@ components:
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
         description: { type: string, default: "" }
 
-    CreateWebhookEndpointResponse:
+    UpdateWebhookEndpointRequest:
+      type: object
+      minProperties: 1
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Replacement public http(s) destination, validated against SSRF protections before it is stored.
+        events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
+        description: { type: string }
+
+    WebhookEndpointSecretResponse:
       allOf:
         - $ref: "#/components/schemas/WebhookEndpoint"
         - type: object
           required: [secret]
           properties:
             secret: { type: string, description: Write it down now; herald never returns it again }
+
+    CreateWebhookEndpointResponse:
+      $ref: "#/components/schemas/WebhookEndpointSecretResponse"
 
     ApiKey:
       type: object
@@ -1086,6 +1140,10 @@ components:
         events: { type: array, items: { type: string, examples: ["email.*"] } }
         status: { type: string, enum: [enabled, failing, disabled] }
         failing_since: { type: [string, "null"], format: date-time }
+        old_secret_expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: While non-null and in the future, deliveries carry signatures from both the current and replaced secrets. Null when no rotation is active.
         disable_at:
           type: [string, "null"]
           format: date-time

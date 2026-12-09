@@ -256,6 +256,86 @@ func TestInboundHonoursConfiguredSizeLimit(t *testing.T) {
 	}
 }
 
+func TestWebhookEndpointUpdateAndSecretRotation(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/webhook-endpoints", key, map[string]any{"url": "http://8.8.8.8/hook", "events": []string{"email.*"}, "description": "first"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create webhook endpoint: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID     string `json:"id"`
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" || created.Secret == "" {
+		t.Fatalf("create response %q", rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "PATCH", "/v1/webhook-endpoints/"+created.ID, key, map[string]any{}, nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_request") {
+		t.Fatalf("empty patch: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/webhook-endpoints/"+created.ID, key, map[string]any{"url": "http://127.0.0.1/hook"}, nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_webhook_url") {
+		t.Fatalf("private patch url: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/webhook-endpoints/"+created.ID, key, map[string]any{"events": []string{"no.such.event"}}, nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_event_filter") {
+		t.Fatalf("bad event filter patch: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "PATCH", "/v1/webhook-endpoints/"+created.ID, key, map[string]any{
+		"url": "http://9.9.9.9/hooks/inbound", "events": []string{"inbound.*", "webhook.endpoint_disabled"}, "description": "inbound hooks",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch webhook endpoint: %d %s", rec.Code, rec.Body)
+	}
+	var patched struct {
+		URL         string   `json:"url"`
+		Events      []string `json:"events"`
+		Description string   `json:"description"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &patched); err != nil {
+		t.Fatal(err)
+	}
+	if patched.URL != "http://9.9.9.9/hooks/inbound" || patched.Description != "inbound hooks" || len(patched.Events) != 2 || patched.Events[0] != "inbound.*" {
+		t.Fatalf("patched endpoint %+v", patched)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/webhook-endpoints/"+created.ID+"/rotate-secret", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rotate webhook secret: %d %s", rec.Code, rec.Body)
+	}
+	var rotated struct {
+		Secret           string `json:"secret"`
+		OldSecretExpires string `json:"old_secret_expires_at"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &rotated); err != nil {
+		t.Fatal(err)
+	}
+	if rotated.Secret == "" || rotated.Secret == created.Secret || rotated.OldSecretExpires == "" {
+		t.Fatalf("rotation response %q", rec.Body)
+	}
+	expires, err := time.Parse(time.RFC3339, rotated.OldSecretExpires)
+	if err != nil || time.Until(expires) < 23*time.Hour || time.Until(expires) > 24*time.Hour {
+		t.Fatalf("old secret expiry %q does not bound the 24h grace", rotated.OldSecretExpires)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/webhook-endpoints/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), created.Secret) || strings.Contains(rec.Body.String(), rotated.Secret) {
+		t.Fatalf("get after rotation exposes a secret or failed: %d %s", rec.Code, rec.Body)
+	}
+	var currentSecret, previousSecret []byte
+	if err := d.DB.QueryRow(context.Background(), `SELECT secret_encrypted, previous_secret_encrypted FROM webhook_endpoints WHERE id = $1`, created.ID).Scan(&currentSecret, &previousSecret); err != nil {
+		t.Fatal(err)
+	}
+	if string(currentSecret) == rotated.Secret || string(previousSecret) == created.Secret {
+		t.Fatal("webhook secrets are stored in plaintext")
+	}
+}
+
 func TestManagementEndpoints(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
