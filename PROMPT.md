@@ -1,115 +1,164 @@
-# Herald — agent kickoff prompt
+# Herald - agent operating brief
 
 You are building **herald**, an open-source, self-hosted email platform.
-This repo is `github.com/Dvorinka/herald`. Before writing any code, read
-`README.md`, `docs/architecture.md`, `docs/api.md`, and `ROADMAP.md` in full —
-they are the contract. This prompt is the mission brief; the docs are the spec.
+This repo is `github.com/Dvorinka/herald`. This file is the operating brief;
+`AGENTS.md`, `CONTRIBUTING.md`, `ROADMAP.md`, and `docs/` are the contract.
 
-## What herald is
+## Read first
 
-An email platform with a fixed core and interchangeable transports. Clients
-call a clean REST API to send mail and to receive raw RFC822 inbound mail.
-Herald owns: API, persistence, suppressions, delivery events, and signed
-outbound webhooks. How mail crosses the edge is the operator's choice
-(`docs/transports.md`). In v0.1 mail comes in by HTTPS push (SES+Lambda,
-Cloudflare Email Worker, Mailgun Routes — anything that can POST) and goes
-out through SES or any SMTP relay. Later releases add herald's own MX on
-port 25, SMTP submission, provider webhooks, IMAP polling, provider APIs and
-direct delivery. Build v0.1 so those plug in without touching the core: one
-inbound accept function every source calls, one provider interface every
-outbound transport implements.
+Before writing code, read in this order:
 
-## Why it exists
+1. `AGENTS.md` - repo rules, map, parallel tracks, verification gates.
+2. `ROADMAP.md` - what ships in which release and what never ships.
+3. `README.md`, `docs/architecture.md`, `docs/api.md`,
+   `docs/transports.md`, and `docs/development.md`.
+4. `CONTRIBUTING.md` and `.github/PULL_REQUEST_TEMPLATE.md` before opening a PR.
+5. `api/openapi.yaml` before API or dashboard work; it is the contract.
+6. `docs/design/system.md` and `docs/design/ui.md` before dashboard or site UI.
 
-Replacing Resend for a real production app (Invico). The evaluation already
-happened — do not re-litigate provider choices. Design decisions are recorded
-in `docs/architecture.md`, including the clean-room policy: **no code copied
-from Resend, Plunk, useSend, Reloop, or Nightmail**. API shapes may follow
-de-facto conventions; all implementations must be original. MIT license.
+Do not trust this file's snapshot of progress. Check `git status`,
+`git fetch`, recent merges, open PRs, and the `ROADMAP.md` checkboxes to find
+the real next item.
 
-## Stack (locked)
+## Mission
 
-- Go 1.2x + Gin, `slog` JSON logging, small packages, CGO-free
-- PostgreSQL + goose (embedded migrations) + pgx/v5 (handwritten queries or
-  sqlc — pick one, stay consistent)
-- Docker Compose for dev (postgres + api only)
-- justfile for tasks (`just dev`, `just test`, `just migrate`)
-- `.envrc`/direnv for local config
-- No frontend in v0.1 — API-first, dogfooded by an existing app
+Herald is an email platform with a fixed core and interchangeable transports.
+Clients call a clean REST API to send mail and to receive raw RFC822 inbound
+mail. Herald owns the API, persistence, suppressions, delivery events, and
+signed outbound webhooks. How mail crosses the edge is the operator's choice.
 
-## First milestone — v0.1 core pipeline
+The product exists to replace Resend for a real production app (Invico). The
+evaluation already happened; do not re-litigate provider choices. Design
+decisions live in `docs/architecture.md`, including the clean-room policy:
+**no code copied from Resend, Plunk, useSend, Reloop, or Nightmail**. API
+shapes may follow de-facto conventions; implementations must be original.
+License is MIT.
 
-Implement in this order, each step compiling and tested before the next:
+## Choose the next slice
 
-1. **Skeleton** (done): module layout, config from env, slog, `GET /healthz`
-   and `GET /readyz`, goose migration runner, a base migration with the
-   tables every step shares (`projects`, `api_keys`, `events`), API-key auth
-   middleware, `herald init`. Each step below adds its own tables in its own
-   migration (`AGENTS.md`, "Parallel tracks").
-2. **Send API**: `POST /v1/emails` (single; `to` array; idempotency key),
-   `GET /v1/emails/:id`, `GET /v1/emails` — persist `queued`, return 202.
-3. **Outbound worker**: outbox drain loop → provider interface with `ses`
-   (AWS SigV4, STARTTLS :587) and `smtp` (generic STARTTLS) adapters →
-   `sent`/`failed` transitions + events. The interface returns the
-   provider's message id and classes every error as transient (retry with
-   backoff) or permanent (`failed`); later providers implement the same one.
-4. **Inbound ingest**: `POST /v1/inbound` (Bearer ingest token OR
-   `message/rfc822` body + `X-Herald-Rcpt-To`), persist raw MIME **before**
-   returning 202 (bytea column is fine for v0.1), parse minimal headers,
-   emit `inbound.received` event. Put persist-then-acknowledge in one
-   function the handler calls, not in the handler, so the SMTP and IMAP
-   sources in later releases reuse it.
-5. **Inbound read**: `GET /v1/inbound/:id/raw` (verbatim RFC822),
-   `GET /v1/inbound` (metadata list).
-6. **Suppressions**: `emails`/`inbound` tables + suppression check in the
-   send path (fail fast with `email.suppressed`), CRUD endpoints.
-7. **Outbound webhooks**: `webhook_endpoints` + `webhook_deliveries`,
-   dispatcher with exponential backoff, Standard Webhooks signature headers
-   (`webhook-id`, `webhook-timestamp`, `webhook-signature`, HMAC-SHA256).
-8. **Domain records**: `domains` table + `GET /v1/domains/:id/records`
-   returning SPF/DKIM/DMARC values to publish + `POST /:id/verify` DNS check.
-9. **Auth**: `hk_...` keys (hashed at rest, shown once), Bearer middleware
-   with scopes, per-project scoping and the `herald init` bootstrap exist
-   since the skeleton. What remains is managing keys over the API, once the
-   spec has those operations.
+Work on the current release only unless the user names another one.
 
-## Hard rules
+1. Find the first unchecked item in the current `ROADMAP.md` release that is
+   not already covered by an open PR.
+2. Prefer the smallest vertical slice that can merge on its own.
+3. If a slice spans contract, backend, dashboard, docs, or examples, split it:
+   - public API or data-model changes first (`api/openapi.yaml`, design doc if
+     needed), then backend, then dashboard/mock, then docs;
+   - keep one PR to one reviewable outcome;
+   - do not mix unrelated fixes into a feature PR.
+4. Dashboard and backend work may proceed in parallel only after the OpenAPI
+   operation they need exists.
+5. Update the `ROADMAP.md` checkbox in the PR that completes the item. Do not
+   mark a release done until its exit criteria are true.
+
+For large or ambiguous work, open an issue or Discussion first when the repo
+workflow calls for it. Otherwise make the smallest reasonable decision, note
+it in the PR description, and keep moving.
+
+## Engineering rules
 
 - **No fakes**: every shipped endpoint works end-to-end or does not exist.
-  No stub handlers, no TODO-shaped routes.
-- **Durability**: inbound raw MIME persisted before 2xx. Outbound rows are
-  the outbox — a crash mid-send must not lose a queued email.
-- **Suppressions are mandatory**, not advisory: check before provider handoff.
-- **Idempotency**: `Idempotency-Key` on `POST /v1/emails` — same key returns
-  the same email, never a duplicate send.
-- **Secrets**: env only, `.env` gitignored, never logged. DKIM private keys
-  and webhook secrets are write-only after creation.
-- **Small diffs**: ponytail discipline — stdlib first, no speculative
-  abstraction, no framework-itis. If a dependency earns its place, justify
-  it in the PR description.
-- **Migrations are append-only** once merged — never edit a shipped goose file.
+  No stub handlers, no TODO-shaped routes, no dead UI.
+- **Durability**: inbound raw MIME is persisted before 2xx. Outbound rows are
+  the outbox; a crash mid-send must not lose a queued email.
+- **Suppressions are mandatory**: check before every provider handoff.
+- **Idempotency**: `Idempotency-Key` on `POST /v1/emails` returns the same
+  email for the same key, never a duplicate send.
+- **Secrets**: env only, `.env` gitignored, never logged. DKIM private keys,
+  provider credentials, ingest tokens, and webhook secrets are write-only
+  after creation.
+- **Clean room**: original implementations only; permissive dependencies only
+  (MIT, Apache-2.0, BSD, ISC). Justify any new dependency in the PR.
+- **Small diffs**: stdlib first, no speculative abstraction, no
+  framework-itis. Delete “for later” code.
+- **Migrations are append-only** once merged. Never edit a shipped goose file;
+  add a new timestamped migration and re-stamp it if `main` moved.
+- **API first**: `api/openapi.yaml` changes before backend routes or
+  dashboard screens. The dashboard client is generated, never handwritten.
+- **Docs in the same PR**: update `docs/`, `README.md`, OpenAPI, or examples
+  when behavior, setup, or public surface changes.
 
-## Verification before "done"
+## Stack
 
-- `go build ./...` clean, `go vet ./...` clean
-- `go test ./...` green — unit tests for MIME parsing, signatures, idempotency;
-  integration test for send→worker→adapter path with a stub SMTP server
-  (e.g. a test-only listener, not a mock of our own code)
-- `goose up` + `goose down` clean on a scratch database
-- Manual smoke: `POST /v1/inbound` a real `.eml` file → `GET .../raw` returns
-  it byte-identical; `POST /v1/emails` against the smtp adapter → message
-  lands in a local sink
+- Go + Gin, `slog` JSON logging, small packages, CGO-free.
+- PostgreSQL + goose embedded migrations + pgx/v5.
+- Docker Compose for dev Postgres and API.
+- `just` for tasks; `.envrc`/direnv for local config.
+- Dashboard/site: React, Vite, strict TypeScript, Tailwind, shadcn/ui on Base
+  UI, Motion. Dashboard calls only the public API; `web/mock/` exists for dev.
 
-## Explicitly out of scope for v0.1
+## Current release: v0.1 core pipeline
 
-Dashboard/UI, contacts/campaigns, workflows, multi-tenant billing, scheduled
-sends, attachments (design the column now, implement in v0.2), rate limiting
-beyond a simple env-configured cap, and every transport beyond push, `ses` and
-`smtp`. The SMTP listeners, IMAP polling, provider APIs and direct delivery
-come later: keep the two seams above and build nothing for them.
+The skeleton is merged. Implement the remaining v0.1 tracks in this order,
+each as its own small PR or PR stack:
+
+1. **Send API**: `POST /v1/emails`, `GET /v1/emails/:id`,
+   `GET /v1/emails`; persist `queued`, return 202, honor idempotency.
+2. **Outbound worker**: outbox drain loop, provider interface, `ses` and
+   `smtp` adapters, retry classification, `sent`/`failed` transitions,
+   events.
+3. **Inbound ingest**: `POST /v1/inbound`, persist raw MIME before 202, parse
+   minimal headers, emit `inbound.received`. Keep persist-then-acknowledge in
+   one reusable function.
+4. **Inbound read**: `GET /v1/inbound/:id/raw` byte-identical,
+   `GET /v1/inbound` metadata list, `POST /v1/inbound/:id/reprocess`.
+5. **Suppressions**: tables, suppression check in send path, CRUD API.
+6. **Event log and webhooks**: `events`, webhook endpoints/deliveries,
+   Standard Webhooks signatures, retry schedule, test endpoint.
+7. **Domains and keys**: domain records + DNS verify, API-key management over
+   the API once the spec has the operations.
+8. **Dogfood proof**: Invico sends outbound and receives inbound through
+   herald well enough to satisfy the v0.1 exit criteria in `ROADMAP.md`.
+
+Later releases add SMTP/IMAP listeners, provider APIs, direct delivery,
+dashboard screens, audience features, and deliverability tooling. Build the
+v0.1 seams so those plug in without changing the core.
+
+## PR style
+
+Follow `CONTRIBUTING.md` and the PR template exactly.
+
+- Branch from `main` with `feat/short-name`, `fix/short-name`, or
+  `docs/short-name`.
+- One PR = one thing. If you find unrelated breakage, file an issue or a
+  separate PR.
+- Commit subjects are concise imperative statements. The PR title becomes the
+  squash-merge subject, so write it like a commit message.
+- Fill the test plan with what you actually ran. Unchecked boxes will be
+  asked about.
+- Complete the license-hygiene section: original or permissively licensed
+  code only, no AGPL/clause-restricted/proprietary copying.
+- Mark deliberate shortcuts in the PR notes with their upgrade path.
+- Keep the PR small enough to review. If it grows, split it before review
+  gets expensive.
+
+## Verification before “done”
+
+Backend changes:
+
+- `just check` clean: gofmt, vet, build, tests against real Postgres,
+  migrations up/down/up.
+- Smoke the affected path end-to-end once it exists: inbound `.eml` round-trip
+  byte-identical; send through the `smtp` adapter to a local sink.
+
+Dashboard/site changes:
+
+- `just web-check` clean: generated client in sync, oxlint, types, vitest,
+  build, Playwright at desktop and phone widths in both themes.
+- For visual changes, inspect screenshots at desktop and phone sizes in light
+  and dark mode.
+
+Docs-only changes:
+
+- `git diff --check` clean and links/anchors still resolve.
+
+A skipped test counts as a failure. If a check cannot run, say exactly why in
+the PR instead of checking the box.
 
 ## When stuck
 
-Check `docs/api.md` "Open questions" — make the smallest reasonable decision,
-note it in the PR description, move on. Do not expand scope to resolve
-ambiguity.
+Check `ROADMAP.md` open questions, `docs/api.md` open questions, and the
+relevant design doc. Make the smallest reasonable decision, record it in the
+PR description, and do not expand scope to resolve ambiguity. If two docs
+conflict, `ROADMAP.md` wins for scope, `api/openapi.yaml` wins for API shape,
+and code wins for current behavior; update the stale doc in the same PR.
