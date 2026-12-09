@@ -28,6 +28,8 @@ type InboundMessage struct {
 	Headers            []map[string]string
 	SizeBytes          int
 	SHA256             []byte
+	DedupeHash         []byte
+	DuplicateOf        *string
 	Raw                []byte
 	ParseError         *string
 	ReceivedAt         time.Time
@@ -35,13 +37,13 @@ type InboundMessage struct {
 }
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
-	in_reply_to, header_date, headers, size_bytes, sha256, parse_error, received_at, processed_at`
+	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at`
 
 func scanInbound(row pgx.Row) (InboundMessage, error) {
 	var m InboundMessage
 	var headersRaw []byte
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.To, &m.Cc, &m.Subject,
-		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt)
+		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt)
 	if err != nil {
 		return InboundMessage{}, err
 	}
@@ -64,58 +66,133 @@ func scanInbound(row pgx.Row) (InboundMessage, error) {
 }
 
 // StoreInboundRaw commits the raw bytes and envelope before acknowledging
-// the source. The boolean reports a duplicate retry.
-func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha []byte, messageID *string) (InboundMessage, bool, error) {
-	m := InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients, MessageID: messageID, SizeBytes: len(raw), SHA256: sha, Raw: raw}
+// the source. The boolean reports a duplicate retry. Byte-identical retries
+// are not stored twice. A transport-shifted copy is stored as a duplicate row
+// when Message-ID and the end-to-end content fingerprint both match; distinct
+// content is always stored and processed as new mail.
+func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha, dedupeHash []byte, messageID *string) (InboundMessage, bool, error) {
+	if existing, err := s.inboundExact(ctx, projectID, sha); err == nil {
+		return existing, true, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return InboundMessage{}, false, err
+	}
+
+	duplicateOf, err := s.inboundEquivalentID(ctx, projectID, dedupeHash, messageID)
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		return InboundMessage{}, false, err
+	}
+	m := inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID)
+	if duplicateOf != "" {
+		m.Status = "duplicate"
+		m.DuplicateOf = &duplicateOf
+	}
+	if err := s.insertInboundRaw(ctx, &m); err == nil {
+		return m, m.DuplicateOf != nil, nil
+	} else if !isUniqueViolation(err) {
+		return InboundMessage{}, false, err
+	}
+
+	// The pre-check and insert are not one lookup-or-insert primitive, so a
+	// concurrent copy can win the race. Re-read after the unique violation:
+	// exact bytes mean no new row is needed; a new canonical row means this
+	// copy must be retried as a stored duplicate rather than dropped.
+	if existing, err := s.inboundExact(ctx, projectID, sha); err == nil {
+		return existing, true, nil
+	} else if !errors.Is(err, ErrNotFound) {
+		return InboundMessage{}, false, err
+	}
+	if m.DuplicateOf != nil {
+		return InboundMessage{}, false, fmt.Errorf("store inbound duplicate: unique violation without a matching byte hash")
+	}
+	canonicalID, err := s.inboundEquivalentID(ctx, projectID, dedupeHash, messageID)
+	if err != nil {
+		return InboundMessage{}, false, fmt.Errorf("store inbound raw: unique violation without a matching duplicate key: %w", err)
+	}
+	m = inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID)
+	m.Status = "duplicate"
+	m.DuplicateOf = &canonicalID
+	if err := s.insertInboundRaw(ctx, &m); err == nil {
+		return m, true, nil
+	} else if isUniqueViolation(err) {
+		if existing, exactErr := s.inboundExact(ctx, projectID, sha); exactErr == nil {
+			return existing, true, nil
+		}
+		return InboundMessage{}, false, err
+	} else {
+		return InboundMessage{}, false, err
+	}
+}
+
+func inboundRawMessage(projectID, source string, recipients []string, raw, sha, dedupeHash []byte, messageID *string) InboundMessage {
+	return InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients,
+		MessageID: messageID, SizeBytes: len(raw), SHA256: sha, DedupeHash: dedupeHash, Raw: raw}
+}
+
+func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return InboundMessage{}, false, err
+		return err
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, raw)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		RETURNING received_at`, m.ID, projectID, m.Status, source, recipients, messageID, m.SizeBytes, sha, raw,
+		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, m.Raw,
 	).Scan(&m.ReceivedAt)
-	if isUniqueViolation(err) {
-		if err := tx.Rollback(ctx); err != nil {
-			return InboundMessage{}, false, err
-		}
-		existing, err := s.inboundDuplicate(ctx, projectID, sha, messageID)
-		if err != nil {
-			return InboundMessage{}, false, err
-		}
-		return existing, true, nil
-	}
 	if err != nil {
-		return InboundMessage{}, false, fmt.Errorf("store inbound raw: %w", err)
+		return fmt.Errorf("store inbound raw: %w", err)
 	}
-	ev, err := insertEventTx(ctx, tx, projectID, "inbound.stored", "inbound", m.ID, map[string]any{
+	if _, err := insertEventTx(ctx, tx, m.ProjectID, "inbound.stored", "inbound", m.ID, map[string]any{
 		"detail": "Raw message stored before the source was acknowledged",
-		"source": source,
-	})
-	if err != nil {
-		return InboundMessage{}, false, err
+		"source": m.Source,
+	}); err != nil {
+		return err
 	}
-	_ = ev
+	if m.DuplicateOf != nil {
+		if _, err := insertEventTx(ctx, tx, m.ProjectID, "inbound.duplicate", "inbound", m.ID, map[string]any{
+			"detail":       "Shifted copy stored; its end-to-end content matches an earlier inbound message",
+			"source":       m.Source,
+			"duplicate_of": *m.DuplicateOf,
+		}); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(ctx); err != nil {
-		return InboundMessage{}, false, fmt.Errorf("commit inbound raw: %w", err)
+		return fmt.Errorf("commit inbound raw: %w", err)
 	}
-	return m, false, nil
+	return nil
 }
 
-func (s *Store) inboundDuplicate(ctx context.Context, projectID string, sha []byte, messageID *string) (InboundMessage, error) {
+func (s *Store) inboundExact(ctx context.Context, projectID string, sha []byte) (InboundMessage, error) {
 	m, err := scanInbound(s.db.QueryRow(ctx, `
 		SELECT `+inboundColumns+` FROM inbound_messages
-		WHERE project_id = $1 AND (sha256 = $2 OR ($3::text IS NOT NULL AND message_id = $3))
-		ORDER BY received_at ASC, id ASC LIMIT 1`, projectID, sha, messageID))
+		WHERE project_id = $1 AND sha256 = $2
+		ORDER BY received_at ASC, id ASC LIMIT 1`, projectID, sha))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InboundMessage{}, ErrNotFound
 	}
 	if err != nil {
-		return InboundMessage{}, fmt.Errorf("read duplicate inbound: %w", err)
+		return InboundMessage{}, fmt.Errorf("read exact inbound duplicate: %w", err)
 	}
 	return m, nil
+}
+
+func (s *Store) inboundEquivalentID(ctx context.Context, projectID string, dedupeHash []byte, messageID *string) (string, error) {
+	if messageID == nil || len(dedupeHash) == 0 {
+		return "", ErrNotFound
+	}
+	var inboundID string
+	err := s.db.QueryRow(ctx, `
+		SELECT id FROM inbound_messages
+		WHERE project_id = $1 AND message_id = $2 AND dedupe_hash = $3 AND duplicate_of IS NULL
+		ORDER BY received_at ASC, id ASC LIMIT 1`, projectID, *messageID, dedupeHash).Scan(&inboundID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("read inbound equivalent: %w", err)
+	}
+	return inboundID, nil
 }
 
 type InboundParsed struct {
@@ -130,15 +207,20 @@ type InboundParsed struct {
 	ParseError *string
 }
 
-// CompleteInboundParse records the parse result after the raw commit. A parse
-// failure never deletes or mutates the raw bytes.
-func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, parsed InboundParsed) error {
+func normalizedParsed(parsed InboundParsed) InboundParsed {
 	if parsed.To == nil {
 		parsed.To = []string{}
 	}
 	if parsed.Cc == nil {
 		parsed.Cc = []string{}
 	}
+	return parsed
+}
+
+// CompleteInboundParse records the parse result after the raw commit. A parse
+// failure never deletes or mutates the raw bytes.
+func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, parsed InboundParsed) error {
+	parsed = normalizedParsed(parsed)
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -176,6 +258,26 @@ func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, pars
 	}
 	_ = ev
 	return tx.Commit(ctx)
+}
+
+// CompleteDuplicateParse records metadata on a stored duplicate copy without
+// changing its duplicate status or firing the logical inbound.received event.
+func (s *Store) CompleteDuplicateParse(ctx context.Context, messageID string, parsed InboundParsed) error {
+	parsed = normalizedParsed(parsed)
+	headersRaw, _ := json.Marshal(parsed.Headers)
+	tag, err := s.db.Exec(ctx, `
+		UPDATE inbound_messages SET mail_from = $2, mail_to = $3, mail_cc = $4, subject = $5, message_id = $6,
+			in_reply_to = $7, header_date = $8, headers = $9, parse_error = $10, processed_at = now()
+		WHERE id = $1 AND status = 'duplicate'`,
+		messageID, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
+	)
+	if err != nil {
+		return fmt.Errorf("complete duplicate inbound parse: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) GetInbound(ctx context.Context, projectID, messageID string) (InboundMessage, error) {

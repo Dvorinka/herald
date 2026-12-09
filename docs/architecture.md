@@ -125,6 +125,16 @@ Inbound auth in v0.1 is a per-project `hk_` API key with the `inbound` scope
 (`Authorization: Bearer`). Keys are shown once and stored hashed. Reference
 pushers live in [`examples/`](../examples/).
 
+Dedupe is deliberately asymmetric. SHA-256 of the exact raw bytes is the safe
+retry key. `Message-ID` is attacker-controlled, so it is never sufficient by
+itself: a shifted copy dedupes only when the Message-ID and a fingerprint of
+the end-to-end content (all non-transport headers plus the exact body) match.
+That copy is still stored as a `duplicate` row and emits `inbound.duplicate`,
+not a second logical `inbound.received`. Distinct content under the same
+Message-ID is stored and processed as new mail. MIME rewrites the fingerprint
+cannot prove equivalent fail open: they may double-fire, but they never suppress
+the message.
+
 ## Data model (sketch)
 
 - `projects` — tenant boundary; owns domains, keys, endpoints

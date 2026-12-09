@@ -31,7 +31,9 @@ export function inboundJourney(m: Msg, events: Ev[]): JourneyStep[] {
     const x = events.find((e) => e.type === t);
     return x ? formatTime(x.created_at) : undefined;
   };
-  const received = step("rcv", "Received", "done", "ok", time("inbound.received"));
+  const received = m.status === "duplicate"
+    ? step("rcv", "Duplicate copy", "done", "duplicate", time("inbound.duplicate"), "argent")
+    : step("rcv", "Received", "done", "ok", time("inbound.received"));
   const stored = step("sto", "Stored, 202 sent", "done", "ok", time("inbound.stored"));
   const parseFailed = m.error?.code === "parse_failed";
   const routeFailed = m.error?.code === "route_failed";
@@ -42,9 +44,11 @@ export function inboundJourney(m: Msg, events: Ev[]): JourneyStep[] {
       : step("prs", "Parsed", "done", "ok", `${m.parts.length} parts`);
   const routed = routeFailed
     ? step("rte", "Route failed", "terminal", "failed", m.route ?? "no answer", "gules")
-    : m.status === "routed"
-      ? step("rte", "Routed", "terminal", "routed", m.route ?? undefined, "vert")
-      : step("rte", "Route", "pending", "pending", "not reached");
+    : m.status === "duplicate"
+      ? step("rte", "Not routed", "terminal", "duplicate", "duplicate copy", "argent")
+      : m.status === "routed"
+        ? step("rte", "Routed", "terminal", "routed", m.route ?? undefined, "vert")
+        : step("rte", "Route", "pending", "pending", "not reached");
   return [received, stored, parsed, routed];
 }
 

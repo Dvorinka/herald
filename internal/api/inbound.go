@@ -53,6 +53,11 @@ func inboundDetail(m store.InboundMessage) gin.H {
 	}
 	out["message_id"] = messageID
 	out["in_reply_to"] = inReplyTo
+	var duplicateOf any
+	if m.DuplicateOf != nil {
+		duplicateOf = *m.DuplicateOf
+	}
+	out["duplicate_of"] = duplicateOf
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
 	out["parts"] = []gin.H{}
@@ -134,7 +139,11 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")
 		return
 	}
-	c.JSON(http.StatusAccepted, gin.H{"id": m.ID, "duplicate": duplicate})
+	out := gin.H{"id": m.ID, "duplicate": duplicate}
+	if m.DuplicateOf != nil {
+		out["duplicate_of"] = *m.DuplicateOf
+	}
+	c.JSON(http.StatusAccepted, out)
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
@@ -185,21 +194,31 @@ func (h *handlers) getInboundRaw(c *gin.Context) {
 
 func (h *handlers) reprocessInbound(c *gin.Context) {
 	projectID, messageID := keyOf(c).ProjectID, c.Param("id")
-	raw, err := h.store.GetInboundRaw(c.Request.Context(), projectID, messageID)
+	m, err := h.store.GetInbound(c.Request.Context(), projectID, messageID)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
 		return
 	}
 	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
+		return
+	}
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), projectID, messageID)
+	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
 		return
 	}
-	if err := h.store.CompleteInboundParse(c.Request.Context(), messageID, inbound.Parse(raw)); err != nil {
+	if m.DuplicateOf != nil {
+		err = h.store.CompleteDuplicateParse(c.Request.Context(), messageID, inbound.Parse(raw))
+	} else {
+		err = h.store.CompleteInboundParse(c.Request.Context(), messageID, inbound.Parse(raw))
+	}
+	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "reprocess inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not reparse the message. Try again shortly.")
 		return
 	}
-	m, _ := h.store.GetInbound(c.Request.Context(), projectID, messageID)
+	m, _ = h.store.GetInbound(c.Request.Context(), projectID, messageID)
 	c.JSON(http.StatusAccepted, inboundSummary(m))
 }
 

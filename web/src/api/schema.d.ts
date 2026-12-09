@@ -122,7 +122,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a raw RFC 822 message pushed by an inbound source
-         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A retry is deduplicated when its SHA-256 hash matches, or when its Message-ID matches a different copy of the same message.
+         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
          */
         post: operations["acceptInbound"];
         delete?: never;
@@ -540,12 +540,15 @@ export interface components {
             recipients: string[];
         };
         AcceptInboundResponse: {
+            /** @description The stored row id; for a byte-identical retry, the existing row id */
             id: string;
             /**
-             * @description True when the Message-ID or SHA-256 hash matched an existing inbound message
+             * @description True for a byte-identical retry or a stored shifted copy whose Message-ID and end-to-end content fingerprint match
              * @default false
              */
             duplicate: boolean;
+            /** @description The canonical inbound message id, present when this response describes a stored shifted duplicate copy */
+            duplicate_of?: string;
         };
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
@@ -610,7 +613,7 @@ export interface components {
             key: string;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.parsed" | "inbound.parse_failed" | "inbound.routed" | "inbound.route_failed" | "webhook.test";
+        EventType: "email.scheduled" | "email.queued" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.parsed" | "inbound.parse_failed" | "inbound.routed" | "inbound.route_failed" | "webhook.test";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -627,7 +630,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        InboundStatus: "received" | "parsed" | "routed" | "failed";
+        InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed";
         /** @enum {string} */
         AuthResult: "pass" | "fail" | "softfail" | "none";
         InboundSummary: {
@@ -665,6 +668,8 @@ export interface components {
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
             in_reply_to: string;
+            /** @description The canonical inbound message when this row is a stored shifted duplicate copy */
+            duplicate_of?: string | null;
             /** @description Of the stored raw message */
             sha256: string;
             auth: {
