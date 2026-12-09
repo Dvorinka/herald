@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -25,7 +24,7 @@ type createWebhookEndpointRequest struct {
 func endpointJSON(ep store.WebhookEndpoint) gin.H {
 	var disableAt any
 	if ep.FailingSince != nil {
-		disableAt = ep.FailingSince.Add(24 * time.Hour)
+		disableAt = ep.FailingSince.Add(store.WebhookDisableAfter)
 	}
 	return gin.H{"id": ep.ID, "url": ep.URL, "description": ep.Description, "events": ep.Events,
 		"status": ep.Status, "failing_since": ep.FailingSince, "disable_at": disableAt,
@@ -45,11 +44,11 @@ func deliveryJSON(d store.WebhookDelivery) gin.H {
 }
 
 func validEventFilter(v string) bool {
-	if v == "*" || v == "webhook.test" {
+	if v == "*" || v == "webhook.test" || v == "webhook.endpoint_disabled" {
 		return true
 	}
 	parts := strings.Split(v, ".")
-	if len(parts) != 2 || (parts[0] != "email" && parts[0] != "inbound") {
+	if len(parts) != 2 || (parts[0] != "email" && parts[0] != "inbound" && parts[0] != "webhook") {
 		return false
 	}
 	if parts[1] == "*" {
@@ -64,6 +63,12 @@ func validEventFilter(v string) bool {
 	if parts[0] == "inbound" {
 		switch parts[1] {
 		case "received", "stored", "parsed", "parse_failed", "routed", "route_failed":
+			return true
+		}
+	}
+	if parts[0] == "webhook" {
+		switch parts[1] {
+		case "test", "endpoint_disabled":
 			return true
 		}
 	}

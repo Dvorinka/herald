@@ -488,7 +488,7 @@ function seedWebhooks(store: ProjectStore) {
     events: ["email.*"],
     status: "failing",
     failing_since: iso(failingSince),
-    disable_at: iso(T0 + 4 * DAY + 21 * HOUR),
+    disable_at: iso(failingSince + 5 * DAY),
     waiting: 37,
     created_at: iso(T0 - 90 * DAY),
   };

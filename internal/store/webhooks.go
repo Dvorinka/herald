@@ -12,6 +12,10 @@ import (
 	"github.com/Dvorinka/herald/internal/id"
 )
 
+// WebhookDisableAfter is the continuous-failure window promised by ROADMAP
+// §4.6 before an endpoint is switched off.
+const WebhookDisableAfter = 5 * 24 * time.Hour
+
 type WebhookEndpoint struct {
 	ID              string
 	ProjectID       string
@@ -316,11 +320,85 @@ func (s *Store) FinishWebhookDelivery(ctx context.Context, deliveryID string, st
 			return err
 		}
 	} else {
+		var endpointStatus string
+		var failingSince *time.Time
+		if err := tx.QueryRow(ctx, `SELECT status, failing_since FROM webhook_endpoints WHERE id = $1 FOR UPDATE`, d.EndpointID).Scan(&endpointStatus, &failingSince); err != nil {
+			return fmt.Errorf("lock webhook endpoint: %w", err)
+		}
+		now := time.Now().UTC()
+		if failingSince == nil {
+			failingSince = &now
+		}
+		newEndpointStatus := "failing"
+		if endpointStatus == "disabled" || !failingSince.Add(WebhookDisableAfter).After(now) {
+			newEndpointStatus = "disabled"
+		}
 		if _, err := tx.Exec(ctx, `
 			UPDATE webhook_endpoints
-			SET failing_since = coalesce(failing_since, now()),
-				status = CASE WHEN coalesce(failing_since, now()) < now() - interval '24 hours' THEN 'disabled' ELSE 'failing' END
-			WHERE id = $1`, d.EndpointID); err != nil {
+			SET failing_since = $2, status = $3
+			WHERE id = $1`, d.EndpointID, failingSince, newEndpointStatus); err != nil {
+			return err
+		}
+		if newEndpointStatus == "disabled" && endpointStatus != "disabled" {
+			if err := insertEndpointDisabledEventTx(ctx, tx, d.ProjectID, d.EndpointID, failingSince); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+func insertEndpointDisabledEventTx(ctx context.Context, tx pgx.Tx, projectID, endpointID string, failingSince *time.Time) error {
+	data := map[string]any{"detail": "Webhook endpoint disabled after five days of continuous failure."}
+	if failingSince != nil {
+		data["failing_since"] = failingSince.UTC().Format(time.RFC3339Nano)
+	}
+	_, err := insertEventTx(ctx, tx, projectID, "webhook.endpoint_disabled", "webhook_endpoint", endpointID, data)
+	return err
+}
+
+// DisableOverdueWebhookEndpoints switches off endpoints whose failure window
+// has elapsed even when no delivery is left to retry. The status transition and
+// its event are one transaction, and the endpoint row lock makes the event once-only.
+func (s *Store) DisableOverdueWebhookEndpoints(ctx context.Context) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	type overdueEndpoint struct {
+		id           string
+		projectID    string
+		failingSince *time.Time
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT id, project_id, failing_since FROM webhook_endpoints
+		WHERE status = 'failing' AND failing_since IS NOT NULL AND failing_since <= $1
+		ORDER BY id
+		FOR UPDATE SKIP LOCKED`, time.Now().UTC().Add(-WebhookDisableAfter))
+	if err != nil {
+		return fmt.Errorf("find overdue webhook endpoints: %w", err)
+	}
+	var overdue []overdueEndpoint
+	for rows.Next() {
+		var ep overdueEndpoint
+		if err := rows.Scan(&ep.id, &ep.projectID, &ep.failingSince); err != nil {
+			rows.Close()
+			return fmt.Errorf("scan overdue webhook endpoint: %w", err)
+		}
+		overdue = append(overdue, ep)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, ep := range overdue {
+		if _, err := tx.Exec(ctx, `UPDATE webhook_endpoints SET status = 'disabled' WHERE id = $1`, ep.id); err != nil {
+			return fmt.Errorf("disable webhook endpoint: %w", err)
+		}
+	}
+	for _, ep := range overdue {
+		if err := insertEndpointDisabledEventTx(ctx, tx, ep.projectID, ep.id, ep.failingSince); err != nil {
 			return err
 		}
 	}

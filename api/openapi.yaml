@@ -916,6 +916,7 @@ components:
         - inbound.routed
         - inbound.route_failed
         - webhook.test
+        - webhook.endpoint_disabled
 
     Event:
       type: object
@@ -1088,7 +1089,7 @@ components:
         disable_at:
           type: [string, "null"]
           format: date-time
-          description: When herald disables the endpoint if it keeps failing.
+          description: When herald disables the endpoint if it keeps failing; five days after failing_since.
         waiting: { type: integer, description: Deliveries waiting for a retry }
         created_at: { type: string, format: date-time }
 
