@@ -7,12 +7,17 @@ they are the contract. This prompt is the mission brief; the docs are the spec.
 
 ## What herald is
 
-A control plane for email, not an MTA. Clients call a clean REST API to send
-mail (delivered via SES or any SMTP relay) and to receive raw RFC822 inbound
-mail pushed by any provider (SES+Lambda, Cloudflare Email Worker, Mailgun
-Routes — anything that can POST). Herald owns: API, persistence, suppressions,
-delivery events, and signed outbound webhooks. It never accepts inbound SMTP
-and never delivers mail itself.
+An email platform with a fixed core and interchangeable transports. Clients
+call a clean REST API to send mail and to receive raw RFC822 inbound mail.
+Herald owns: API, persistence, suppressions, delivery events, and signed
+outbound webhooks. How mail crosses the edge is the operator's choice
+(`docs/transports.md`). In v0.1 mail comes in by HTTPS push (SES+Lambda,
+Cloudflare Email Worker, Mailgun Routes — anything that can POST) and goes
+out through SES or any SMTP relay. Later releases add herald's own MX on
+port 25, SMTP submission, provider webhooks, IMAP polling, provider APIs and
+direct delivery. Build v0.1 so those plug in without touching the core: one
+inbound accept function every source calls, one provider interface every
+outbound transport implements.
 
 ## Why it exists
 
@@ -45,11 +50,15 @@ Implement in this order, each step compiling and tested before the next:
    `GET /v1/emails/:id`, `GET /v1/emails` — persist `queued`, return 202.
 3. **Outbound worker**: outbox drain loop → provider interface with `ses`
    (AWS SigV4, STARTTLS :587) and `smtp` (generic STARTTLS) adapters →
-   `sent`/`failed` transitions + events.
+   `sent`/`failed` transitions + events. The interface returns the
+   provider's message id and classes every error as transient (retry with
+   backoff) or permanent (`failed`); later providers implement the same one.
 4. **Inbound ingest**: `POST /v1/inbound` (Bearer ingest token OR
    `message/rfc822` body + `X-Herald-Rcpt-To`), persist raw MIME **before**
    returning 202 (bytea column is fine for v0.1), parse minimal headers,
-   emit `inbound.received` event.
+   emit `inbound.received` event. Put persist-then-acknowledge in one
+   function the handler calls, not in the handler, so the SMTP and IMAP
+   sources in later releases reuse it.
 5. **Inbound read**: `GET /v1/inbound/:id/raw` (verbatim RFC822),
    `GET /v1/inbound` (metadata list).
 6. **Suppressions**: `emails`/`inbound` tables + suppression check in the
@@ -93,9 +102,11 @@ Implement in this order, each step compiling and tested before the next:
 
 ## Explicitly out of scope for v0.1
 
-Dashboard/UI, contacts/campaigns, workflows, IMAP, multi-tenant billing,
-scheduled sends, attachments (design the column now, implement in v0.2),
-rate limiting beyond a simple env-configured cap.
+Dashboard/UI, contacts/campaigns, workflows, multi-tenant billing, scheduled
+sends, attachments (design the column now, implement in v0.2), rate limiting
+beyond a simple env-configured cap, and every transport beyond push, `ses` and
+`smtp`. The SMTP listeners, IMAP polling, provider APIs and direct delivery
+come later: keep the two seams above and build nothing for them.
 
 ## When stuck
 

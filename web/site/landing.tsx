@@ -111,8 +111,8 @@ function How() {
         <header className="sec-head">
           <h2 id="how-title">Out and in, on the record</h2>
           <p>
-            herald is not a mail server. It owns everything around delivery: the API, the outbox, inbound storage, suppressions and
-            the event log. The last mile goes to a provider that already solved it.
+            herald owns everything around delivery: the API, the outbox, inbound storage, suppressions and the event log. How mail
+            travels is your choice, and every route lands in the same place.
           </p>
         </header>
 
@@ -133,8 +133,9 @@ function How() {
           <div className="split-text">
             <h3>Receive</h3>
             <p>
-              No port 25. Your provider pushes the raw message over HTTPS: SES with a Lambda, a Cloudflare Email Worker, anything that
-              can POST. A hiccup means the pusher retries, never a lost email, and you can always fetch the message back byte for byte.
+              Pick the door. Keep port 25 closed and let a provider push the raw message over HTTPS: a Cloudflare Email Worker, SES,
+              anything that can POST. Or point your MX at herald and it listens on port 25 itself. Either way the message is stored
+              before it is acknowledged, and you can fetch it back byte for byte.
             </p>
             <Code label="Push an inbound message">{RECEIVE_CURL}</Code>
           </div>
@@ -278,7 +279,7 @@ function Not() {
   return (
     <section className="not" aria-labelledby="not-title">
       <div className="wrap">
-        <h2 id="not-title">What herald will not become</h2>
+        <h2 id="not-title">What herald will never do</h2>
         <ul>
           {NOT.map((n) => (
             <li key={n.what}>

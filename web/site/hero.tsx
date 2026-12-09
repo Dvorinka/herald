@@ -39,7 +39,7 @@ export function Hero() {
           <h1 id="hero-title">Every step of your mail, announced.</h1>
           <p className="lede">
             herald is an open-source email platform you run yourself. It sends through SES or any SMTP relay, takes in raw mail over
-            HTTPS, and tells your app with a signed webhook every time a message moves.
+            HTTPS or on its own port 25, and tells your app with a signed webhook every time a message moves.
           </p>
           <div className="ctas">
             <CallButton href="#run" onInk>

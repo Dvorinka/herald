@@ -2,15 +2,20 @@
 
 ## Positioning
 
-Herald is a **control plane, not an MTA**. It does not deliver mail itself —
-it hands messages to a delivery provider (SES, SMTP relay, ...) and owns
-everything around that: the API, inbound ingest, events, suppressions, and
-webhooks.
+Herald is **one core with interchangeable transports**. The core is the API,
+durable inbound, the outbox, events, suppressions and webhooks. The
+transports are how mail crosses the edge. Inbound can be an HTTPS push,
+herald's own MX on port 25, a provider's webhook, or an IMAP mailbox.
+Outbound can be SES, any SMTP relay, a provider's API, or herald delivering
+directly. The operator chooses, per domain, and can use several at once. See
+[transports.md](transports.md).
 
-This is deliberate. Running your own deliverability stack (IP warmup, PTR,
-feedback loops, blocklist monitoring) is a full-time job. Providers already
-solved it; Herald owns the part they don't give you — a clean API, durable
-inbound, and first-party events you control.
+The defaults favour the least operational work, which means push in and a
+provider out. Running your own deliverability stack (IP warm-up, PTR,
+feedback loops, blocklist monitoring) is a real job, and providers already do
+it. So direct delivery is an option with a preflight check, not the default.
+Whichever transport carries the mail, herald owns the part providers don't
+give you: a clean API, durable inbound, and first-party events you control.
 
 ## Clean-room policy
 
@@ -25,7 +30,11 @@ APIs are not copyrightable — implementations must be original.
 | CF Email Worker pattern | ours (Invico) | R2-first durability: store raw mail before acknowledging |
 | useSend | AGPL-3.0 | Scope discipline — lean sender baseline. Reference only, no code |
 | Plunk | AGPL-3.0 | v0.2+ roadmap reference only. No code |
-| Reloop | Apache-2.0 + non-compete clause | BYO-SMTP-provider abstraction, `GET /messages/:id/raw` pattern. No code — their clause bans competing products |
+| Reloop | Apache-2.0 plus use restrictions (no hosted service, no competing product) | BYO-SMTP-provider abstraction, `GET /messages/:id/raw` pattern. No code, and don't read it: their clause bans competing products |
+| Cloudflare Email Routing / Email Service | proprietary platform | An inbound source (Worker push) and an outbound provider. Integration only |
+
+What each of them is, how it is built and priced, and where herald differs:
+[competitors/](competitors/README.md).
 
 Rules:
 
@@ -48,6 +57,10 @@ client ──HTTPS──> api (Gin) ──> Postgres (goose migrations, pgx/v5)
                      └─ inbound ingest ──> raw MIME store + event
 ```
 
+Later transports are more goroutines in the same binary, not more services:
+an SMTP listener for the MX and for submission (v0.2), an IMAP poller (v0.4),
+and the `direct` delivery queue (v0.5).
+
 Logging: `slog` JSON. Config: env vars (`.envrc`/direnv locally, compose in
 dev). Migrations: goose, embedded.
 
@@ -66,20 +79,28 @@ client -> POST /v1/emails
 ```
 
 Per-domain provider selection (`emails.provider_id` -> domain default ->
-global default) is modeled now, configurable in v0.2.
+global default) is modeled now, configurable in v0.2. Every provider type
+implements the same interface (send, return the provider's id, class each
+error as transient or permanent), so `http:*`, `cloudflare` and `direct`
+(v0.5) slot in without touching the worker.
 
 ## Inbound path — the important one
 
-No port 25 anywhere. Senders and providers push raw RFC822 to
-`POST /v1/inbound`:
+Port 25 is optional. In v0.1 senders and providers push raw RFC822 to
+`POST /v1/inbound`. Later sources reach the same accept path:
 
 ```
 SES receipt rule -> S3 -> SNS -> Lambda ──┐
                                          ├─> POST /v1/inbound (HMAC auth)
 CF Email Routing -> Worker -> R2 ────────┘        |
+herald MX on :25 (v0.2) ──────────────────────────┤
+provider webhook, IMAP poller (v0.4) ─────────────┤
                                                   v
                                     persist raw MIME FIRST
                                     (DB bytea in v0.1, object storage later)
+                                                  |
+                                                  v
+                  acknowledge: 202 · SMTP 250 · IMAP flag, only now
                                                   |
                                                   v
                               route by envelope recipient -> domain/project
@@ -96,7 +117,9 @@ hosted provider it replaced.
 
 Any provider that can POST raw MIME works: SES+Lambda, Cloudflare Email
 Worker, Mailgun Routes, Purelymail forward, or a 20-line script. The
-contract is the product — herald doesn't care who pushes.
+contract is the product — herald doesn't care who pushes, or whether the
+mail came by push at all. Keep the persist-then-acknowledge logic in one
+function that every source calls, so a new source never re-implements it.
 
 Inbound auth: per-project ingest token (`Authorization: Bearer` or
 `X-Herald-Signature` HMAC). Tokens are shown once, stored hashed.
@@ -113,10 +136,13 @@ Inbound auth: per-project ingest token (`Authorization: Bearer` or
 - `webhook_deliveries` — attempt log, retries, last response
 - `events` — unified event log everything else references
 
-## Non-goals (v0.x)
+## Not planned (v0.x)
 
-- Own MTA / direct MX delivery — providers do the last mile
+The full list with reasons is in
+[ROADMAP.md](../ROADMAP.md#not-planned-yet). In short:
+
 - Workflow/automation engine, visual campaign builder
-- IMAP access, mailbox UI
+- Hosting mailboxes (an IMAP server, webmail). Reading from a mailbox over
+  IMAP is an inbound source (v0.4); serving one is not planned
 - Multi-tenant SaaS billing — single-tenant deployment first; the `projects`
   table keeps the door open without building the house

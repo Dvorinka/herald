@@ -17,7 +17,7 @@ Contents:
 [Cross-cutting tracks](#7-cross-cutting-tracks) ·
 [Data model](#8-data-model) ·
 [Event catalog](#9-event-catalog) ·
-[Non-goals](#non-goals) ·
+[Not planned yet](#not-planned-yet) ·
 [Open questions](#11-open-questions) ·
 [Changing this roadmap](#12-changing-this-roadmap)
 
@@ -42,6 +42,8 @@ What it combines, and from where (ideas only — see the
 | Reloop | Bring-your-own provider per domain; `GET /:id/raw` as the inbound read primitive |
 | Invico's Cloudflare Worker | Store-before-acknowledge durability: herald being down never bounces a sender |
 
+The whole field, and where herald differs from each: [docs/competitors](docs/competitors/README.md).
+
 **North star:** a team replaces Resend with herald in an afternoon, and a year
 later still has every message, every event, and no surprise invoice.
 
@@ -55,12 +57,15 @@ one wins.
 1. **Never lose mail.** Inbound is persisted before it is acknowledged.
    Outbound is persisted before it is attempted. Every state change is an
    append to the event log. A crash at any point is recoverable.
-2. **Control plane, not MTA.** Delivery goes through providers (SES, any SMTP
-   relay) that already solved IP reputation. Herald owns everything around
-   the wire. Own-MTA delivery is a someday option, never a default.
+2. **Any transport, one core.** How mail gets in and out is the operator's
+   choice: HTTPS push or herald's own port 25, SES, any relay, a provider's
+   API or direct delivery. Every transport lands in the same core, so events,
+   suppressions and webhooks never depend on which one carried the mail.
+   Defaults favour the least operational work: push in, a provider out. See
+   [docs/transports.md](docs/transports.md).
 3. **One binary, one database.** No Redis, no queue broker, no second service
-   until measured load proves Postgres can't do the job. The dashboard is
-   embedded in the same binary.
+   until measured load proves Postgres can't do the job. The dashboard and the
+   SMTP and IMAP listeners run in the same binary.
 4. **API first, UI second, both complete.** Every UI action is an API call a
    user could make themselves. Nothing is UI-only.
 5. **Dogfood before release.** Every release is proven in a production app
@@ -160,6 +165,11 @@ Resolution order for which provider delivers a message:
 3. project default provider
 4. instance default provider (from env)
 
+A provider is any outbound transport: `ses`, `smtp` (any relay, or a local
+MTA), `http:<provider>` (v0.5), `cloudflare` (v0.5) or `direct` (v0.5, herald
+delivers to the recipient's MX). The resolution order and failover treat them
+all the same. See [docs/transports.md](docs/transports.md#outbound-providers).
+
 **Failover** (v0.5): a domain may list an ordered fallback chain. A provider
 that returns transient errors for N consecutive attempts is marked degraded
 for a cool-down window and the next provider in the chain is used. Hard
@@ -169,12 +179,14 @@ provider's.
 ### 4.4 Inbound lifecycle
 
 ```
-any pusher (SES+Lambda, CF Email Worker, Mailgun route, script)
-        │  POST /v1/inbound   (ingest token or HMAC)
-        ▼
-  size + auth check ── fail → 4xx, nothing stored
+any source: HTTPS push (v0.1) · herald's MX on :25 (v0.2)
+            provider webhook (v0.4) · IMAP mailbox (v0.4)
         │
-  persist raw MIME + envelope  ─── COMMIT ───►  202 Accepted
+        ▼
+  size + auth check ── fail → refused (4xx / SMTP 5xx), nothing stored
+        │
+  persist raw MIME + envelope  ─── COMMIT ───►  acknowledge
+        │                                       (202 · SMTP 250 · IMAP flag)
         │   (everything below is async and replayable)
         ▼
   parse headers → match recipient → domain → project → route
@@ -190,10 +202,14 @@ any pusher (SES+Lambda, CF Email Worker, Mailgun route, script)
 
 Rules:
 
-- **Durability rule:** the 2xx is sent only after the raw bytes are committed.
-  The pusher is expected to retry on anything else. The CF Worker pattern
-  additionally writes to its own R2 first, so herald being down means delay,
-  never loss.
+- **Durability rule:** the acknowledgement is sent only after the raw bytes
+  are committed. The source retries on anything else: a pusher on a non-2xx,
+  a sending MTA on a `451`, the IMAP poller by leaving the message unflagged.
+  The CF Worker pattern additionally writes to its own R2 first, so herald
+  being down means delay, never loss.
+- Every source goes through the same accept path, so dedupe, routing and
+  events never depend on how the message arrived. `data.source` on the event
+  names it.
 - Processing failures leave `status=failed` with the error; `POST
   /v1/inbound/:id/reprocess` replays from the stored raw message.
 - Raw MIME is stored verbatim — byte-identical retrieval is a tested invariant.
@@ -354,6 +370,12 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 - [ ] `herald` CLI: send, tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
+**Transports** ([docs/transports.md](docs/transports.md))
+- [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
+- [ ] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
+- [ ] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
+- [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
+
 **Packaging**
 - [ ] Multi-arch container image (amd64, arm64) on GHCR, signed
 - [ ] Single static binary releases via GoReleaser
@@ -408,8 +430,10 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] `include: ["raw" | "parsed" | "attachments"]` on inbound webhooks
 - [ ] Threading: link replies to the outbound email they answer; conversation view in UI
 - [ ] Reply detection event `email.replied` on the original outbound message
-- [ ] Spam/virus verdicts surfaced from the pusher (SES verdict headers, Cloudflare) — herald does not scan
-- [ ] Packaged pushers: Cloudflare Worker template, SES Lambda, Mailgun route guide, Postmark inbound guide
+- [ ] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself
+- [ ] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
+- [ ] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete
+- [ ] Packaged pushers and guides: Cloudflare Worker template, SES Lambda
 - [ ] Inbound authentication results: parse `Authentication-Results` (SPF/DKIM/DMARC pass/fail) into metadata
 
 **Exit criteria**
@@ -423,6 +447,8 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] TLS-RPT ingestion; MTA-STS policy hosting helper for receiving domains
 - [ ] Blocklist checks for sending domains and (if dedicated) IPs
 - [ ] Provider failover chains per §4.3, provider health dashboard
+- [ ] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2
+- [ ] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first
 - [ ] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
       delivered by email (via herald), webhook, or Slack-compatible URL
 - [ ] Events table partitioning + aggregate rollups for fast dashboards
@@ -439,7 +465,7 @@ Stable promises, not new surface.
 - [ ] Backup / restore guide and `herald backup verify`
 - [ ] Audit log UI: every admin action, by whom, from where
 - [ ] SSO via OIDC; fine-grained API key scopes per resource
-- [ ] Organizations above projects for agencies (billing-free — see non-goals)
+- [ ] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model
 - [ ] Docs site with guides, API reference from OpenAPI, recipes
 - [ ] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)
@@ -447,10 +473,10 @@ Stable promises, not new surface.
 
 ### Beyond 1.0 — considered, not committed
 
-Each needs a real user asking and a design doc before it moves up.
+Each moves up as soon as someone needs it. Say so in a
+[Discussion](https://github.com/Dvorinka/herald/discussions).
 
-- Own-MTA delivery option using KumoMTA as a commodity engine, IP pools, warm-up schedules
-- More providers: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM adapters
+- High-volume direct delivery: IP pools and warm-up schedules (direct delivery itself is v0.5)
 - Drag-and-drop email editor (MJML-based output) alongside code templates
 - SMS / push as additional channels behind the same event + suppression model
 - Hosted multi-tenant mode for people who want to offer herald to their own clients
@@ -479,7 +505,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
 | **Templates** | Code editor with live preview (desktop/mobile, light/dark), variables panel, versions, test send | v0.2 |
-| **Providers** | Configured providers, credentials (write-only), health | v0.2 → v0.5 |
+| **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |
@@ -574,6 +600,7 @@ append-only once merged.
 | `ingest_tokens` | Inbound push credentials | v0.1 |
 | `domains` | Sending/receiving domains, DNS state, default provider | v0.1 |
 | `providers` | Provider type + encrypted credentials | v0.1 (env) → v0.2 (table) |
+| `inbound_sources` | Inbound transports (smtp, provider, imap) + encrypted credentials + cursor | v0.2 |
 | `emails` | Outbound messages, status, provider message id | v0.1 |
 | `email_recipients` | Per-recipient status (one email, many recipients) | v0.1 |
 | `idempotency_keys` | Key → email id + body hash, 24 h TTL | v0.1 |
@@ -624,26 +651,30 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `webhook.test` | Manual test fire | v0.1 |
 | `webhook.endpoint_disabled` | Auto-disabled after failures | v0.1 |
 
+Transports add no event types. `data.source` on `inbound.*` and
+`data.provider` on `email.*` say which transport carried the message.
+
 ---
 
-## Non-goals
+## Not planned yet
 
-Deliberately out of scope. PRs implementing these will be closed kindly but
-firmly — they are where email platforms go to die.
+Herald says yes to most requests, and the issue tracker is where they start.
+This is the short list of things it isn't building, each with the reason. A
+real use case is how something moves off this list: open a
+[Discussion](https://github.com/Dvorinka/herald/discussions), and a
+maintainer will help write the design doc.
 
-**Never**
-- **Visual workflow / automation builder.** Triggered sends (v0.3) are one event → one email. Multi-step journeys belong in the app that owns the user.
-- **IMAP / POP / JMAP server or a mailbox client.** Herald shows inbound as a message log, not a mailbox.
-- **Accepting SMTP on port 25.** Inbound arrives by authenticated push only.
-- **SaaS billing, plans, metering.** Herald is software you run, not a business in a box.
-- **Phone-home telemetry.** No usage data leaves an operator's instance.
-- **Copied code from AGPL or clause-restricted projects.** See the clean-room policy.
+**Never**, because they break a principle rather than a schedule:
+- **Losing a message to save work.** Store before acknowledging, always (principle 1).
+- **Phone-home telemetry.** No usage data leaves an operator's instance (principle 8).
+- **Copied code from AGPL, clause-restricted or proprietary projects.** See the clean-room policy.
 
-**Not now** (moves only with real demand + a design doc)
-- Own MTA delivery and IP pool management
-- A/B testing, send-time optimisation, predictive analytics
-- Template marketplace, drag-and-drop editor
-- Channels other than email
+**Not planned, and why:**
+- **Visual workflow builder.** Triggered sends (v0.3) are one event → one email; multi-step journeys usually belong in the app that owns the user.
+- **Hosting mailboxes for people** (an IMAP/POP/JMAP server, webmail). Herald reads mailboxes (v0.4) and keeps inbound as a message log; mail servers such as Stalwart host mailboxes well already.
+- **SaaS billing, plans, metering.** Herald is software you run. A hosted multi-tenant mode is listed beyond 1.0.
+- **A/B testing, send-time optimisation, predictive analytics.**
+- **A template marketplace.**
 
 ---
 
@@ -661,6 +692,9 @@ relevant section with the decision.
 | Separate worker process? | Same binary, `herald worker` flag to split when needed | v0.2 |
 | Contact properties typed or free JSONB? | JSONB with an optional declared schema for segment UI | v0.3 |
 | Tracking domain TLS: herald-managed ACME or operator's proxy? | Operator's proxy documented; ACME only if asked | v0.3 |
+| MX listener TLS certificate: files, ACME, or both? | Both: files first, `autocert` when a host name is configured | v0.2 |
+| Spam scoring on the MX source: none, an rspamd hook, or built in? | rspamd over its HTTP API, opt-in; nothing built in | v0.4 |
+| `direct` retry lifetime and per-destination limits | RFC 5321 schedule, 5 days, conservative per-domain concurrency with overrides | v0.5 |
 
 ---
 
@@ -668,5 +702,5 @@ relevant section with the decision.
 
 - Propose changes in a [Discussion](https://github.com/Dvorinka/herald/discussions) first, then a PR editing this file.
 - Moving something into a release needs: the user it serves, the API shape, and what it costs to maintain.
-- Moving something out of **Non-goals** needs a design doc in `docs/design/` and maintainer sign-off.
+- Moving something off **Not planned yet** needs a use case and a design doc in `docs/design/`; a maintainer helps write it.
 - Release scopes are frozen once their first implementation PR merges; additions go to the next release.
