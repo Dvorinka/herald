@@ -46,12 +46,46 @@ test("the dashboard tabs swap the screenshot", async ({ page }) => {
   await expect(panel.getByRole("img", { name: /overview screen/ })).toHaveCount(0);
 });
 
-test("the black and white switch is a toggle", async ({ page }) => {
+test("the black and white switch takes colour out of the whole page", async ({ page }) => {
   await page.goto("./");
-  const sw = page.getByRole("button", { name: "Print it in black and white" });
+  const sw = page.getByRole("button", { name: "Print the whole page in black and white" });
   await expect(sw).toHaveAttribute("aria-pressed", "false");
   await sw.click();
   await expect(sw).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("html")).toHaveAttribute("data-ink-only", "");
+  await sw.click();
+  await expect(page.locator("html")).not.toHaveAttribute("data-ink-only", "");
+});
+
+test("the switchboard follows the route you pick", async ({ page }) => {
+  await page.goto("./");
+  const board = page.locator(".sw-wrap");
+  await page.getByRole("radio", { name: /^Port 25/ }).check();
+  await page.getByRole("radio", { name: /^Direct/ }).check();
+  await expect(page.getByRole("radio", { name: /^Port 25/ })).toBeChecked();
+  await expect(board.locator(".sw-events")).toContainText('{"source": "smtp"}');
+  await expect(board.locator(".sw-events")).toContainText('{"provider": "direct"}');
+  await expect(board.locator(".sw-say")).toContainText("This pair arrives in v0.5.");
+});
+
+test("pressing the trumpet announces the next event", async ({ page }) => {
+  await page.goto("./");
+  const first = page.locator(".ledger li code").first();
+  const before = await first.textContent();
+  await page.getByRole("button", { name: "Sound the call" }).click();
+  await expect(first).not.toHaveText(before ?? "");
+});
+
+test.describe("without JavaScript", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("the page is prerendered and readable", async ({ page }) => {
+    await page.goto("./");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Every step of your mail, announced.");
+    await expect(page.locator(".sw-events")).toContainText('{"source": "push"}');
+    await expect(page.locator(".term")).toContainText("docker compose up -d --build --wait");
+    await expect(page.locator(".term .cmd").first()).toBeVisible();
+  });
 });
 
 test("unknown addresses get the designed 404", async ({ page }) => {

@@ -35,9 +35,8 @@
   </head>
   <body>
     <div id="root"></div>
-    <noscript>
-      <p style="padding: 24px; font-family: system-ui">herald is an open-source, self-hosted email platform. The code and docs are on <a href="https://github.com/Dvorinka/herald">GitHub</a>.</p>
-    </noscript>
+    <!-- #root holds the prerendered page. Without script, show what would otherwise wait for an entrance animation. -->
+    <noscript><style>#root [style*="opacity:0"] { opacity: 1 !important; transform: none !important; } #root .strike { transform: none !important; }</style></noscript>
     <script type="module" src="./main.tsx"></script>
   </body>
 </html>

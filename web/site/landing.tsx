@@ -1,14 +1,21 @@
-import { AnimatePresence, LayoutGroup, motion, useInView } from "motion/react";
+import { AnimatePresence, LayoutGroup, MotionConfig, motion, useInView, useReducedMotion, useScroll, useTransform } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 
+import { Call } from "@/components/brand/call";
 import { Journey, type JourneyStep } from "@/components/brand/devices";
-import { Glyph, QuietTrumpet } from "@/components/brand/marks";
+import { Glyph } from "@/components/brand/marks";
 
 import { NAV, NOT, RECEIVE_CURL, REPO, RUN, SCREENS, SEND_CURL, WEBHOOK_REQUEST, doc, type ScreenId } from "./content";
 import { Bordure, CallButton, Code, Ladder, LineButton, Receipt, Terminal, Tinctures } from "./devices";
 import { Hero } from "./hero";
+import { Routes } from "./routes";
 
-const shots = import.meta.glob<string>("../../docs/web/screens/*.webp", { eager: true, query: "?url", import: "default" });
+// Only the screens the page shows, so the build ships nothing it never loads.
+const shots = import.meta.glob<string>("../../docs/web/screens/{overview,email,inbound-raw,domains,webhooks,palette,phones}-{light,dark}.webp", {
+  eager: true,
+  query: "?url",
+  import: "default",
+});
 const shot = (name: string) => shots[`../../docs/web/screens/${name}.webp`] ?? "";
 
 /** The section in view, for the nav pennant. */
@@ -116,6 +123,8 @@ function How() {
           </p>
         </header>
 
+        <Routes />
+
         <article className="split">
           <div className="split-text">
             <h3>Send</h3>
@@ -195,6 +204,11 @@ function Screen({ id, alt, lazy = true }: { id: string; alt: string; lazy?: bool
 function Dashboard() {
   const [cur, setCur] = useState<ScreenId>("overview");
   const s = SCREENS.find((x) => x.id === cur) ?? SCREENS[0];
+  // The screen lies back on its way in and sits up flat by the time it is read.
+  const stage = useRef<HTMLDivElement>(null);
+  const { scrollYProgress } = useScroll({ target: stage, offset: ["start end", "start 30%"] });
+  const rotateX = useTransform(scrollYProgress, [0, 1], [16, 0]);
+  const scale = useTransform(scrollYProgress, [0, 1], [0.93, 1]);
   return (
     <section className="dash" id="dashboard" aria-labelledby="dash-title">
       <div className="wrap">
@@ -216,13 +230,13 @@ function Dashboard() {
         </div>
 
         <figure className="frame" id="screen-panel" role="tabpanel" aria-labelledby={`tab-${cur}`}>
-          <div className="frame-img">
+          <motion.div ref={stage} className="frame-img" style={{ rotateX, scale, transformPerspective: 1600 }}>
             <AnimatePresence initial={false} mode="popLayout">
               <motion.div key={cur} className="frame-layer" initial={{ opacity: 0, scale: 0.985 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.28, ease: [0.2, 0, 0, 1] }}>
                 <Screen id={s.id} alt={`herald dashboard, ${s.label.toLowerCase()} screen: ${s.caption}`} />
               </motion.div>
             </AnimatePresence>
-          </div>
+          </motion.div>
           <figcaption>{s.caption}</figcaption>
         </figure>
 
@@ -275,6 +289,22 @@ function Run() {
   );
 }
 
+/** Struck from the roll as it scrolls up the screen, in step with the scroll. */
+function Struck({ what, why }: { what: string; why: string }) {
+  const row = useRef<HTMLLIElement>(null);
+  const { scrollYProgress } = useScroll({ target: row, offset: ["start 88%", "start 48%"] });
+  const fade = useTransform(scrollYProgress, [0, 1], [1, 0.5]);
+  return (
+    <li ref={row}>
+      <span className="what">
+        <motion.span style={{ opacity: fade }}>{what}</motion.span>
+        <motion.i className="strike" aria-hidden="true" style={{ scaleX: scrollYProgress }} />
+      </span>
+      <span className="why">{why}</span>
+    </li>
+  );
+}
+
 function Not() {
   return (
     <section className="not" aria-labelledby="not-title">
@@ -282,13 +312,7 @@ function Not() {
         <h2 id="not-title">What herald will never do</h2>
         <ul>
           {NOT.map((n) => (
-            <li key={n.what}>
-              <span className="what">
-                {n.what}
-                <motion.i className="strike" aria-hidden="true" initial={{ scaleX: 0 }} whileInView={{ scaleX: 1 }} viewport={{ once: true, margin: "0px 0px -25% 0px" }} transition={{ duration: 0.6, ease: [0.2, 0, 0, 1] }} />
-              </span>
-              <span className="why">{n.why}</span>
-            </li>
+            <Struck key={n.what} what={n.what} why={n.why} />
           ))}
         </ul>
       </div>
@@ -296,19 +320,27 @@ function Not() {
   );
 }
 
+/** The bookend: the page closes the way it opened, with the call sounding. */
 function Close() {
+  const glyph = useRef<SVGSVGElement>(null);
+  const reduce = useReducedMotion();
   return (
-    <section className="close" aria-labelledby="close-title">
+    <section className="close on-ink" aria-labelledby="close-title">
+      <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
-        <QuietTrumpet />
+        <Glyph ref={glyph} className="close-glyph" />
         <h2 id="close-title">Follow v0.1 as it lands</h2>
         <p>
           The first install replaces a hosted email API for a production app. v0.1 ships once it has carried that app&apos;s mail for
           two weeks without losing or duplicating a message.
         </p>
         <div className="ctas">
-          <CallButton href={doc("ROADMAP.md")}>Read the roadmap</CallButton>
-          <LineButton href={REPO}>View on GitHub</LineButton>
+          <CallButton href={doc("ROADMAP.md")} onInk>
+            Read the roadmap
+          </CallButton>
+          <LineButton href={REPO} onInk>
+            View on GitHub
+          </LineButton>
         </div>
       </div>
     </section>
@@ -343,7 +375,16 @@ function Footer() {
   );
 }
 
-export function Landing() {
+/** The whole page, as both the prerender and the browser render it. */
+export function Site() {
+  return (
+    <MotionConfig reducedMotion="user">
+      <Landing />
+    </MotionConfig>
+  );
+}
+
+function Landing() {
   return (
     <>
       <a className="skip" href="#how">

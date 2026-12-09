@@ -33,14 +33,35 @@ transition) in one gesture, and nothing about it moves to another email tool.
 Idea:        herald announces every step your mail takes; the page is the proclamation.
 Metaphor:    the herald's office: trumpet call, proclamation, tinctures and hatching, the seal.
 Signature:   the call rings out from the mark in the hero; every wavefront delivers one event
-             line to the "what your app hears" ledger. One driver: the call's phase.
+             line to the "what your app hears" ledger. One driver: the call's phase. Pressing
+             the trumpet sounds it on demand: a wavelength rushes out and the next event lands.
 Emotion:     an announcement: crisp, ceremonial, exact.
 Motion verb: ring out, then settle. Things radiate from a source and stamp into place.
 Screenshot:  the ink hero: headline left, the trumpet sounding a dither cone right, the
              ledger catching each announcement.
 ```
 
-The dither appears in the hero only. Everywhere else the mark is quiet.
+The dither appears in the hero and in the closing band, which bookends the page with the
+same call. Everywhere between, the mark is quiet.
+
+### Second pass: "too boring"
+
+The owner found the first build too quiet below the hero: a docs page after a good first
+screen. The second pass keeps the concept and gives every section one thing that moves
+because of the visitor or because of the product's own logic:
+
+- **The switchboard** (How it works): pick a way in and a way out. Wires redraw, a dot of
+  ink travels the chosen route, and the core's two events show the one field that changes
+  (`data.source`, `data.provider`). Until someone picks, it tours the pairs while on screen.
+  Every route carries the milestone it ships in, so nothing claims more than exists.
+- **Print the whole page in black and white**: the switch grays every tincture on the page,
+  hero included, and prints the change down the screen like a print-head pass (view
+  transitions; an instant swap elsewhere).
+- **The dashboard screen** lies back and sits up flat as it scrolls in.
+- **The terminal** types itself out once.
+- **The "never do" list** is struck through in step with the scroll, each phrase dimming as
+  the ink crosses it.
+- **The close** is ink again, with the call sounding from a second mark.
 
 ## System
 
@@ -57,7 +78,11 @@ The dither appears in the hero only. Everywhere else the mark is quiet.
   12 px for code. Nothing else is rounded.
 - **Motion:** Motion (`motion/react`), `ease-out` `cubic-bezier(0.2, 0, 0, 1)`, springs with
   no bounce. One clock per device (the call's animation frame drives the ledger). Journeys and
-  the retry ladder draw once when they enter view. Reduced motion: everything drawn, still.
+  the retry ladder draw once when they enter view; the dashboard tilt and the strikes follow
+  the scroll. Reduced motion: everything drawn, still, struck and flat; no tour, no typing.
+- **Rendering:** the build prerenders the page into `index.html` (`vite.site.config.ts`) and
+  the browser hydrates it, so the first paint, crawlers and visitors without script get the
+  whole page. Entrance states that start hidden are shown again under `<noscript>`.
 - **Interaction:** primary buttons carry the glyph, whose call arcs sound on hover and focus;
   nav links get the swallowtail pennant underline (the dashboard's nav device), which follows
   the section in view; the status section has a real "print it in black and white" toggle.
@@ -69,6 +94,8 @@ The dither appears in the hero only. Everywhere else the mark is quiet.
                   [H1 cols 1-7        ][glyph))) dither cone >>>>]
                   [copy, CTAs         ][ledger card             ]
 2 how it works    [h2 + intro, cols 1-6]
+                  [ways in ]~~wires~~[ ink core: parts, events ]~~wires~~[ways out]
+                  [the sentence for the chosen pair, and its milestone]
                   [code cols 1-6 ][journey cols 7-12]  send
                   [journey 1-6   ][code 7-12        ]  receive
                   [ladder cols 1-12, headers code below]  notify
@@ -81,7 +108,8 @@ The dither appears in the hero only. Everywhere else the mark is quiet.
 5 run it          [terminal card 1-7][facts dl 8-12]
 6 not             [index list: big phrase | one line why], each phrase struck through in
                   ink as it scrolls in
-7 close + footer  [statement + two buttons][lockup, links]
+7 close (ink)     [statement + two buttons, cols 1-6][mark))) call >>>>>>>>>]
+  footer          [lockup, links]
 ```
 
 Genericness check: a generic take would be a centred hero with a gradient, three feature cards
@@ -109,6 +137,16 @@ Production build, `vite preview`, Playwright with the system Chrome; two passes.
   the stage); the black-and-white switch reused the dashboard's `.mono` class and turned the
   legend monospace; cURL lines broke mid-URL on phones.
 - Accessory removed: the blur on ledger rows entering. Opacity and a short slide carry it.
+
+Second pass, same setup plus a throttled phone:
+
+- Desktop LCP 0.12 s (the h1), throttled phone LCP 0.97 s (was 1.7 s before the prerender),
+  CLS 0, 60 fps scrolling. No console errors, no axe violations, skip link first.
+- The build emits only the screenshots the page shows (14, was 20).
+- Fixed: the trumpet's label sat inside the cone and could not be read, so it moved under
+  the mark on a solid ground; the closing call ran behind the phone copy (masked to the
+  band beside the mark); the screen's tilt pivoted at the top and covered its caption (now
+  the bottom).
 
 Self-score from the screenshots (no separate critic): design 8, usability 8.5, creativity 8,
 content 8. What would raise it: real traffic numbers once v0.1 runs in production instead
