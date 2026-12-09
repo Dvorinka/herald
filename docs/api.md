@@ -92,7 +92,8 @@ Suppression is checked on every send; suppressed recipients fail fast with
 - `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events` and
   `description`; a changed URL passes the same SSRF validation as creation
 - `POST /v1/webhook-endpoints/:id/rotate-secret` — returns the replacement
-  `secret` once and keeps the replaced secret as a second signature for 24 h
+  `secret` once and keeps every replaced secret as an additional signature for
+  24 h
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
 - `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
 - `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
@@ -106,11 +107,14 @@ their own network can allow exact hostnames, IPs or CIDRs with
 
 Signature: Standard Webhooks scheme — `webhook-id`, `webhook-timestamp`,
 `webhook-signature` headers, HMAC-SHA256 over `{id}.{timestamp}.{body}`.
-During the 24 h rotation grace, `webhook-signature` carries the current and
-replaced signatures as one space-delimited list, in that order; consumers accept
-the request when either signature verifies. The endpoint's
-`old_secret_expires_at` is non-null only while that grace is active. Secrets are
-encrypted at rest and never returned after the create or rotate response.
+During a rotation grace, `webhook-signature` carries the current signature
+first, followed by every unexpired replaced secret's signature as one
+space-delimited list. That is normally two signatures; back-to-back rotations
+can produce more so no already advertised grace is shortened. Consumers accept
+the request when any signature verifies. The endpoint's
+`old_secret_expires_at` is the latest active rotation expiry and null when no
+rotation is active. Secrets are encrypted at rest and never returned after the
+create or rotate response.
 
 Retries are immediate, then 5 s, 5 m, 30 m, 2 h, 5 h, 10 h and 10 h. An
 endpoint that fails continuously for five days is disabled and herald records

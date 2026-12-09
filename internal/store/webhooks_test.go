@@ -82,11 +82,47 @@ func TestRotateWebhookEndpointSecretKeepsBoundedPredecessor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got.SecretEncrypted) != "new sealed" || string(got.PreviousSecretEncrypted) != "sealed" {
-		t.Fatalf("rotation secrets: current %q previous %q", got.SecretEncrypted, got.PreviousSecretEncrypted)
+	if string(got.SecretEncrypted) != "new sealed" {
+		t.Fatalf("rotation current secret %q", got.SecretEncrypted)
 	}
 	if got.PreviousSecretExpiresAt == nil || !got.PreviousSecretExpiresAt.Equal(expiresAt) {
 		t.Fatalf("previous secret expiry %v, want %s", got.PreviousSecretExpiresAt, expiresAt)
+	}
+
+	secondExpiry := expiresAt.Add(time.Hour)
+	got, err = s.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, []byte("newest sealed"), secondExpiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got.SecretEncrypted) != "newest sealed" || got.PreviousSecretExpiresAt == nil || !got.PreviousSecretExpiresAt.Equal(secondExpiry) {
+		t.Fatalf("second rotation: current %q expiry %v", got.SecretEncrypted, got.PreviousSecretExpiresAt)
+	}
+	rows, err := pool.Query(ctx, `
+		SELECT secret_encrypted, expires_at FROM webhook_endpoint_previous_secrets
+		WHERE endpoint_id = $1 ORDER BY created_at, id`, ep.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var retained []string
+	var expiries []time.Time
+	for rows.Next() {
+		var secret []byte
+		var expiry time.Time
+		if err := rows.Scan(&secret, &expiry); err != nil {
+			t.Fatal(err)
+		}
+		retained = append(retained, string(secret))
+		expiries = append(expiries, expiry)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(retained) != 2 || retained[0] != "sealed" || retained[1] != "new sealed" {
+		t.Fatalf("retained predecessor ciphertexts %q, want both overlapping rotations", retained)
+	}
+	if len(expiries) != 2 || !expiries[0].Equal(expiresAt) || !expiries[1].Equal(secondExpiry) {
+		t.Fatalf("retained predecessor expiries %v", expiries)
 	}
 	if _, err := s.RotateWebhookEndpointSecret(ctx, projectID, "we_missing", []byte("x"), expiresAt); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("missing endpoint rotation error %v, want ErrNotFound", err)

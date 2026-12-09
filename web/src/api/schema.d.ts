@@ -340,7 +340,7 @@ export interface paths {
         put?: never;
         /**
          * Rotate the endpoint signing secret
-         * @description Generates a new secret, returns it once, and keeps the replaced secret as a second signature for 24 hours. Consumers must accept either space-delimited signature during that window.
+         * @description Generates a new secret and returns it once. Every replaced secret remains as an additional signature for 24 hours, so overlapping rotations can produce more than two space-delimited signatures. Consumers must accept the webhook when any signature verifies.
          */
         post: operations["rotateWebhookEndpointSecret"];
         delete?: never;
@@ -781,7 +781,7 @@ export interface components {
             failing_since?: string | null;
             /**
              * Format: date-time
-             * @description While non-null and in the future, deliveries carry signatures from both the current and replaced secrets. Null when no rotation is active.
+             * @description Latest active rotation grace expiry. While non-null and in the future, deliveries carry the current signature plus every unexpired replaced secret's signature. Null when no rotation is active.
              */
             old_secret_expires_at?: string | null;
             /**

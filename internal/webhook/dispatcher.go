@@ -85,9 +85,12 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 	start := time.Now()
 	sec, err := secret.Open(d.secretKey, endpoint.SecretEncrypted)
 	secrets := []string{string(sec)}
-	if err == nil && endpoint.PreviousSecretEncrypted != nil && endpoint.PreviousSecretExpiresAt != nil && start.Before(*endpoint.PreviousSecretExpiresAt) {
+	for _, rotated := range endpoint.PreviousSecrets {
+		if err != nil || !start.Before(rotated.ExpiresAt) || bytes.Equal(rotated.SecretEncrypted, endpoint.SecretEncrypted) {
+			continue
+		}
 		var previous []byte
-		previous, err = secret.Open(d.secretKey, endpoint.PreviousSecretEncrypted)
+		previous, err = secret.Open(d.secretKey, rotated.SecretEncrypted)
 		if err == nil {
 			secrets = append(secrets, string(previous))
 		}

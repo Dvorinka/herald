@@ -328,7 +328,10 @@ func TestWebhookEndpointUpdateAndSecretRotation(t *testing.T) {
 		t.Fatalf("get after rotation exposes a secret or failed: %d %s", rec.Code, rec.Body)
 	}
 	var currentSecret, previousSecret []byte
-	if err := d.DB.QueryRow(context.Background(), `SELECT secret_encrypted, previous_secret_encrypted FROM webhook_endpoints WHERE id = $1`, created.ID).Scan(&currentSecret, &previousSecret); err != nil {
+	if err := d.DB.QueryRow(context.Background(), `SELECT secret_encrypted FROM webhook_endpoints WHERE id = $1`, created.ID).Scan(&currentSecret); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT secret_encrypted FROM webhook_endpoint_previous_secrets WHERE endpoint_id = $1`, created.ID).Scan(&previousSecret); err != nil {
 		t.Fatal(err)
 	}
 	if string(currentSecret) == rotated.Secret || string(previousSecret) == created.Secret {

@@ -504,7 +504,7 @@ paths:
       tags: [webhooks]
       operationId: rotateWebhookEndpointSecret
       summary: Rotate the endpoint signing secret
-      description: Generates a new secret, returns it once, and keeps the replaced secret as a second signature for 24 hours. Consumers must accept either space-delimited signature during that window.
+      description: Generates a new secret and returns it once. Every replaced secret remains as an additional signature for 24 hours, so overlapping rotations can produce more than two space-delimited signatures. Consumers must accept the webhook when any signature verifies.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1143,7 +1143,7 @@ components:
         old_secret_expires_at:
           type: [string, "null"]
           format: date-time
-          description: While non-null and in the future, deliveries carry signatures from both the current and replaced secrets. Null when no rotation is active.
+          description: Latest active rotation grace expiry. While non-null and in the future, deliveries carry the current signature plus every unexpired replaced secret's signature. Null when no rotation is active.
         disable_at:
           type: [string, "null"]
           format: date-time
