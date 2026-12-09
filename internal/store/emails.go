@@ -279,34 +279,68 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 	return e, nil
 }
 
-// ListEmails pages newest first. q is intentionally simple v0.1 search over
+// EmailFilter carries the exact v0.1 email-list filters plus the free-text q.
+type EmailFilter struct {
+	Status   string
+	Q        string
+	TagKey   string
+	TagValue string
+	To       string
+	After    *time.Time
+	Before   *time.Time
+	Cursor   string
+	Limit    int
+}
+
+// ListEmails pages newest first. Q is intentionally simple v0.1 search over
 // sender, subject, recipient and tag values; it is not a search engine.
-func (s *Store) ListEmails(ctx context.Context, projectID, status, q, cursor string, limit int) ([]Email, string, error) {
+func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
-	if status != "" {
-		args = append(args, status)
+	if filter.Status != "" {
+		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
-	if q != "" {
-		args = append(args, "%"+q+"%")
+	if filter.TagKey != "" {
+		args = append(args, filter.TagKey, filter.TagValue)
+		where += fmt.Sprintf(" AND tags ->> $%d::text = $%d::text", len(args)-1, len(args))
+	}
+	if filter.To != "" {
+		args = append(args, filter.To)
+		where += fmt.Sprintf(` AND EXISTS (
+			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.kind = 'to' AND lower(r.address) = lower($%d::text)
+		)`, len(args))
+	}
+	if filter.After != nil {
+		args = append(args, *filter.After)
+		where += fmt.Sprintf(" AND created_at >= $%d", len(args))
+	}
+	if filter.Before != nil {
+		args = append(args, *filter.Before)
+		where += fmt.Sprintf(" AND created_at < $%d", len(args))
+	}
+	if filter.Q != "" {
+		args = append(args, "%"+filter.Q+"%")
 		n := len(args)
-		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR tags::text ILIKE $%d OR EXISTS (
+		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR EXISTS (
+			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
+		) OR EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
 		))`, n, n, n, n)
 	}
-	if cursor != "" {
+	if filter.Cursor != "" {
 		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {
 			return nil, "", err
 		}
 		if !exists {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
+		args = append(args, filter.Cursor)
 		where += fmt.Sprintf(" AND id < $%d", len(args))
 	}
 	args = append(args, limit+1)

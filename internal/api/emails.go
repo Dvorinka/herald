@@ -204,8 +204,58 @@ func pageLimit(c *gin.Context) int {
 	return q.Limit
 }
 
+func parseCreatedBound(raw string) (time.Time, error) {
+	if t, err := time.Parse(time.DateOnly, raw); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
+
+func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
+	filter := store.EmailFilter{
+		Status: c.Query("status"), Q: c.Query("q"), Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
+	if raw, present := c.GetQuery("tag"); present {
+		key, value, ok := strings.Cut(raw, "=")
+		if !ok || key == "" || value == "" {
+			fail(c, http.StatusBadRequest, "invalid_filter", "tag must be an exact key=value pair.")
+			return filter, false
+		}
+		filter.TagKey, filter.TagValue = key, value
+	}
+	if raw, present := c.GetQuery("to"); present {
+		addresses, err := parseAddressList([]string{raw})
+		if err != nil || len(addresses) != 1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "to must be one valid email address.")
+			return filter, false
+		}
+		filter.To = addresses[0]
+	}
+	for _, param := range []string{"after", "before"} {
+		raw, present := c.GetQuery(param)
+		if !present {
+			continue
+		}
+		bound, err := parseCreatedBound(raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_filter", param+" must be an RFC 3339 timestamp or YYYY-MM-DD.")
+			return filter, false
+		}
+		if param == "after" {
+			filter.After = &bound
+		} else {
+			filter.Before = &bound
+		}
+	}
+	return filter, true
+}
+
 func (h *handlers) listEmails(c *gin.Context) {
-	emails, next, err := h.store.ListEmails(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), c.Query("cursor"), pageLimit(c))
+	filter, ok := emailListFilter(c)
+	if !ok {
+		return
+	}
+	emails, next, err := h.store.ListEmails(c.Request.Context(), keyOf(c).ProjectID, filter)
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

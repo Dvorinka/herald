@@ -64,6 +64,20 @@ function find<T extends { id: string }>(items: T[], id: string, what: string): T
   return x;
 }
 
+function createdBound(url: URL, name: "after" | "before"): number | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return null;
+  const parts = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2})))?$/.exec(raw);
+  const year = Number(parts?.[1]);
+  const month = Number(parts?.[2]);
+  const day = Number(parts?.[3]);
+  const validDate = parts !== null && new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day && month >= 1 && month <= 12;
+  const validTime = parts?.[4] === undefined || (Number(parts[4]) < 24 && Number(parts[5]) < 60 && Number(parts[6]) < 60 && (parts[7] === undefined || (Number(parts[8]) < 24 && Number(parts[9]) < 60)));
+  const ms = validDate && validTime && parts ? Date.parse(parts[4] === undefined ? `${raw}T00:00:00Z` : raw) : Number.NaN;
+  if (Number.isNaN(ms)) throw new HttpError(400, "invalid_filter", `${name} must be an RFC 3339 timestamp or YYYY-MM-DD.`);
+  return ms;
+}
+
 const isObj = (v: unknown): v is object => typeof v === "object" && v !== null;
 /** One field of a parsed JSON body, still unchecked. */
 const field = (v: object, k: string): unknown => (k in v ? Reflect.get(v, k) : undefined);
@@ -100,10 +114,24 @@ const routes: Route[] = [
     const s = storeFor(req);
     const status = url.searchParams.get("status");
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const rawTag = url.searchParams.get("tag");
+    const sep = rawTag?.indexOf("=") ?? -1;
+    if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
+    const tag: readonly [string, string] | null = rawTag === null ? null : [rawTag.slice(0, sep), rawTag.slice(sep + 1)];
+    const toFilter = url.searchParams.get("to");
+    if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
+    const after = createdBound(url, "after");
+    const before = createdBound(url, "before");
     const list = s.emails
       .map((e) => settle(s, e))
       .filter((e) => !status || e.status === status)
-      .filter((e) => !q || [e.from, e.subject, ...e.to, ...Object.values(e.tags), e.id].some((x) => x.toLowerCase().includes(q)))
+      .filter((e) => !tag || e.tags[tag[0]] === tag[1])
+      .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
+      .filter((e) => {
+        const created = new Date(e.created_at).getTime();
+        return (after === null || created >= after) && (before === null || created < before);
+      })
+      .filter((e) => !q || [e.from, e.subject, ...e.to, ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q)))
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
