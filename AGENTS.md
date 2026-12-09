@@ -1,6 +1,6 @@
 # Agent notes — herald
 
-Read `PROMPT.md` first (mission + current milestone), then `docs/`.
+Read `PROMPT.md` first, then `ROADMAP.md` and `docs/`.
 
 ## Non-negotiables
 
@@ -28,8 +28,8 @@ Design: `docs/design/system.md` and `docs/design/ui.md`.
 | `api/openapi.yaml` | The contract. Backend and dashboard both follow it; change it first. |
 | `docs/transports.md` | Every way mail gets in and out. A new source or provider follows its checklist. |
 | `docs/competitors/` | What Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare do, and what herald learns from them (ideas only). |
-| `cmd/herald/` | The binary: `serve`, `migrate up\|down\|status`, `init <slug>`. Env config in `config.go`. |
-| `internal/api/` | Gin. `router.go` registers routes; `middleware.go` has the error shape (`fail`), request ids, access log, recovery, API-key auth (`authenticate`, `need(scope)`, `keyOf(c).ProjectID`). One file per feature. |
+| `cmd/herald/` | The binary: `serve`, `migrate up\|down\|status`, `init <slug>`. Env config in `cmd/herald/config.go`. |
+| `internal/api/` | Gin. `internal/api/router.go` registers routes; `internal/api/middleware.go` has the error shape (`fail`), request ids, access log, recovery, API-key auth (`authenticate`, `need(scope)`, `keyOf(c).ProjectID`). One file per feature. |
 | `internal/store/` | pgx queries, handwritten, one file per entity. `ErrNotFound`, `ErrExists`. |
 | `internal/apikey/`, `internal/id/` | Key generation and hashing; prefixed, time-sorted ids (`id.New("em")`). |
 | `migrations/` | goose SQL, embedded, timestamped. The base migration holds the shared tables: `projects`, `api_keys`, `events`. |
@@ -44,7 +44,7 @@ Backend and dashboard work can run in parallel once step 1 is merged.
    `just web-generate`. Keep its `x-herald-since`.
 2. **Backend.** Tables in a new migration (`just migration <name>`), queries
    in `internal/store/<entity>.go`, handlers in `internal/api/<feature>.go`,
-   routes in `router.go` behind `need(<scope>)`, scoped by
+   routes in `internal/api/router.go` behind `need(<scope>)`, scoped by
    `keyOf(c).ProjectID`. Errors go through `fail` with a stable `code`.
    Add a test against `testdb.New(t)` that fails without the handler.
    `TestRoutesAreInTheSpec` fails for any `/v1` route the spec lacks.
@@ -54,8 +54,8 @@ Backend and dashboard work can run in parallel once step 1 is merged.
 
 ## Parallel tracks
 
-The v0.1 tracks in `PROMPT.md` (send, outbox, inbound, suppressions,
-webhooks, domains) each own their tables, their migration file, their
+The current release's tracks in `PROMPT.md` and `ROADMAP.md`
+each own their tables, their migration file, their
 `internal/store` and `internal/api` files. Shared and owned by nobody:
 the base tables, the middleware, and the error shape. Change those in their
 own small PR, not inside a feature.

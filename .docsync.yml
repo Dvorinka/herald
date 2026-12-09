@@ -1,0 +1,26 @@
+# docsync scans prose for repo paths and env vars. These references are
+# intentionally outside .env.example or this repo's file tree.
+ignore:
+  # Local env file is gitignored; docs may name it.
+  - .env
+  # CI/tool env, not local .env inputs.
+  - BASE_URL    # Vite's import.meta.env.BASE_URL
+  - CHROME      # docs/design/render.sh override
+  - CI          # set by GitHub Actions and `pnpm e2e`
+  - SCALE       # docs/design/render.sh override
+  - HERALD_ADDR # read through loadConfig's getenv parameter
+  # docker-compose service env, not host .env.
+  - POSTGRES_DB
+  - POSTGRES_PASSWORD
+  - POSTGRES_USER
+  # Build outputs referenced by docs but generated, not committed.
+  - dist-site
+  - web/dist-site
+  # Paths inside docs/competitors that belong to the projects being studied.
+  - api/README.md
+  - apps/api/package.json
+  - apps/smtp-server/package.json
+  - examples
+  - llms.txt
+  # `just --list` is valid; docsync treats --list as a recipe name.
+  - just --list
