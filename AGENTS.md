@@ -16,7 +16,10 @@ Read `PROMPT.md` first (mission + current milestone), then `docs/`.
 ## Stack
 
 Go + Gin + pgx/v5 + goose + slog + Docker Compose + just + direnv.
-API-first; no frontend until v0.2.
+API-first. The dashboard in `web/` (React, Vite, Tailwind, shadcn/ui on
+Base UI, Motion) only calls the public API; its client is generated from
+`api/openapi.yaml`, so a screen never needs an endpoint the spec lacks.
+Design: `docs/design/system.md` and `docs/design/ui.md`.
 
 ## Merge
 
@@ -28,3 +31,6 @@ subject). Do not use merge commits or rebase-merge.
 `go build ./... && go vet ./... && go test ./...` + `goose up/down` on a
 scratch DB + smoke the two paths (send via smtp adapter to local sink,
 inbound .eml round-trip byte-identical).
+
+Dashboard changes: `just web-check` (generated client in sync, oxlint,
+types, vitest, build, Playwright at 1440 and 390 px in both themes).

@@ -1,0 +1,43 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const P = "/p/acme-billing";
+const SCREENS: [name: string, path: string, ready: string][] = [
+  ["overview", `${P}/overview`, "attn-card"],
+  ["emails", `${P}/emails`, "emails-table"],
+  ["email", `${P}/emails/em_2xK9fQ7mRw4k`, "timeline"],
+  ["inbound", `${P}/inbound`, "inbound-table"],
+  ["inbound message", `${P}/inbound/in_5Tg8wQ2nHk3c`, "notice"],
+  ["domains", `${P}/domains`, "verify"],
+  ["webhooks", `${P}/webhooks`, "inspector"],
+  ["setup", `${P}/setup`, "setup"],
+  ["empty project", "/p/northwind/overview", "attn-setup"],
+];
+
+function watchErrors(page: Page) {
+  const errors: string[] = [];
+  page.on("console", (m) => {
+    if (m.type() === "error") errors.push(m.text());
+  });
+  page.on("pageerror", (e) => errors.push(String(e)));
+  return errors;
+}
+
+for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+  for (const theme of ["light", "dark"] as const) {
+    test.describe(`${w}px ${theme}`, () => {
+      test.use({ viewport: { width: w, height: h }, colorScheme: theme });
+      for (const [name, path, ready] of SCREENS) {
+        test(`${name} renders without errors or sideways scroll`, async ({ page }) => {
+          const errors = watchErrors(page);
+          await page.goto(`${path}?theme=${theme}`);
+          await expect(page.getByTestId(ready).first()).toBeVisible();
+          await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+          await page.waitForLoadState("networkidle");
+          const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+          expect(scroll).toBeLessThanOrEqual(inner);
+          expect(errors).toEqual([]);
+        });
+      }
+    });
+  }
+}

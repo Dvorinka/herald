@@ -1,0 +1,109 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/inter/wght.css";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "./styles/tokens.css";
+@import "./styles/herald.css" layer(components);
+
+/* `.table` is herald's component class (herald.css); Tailwind's `table` utility would
+   override its phone stacking from the utilities layer. */
+@source not inline("table");
+
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* herald tokens as Tailwind utilities (bg-bg-sunken, text-fg-muted, text-gules-text, rounded-xl, text-sm ...) */
+@theme inline {
+  --font-heading: var(--font-sans);
+
+  --text-2xs: 11px;  --text-2xs--line-height: 16px;
+  --text-xs: 12px;   --text-xs--line-height: 18px;
+  --text-sm: 13px;   --text-sm--line-height: 20px;
+  --text-md: 14px;   --text-md--line-height: 22px;
+  --text-base: 14px; --text-base--line-height: 22px;
+  --text-lg: 16px;   --text-lg--line-height: 24px;
+  --text-xl: 20px;   --text-xl--line-height: 28px;
+  --text-2xl: 24px;  --text-2xl--line-height: 30px;
+  --text-3xl: 30px;  --text-3xl--line-height: 36px;
+  --text-4xl: 44px;  --text-4xl--line-height: 48px;
+  --text-5xl: 72px;  --text-5xl--line-height: 72px;
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+
+  --color-bg: var(--bg);
+  --color-bg-sunken: var(--bg-sunken);
+  --color-bg-raised: var(--bg-raised);
+  --color-bg-hover: var(--bg-hover);
+  --color-bg-selected: var(--bg-selected);
+  --color-bg-inverse: var(--bg-inverse);
+  --color-fg: var(--fg);
+  --color-fg-muted: var(--fg-muted);
+  --color-fg-subtle: var(--fg-subtle);
+  --color-fg-faint: var(--fg-faint);
+  --color-fg-inverse: var(--fg-inverse);
+  --color-border-strong: var(--border-strong);
+  --color-hero-bg: var(--hero-bg);
+  --color-hero-fg: var(--hero-fg);
+  --color-hero-muted: var(--hero-muted);
+  --color-argent: var(--argent);
+  --color-azure: var(--azure);
+  --color-vert: var(--vert);
+  --color-or: var(--or);
+  --color-gules: var(--gules);
+  --color-purpure: var(--purpure);
+  --color-gules-text: var(--gules-text);
+  --color-vert-text: var(--vert-text);
+  --color-or-text: var(--or-text);
+
+  /* shadcn/ui names, mapped onto herald tokens */
+  --color-background: var(--bg);
+  --color-foreground: var(--fg);
+  --color-card: var(--bg);
+  --color-card-foreground: var(--fg);
+  --color-popover: var(--bg-raised);
+  --color-popover-foreground: var(--fg);
+  --color-primary: var(--bg-inverse);
+  --color-primary-foreground: var(--fg-inverse);
+  --color-secondary: var(--bg-hover);
+  --color-secondary-foreground: var(--fg);
+  --color-muted: var(--bg-hover);
+  --color-muted-foreground: var(--fg-muted);
+  --color-accent: var(--bg-hover);
+  --color-accent-foreground: var(--fg);
+  --color-destructive: var(--gules-text);
+  --color-border: var(--border);
+  --color-input: var(--border-strong);
+  --color-ring: var(--ring);
+}
+
+@layer base {
+  * { @apply border-border; }
+  html, body, #root { height: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--font-sans);
+    font-feature-settings: var(--font-features);
+    font-size: var(--text-md);
+    line-height: var(--leading-md);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1, h2, h3 { text-wrap: balance; font-weight: 600; letter-spacing: -0.011em; }
+  p { text-wrap: pretty; }
+  code, kbd, pre { font-family: var(--font-mono); font-feature-settings: normal; }
+  :focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0ms !important; animation-duration: 0ms !important; }
+}

@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+
+import { stores } from "../../mock/data";
+
+import { verifyCopy } from "./domains";
+import { emailJourney } from "./email";
+import { inboundJourney } from "./inbound-message";
+import { fuseDays, slots } from "./webhooks";
+
+const acme = stores.get("acme-billing");
+if (!acme) throw new Error("mock store missing");
+
+describe("emailJourney", () => {
+  it("ends a hard bounce on a red terminal step with the SMTP code", () => {
+    const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4k");
+    if (!e) throw new Error("pinned email missing");
+    const steps = emailJourney(e, acme.events.get(e.id) ?? []);
+    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sent", "Bounced"]);
+    expect(steps.at(-1)).toMatchObject({ state: "terminal", tincture: "gules", meta: "550 5.1.1, hard" });
+  });
+});
+
+describe("inboundJourney", () => {
+  it("stops at the failing part and leaves routing unreached", () => {
+    const m = acme.inbound.find((x) => x.id === "in_5Tg8wQ2nHk3c");
+    if (!m) throw new Error("pinned inbound missing");
+    const steps = inboundJourney(m, acme.events.get(m.id) ?? []);
+    expect(steps.map((s) => s.state)).toEqual(["done", "done", "terminal", "pending"]);
+    expect(steps[2]).toMatchObject({ label: "Parse failed", meta: "part 1.2", tincture: "gules" });
+  });
+});
+
+const domain = (name: string) => {
+  const d = acme.domains.find((x) => x.name === name);
+  if (!d) throw new Error(`${name} missing`);
+  return { d, records: acme.records.get(d.id) ?? [] };
+};
+
+describe("verifyCopy", () => {
+  it("names the one missing record", () => {
+    const { d, records } = domain("news.acme.test");
+    expect(verifyCopy(d, records).title).toBe("DKIM key 3 is missing");
+  });
+  it("says verified when nothing is outstanding", () => {
+    const { d, records } = domain("mail.acme.test");
+    expect(verifyCopy(d, records).title).toBe("mail.acme.test is verified");
+  });
+});
+
+describe("webhook devices", () => {
+  const now = Date.parse("2026-12-08T18:42:00Z");
+  it("burns the fuse from the first failure", () => {
+    const since = new Date(now - (2 * 60 + 14) * 60_000).toISOString();
+    const until = new Date(Date.parse(since) + 5 * 86_400_000).toISOString();
+    const days = fuseDays(since, until, now);
+    expect(days).toHaveLength(5);
+    expect(days[0]?.used).toBeCloseTo(134 / 1440, 3);
+    expect(days.slice(1).every((d) => d.used === 0)).toBe(true);
+  });
+  it("marks a slot red while anything in it is still failing", () => {
+    const ep = acme.endpoints[0];
+    if (!ep) throw new Error("endpoint missing");
+    const at = (minAgo: number) => new Date(now - minAgo * 60_000).toISOString();
+    const base = acme.deliveries[0];
+    if (!base) throw new Error("delivery missing");
+    const ticks = slots([{ ...base, created_at: at(5), status: "retrying" }, { ...base, created_at: at(20), status: "delivered" }], now);
+    expect(ticks).toHaveLength(96);
+    expect(ticks.at(-1)?.tincture).toBe("gules");
+    expect(ticks.at(-2)?.tincture).toBe("vert");
+    expect(ticks.at(-3)?.tincture).toBe("none");
+  });
+});

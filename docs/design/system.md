@@ -489,7 +489,7 @@ Target is WCAG 2.2 AA (ROADMAP v1.0); the system is built to it from v0.2.
 
 ## 13. Components
 
-Mapped to shadcn/ui primitives (Radix underneath). "Custom" means a herald
+Mapped to shadcn/ui primitives (the `base-nova` style, Base UI underneath). "Custom" means a herald
 component composed from primitives; every one is justified by a screen in
 ui.md.
 

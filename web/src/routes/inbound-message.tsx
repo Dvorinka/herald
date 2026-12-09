@@ -1,0 +1,317 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { Download, RotateCw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useParams } from "react-router";
+import { toast } from "sonner";
+
+import { ApiError, type Schemas } from "@/api/client";
+import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { CopyButton } from "@/components/brand/copy-button";
+import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
+import { Mark, Status } from "@/components/brand/marks";
+import { CurlButton, ErrorState, Loading, PageHead, Tabs } from "@/components/common";
+import { Timeline } from "@/components/timeline";
+import { Button } from "@/components/ui/button";
+import { formatBytes, formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { mimeLines } from "@/lib/mime";
+import { useFirstTime } from "@/lib/motion";
+import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
+
+type Msg = Schemas["Inbound"];
+type Ev = Schemas["Event"];
+
+const step = (key: string, label: string, state: JourneyStep["state"], status: string, meta?: string, tincture?: JourneyStep["tincture"]): JourneyStep => ({
+  key, label, state, status, ...(meta ? { meta } : {}), ...(tincture ? { tincture } : {}),
+});
+
+/** Received, stored, parsed, routed: where this message got to (ui.md section 3.4). */
+export function inboundJourney(m: Msg, events: Ev[]): JourneyStep[] {
+  const time = (t: Ev["type"]) => {
+    const x = events.find((e) => e.type === t);
+    return x ? formatTime(x.created_at) : undefined;
+  };
+  const received = step("rcv", "Received", "done", "ok", time("inbound.received"));
+  const stored = step("sto", "Stored, 202 sent", "done", "ok", time("inbound.stored"));
+  const parseFailed = m.error?.code === "parse_failed";
+  const routeFailed = m.error?.code === "route_failed";
+  const parsed = parseFailed
+    ? step("prs", "Parse failed", "terminal", "failed", m.error?.part ? `part ${m.error.part}` : undefined, "gules")
+    : m.status === "received"
+      ? step("prs", "Parsed", "pending", "pending", "waiting")
+      : step("prs", "Parsed", "done", "ok", `${m.parts.length} parts`);
+  const routed = routeFailed
+    ? step("rte", "Route failed", "terminal", "failed", m.route ?? "no answer", "gules")
+    : m.status === "routed"
+      ? step("rte", "Routed", "terminal", "routed", m.route ?? undefined, "vert")
+      : step("rte", "Route", "pending", "pending", "not reached");
+  return [received, stored, parsed, routed];
+}
+
+function RawView({ raw, failingPart, expected }: { raw: RawMessage; failingPart: string | null; expected: string }) {
+  const lines = useMemo(() => mimeLines(raw.text), [raw.text]);
+  // ponytail: renders up to 4,000 lines without virtualising; the download has the rest.
+  const shown = lines.slice(0, 4000);
+  const first = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    first.current?.scrollIntoView({ block: "center" });
+  }, []);
+  const match = raw.sha256 === null ? null : raw.sha256 === expected;
+  const isBad = (l: (typeof lines)[number]) => failingPart !== null && l.kind === "header" && l.part === failingPart;
+  const firstBad = shown.findIndex(isBad);
+  return (
+    <div>
+      <div className="rawbar">
+        {match === true && <span className="pill t-vert" data-testid="byte-identical"><Mark status="ok" label="" />Byte-identical</span>}
+        {match === false && <span className="pill t-gules"><Mark status="failed" label="" />Hash differs</span>}
+        <span className="mono subtle" title={expected}>sha256 {expected.slice(0, 6)}...{expected.slice(-4)}</span>
+        <div className="right">{lines.length.toLocaleString("en-US")} lines, {formatBytes(raw.bytes.byteLength)}</div>
+      </div>
+      {match === null && <p className="subtle mb-3 text-sm">This browser cannot hash the download over plain http, so the stored hash is shown unchecked.</p>}
+      <div className="raw" data-testid="raw">
+        <div className="ln" aria-hidden="true">{shown.map((_, i) => i + 1).join("\n")}</div>
+        <div className="src">
+          {shown.map((l, i) => {
+            const hl = isBad(l);
+            const ref = i === firstBad ? first : undefined;
+            const k = l.kind === "header" ? /^([\w-]+:)(.*)$/.exec(l.text) : null;
+            const body = k ? <><span className="hk">{k[1]}</span>{k[2]}</> : l.kind === "boundary" ? <span className="bd">{l.text}</span> : l.text;
+            return (
+              <span key={i}>
+                {hl ? <span className="hl" ref={ref}>{body}</span> : body}
+                {"\n"}
+              </span>
+            );
+          })}
+        </div>
+      </div>
+      {lines.length > shown.length && <p className="subtle mt-3 text-sm">Showing the first {shown.length.toLocaleString("en-US")} lines. Download the .eml for all of it.</p>}
+    </div>
+  );
+}
+
+function Structure({ m }: { m: Msg }) {
+  const bad = m.error?.part ?? null;
+  return (
+    <ol className="mime" aria-label="MIME structure">
+      {m.parts.map((p) => {
+        const failed = p.path === bad || p.error;
+        const note = p.content_type.startsWith("multipart/") ? null : failed ? "failed" : p.filename ? "neutral" : "ok";
+        return (
+          <li key={p.path || "root"} className={failed ? "bad" : ""} style={p.depth ? { "--d": p.depth } : undefined}>
+            <span className="ct">
+              {p.content_type}
+              {p.filename && <small>{p.filename}</small>}
+              {p.error && <small className="err">{p.error}</small>}
+            </span>
+            <span className="sz">{formatBytes(p.size_bytes)}</span>
+            {note ? <Mark status={note} label={note === "failed" ? "Failed" : note === "ok" ? "Parsed" : "Attachment"} /> : <span />}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function Headers({ m }: { m: Msg }) {
+  const [all, setAll] = useState(false);
+  const pick = (name: string) => m.headers.find((h) => h.name.toLowerCase() === name)?.value;
+  const rows = all ? m.headers : [{ name: "Date", value: pick("date") ?? "" }, { name: "Message-ID", value: m.message_id }].filter((h) => h.value);
+  return (
+    <>
+      <dl className="hdrs">
+        {rows.map((h, i) => (
+          <div key={`${h.name}-${i}`} className="contents">
+            <dt>{h.name}</dt>
+            <dd className={h.name === "Message-ID" ? "mono" : ""} title={h.value}>{h.value}</dd>
+          </div>
+        ))}
+        <dt>Checks</dt>
+        <dd>
+          <span className="auth">
+            {(["spf", "dkim", "dmarc"] as const).map((k) => (
+              <span key={k} className={`pill t-${statusOf(m.auth[k]).tincture}`} title={`${k.toUpperCase()} ${m.auth[k]}`}>
+                <Mark status={m.auth[k]} label="" />
+                {k.toUpperCase()}
+              </span>
+            ))}
+          </span>
+        </dd>
+      </dl>
+      <button type="button" className="more" onClick={() => setAll((v) => !v)} aria-expanded={all}>
+        {all ? "Fewer headers" : `All ${m.headers.length} headers`}
+      </button>
+    </>
+  );
+}
+
+function Diagnosis({ m }: { m: Msg }) {
+  if (!m.error) return null;
+  const tail =
+    m.error.code === "parse_failed"
+      ? "The message is stored byte for byte and the sender got its 202. Reprocess replays it from those bytes."
+      : "The message is stored and parsed. Reprocess runs the route again.";
+  return (
+    <Notice tincture="gules" status="failed" title="Nothing was lost">
+      {m.error.message} {tail}
+    </Notice>
+  );
+}
+
+export default function InboundMessage() {
+  const { id = "" } = useParams();
+  const project = useProject();
+  const qc = useQueryClient();
+  const msg = useInbound(id);
+  const events = useEvents(id);
+  const play = useFirstTime(`journey-${id}`);
+  const [tab, setTab] = useState<"parsed" | "raw" | "attachments" | "events">("parsed");
+  const raw = useInboundRaw(id, tab === "raw");
+  const reprocess = useReprocessInbound();
+  const [downloading, setDownloading] = useState(false);
+
+  if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
+  if (!msg.data) return <Loading rows={4} />;
+  const m = msg.data;
+  const evs = events.data?.data ?? [];
+  const s = statusOf(m.status);
+  const files = m.parts.filter((p) => p.filename);
+
+  const download = async () => {
+    setDownloading(true);
+    try {
+      const r = await qc.fetchQuery(inboundRawQuery(project, id));
+      const url = URL.createObjectURL(new Blob([r.bytes], { type: "message/rfc822" }));
+      const a = Object.assign(document.createElement("a"), { href: url, download: `${id}.eml` });
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  const run = async () => {
+    try {
+      const res = await reprocess.mutateAsync(id);
+      if (res.status === "failed") toast.error("Reprocessed, still failing", { description: "The stored bytes fail the same way. See the timeline." });
+      else toast.success("Reprocessed", { description: `Now ${statusOf(res.status).label.toLowerCase()}` });
+    } catch (err) {
+      toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    }
+  };
+
+  return (
+    <>
+      <PageHead
+        eyebrow={
+          <>
+            <span className={`pill t-${s.tincture}`}><Mark status={m.status} label="" />{s.label}</span>
+            <span className="subtle text-sm">received {formatRelative(m.received_at)}, raw message stored</span>
+          </>
+        }
+        title={m.subject || "(no subject)"}
+        sub={
+          <div className="head-meta">
+            <span>From <b>{m.from}</b></span>
+            <span className="hide-sm">To <b>{m.to}</b></span>
+          </div>
+        }
+        actions={
+          <>
+            <CurlButton path={`/v1/inbound/${m.id}`} />
+            <Button variant="secondary" onClick={() => void download()} disabled={downloading} data-testid="download-eml">
+              <Download />
+              Download .eml
+            </Button>
+            {m.status === "failed" && (
+              <Button onClick={() => void run()} disabled={reprocess.isPending} data-testid="reprocess">
+                <RotateCw />
+                {reprocess.isPending ? "Reprocessing" : "Reprocess"}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {events.data && <Journey steps={inboundJourney(m, evs)} play={play} />}
+      {m.error && <div className="mb-10"><Diagnosis m={m} /></div>}
+      <div className="grid-2">
+        <div className="min-w-0">
+          <Tabs
+            label="Message views"
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { value: "parsed", label: "Parsed" },
+              { value: "raw", label: "Raw MIME" },
+              { value: "attachments", label: "Attachments", count: files.length },
+              { value: "events", label: "Events", count: evs.length },
+            ]}
+          />
+          <div role="tabpanel">
+            {tab === "parsed" && (
+              <div className="grid gap-10">
+                <section>
+                  <div className="section-head mb-3">
+                    <h2 className="text-lg">Structure</h2>
+                    <span className="meta">{m.parts.length} parts{m.error?.part ? ", the failing one marked" : ""}</span>
+                  </div>
+                  <Structure m={m} />
+                </section>
+                <section>
+                  <div className="section-head mb-2"><h2 className="text-lg">Headers</h2></div>
+                  <Headers m={m} />
+                </section>
+              </div>
+            )}
+            {tab === "raw" && (raw.isError ? <ErrorState error={raw.error} retry={() => void raw.refetch()} /> : raw.data ? <RawView raw={raw.data} failingPart={m.error?.part ?? null} expected={m.sha256} /> : <Loading rows={6} />)}
+            {tab === "attachments" &&
+              (files.length === 0 ? (
+                <p className="subtle py-6">This message has no attachments.</p>
+              ) : (
+                <>
+                  <table className="table table-plain" aria-label="Attachments">
+                    <colgroup><col /><col style={{ width: 180 }} /><col style={{ width: 100 }} /></colgroup>
+                    <thead><tr><th>File</th><th>Type</th><th className="num">Size</th></tr></thead>
+                    <tbody>
+                      {files.map((f) => (
+                        <tr key={f.path}>
+                          <td>{f.filename}</td>
+                          <td className="mono subtle">{f.content_type}</td>
+                          <td className="num">{formatBytes(f.size_bytes)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <p className="subtle mt-3 text-sm">Attachments are inside the stored message. Download the .eml to open them.</p>
+                </>
+              ))}
+            {tab === "events" && (events.isError ? <ErrorState error={events.error} retry={() => void events.refetch()} /> : events.data ? <Timeline events={evs} /> : <Loading />)}
+          </div>
+        </div>
+        <aside className="card card-sunken" aria-label="Details">
+          <div className="card-head"><h2>Details</h2></div>
+          <dl className="dl">
+            <dt>ID</dt>
+            <dd><span className="mono trunc">{m.id}</span><CopyButton value={m.id} label="Copy id" /></dd>
+            <dt>Received</dt>
+            <dd className="tabular">{formatDateTime(m.received_at)}</dd>
+            <dt>Size</dt>
+            <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
+            <dt>Route</dt>
+            <dd>{m.route ?? <span className="subtle">none yet</span>}</dd>
+            <dt>Checks</dt>
+            <dd>
+              <Status status={m.auth.spf === "pass" && m.auth.dkim === "pass" && m.auth.dmarc === "pass" ? "pass" : "softfail"}>
+                {m.auth.spf === "pass" && m.auth.dkim === "pass" && m.auth.dmarc === "pass" ? "All passed" : "See headers"}
+              </Status>
+            </dd>
+            <dt>SHA-256</dt>
+            <dd><span className="mono trunc">{m.sha256}</span><CopyButton value={m.sha256} label="Copy hash" /></dd>
+          </dl>
+        </aside>
+      </div>
+    </>
+  );
+}

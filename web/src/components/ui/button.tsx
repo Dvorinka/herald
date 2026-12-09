@@ -1,0 +1,44 @@
+import { Button as ButtonPrimitive } from "@base-ui/react/button"
+import { cva, type VariantProps } from "class-variance-authority"
+import { cn } from "cn"
+
+// herald buttons: pills, ink primary, 0.96 press. system.md section 13.
+const buttonVariants = cva(
+  "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full border border-transparent font-medium whitespace-nowrap select-none transition-[background-color,border-color,color,scale] duration-[120ms] ease-out outline-none active:scale-[0.96] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
+  {
+    variants: {
+      variant: {
+        primary: "bg-bg-inverse text-fg-inverse hover:bg-[color-mix(in_oklab,var(--bg-inverse)_86%,var(--bg))]",
+        secondary: "border-border-strong bg-bg text-fg hover:bg-bg-hover",
+        ghost: "bg-transparent text-fg-muted hover:bg-bg-hover hover:text-fg",
+        danger: "border-border-strong bg-bg text-gules-text hover:bg-bg-hover",
+        "on-ink": "border-white/20 bg-transparent text-hero-fg hover:bg-white/8",
+      },
+      size: {
+        sm: "h-[30px] px-3 text-xs",
+        default: "h-9 px-4 text-sm",
+        lg: "h-11 px-5 text-md",
+        icon: "size-9 p-0",
+        "icon-sm": "size-[30px] p-0",
+      },
+    },
+    defaultVariants: { variant: "primary", size: "default" },
+  }
+)
+
+function Button({
+  className,
+  variant,
+  size,
+  ...props
+}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+  return (
+    <ButtonPrimitive
+      data-slot="button"
+      className={cn(buttonVariants({ variant, size, className }))}
+      {...props}
+    />
+  )
+}
+
+export { Button, buttonVariants }

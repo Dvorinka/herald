@@ -1,0 +1,157 @@
+import { Terminal } from "lucide-react";
+import { motion } from "motion/react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { toast } from "sonner";
+
+import { ApiError } from "@/api/client";
+import { QuietTrumpet } from "@/components/brand/marks";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { springLayout } from "@/lib/motion";
+import { useProject } from "@/lib/project";
+
+export function PageHead({ title, sub, actions, eyebrow }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
+  return (
+    <>
+      {eyebrow && <div className="eyebrow-st">{eyebrow}</div>}
+      <div className="page-head">
+        <div className="min-w-0">
+          <h1>{title}</h1>
+          {sub && <div className="sub">{sub}</div>}
+        </div>
+        {actions && <div className="actions">{actions}</div>}
+      </div>
+    </>
+  );
+}
+
+/** Segmented control; the thumb moves between options (layoutId). */
+export function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: ReactNode }[]; onChange: (v: T) => void; label: string }) {
+  const id = useId();
+  return (
+    <div className="seg" role="group" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)} className="relative">
+          {o.value === value && <motion.span layoutId={`seg-${id}`} className="seg-thumb" transition={springLayout} />}
+          <span className="relative">{o.label}</span>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Underline tabs with arrow-key navigation; the underline moves (layoutId). */
+export function Tabs<T extends string>({ value, tabs, onChange, label }: { value: T; tabs: { value: T; label: ReactNode; count?: number }[]; onChange: (v: T) => void; label: string }) {
+  const id = useId();
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const onKey = (e: KeyboardEvent, i: number) => {
+    const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+    if (!d) return;
+    const next = (i + d + tabs.length) % tabs.length;
+    const t = tabs[next];
+    if (t) onChange(t.value);
+    refs.current[next]?.focus();
+  };
+  return (
+    <div className="tabs" role="tablist" aria-label={label}>
+      {tabs.map((t, i) => (
+        <button
+          key={t.value}
+          ref={(el) => {
+            refs.current[i] = el;
+          }}
+          className="tab"
+          role="tab"
+          type="button"
+          id={`${id}-${t.value}`}
+          aria-selected={t.value === value}
+          tabIndex={t.value === value ? 0 : -1}
+          onClick={() => onChange(t.value)}
+          onKeyDown={(e) => onKey(e, i)}
+          data-testid={`tab-${t.value}`}
+        >
+          {t.label}
+          {t.count !== undefined && <span className="n">{t.count}</span>}
+          {t.value === value && <motion.span layoutId={`tab-${id}`} className="tab-line" transition={springLayout} />}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Empty state: the quiet trumpet, what will show up here, and the next action. */
+export function Empty({ title, children, action }: { title: string; children: ReactNode; action?: ReactNode }) {
+  return (
+    <div className="empty" data-testid="empty">
+      <QuietTrumpet />
+      <h2>{title}</h2>
+      <p>{children}</p>
+      {action}
+    </div>
+  );
+}
+
+/** What failed, the API error code, the request id, and Retry. Never "something went wrong". */
+export function ErrorState({ error, retry }: { error: unknown; retry?: () => void }) {
+  const e = error instanceof ApiError ? error : null;
+  return (
+    <div className="notice t-gules" role="alert" data-testid="error">
+      <div className="title">{e?.status === 404 ? "Not found" : "herald could not load this"}</div>
+      <div className="text">
+        {e ? e.message : error instanceof Error ? error.message : "The request failed."}
+        {e && (
+          <span className="mt-2 block font-mono text-xs text-fg-subtle">
+            {e.code}
+            {e.requestId ? ` - request ${e.requestId}` : ""}
+          </span>
+        )}
+      </div>
+      {retry && (
+        <div className="actions">
+          <Button variant="secondary" size="sm" onClick={retry}>Retry</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function Loading({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="grid gap-3" aria-busy="true" aria-label="Loading">
+      {Array.from({ length: rows }, (_, i) => (
+        <Skeleton key={i} className="h-14 w-full rounded-md bg-bg-hover" />
+      ))}
+    </div>
+  );
+}
+
+/** Copy as cURL: the API call behind what is on screen (ui.md section 2). */
+export function CurlButton({ method = "GET", path, body }: { method?: string; path: string; body?: unknown }) {
+  const project = useProject();
+  const [busy, setBusy] = useState(false);
+  const cmd = [
+    `curl -sS -X ${method} "$HERALD_URL${path}"`,
+    `  -H "Authorization: Bearer $HERALD_API_KEY"`,
+    `  -H "Herald-Project: ${project}"`,
+    ...(body !== undefined ? [`  -H "Content-Type: application/json"`, `  -d '${JSON.stringify(body)}'`] : []),
+  ].join(" \\\n");
+  return (
+    <Button
+      variant="secondary"
+      size="icon"
+      className="hide-sm"
+      aria-label="Copy as cURL"
+      title="Copy the API request behind this view"
+      disabled={busy}
+      onClick={() => {
+        setBusy(true);
+        void navigator.clipboard
+          .writeText(cmd)
+          .then(() => toast.success("Copied as cURL", { description: `${method} ${path}` }))
+          .finally(() => setBusy(false));
+      }}
+    >
+      <Terminal />
+    </Button>
+  );
+}

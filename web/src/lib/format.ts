@@ -1,0 +1,54 @@
+const nf = new Intl.NumberFormat("en-US");
+
+export const formatNumber = (n: number) => nf.format(n);
+
+/** 0.0112 -> "1.1", 0.0002 -> "0.02": enough digits to show a non-zero rate. */
+export function formatPercent(fraction: number): string {
+  const p = fraction * 100;
+  if (p === 0) return "0";
+  if (p >= 10) return p.toFixed(1).replace(/\.0$/, "");
+  if (p >= 0.1) return p.toFixed(1);
+  return p.toFixed(2);
+}
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** "just now", "40 s ago", "2 h ago", "in 3 d", "Nov 28" for anything more than a week away. */
+export function formatRelative(iso: string, now = Date.now()): string {
+  const s = Math.round((now - new Date(iso).getTime()) / 1000);
+  const a = Math.abs(s);
+  if (a < 10) return "just now";
+  if (a >= 7 * 86400) return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const v = a < 60 ? `${a} s` : a < 3600 ? `${Math.floor(a / 60)} min` : a < 86400 ? `${Math.floor(a / 3600)} h` : `${Math.floor(a / 86400)} d`;
+  return s > 0 ? `${v} ago` : `in ${v}`;
+}
+
+/** Seconds until `iso` as "4d 21h", "3h 12m" or "9m". Negative durations read as "now". */
+export function formatCountdown(iso: string, now = Date.now()): string {
+  const s = Math.max(0, Math.floor((new Date(iso).getTime() - now) / 1000));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}d ${h}h`;
+  if (h > 0) return `${h}h ${m}m`;
+  return `${m}m`;
+}
+
+export const formatTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+export const formatHour = (iso: string) =>
+  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+export const formatDateTime = (iso: string) =>
+  new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+/** "Billing <billing@acme.test>" -> "billing@acme.test" */
+export function addressOf(s: string): string {
+  const m = /<([^>]+)>/.exec(s);
+  return (m?.[1] ?? s).trim();
+}

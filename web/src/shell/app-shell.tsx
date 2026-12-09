@@ -1,0 +1,143 @@
+import { Menu, Moon, Search, Sun } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
+
+import { Button } from "@/components/ui/button";
+import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
+import { Skeleton } from "@/components/ui/skeleton";
+import { ProjectContext } from "@/lib/project";
+import { useTheme } from "@/lib/theme";
+
+import { ALL_NAV } from "./nav";
+import { ShellContext } from "./shell-context";
+import { Sidebar } from "./sidebar";
+
+// Kept out of the first paint, then fetched a moment after it so Ctrl K
+// never waits on the network.
+const loadPalette = () => import("./palette");
+const loadSendTest = () => import("./send-test-dialog");
+const Palette = lazy(() => loadPalette().then((m) => ({ default: m.Palette })));
+const SendTestDialog = lazy(() => loadSendTest().then((m) => ({ default: m.SendTestDialog })));
+
+function Crumbs() {
+  const { pathname } = useLocation();
+  const [, , project = "", section = "", id] = pathname.split("/");
+  const nav = ALL_NAV.find((n) => n.path === section);
+  const label = nav?.label ?? "";
+  return (
+    <nav className="crumbs min-w-0" aria-label="Breadcrumb">
+      {id ? (
+        <>
+          <Link to={`/p/${project}/${section}`} className="hide-sm">{label}</Link>
+          <span className="sep" aria-hidden="true">/</span>
+          <span aria-current="page" className="mono trunc">{decodeURIComponent(id)}</span>
+        </>
+      ) : (
+        <span aria-current="page">{label}</span>
+      )}
+    </nav>
+  );
+}
+
+function isTyping(t: EventTarget | null) {
+  return t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
+}
+
+export function AppShell() {
+  const { project = "" } = useParams();
+  const [palette, setPalette] = useState(false);
+  const [sendTest, setSendTest] = useState(false);
+  const [menu, setMenu] = useState(false);
+  const { toggle, resolved } = useTheme();
+  const navigate = useNavigate();
+  const location = useLocation();
+
+  // Ctrl/Cmd K opens the palette; G then a letter jumps to a screen.
+  useEffect(() => {
+    let g = 0;
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((o) => !o);
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (e.key === "g") {
+        g = Date.now();
+        return;
+      }
+      if (Date.now() - g < 1200) {
+        const n = ALL_NAV.find((x) => x.hotkey === e.key.toLowerCase());
+        if (n) void navigate(`/p/${project}/${n.path}`);
+        g = 0;
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [navigate, project]);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => void Promise.all([loadPalette(), loadSendTest()]), 1200);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  // A new page starts at the top.
+  useEffect(() => {
+    document.querySelector("main")?.scrollTo({ top: 0 });
+    // The path is the trigger, not an input.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  }, [location.pathname]);
+
+  // Once mounted, a dialog stays mounted so it can animate closed.
+  const [mounted, setMounted] = useState({ palette: false, sendTest: false });
+  if ((palette && !mounted.palette) || (sendTest && !mounted.sendTest)) {
+    setMounted({ palette: mounted.palette || palette, sendTest: mounted.sendTest || sendTest });
+  }
+
+  const actions = useMemo(() => ({ openPalette: () => setPalette(true), openSendTest: () => setSendTest(true) }), []);
+
+  return (
+    <ProjectContext.Provider value={project}>
+      <ShellContext.Provider value={actions}>
+        <div className="app">
+          <Sidebar />
+          <div className="main-col">
+            <header className="topbar">
+              <Button variant="ghost" size="icon" className="menu-btn hidden max-[760px]:inline-flex" aria-label="Open navigation" onClick={() => setMenu(true)}>
+                <Menu />
+              </Button>
+              <Crumbs />
+              <div className="topbar-actions">
+                <Button variant="ghost" size="icon" aria-label="Search or jump to" onClick={() => setPalette(true)}>
+                  <Search />
+                </Button>
+                <Button variant="ghost" size="icon" aria-label={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={toggle} data-testid="theme-toggle">
+                  {resolved === "dark" ? <Sun /> : <Moon />}
+                </Button>
+              </div>
+            </header>
+            <main className="main" id="main">
+              <div className="main-inner">
+                <Suspense fallback={<Skeleton className="h-40 w-full rounded-[20px]" />}>
+                  <Outlet />
+                </Suspense>
+              </div>
+            </main>
+          </div>
+        </div>
+        <Sheet open={menu} onOpenChange={setMenu}>
+          <SheetContent side="left" className="w-[280px] p-0" showCloseButton={false}>
+            <SheetTitle className="sr-only">Navigation</SheetTitle>
+            <div className="sheet-nav h-full">
+              <Sidebar onNavigate={() => setMenu(false)} />
+            </div>
+          </SheetContent>
+        </Sheet>
+        <Suspense fallback={null}>
+          {mounted.palette && <Palette open={palette} onOpenChange={setPalette} onSendTest={() => setSendTest(true)} />}
+          {mounted.sendTest && <SendTestDialog open={sendTest} onOpenChange={setSendTest} />}
+        </Suspense>
+      </ShellContext.Provider>
+    </ProjectContext.Provider>
+  );
+}
