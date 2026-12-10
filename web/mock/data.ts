@@ -74,7 +74,10 @@ function emailEvents(e: S["Email"], created: number): S["Event"][] {
     out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`));
     return out;
   }
-  out.push(ev("email.suppression_checked", 300, "Not on the suppression list"));
+  if (e.status !== "queued") {
+    out.push(ev("email.attempted", 300, "Provider handoff attempt 1 claimed"));
+    out.push(ev("email.suppression_checked", 600, "Not on the suppression list"));
+  }
   if (e.status === "queued" || e.status === "sending") return out;
   if (e.status === "failed") {
     out.push(ev("email.failed", 900, "SES rejected the message before sending", "MessageRejected: Email address is not verified."));
@@ -320,12 +323,9 @@ function inboundEvents(m: S["Inbound"]): S["Event"][] {
   const ev = (type: S["EventType"], dt: number, detail: string): S["Event"] => ({
     id: newId("ev_"), type, subject_id: m.id, created_at: iso(t + dt), detail, response: null,
   });
-  const out = [
-    ev("inbound.received", 0, `Pushed to POST /v1/inbound, ${(m.size_bytes / 1024).toFixed(1)} KB`),
-    ev("inbound.stored", 40, "Raw message stored before the 202 was sent"),
-  ];
-  if (m.error?.code === "parse_failed") out.push(ev("inbound.parse_failed", 120, m.error.message));
-  else out.push(ev("inbound.parsed", 120, `${m.parts.length} MIME parts`));
+  const out = [ev("inbound.stored", 0, "Raw message stored before the 202 was sent")];
+  if (m.error?.code === "parse_failed") out.push(ev("inbound.failed", 120, m.error.message));
+  else out.push(ev("inbound.received", 120, `Pushed to POST /v1/inbound, ${(m.size_bytes / 1024).toFixed(1)} KB`));
   if (m.status === "routed") out.push(ev("inbound.routed", 300, `Routed by ${m.route ?? "default"}`));
   if (m.error?.code === "route_failed") out.push(ev("inbound.route_failed", 10_300, m.error.message));
   return out;
@@ -394,12 +394,12 @@ export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   const list = store.events.get(m.id) ?? [];
   if (m.error?.code === "parse_failed") {
     // The stored bytes are still malformed: reprocessing fails the same way.
-    list.push(ev("inbound.parse_failed", 0, `Reprocessed: ${m.error.message}`));
+    list.push(ev("inbound.failed", 0, `Reprocessed: ${m.error.message}`));
   } else {
     m.status = "routed";
     m.route = "support-desk";
     m.error = null;
-    list.push(ev("inbound.parsed", 0, "Reprocessed: 5 MIME parts"), ev("inbound.routed", 200, "Routed by support-desk"));
+    list.push(ev("inbound.received", 0, "Reprocessed successfully"), ev("inbound.routed", 200, "Routed by support-desk"));
   }
   store.events.set(m.id, list);
   return m;

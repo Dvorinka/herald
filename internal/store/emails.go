@@ -345,32 +345,51 @@ func (s *Store) ListEmails(ctx context.Context, projectID, status, q, cursor str
 // sending row becomes claimable again after two minutes; the provider handoff
 // is idempotent because SMTP either accepts the message or the retry is a new
 // attempt the operator can inspect.
-func (s *Store) ClaimEmail(ctx context.Context) (Email, bool, error) {
+func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Email{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	var emailID string
+	var emailID, priorStatus, projectID string
 	err = tx.QueryRow(ctx, `
-		SELECT id FROM emails
+		SELECT id, status, project_id FROM emails
 		WHERE (status = 'queued' AND next_attempt_at <= now())
 		   OR (status = 'scheduled' AND scheduled_at <= now())
 		   OR (status = 'sending' AND updated_at < now() - interval '2 minutes')
 		ORDER BY next_attempt_at, created_at
 		LIMIT 1
 		FOR UPDATE SKIP LOCKED`,
-	).Scan(&emailID)
+	).Scan(&emailID, &priorStatus, &projectID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
 	}
 	if err != nil {
 		return Email{}, false, fmt.Errorf("claim email: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `
+	if priorStatus == "scheduled" {
+		if _, err := insertEventTx(ctx, tx, projectID, "email.queued", "email", emailID, map[string]any{
+			"detail": "The scheduled time arrived and the email entered the outbox",
+		}); err != nil {
+			return Email{}, false, err
+		}
+	}
+	var attempt int
+	if err := tx.QueryRow(ctx, `
 		UPDATE emails SET status = 'sending', attempts = attempts + 1, updated_at = now()
-		WHERE id = $1`, emailID); err != nil {
+		WHERE id = $1 RETURNING project_id, attempts`, emailID).Scan(&projectID, &attempt); err != nil {
 		return Email{}, false, fmt.Errorf("mark sending: %w", err)
+	}
+	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, map[string]any{
+		"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
+		"attempt":  attempt,
+		"provider": providerName,
+	})
+	if err != nil {
+		return Email{}, false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, emailID, ev.CreatedAt); err != nil {
+		return Email{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Email{}, false, err
@@ -413,9 +432,6 @@ func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, res
 		return fmt.Errorf("transition email: %w", err)
 	}
 	typ := "email." + status
-	if status == "queued" {
-		typ = "email.delayed"
-	}
 	ev, err := insertEventTx(ctx, tx, projectID, typ, "email", emailID, map[string]any{
 		"detail": detail, "response": response, "provider": provider,
 	})
@@ -426,7 +442,7 @@ func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, res
 		return err
 	}
 	if status == "sent" {
-		if _, err := tx.Exec(ctx, `UPDATE email_recipients SET status = 'sent' WHERE email_id = $1`, emailID); err != nil {
+		if _, err := tx.Exec(ctx, `UPDATE email_recipients SET status = 'sent' WHERE email_id = $1 AND status = 'queued'`, emailID); err != nil {
 			return err
 		}
 	}
@@ -441,12 +457,18 @@ func (s *Store) MarkEmailFailed(ctx context.Context, emailID, detail, response s
 	return transitionEmail(ctx, s, emailID, "failed", detail, response, nil, nil, nil)
 }
 
+// MarkEmailProviderFailed records a failed provider handoff with the transport
+// that rejected or could not reach the message.
+func (s *Store) MarkEmailProviderFailed(ctx context.Context, emailID, provider, detail, response string) error {
+	return transitionEmail(ctx, s, emailID, "failed", detail, response, &provider, nil, nil)
+}
+
 func (s *Store) MarkEmailSuppressed(ctx context.Context, emailID, detail string) error {
 	return transitionEmail(ctx, s, emailID, "suppressed", detail, "", nil, nil, nil)
 }
 
-func (s *Store) MarkEmailRetry(ctx context.Context, emailID, response string, next time.Time) error {
-	return transitionEmail(ctx, s, emailID, "queued", "The provider could not be reached; herald will retry", response, nil, nil, &next)
+func (s *Store) MarkEmailRetry(ctx context.Context, emailID, provider, response string, next time.Time) error {
+	return transitionEmail(ctx, s, emailID, "queued", "The provider could not be reached; herald will retry", response, &provider, nil, &next)
 }
 
 // SuppressRecipients marks recipients suppressed after they were queued (for
@@ -470,10 +492,14 @@ func (s *Store) SuppressRecipients(ctx context.Context, emailID string, hits map
 	}
 	var last time.Time
 	for address, sup := range hits {
-		if _, err := tx.Exec(ctx, `
+		tag, err := tx.Exec(ctx, `
 			UPDATE email_recipients SET status = 'suppressed'
-			WHERE email_id = $1 AND lower(address) = lower($2)`, emailID, address); err != nil {
+			WHERE email_id = $1 AND lower(address) = lower($2) AND status = 'queued'`, emailID, address)
+		if err != nil {
 			return err
+		}
+		if tag.RowsAffected() == 0 {
+			continue
 		}
 		ev, err := insertEventTx(ctx, tx, projectID, "email.suppressed", "email", emailID, map[string]any{
 			"detail":    address + " is on the suppression list and was dropped before provider handoff",
@@ -485,8 +511,10 @@ func (s *Store) SuppressRecipients(ctx context.Context, emailID string, hits map
 		}
 		last = ev.CreatedAt
 	}
-	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2, updated_at = now() WHERE id = $1`, emailID, last); err != nil {
-		return err
+	if !last.IsZero() {
+		if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2, updated_at = now() WHERE id = $1`, emailID, last); err != nil {
+			return err
+		}
 	}
 	return tx.Commit(ctx)
 }

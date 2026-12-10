@@ -8,9 +8,17 @@ import (
 )
 
 func TestWebhookLifecycleEventFilters(t *testing.T) {
-	for _, filter := range []string{"webhook.endpoint_disabled", "webhook.*"} {
+	for _, filter := range []string{
+		"email.attempted", "inbound.failed", "inbound.duplicate", "domain.verified", "domain.failed", "domain.*",
+		"webhook.endpoint_disabled", "webhook.*",
+	} {
 		if !validEventFilter(filter) {
 			t.Errorf("%s rejected", filter)
+		}
+	}
+	for _, stale := range []string{"inbound.parse_failed", "inbound.parsed"} {
+		if validEventFilter(stale) {
+			t.Errorf("stale event filter %q accepted", stale)
 		}
 	}
 }

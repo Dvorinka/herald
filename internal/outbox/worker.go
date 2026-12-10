@@ -57,7 +57,7 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if w.provider == nil {
 		return false, nil
 	}
-	e, claimed, err := w.store.ClaimEmail(ctx)
+	e, claimed, err := w.store.ClaimEmail(ctx, w.provider.Name())
 	if err != nil {
 		return false, err
 	}
@@ -169,6 +169,13 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	if len(to)+len(cc)+len(bcc) == 0 {
 		return w.store.MarkEmailSuppressed(ctx, e.ID, "Every recipient is on the suppression list; the provider was never called")
 	}
+	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, map[string]any{
+		"detail":   fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),
+		"attempt":  e.Attempts,
+		"provider": w.provider.Name(),
+	}); err != nil {
+		return fmt.Errorf("record suppression check: %w", err)
+	}
 	raw, err := provider.BuildMIME(e, to, cc)
 	if err != nil {
 		return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")
@@ -186,9 +193,9 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	}
 	if provider.IsTransient(err) {
 		if next, ok := retryAt(e.Attempts); ok {
-			return w.store.MarkEmailRetry(ctx, e.ID, err.Error(), next)
+			return w.store.MarkEmailRetry(ctx, e.ID, w.provider.Name(), err.Error(), next)
 		}
-		return w.store.MarkEmailFailed(ctx, e.ID, "The provider could not be reached after every retry.", err.Error())
+		return w.store.MarkEmailProviderFailed(ctx, e.ID, w.provider.Name(), "The provider could not be reached after every retry.", err.Error())
 	}
-	return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "provider_rejected")
+	return w.store.MarkEmailProviderFailed(ctx, e.ID, w.provider.Name(), "The provider rejected the message.", err.Error())
 }
