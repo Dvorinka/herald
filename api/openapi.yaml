@@ -668,6 +668,87 @@ paths:
         "204": { description: Revoked }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      summary: Every project on this instance
+      description: Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+      x-herald-since: v0.2
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Create a project with its first API key
+      description: Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+      x-herald-since: v0.2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProjectRequest" }
+      responses:
+        "201":
+          description: Created; `api_key.key` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateProjectResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/projects/{slug}:
+    get:
+      tags: [projects]
+      operationId: getProject
+      summary: One project by slug
+      description: Requires the `admin` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/ProjectSlug"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRecord" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [projects]
+      operationId: updateProject
+      summary: Rename a project
+      description: Requires the `admin` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/ProjectSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateProjectRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRecord" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      summary: Delete a project and everything in it
+      description: Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/ProjectSlug"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     apiKey:
@@ -687,6 +768,11 @@ components:
       required: false
       description: Project slug, for sessions that can open several projects.
       schema: { type: string, pattern: "^[a-z0-9-]{1,63}$" }
+    ProjectSlug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
     Id:
       name: id
       in: path
@@ -1029,6 +1115,45 @@ components:
           required: [key]
           properties:
             key: { type: string, description: Shown once }
+
+    ProjectRecord:
+      type: object
+      required: [id, slug, name, created_at]
+      properties:
+        id: { type: string }
+        slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+
+    ProjectList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ProjectRecord" } }
+
+    CreateProjectRequest:
+      type: object
+      required: [slug, name]
+      properties:
+        slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        scopes:
+          type: array
+          description: Scopes for the first key. Defaults to `[admin]`.
+          items: { type: string, enum: [send, read, inbound, admin] }
+
+    CreateProjectResponse:
+      type: object
+      required: [project, api_key]
+      properties:
+        project: { $ref: "#/components/schemas/ProjectRecord" }
+        api_key: { $ref: "#/components/schemas/CreateApiKeyResponse" }
+
+    UpdateProjectRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
 
     EventType:
       type: string

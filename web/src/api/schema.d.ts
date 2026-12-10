@@ -436,6 +436,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every project on this instance
+         * @description Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create a project with its first API key
+         * @description Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project by slug
+         * @description Requires the `admin` scope.
+         */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project and everything in it
+         * @description Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+         */
+        delete: operations["deleteProject"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a project
+         * @description Requires the `admin` scope.
+         */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -669,6 +721,29 @@ export interface components {
             /** @description Shown once */
             key: string;
         };
+        ProjectRecord: {
+            id: string;
+            slug: string;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ProjectList: {
+            data: components["schemas"]["ProjectRecord"][];
+        };
+        CreateProjectRequest: {
+            slug: string;
+            name: string;
+            /** @description Scopes for the first key. Defaults to `[admin]`. */
+            scopes?: ("send" | "read" | "inbound" | "admin")[];
+        };
+        CreateProjectResponse: {
+            project: components["schemas"]["ProjectRecord"];
+            api_key: components["schemas"]["CreateApiKeyResponse"];
+        };
+        UpdateProjectRequest: {
+            name: string;
+        };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
@@ -877,6 +952,7 @@ export interface components {
     parameters: {
         /** @description Project slug, for sessions that can open several projects. */
         Project: string;
+        ProjectSlug: string;
         Id: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
@@ -1730,6 +1806,123 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `api_key.key` is shown only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
             };
             default: components["responses"]["Error"];
         };
