@@ -436,13 +436,35 @@ paths:
       tags: [webhooks]
       operationId: getWebhookEndpoint
       summary: One endpoint with its health
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpoint" }
+        default: { $ref: "#/components/responses/Error" }
+
+    patch:
+      tags: [webhooks]
+      operationId: updateWebhookEndpoint
+      summary: Update mutable webhook endpoint fields
+      description: Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
+      x-herald-since: v0.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateWebhookEndpointRequest" }
+      responses:
+        "200":
+          description: Updated
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookEndpoint" }
@@ -477,12 +499,30 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDelivery" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/webhook-endpoints/{id}/rotate-secret:
+    post:
+      tags: [webhooks]
+      operationId: rotateWebhookEndpointSecret
+      summary: Rotate the endpoint signing secret
+      description: Generates a new secret and returns it once. Every replaced secret remains as an additional signature for 24 hours, so overlapping rotations can produce more than two space-delimited signatures. Consumers must accept the webhook when any signature verifies.
+      x-herald-since: v0.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Rotated; `secret` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpointSecretResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-endpoints/{id}/deliveries:
     get:
       tags: [webhooks]
       operationId: listWebhookDeliveries
       summary: Deliveries to one endpoint, newest first
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -501,7 +541,7 @@ paths:
       tags: [webhooks]
       operationId: replayWebhookDelivery
       summary: Deliver the same event again, now
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -518,6 +558,7 @@ paths:
       tags: [api keys]
       operationId: listApiKeys
       summary: API keys in this project, without their secrets
+      description: Requires the `admin` scope. Active and revoked keys are listed with metadata and display prefixes only; secrets and hashes are never returned.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -532,6 +573,7 @@ paths:
       tags: [api keys]
       operationId: createApiKey
       summary: Create an API key
+      description: Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -553,6 +595,7 @@ paths:
       tags: [api keys]
       operationId: deleteApiKey
       summary: Revoke an API key
+      description: Requires the `admin` scope. Revocation keeps the audit row. The key making the request cannot revoke itself (`400 cannot_revoke_current_key`); unknown, foreign-project and already-revoked ids are `404`.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -566,7 +609,7 @@ components:
     apiKey:
       type: http
       scheme: bearer
-      description: An API key, `hk_...`.
+      description: An API key, `hk_...`, scoped with `send`, `read`, `inbound` or `admin`.
     session:
       type: apiKey
       in: cookie
@@ -852,15 +895,29 @@ components:
           format: uri
           description: Public http(s) destination. Private, loopback, link-local and metadata-service addresses are rejected unless the operator explicitly allowlists them.
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
-        description: { type: string, default: "" }
+        description: { type: string, default: "", maxLength: 1024 }
 
-    CreateWebhookEndpointResponse:
+    UpdateWebhookEndpointRequest:
+      type: object
+      minProperties: 1
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Replacement public http(s) destination, validated against SSRF protections before it is stored.
+        events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
+        description: { type: string, maxLength: 1024 }
+
+    WebhookEndpointSecretResponse:
       allOf:
         - $ref: "#/components/schemas/WebhookEndpoint"
         - type: object
           required: [secret]
           properties:
             secret: { type: string, description: Write it down now; herald never returns it again }
+
+    CreateWebhookEndpointResponse:
+      $ref: "#/components/schemas/WebhookEndpointSecretResponse"
 
     ApiKey:
       type: object
@@ -884,7 +941,7 @@ components:
       type: object
       required: [name, scopes]
       properties:
-        name: { type: string, minLength: 1, maxLength: 120 }
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
         scopes: { type: array, minItems: 1, items: { type: string, enum: [send, read, inbound, admin] } }
 
     CreateApiKeyResponse:
@@ -1082,10 +1139,14 @@ components:
       properties:
         id: { type: string, examples: [we_01JE70] }
         url: { type: string, format: uri }
-        description: { type: string }
+        description: { type: string, maxLength: 1024 }
         events: { type: array, items: { type: string, examples: ["email.*"] } }
         status: { type: string, enum: [enabled, failing, disabled] }
         failing_since: { type: [string, "null"], format: date-time }
+        old_secret_expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: Latest active rotation grace expiry. While non-null and in the future, deliveries carry the current signature plus every unexpired replaced secret's signature. Null when no rotation is active.
         disable_at:
           type: [string, "null"]
           format: date-time

@@ -89,19 +89,41 @@ sends never hand that address to the provider again.
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
-  → returns `secret` once (used to verify `Herald-Signature`)
-- `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/:id`
+  → returns `secret` once, for verifying `webhook-signature`
+- `GET /v1/webhook-endpoints`, `GET /v1/webhook-endpoints/:id`,
+  `DELETE /v1/webhook-endpoints/:id`
+- `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events` and
+  `description` (maximum 1024 characters); a changed URL passes the same SSRF
+  validation as creation
+- `POST /v1/webhook-endpoints/:id/rotate-secret` — returns the replacement
+  `secret` once and keeps every replaced secret as an additional signature for
+  24 h
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
+- `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
+- `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
 
-Webhook URLs must be public HTTP(S) destinations at creation time and again on
-every delivery attempt. Private, loopback, link-local, metadata-service and other
-non-public addresses are refused, including DNS answers that change after the
-endpoint is created. Operators who deliberately send hooks inside their own
-network can allow exact hostnames, IPs or CIDRs with
+Endpoint updates do not rewrite history. Event-filter changes affect only
+events fanned out after the update. A queued delivery keeps the event body fixed
+when it was created, but uses the endpoint URL and signing state visible when
+the delivery is claimed.
+
+Webhook URLs must be public HTTP(S) destinations at creation or update time and
+again on every delivery attempt. Private, loopback, link-local, metadata-service
+and other non-public addresses are refused, including DNS answers that change
+after the endpoint is created. Operators who deliberately send hooks inside
+their own network can allow exact hostnames, IPs or CIDRs with
 `HERALD_WEBHOOK_PRIVATE_ALLOWLIST`.
 
 Signature: Standard Webhooks scheme — `webhook-id`, `webhook-timestamp`,
 `webhook-signature` headers, HMAC-SHA256 over `{id}.{timestamp}.{body}`.
+During a rotation grace, `webhook-signature` carries the current signature
+first, followed by every unexpired replaced secret's signature as one
+space-delimited list. That is normally two signatures; back-to-back rotations
+can produce more so no already advertised grace is shortened. Consumers accept
+the request when any signature verifies. The endpoint's
+`old_secret_expires_at` is the latest active rotation expiry and null when no
+rotation is active. Secrets are encrypted at rest and never returned after the
+create or rotate response.
 
 Retries are immediate, then 5 s, 5 m, 30 m, 2 h, 5 h, 10 h and 10 h. An
 endpoint that fails continuously for five days is disabled and herald records
@@ -120,8 +142,21 @@ Events: `email.queued|sent|delivered|bounced|complained|failed`,
 
 ## API keys
 
-- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `hk_...` once
-- `GET /v1/api-keys`, `DELETE /v1/api-keys/:id`
+Keys are per-project bearer tokens. The plaintext is shown once — in the
+create response or the `herald init` output — and herald stores only its
+SHA-256 hash. Scopes are `send`, `read`, `inbound` and `admin`; `admin`
+passes every scope check and is required for key management.
+
+- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `201`
+  with `key: "hk_..."` once. `name` must be non-blank and at most 120 characters;
+  `scopes` must be non-empty and contain only the four documented values. Requires `admin`.
+- `GET /v1/api-keys` — active and revoked keys in the key's own project,
+  with metadata and display prefixes only, never secrets or hashes. Requires
+  `admin`.
+- `DELETE /v1/api-keys/:id` — revokes the key without deleting its audit row
+  and returns `204`. Unknown, foreign-project and already-revoked ids are
+  `404`. The key making the request cannot revoke itself
+  (`400 cannot_revoke_current_key`). Requires `admin`.
 
 ## Open questions (resolve during v0.1)
 

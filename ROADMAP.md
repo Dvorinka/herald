@@ -302,7 +302,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [ ] `Idempotency-Key` semantics per §4.2
 - [ ] `GET /v1/emails/:id`, `GET /v1/emails` (cursor pagination, filters: status, tag, to, date)
 - [x] Outbox worker with retry schedule and `SKIP LOCKED` claiming
-- [ ] Provider adapters: `ses` (SMTP interface, SigV4-derived credentials) and `smtp` (STARTTLS / implicit TLS)
+- [x] Provider adapters: `ses` (SMTP interface, SigV4-derived credentials) and `smtp` (STARTTLS / implicit TLS)
 
 **Receive**
 - [x] `POST /v1/inbound` — `message/rfc822` and JSON/base64 shapes, `hk_` key with `inbound` scope
@@ -315,14 +315,14 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 **Protect and notify**
 - [ ] Suppressions: auto (hard bounce, complaint) + manual, CRUD API, enforced per §4.7
 - [ ] Event log (`events`) written for every transition
-- [ ] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
+- [x] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
 - [x] Webhook endpoint auto-disable after 5 days of continuous failure with `webhook.endpoint_disabled`
-- [ ] `POST /v1/webhook-endpoints/:id/test`, delivery log per endpoint
+- [x] `POST /v1/webhook-endpoints/:id/test`, delivery log per endpoint
 
 **Domains and keys**
 - [ ] Domains: SPF include, DKIM (provider-managed for SES, generated key for SMTP), DMARC suggestion
 - [ ] `GET /v1/domains/:id/records`, `POST /v1/domains/:id/verify` (live DNS check)
-- [ ] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
+- [x] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
 
 **Exit criteria**
 - [ ] Invico sends all outbound mail through herald for 14 days with no lost or duplicated message

@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/base64"
 	"fmt"
 	"net"
@@ -18,6 +19,8 @@ type SMTPConfig struct {
 	Password string
 	Security string // starttls | tls | none
 	HELO     string
+
+	rootCAs *x509.CertPool
 }
 
 type SMTP struct {
@@ -117,7 +120,7 @@ func (s *SMTP) connect(ctx context.Context) (*smtpConn, error) {
 }
 
 func (c *smtpConn) wrapTLS() error {
-	t := tls.Client(c.conn, &tls.Config{ServerName: c.cfg.Host, MinVersion: tls.VersionTLS12})
+	t := tls.Client(c.conn, &tls.Config{ServerName: c.cfg.Host, MinVersion: tls.VersionTLS12, RootCAs: c.cfg.rootCAs})
 	if err := t.Handshake(); err != nil {
 		return Transient(fmt.Errorf("smtp tls: %w", err))
 	}
@@ -184,11 +187,41 @@ func (c *smtpConn) data(raw []byte) (string, error) {
 		}
 		return "", classifySMTP(code, msg)
 	}
-	// Providers put their queue/message id in the 250 text. Keep the whole
-	// answer when there is no clearer token; losing it is worse than being vague.
-	fields := strings.Fields(msg)
-	if len(fields) > 1 {
-		return strings.Join(fields[1:], " "), nil
+	return acceptanceID(msg), nil
+}
+
+func acceptanceID(msg string) string {
+	msg = strings.Join(strings.Fields(msg), " ")
+	if len(msg) >= len("ok ") && asciiFoldEqual(msg[:len("ok ")], "ok ") {
+		return strings.TrimSpace(msg[len("ok "):])
 	}
-	return strings.TrimSpace(msg), nil
+	if at := lastIndexASCIIFold(msg, "queued as "); at >= 0 {
+		return strings.TrimSpace(msg[at+len("queued as "):])
+	}
+	return msg
+}
+
+func asciiFoldEqual(s, lowerASCII string) bool {
+	if len(s) != len(lowerASCII) {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerASCII[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func lastIndexASCIIFold(s, lowerASCII string) int {
+	for i := len(s) - len(lowerASCII); i >= 0; i-- {
+		if asciiFoldEqual(s[i:i+len(lowerASCII)], lowerASCII) {
+			return i
+		}
+	}
+	return -1
 }
