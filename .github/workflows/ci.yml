@@ -47,7 +47,7 @@ jobs:
         with:
           node-version: 24
       - name: gofmt
-        run: test -z "$(gofmt -l cmd internal migrations)" || (gofmt -l cmd internal migrations && exit 1)
+        run: test -z "$(gofmt -l cmd internal migrations web)" || (gofmt -l cmd internal migrations web && exit 1)
       - name: vet
         run: go vet ./...
       - name: build

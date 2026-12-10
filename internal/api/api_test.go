@@ -72,7 +72,9 @@ func TestNotReadyUntilMigrated(t *testing.T) {
 
 func TestErrorShapes(t *testing.T) {
 	r := New(deps(nil)) // these paths never reach the database
-	if rec, body := do(t, r, "GET", "/nope", nil); rec.Code != http.StatusNotFound || body.Error.Code != "not_found" {
+	// A non-GET to an unknown path is still the JSON 404; an extensionless
+	// GET now falls back to the dashboard shell (dashboard_test.go).
+	if rec, body := do(t, r, "POST", "/nope", nil); rec.Code != http.StatusNotFound || body.Error.Code != "not_found" {
 		t.Fatalf("unknown route: %d %s", rec.Code, rec.Body)
 	}
 	if rec, body := do(t, r, "POST", "/healthz", nil); rec.Code != http.StatusMethodNotAllowed || body.Error.Code != "method_not_allowed" {

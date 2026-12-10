@@ -34,7 +34,7 @@ Design: `docs/design/system.md` and `docs/design/ui.md`.
 | `internal/apikey/`, `internal/id/` | Key generation and hashing; prefixed, time-sorted ids (`id.New("em")`). |
 | `migrations/` | goose SQL, embedded, timestamped. The base migration holds the shared tables: `projects`, `api_keys`, `events`. |
 | `internal/testdb/` | `testdb.New(t)`: a scratch Postgres database per test, migrated, dropped after. |
-| `web/` | The dashboard. `web/mock/` answers `/v1` in dev until the server does. |
+| `web/` | The dashboard. `web/mock/` answers `/v1` in dev until the server does. `web/webui.go` embeds the built `web/dist/`; the API catch-all serves it at `/` (SPA fallback), leaving `/v1`, `/healthz`, `/readyz` untouched. |
 
 ## Adding an operation
 
