@@ -296,6 +296,7 @@ paths:
       tags: [suppressions]
       operationId: createSuppression
       summary: Add an address or domain suppression
+      description: Creates a project-scoped suppression. `type` defaults to `manual`; `bounce` and `complaint` are accepted so operators can record imported or historical feedback, but automatic creation waits for provider feedback ingestion. Addresses are normalized to their lowercase mailbox. A domain matches that recipient domain exactly, not subdomains.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -835,12 +836,21 @@ components:
 
     CreateSuppressionRequest:
       type: object
-      required: [type, reason]
+      required: [reason]
       properties:
-        type: { $ref: "#/components/schemas/SuppressionType", default: manual }
-        address: { type: string, format: email }
-        domain: { type: string }
-        reason: { type: string }
+        type:
+          $ref: "#/components/schemas/SuppressionType"
+          description: Optional. Omitted entries are created as manual suppressions.
+        address:
+          type: string
+          maxLength: 320
+          description: Email address to suppress. Display-name forms are accepted and normalized to the lowercase mailbox.
+        domain:
+          type: string
+          maxLength: 253
+          pattern: "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+          description: Exact recipient domain to suppress. Subdomains are separate domains.
+        reason: { type: string, minLength: 1 }
         notes: { type: string }
 
     CreateWebhookEndpointRequest:

@@ -77,11 +77,18 @@ List with parsed metadata (`from`, structured `to` and `cc` address lists,
 ## Suppressions
 
 - `GET /v1/suppressions?type=bounce|complaint|manual`
-- `POST /v1/suppressions` — `{ "address" | "domain", "reason", "notes" }`
+- `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
+  `type` defaults to `manual`
 - `DELETE /v1/suppressions/:id`
 
-Suppression is checked on every send; suppressed recipients fail fast with
-`email.suppressed` rather than reaching the provider.
+Entries are project-scoped. Addresses are normalized to their lowercase mailbox.
+A domain entry matches that recipient domain exactly; subdomains are separate
+domains. Suppression is checked when a send is accepted and again immediately
+before provider handoff. Suppressed recipients are dropped and recorded with
+`email.suppressed` rather than reaching the provider; other recipients still
+send. Automatic creation from provider feedback starts when feedback ingestion
+ships in v0.2; v0.1 operators create entries manually, using the `bounce` and
+`complaint` types when recording imported or historical feedback.
 
 ## Webhooks (outbound)
 
