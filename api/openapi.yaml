@@ -144,7 +144,10 @@ paths:
       summary: Queue an email
       description: >-
         At least one of `html` or `text` must be non-empty. Empty `html`,
-        `text` or `reply_to` values are treated as omitted. Custom headers may
+        `text` or `reply_to` values are treated as omitted. Since v0.2 a send
+        may instead name `template_id` (with optional `template_version` and
+        `variables`): the template provides the bodies and, unless `subject`
+        overrides it, the subject. Custom headers may
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
@@ -668,6 +671,163 @@ paths:
         "204": { description: Revoked }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/templates:
+    get:
+      tags: [templates]
+      operationId: listTemplates
+      summary: Templates in this project, newest first
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplateList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [templates]
+      operationId: createTemplate
+      summary: Create a template at version 1
+      description: Requires the `admin` scope, like other project configuration. `name` is unique per project.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTemplateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        "409":
+          description: A template with that name already exists in this project (`template_exists`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}:
+    get:
+      tags: [templates]
+      operationId: getTemplate
+      summary: One template at its current version, with content
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [templates]
+      operationId: updateTemplate
+      summary: Append a new template version
+      description: Requires the `admin` scope. Omitted fields inherit the current version; the update always creates `version + 1` and never rewrites earlier versions.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTemplateRequest" }
+      responses:
+        "200":
+          description: OK, the template at its new current version
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [templates]
+      operationId: deleteTemplate
+      summary: Delete a template and its versions
+      description: Requires the `admin` scope. Emails already sent keep their rendered content, `template_id` and resolved `template_version`; only future sends lose the template.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}/versions:
+    get:
+      tags: [templates]
+      operationId: listTemplateVersions
+      summary: Every version of a template, newest first, with content
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplateVersionList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}/preview:
+    post:
+      tags: [templates]
+      operationId: previewTemplate
+      summary: Render a template without sending
+      description: Requires the `read` scope. Creates no email and writes no event; a missing variable is a `400 missing_variables` naming the variables to supply.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreviewTemplateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenderedTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}/test-send:
+    post:
+      tags: [templates]
+      operationId: testSendTemplate
+      summary: Render a template and queue a real email
+      description: Requires the `send` scope. Runs the normal send path, suppression checks included.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TestSendTemplateRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendEmailResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     apiKey:
@@ -845,6 +1005,9 @@ components:
               items: { $ref: "#/components/schemas/Header" }
             html: { type: [string, "null"] }
             text: { type: [string, "null"] }
+            template_id: { type: [string, "null"], description: Template this email was rendered from, if any. Kept even if the template is later deleted." }
+            template_version: { type: [integer, "null"], description: Resolved template version used for this email, if any." }
+            variables: { $ref: "#/components/schemas/TemplateVariables" }
             bounce:
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
@@ -875,7 +1038,14 @@ components:
 
     SendEmailRequest:
       type: object
-      required: [from, to, subject]
+      required: [from, to]
+      description: >-
+        `subject` is required unless `template_id` names a template whose
+        subject is used. With `template_id`, `html` and `text` must be omitted
+        (the template provides them, rendered with `variables`); a `subject`
+        given alongside `template_id` is itself rendered with `variables` and
+        overrides the template subject. `variables` without `template_id` is a
+        `400 invalid_request`.
       properties:
         from: { type: string }
         to: { type: array, minItems: 1, maxItems: 50, items: { type: string } }
@@ -888,6 +1058,9 @@ components:
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
         scheduled_at: { type: [string, "null"], format: date-time }
+        template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
+        template_version: { type: integer, minimum: 1, description: Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
+        variables: { $ref: "#/components/schemas/TemplateVariables" }
 
     SendEmailResponse:
       type: object
@@ -895,6 +1068,125 @@ components:
       properties:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
+
+    TemplateVariables:
+      type: object
+      description: >-
+        Flat string values for `{{variable}}` placeholders. Names match
+        `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies
+        `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in
+        the subject and text body both forms insert the raw value. There are
+        no loops, conditionals or nested lookups.
+      additionalProperties: { type: string }
+
+    TemplateSummary:
+      type: object
+      required: [id, name, version, subject, variables, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [tp_01JE6X2M8Q] }
+        name: { type: string }
+        version: { type: integer, minimum: 1, description: Current version number." }
+        subject: { type: string }
+        variables:
+          type: array
+          description: Variable names the current version uses, in first-use order.
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Template:
+      allOf:
+        - $ref: "#/components/schemas/TemplateSummary"
+        - type: object
+          properties:
+            html: { type: [string, "null"] }
+            text: { type: [string, "null"] }
+
+    TemplateList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TemplateSummary" } }
+
+    TemplateVersion:
+      type: object
+      required: [version, subject, variables, created_at]
+      properties:
+        version: { type: integer, minimum: 1 }
+        subject: { type: string }
+        html: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+        variables:
+          type: array
+          description: Variable names this version uses, in first-use order.
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+
+    TemplateVersionList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TemplateVersion" } }
+
+    CreateTemplateRequest:
+      type: object
+      required: [name, subject]
+      description: At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, description: "Unique per project; reusing a live template's name is a `409 template_exists`." }
+        subject: { type: string, minLength: 1, maxLength: 998 }
+        html: { type: string, maxLength: 1048576 }
+        text: { type: string, maxLength: 1048576 }
+
+    UpdateTemplateRequest:
+      type: object
+      minProperties: 1
+      description: >-
+        Omitted fields keep the current version's values; an empty `html` or
+        `text` clears that part. Every successful update appends a new
+        version — earlier versions stay readable and sendable by pinning
+        `template_version`.
+      properties:
+        subject: { type: string, minLength: 1, maxLength: 998 }
+        html: { type: string, maxLength: 1048576 }
+        text: { type: string, maxLength: 1048576 }
+
+    PreviewTemplateRequest:
+      type: object
+      properties:
+        variables: { $ref: "#/components/schemas/TemplateVariables" }
+        version: { type: integer, minimum: 1, description: Version to render. Omitted means the current version." }
+
+    RenderedTemplate:
+      type: object
+      required: [subject, variables]
+      properties:
+        subject: { type: string }
+        html: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+        variables:
+          type: array
+          description: Variable names the rendered version uses.
+          items: { type: string }
+
+    TestSendTemplateRequest:
+      type: object
+      required: [from, to]
+      description: >-
+        Renders the template (current version unless `version` pins one) and
+        queues a real email through the normal send path: suppression checks
+        run, the email is stored with its `template_id`, resolved version and
+        `variables`, and the worker delivers it like any other send.
+      properties:
+        from: { type: string }
+        to: { type: array, minItems: 1, maxItems: 50, items: { type: string } }
+        cc: { type: array, maxItems: 50, items: { type: string } }
+        bcc: { type: array, maxItems: 50, items: { type: string } }
+        reply_to: { type: string }
+        headers: { $ref: "#/components/schemas/Headers" }
+        tags: { $ref: "#/components/schemas/Tags" }
+        variables: { $ref: "#/components/schemas/TemplateVariables" }
+        version: { type: integer, minimum: 1 }
 
 
     AcceptInboundRequest:

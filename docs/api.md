@@ -210,6 +210,63 @@ passes every scope check and is required for key management.
   `404`. The key making the request cannot revoke itself
   (`400 cannot_revoke_current_key`). Requires `admin`.
 
+## Templates (v0.2)
+
+Stored subject/html/text with `{{variable}}` placeholders, versioned. A send
+renders one version into the email row itself, so edits never rewrite sent
+mail.
+
+- `POST /v1/templates` — `{ "name", "subject", "html"?, "text"? }` → `201` at
+  version 1. Requires `admin`, like other project configuration. `name` is
+  unique per project (`409 template_exists`); at least one of `html`/`text`
+  must be non-empty; each body part is at most 1 MiB. Placeholder syntax is
+  validated at save time (`400 invalid_template`).
+- `GET /v1/templates` — summaries (id, name, current version, subject,
+  variable names), newest first. Requires `read`.
+- `GET /v1/templates/:id` — the current version with content.
+- `PATCH /v1/templates/:id` — `{ "subject"?, "html"?, "text"? }`; omitted
+  fields inherit the current version, an empty `html`/`text` clears that
+  part. Every update appends a new version; earlier versions are never
+  rewritten. Requires `admin`.
+- `GET /v1/templates/:id/versions` — every version, newest first, with
+  content.
+- `DELETE /v1/templates/:id` — deletes the template and its versions.
+  Already-sent emails keep their rendered content and `template_id` /
+  `template_version` snapshot. Requires `admin`.
+- `POST /v1/templates/:id/preview` — `{ "variables"?, "version"? }` → the
+  rendered subject/html/text. Creates no email. Requires `read`.
+- `POST /v1/templates/:id/test-send` — `{ "from", "to", "cc"?, "bcc"?,
+  "reply_to"?, "headers"?, "tags"?, "variables"?, "version"? }` → `202`.
+  Renders and queues a real email through the normal send path, suppression
+  checks included. Requires `send`.
+
+Rendering: `{{name}}` and `{{ name }}` substitute a flat string variable;
+in HTML bodies the double-brace form HTML-escapes the value and the
+triple-brace form `{{{name}}}` inserts it raw, while the subject and text
+body always insert the raw value. There are no loops, conditionals or
+nested lookups. A literal `{{` in a body is rejected as malformed at save
+time — there is no escaping syntax in v0.2. Every placeholder in the rendered parts must have a value —
+extra variables are ignored, missing ones fail with `400
+missing_variables` naming them. Variable names match
+`[A-Za-z_][A-Za-z0-9_]*`, at most 100 entries.
+
+Sending with a template — `POST /v1/emails` gains three optional fields:
+
+- `template_id` — a template in this project. The template provides
+  `html`/`text` (sending your own alongside is a `400`), and its subject
+  unless you pass `subject`, which is itself rendered with `variables` and
+  overrides the template subject.
+- `template_version` — pin a version instead of the current one.
+- `variables` — the values. Without `template_id` this is a `400`.
+
+The email stores the rendered subject/body plus `template_id`, the resolved
+`template_version` and the `variables`, visible on `GET /v1/emails/:id`.
+Unknown template or version is a `404`; a variable value that puts a newline
+in the rendered subject is a `400 invalid_subject`. Idempotency hashes the
+client fields (`template_id`, `template_version`, `variables`) before
+rendering, so an idempotent replay returns the original email even if the
+template has since changed or been deleted.
+
 ## Open questions (resolve during v0.1)
 
 - Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`
