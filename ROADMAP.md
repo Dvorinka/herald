@@ -322,7 +322,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 **Domains and keys**
 - [ ] Domains: SPF include, DKIM (provider-managed for SES, generated key for SMTP), DMARC suggestion
 - [ ] `GET /v1/domains/:id/records`, `POST /v1/domains/:id/verify` (live DNS check)
-- [ ] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
+- [x] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
 
 **Exit criteria**
 - [ ] Invico sends all outbound mail through herald for 14 days with no lost or duplicated message

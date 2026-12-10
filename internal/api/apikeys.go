@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -40,7 +41,7 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 		return
 	}
 	scopes, ok := validScopes(req.Scopes)
-	if strings.TrimSpace(req.Name) == "" || len(req.Name) > 120 || !ok {
+	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 120 || !ok {
 		fail(c, http.StatusBadRequest, "invalid_request", "name and at least one valid scope are required.")
 		return
 	}
