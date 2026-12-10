@@ -302,7 +302,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [ ] `Idempotency-Key` semantics per §4.2
 - [ ] `GET /v1/emails/:id`, `GET /v1/emails` (cursor pagination, filters: status, tag, to, date)
 - [x] Outbox worker with retry schedule and `SKIP LOCKED` claiming
-- [ ] Provider adapters: `ses` (SMTP interface, SigV4-derived credentials) and `smtp` (STARTTLS / implicit TLS)
+- [x] Provider adapters: `ses` (SMTP interface, SigV4-derived credentials) and `smtp` (STARTTLS / implicit TLS)
 
 **Receive**
 - [x] `POST /v1/inbound` — `message/rfc822` and JSON/base64 shapes, `hk_` key with `inbound` scope

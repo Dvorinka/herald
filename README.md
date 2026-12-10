@@ -32,7 +32,7 @@ Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), 
 
 ## What it does
 
-- **Send** — `POST /v1/emails` with idempotency keys, delivered through SES or any STARTTLS relay
+- **Send** — `POST /v1/emails` with idempotency keys, delivered through SES or any STARTTLS/implicit-TLS relay
 - **Receive** — raw RFC822 in, from whatever you point at herald: a push to `POST /v1/inbound` from a Cloudflare Email Worker, SES or a script, or herald's own MX on port 25. Stored before it is acknowledged, so it never bounces because herald was briefly down
 - **Suppress** — bounce/complaint list enforced before every send, not after
 - **Notify** — signed outbound webhooks (`email.*`, `inbound.*`) using the Standard Webhooks signature scheme

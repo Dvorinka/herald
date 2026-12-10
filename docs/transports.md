@@ -165,7 +165,9 @@ API follows when per-message configuration sets are needed (ROADMAP §11).
 Any server that accepts authenticated SMTP with STARTTLS or implicit TLS.
 That covers almost every provider from day one: Postmark, Mailgun, SendGrid,
 Brevo, Scaleway TEM, Cloudflare Email Service, Google Workspace's relay, a
-mailbox provider's SMTP, or your own Postfix, Stalwart or KumoMTA.
+mailbox provider's SMTP, or your own Postfix, Stalwart or KumoMTA. The
+explicit `none` mode is for a trusted local sink or loopback relay only; it
+sends whatever credentials it has in cleartext.
 
 - **A local MTA** is how you deliver directly before `direct` exists. Run
   Postfix or Stalwart next to herald and point an `smtp` provider at it, with
