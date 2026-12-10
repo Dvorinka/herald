@@ -58,7 +58,10 @@ func TestDownRejectsProviderManagedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if _, err := p.Down(ctx); err == nil || !strings.Contains(err.Error(), "cannot roll back provider-aware DKIM") || !strings.Contains(err.Error(), "ses-only.test") {
+	// Roll back to just before the provider-aware DKIM migration (and past
+	// anything newer, like session auth) so its Down runs and must refuse
+	// provider-managed rows.
+	if _, err := p.DownTo(ctx, 20261209233905); err == nil || !strings.Contains(err.Error(), "cannot roll back provider-aware DKIM") || !strings.Contains(err.Error(), "ses-only.test") {
 		t.Fatalf("down error = %v; want provider-managed row named in a clear rollback refusal", err)
 	}
 

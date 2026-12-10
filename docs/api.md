@@ -11,7 +11,7 @@ The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
 each operation says which with `x-herald-since: v0.1` or `proposed`. The
 dashboard's TypeScript client is generated from it, never written by hand.
 
-## Dashboard sessions (proposed v0.2; not implemented yet)
+## Dashboard sessions (proposed v0.2)
 
 The draft session contract in `api/openapi.yaml` has three operations:
 `POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.

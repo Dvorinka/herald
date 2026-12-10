@@ -41,6 +41,7 @@ type handlers struct {
 	webhookGuard     *netguard.Guard
 	outboundProvider string
 	lookupTXT        func(context.Context, string) ([]string, error)
+	throttle         *loginThrottle
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -73,7 +74,7 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle()}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerInboundRoutes(v1)
@@ -81,6 +82,7 @@ func New(d Deps) *gin.Engine {
 	h.registerWebhookRoutes(v1)
 	h.registerDomainRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
+	h.registerAuthRoutes(r)
 
 	return r
 }

@@ -110,10 +110,20 @@ every migration, rolls all of them back, and applies them again.
 response carries `X-Request-Id`, and the access log line for the request has
 the same id; logs never include headers or bodies.
 
-**Auth.** `/v1` routes sit behind `Authorization: Bearer hk_...`. Keys are
-stored as SHA-256 only and shown once; scopes are `send`, `read`,
-`inbound` and `admin` (admin passes every check). `herald init` makes the
-first project and an admin key.
+**Auth.** `/v1` routes accept `Authorization: Bearer hk_...` or the
+`herald_session` cookie from the dashboard. Keys are stored as SHA-256 only
+and shown once; scopes are `send`, `read`, `inbound` and `admin` (admin
+passes every check). `herald init` makes the first project and an admin key.
+Dashboard users sign in with `POST /v1/auth/bootstrap` (first account only)
+and `POST /v1/auth/login`; passwords are Argon2id hashes, sessions and their
+CSRF tokens are stored as SHA-256 hashes only, login is throttled per IP and
+per email, and project membership roles (`owner`, `admin`, `developer`,
+`viewer`) map onto those same scopes with `Herald-Project` choosing the
+project. Mutating session-authenticated calls must send the `herald_csrf`
+cookie's value in `X-Herald-CSRF`. On an upgraded instance that already has
+projects, bootstrap requires one of their admin API keys and makes the first
+user that project's owner; `GET /v1/me` answers `401 bootstrap_required`
+while the instance has no users.
 
 ## Dashboard (`web/`)
 
