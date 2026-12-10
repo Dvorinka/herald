@@ -190,5 +190,19 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		}
 		return w.store.MarkEmailFailed(ctx, e.ID, "The provider could not be reached after every retry.", err.Error())
 	}
+	if recipient := provider.RejectedRecipient(err); recipient != "" {
+		if err := w.autoSuppressBounce(ctx, e.ProjectID, recipient, err.Error()); err != nil {
+			return err
+		}
+	}
 	return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "provider_rejected")
+}
+
+func (w *Worker) autoSuppressBounce(ctx context.Context, projectID, recipient, response string) error {
+	recipient = strings.ToLower(recipient)
+	_, err := w.store.CreateSuppression(ctx, projectID, "bounce", &recipient, nil, "Hard bounce reported by the provider during recipient handoff", &response)
+	if errors.Is(err, store.ErrExists) {
+		return nil
+	}
+	return err
 }

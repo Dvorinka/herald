@@ -81,7 +81,10 @@ List with parsed metadata (`from`, structured `to` and `cc` address lists,
 - `DELETE /v1/suppressions/:id`
 
 Suppression is checked on every send; suppressed recipients fail fast with
-`email.suppressed` rather than reaching the provider.
+`email.suppressed` rather than reaching the provider. When the SMTP provider
+permanently rejects one envelope recipient during handoff, herald records a
+`bounce` suppression for that address before marking the email failed, so later
+sends never hand that address to the provider again.
 
 ## Webhooks (outbound)
 

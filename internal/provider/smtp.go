@@ -158,7 +158,11 @@ func (c *smtpConn) mail(from string) error {
 }
 
 func (c *smtpConn) rcpt(to string) error {
-	return c.cmdExpect(250, fmt.Sprintf("RCPT TO:<%s>", to))
+	err := c.cmdExpect(250, fmt.Sprintf("RCPT TO:<%s>", to))
+	if err != nil && IsPermanent(err) {
+		return withRecipient(err, to)
+	}
+	return err
 }
 
 func (c *smtpConn) data(raw []byte) (string, error) {
