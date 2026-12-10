@@ -72,7 +72,7 @@ client -> POST /v1/emails
   -> row in `emails` (status=queued)
   -> worker picks it up -> provider adapter
        ses:   AWS SigV4 -> email-smtp.<region>.amazonaws.com:587 STARTTLS
-       smtp:  generic relay, STARTTLS (security: starttls | none)
+       smtp:  generic relay, STARTTLS or implicit TLS (security: starttls | tls | none)
   -> provider accepts -> status=sent
   -> provider event webhook -> status=delivered | bounced | complained
   -> every transition fans out to webhook endpoints (signed)
