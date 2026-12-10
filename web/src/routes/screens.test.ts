@@ -39,7 +39,8 @@ const domain = (name: string) => {
 describe("verifyCopy", () => {
   it("names the one missing record", () => {
     const { d, records } = domain("news.acme.test");
-    expect(verifyCopy(d, records).title).toBe("DKIM key 3 is missing");
+    expect(verifyCopy(d, records).title).toBe("SPF sender policy is missing");
+    expect(verifyCopy(d, records).text).toContain("finish the SES identity and Easy DKIM steps");
   });
   it("says verified when nothing is outstanding", () => {
     const { d, records } = domain("mail.acme.test");

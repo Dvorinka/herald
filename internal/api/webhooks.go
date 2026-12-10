@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
@@ -15,10 +17,18 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 )
 
+const webhookDescriptionMaxChars = 1024
+
 type createWebhookEndpointRequest struct {
 	URL         string   `json:"url"`
 	Events      []string `json:"events"`
 	Description string   `json:"description"`
+}
+
+type updateWebhookEndpointRequest struct {
+	URL         *string   `json:"url"`
+	Events      *[]string `json:"events"`
+	Description *string   `json:"description"`
 }
 
 func endpointJSON(ep store.WebhookEndpoint) gin.H {
@@ -26,9 +36,13 @@ func endpointJSON(ep store.WebhookEndpoint) gin.H {
 	if ep.FailingSince != nil {
 		disableAt = ep.FailingSince.Add(store.WebhookDisableAfter)
 	}
+	var rotationExpires any
+	if ep.PreviousSecretExpiresAt != nil && time.Now().Before(*ep.PreviousSecretExpiresAt) {
+		rotationExpires = ep.PreviousSecretExpiresAt
+	}
 	return gin.H{"id": ep.ID, "url": ep.URL, "description": ep.Description, "events": ep.Events,
-		"status": ep.Status, "failing_since": ep.FailingSince, "disable_at": disableAt,
-		"waiting": ep.Waiting, "created_at": ep.CreatedAt}
+		"status": ep.Status, "failing_since": ep.FailingSince, "old_secret_expires_at": rotationExpires,
+		"disable_at": disableAt, "waiting": ep.Waiting, "created_at": ep.CreatedAt}
 }
 
 func deliveryJSON(d store.WebhookDelivery) gin.H {
@@ -87,26 +101,45 @@ func newWebhookSecret() string {
 	return "whsec_" + base64.StdEncoding.EncodeToString(b)
 }
 
+func validWebhookURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != ""
+}
+
+func validWebhookDescription(description string) bool {
+	return utf8.RuneCountInString(description) <= webhookDescriptionMaxChars
+}
+
+func invalidEventFilter(events []string) string {
+	for _, filter := range events {
+		if !validEventFilter(filter) {
+			return filter
+		}
+	}
+	return ""
+}
+
 func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 	var req createWebhookEndpointRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid webhook endpoint JSON.")
 		return
 	}
-	u, err := url.Parse(req.URL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || len(req.Events) == 0 {
+	if !validWebhookURL(req.URL) || len(req.Events) == 0 {
 		fail(c, http.StatusBadRequest, "invalid_request", "url must be http or https and events must not be empty.")
+		return
+	}
+	if !validWebhookDescription(req.Description) {
+		fail(c, http.StatusBadRequest, "invalid_request", "description must be at most 1024 characters.")
 		return
 	}
 	if err := h.webhookGuard.ValidateURL(c.Request.Context(), req.URL); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_webhook_url", "The webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.")
 		return
 	}
-	for _, filter := range req.Events {
-		if !validEventFilter(filter) {
-			fail(c, http.StatusBadRequest, "invalid_event_filter", filter+" is not a valid event filter.")
-			return
-		}
+	if filter := invalidEventFilter(req.Events); filter != "" {
+		fail(c, http.StatusBadRequest, "invalid_event_filter", filter+" is not a valid event filter.")
+		return
 	}
 	sec := newWebhookSecret()
 	sealed, err := secret.Seal(h.secretKey, []byte(sec))
@@ -150,6 +183,54 @@ func (h *handlers) getWebhookEndpoint(c *gin.Context) {
 	c.JSON(http.StatusOK, endpointJSON(ep))
 }
 
+func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
+	var req updateWebhookEndpointRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid webhook endpoint JSON.")
+		return
+	}
+	if req.URL == nil && req.Events == nil && req.Description == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "At least one of url, events or description is required.")
+		return
+	}
+	if req.Description != nil && !validWebhookDescription(*req.Description) {
+		fail(c, http.StatusBadRequest, "invalid_request", "description must be at most 1024 characters.")
+		return
+	}
+	if req.URL != nil {
+		if !validWebhookURL(*req.URL) {
+			fail(c, http.StatusBadRequest, "invalid_request", "url must be http or https.")
+			return
+		}
+		if err := h.webhookGuard.ValidateURL(c.Request.Context(), *req.URL); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_webhook_url", "The webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.")
+			return
+		}
+	}
+	var events []string
+	if req.Events != nil {
+		if len(*req.Events) == 0 {
+			fail(c, http.StatusBadRequest, "invalid_request", "events must not be empty.")
+			return
+		}
+		if filter := invalidEventFilter(*req.Events); filter != "" {
+			fail(c, http.StatusBadRequest, "invalid_event_filter", filter+" is not a valid event filter.")
+			return
+		}
+		events = *req.Events
+	}
+	ep, err := h.store.UpdateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.URL, req.Description, events)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the webhook endpoint. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, endpointJSON(ep))
+}
+
 func (h *handlers) deleteWebhookEndpoint(c *gin.Context) {
 	err := h.store.DeleteWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -161,6 +242,28 @@ func (h *handlers) deleteWebhookEndpoint(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) rotateWebhookEndpointSecret(c *gin.Context) {
+	sec := newWebhookSecret()
+	sealed, err := secret.Seal(h.secretKey, []byte(sec))
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
+		return
+	}
+	expiresAt := time.Now().UTC().Add(store.WebhookSecretRotationGrace)
+	ep, err := h.store.RotateWebhookEndpointSecret(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), sealed, expiresAt)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not rotate the webhook secret. Try again shortly.")
+		return
+	}
+	out := endpointJSON(ep)
+	out["secret"] = sec
+	c.JSON(http.StatusOK, out)
 }
 
 func (h *handlers) testWebhookEndpoint(c *gin.Context) {
@@ -228,7 +331,9 @@ func (h *handlers) registerWebhookRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/webhook-endpoints", need(apikey.Admin), h.createWebhookEndpoint)
 	v1.GET("/webhook-endpoints", need(apikey.Read), h.listWebhookEndpoints)
 	v1.GET("/webhook-endpoints/:id", need(apikey.Read), h.getWebhookEndpoint)
+	v1.PATCH("/webhook-endpoints/:id", need(apikey.Admin), h.updateWebhookEndpoint)
 	v1.DELETE("/webhook-endpoints/:id", need(apikey.Admin), h.deleteWebhookEndpoint)
+	v1.POST("/webhook-endpoints/:id/rotate-secret", need(apikey.Admin), h.rotateWebhookEndpointSecret)
 	v1.POST("/webhook-endpoints/:id/test", need(apikey.Admin), h.testWebhookEndpoint)
 	v1.GET("/webhook-endpoints/:id/deliveries", need(apikey.Read), h.listWebhookDeliveries)
 	v1.POST("/webhook-deliveries/:id/replay", need(apikey.Admin), h.replayWebhookDelivery)

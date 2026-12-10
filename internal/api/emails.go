@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -106,6 +107,10 @@ func (h *handlers) sendEmail(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "from, subject and one to fifty recipients are required.")
 		return
 	}
+	if strings.ContainsAny(req.Subject, "\r\n") {
+		fail(c, http.StatusBadRequest, "invalid_subject", "subject must not contain newlines.")
+		return
+	}
 	if _, err := mail.ParseAddress(req.From); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_sender", "from must be a valid RFC 5322 address.")
 		return
@@ -117,8 +122,8 @@ func (h *handlers) sendEmail(c *gin.Context) {
 		}
 	}
 	for name, value := range req.Headers {
-		if strings.ContainsAny(name, "\r\n") || strings.ContainsAny(value, "\r\n") {
-			fail(c, http.StatusBadRequest, "invalid_header", "Header names and values must not contain newlines.")
+		if !provider.ValidCustomHeader(name, value) {
+			fail(c, http.StatusBadRequest, "invalid_header", "Custom headers must be valid RFC 5322 fields and must not replace herald-controlled headers.")
 			return
 		}
 	}
@@ -139,9 +144,45 @@ func (h *handlers) sendEmail(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", err.Error())
 		return
 	}
+	if req.HTML != nil && *req.HTML == "" {
+		req.HTML = nil
+	}
+	if req.Text != nil && *req.Text == "" {
+		req.Text = nil
+	}
+	if req.ReplyTo != nil && *req.ReplyTo == "" {
+		req.ReplyTo = nil
+	}
+	if req.Headers == nil {
+		req.Headers = map[string]string{}
+	}
+	if req.Tags == nil {
+		req.Tags = map[string]string{}
+	}
 	hash := sha256.Sum256(canonicalBody(req))
-	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
+	key := c.GetHeader("Idempotency-Key")
+	if len(key) > 255 {
+		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
+		return
+	}
 	projectID := keyOf(c).ProjectID
+	if key != "" {
+		e, duplicate, err := h.store.FindIdempotentEmail(c.Request.Context(), projectID, key, hash[:])
+		if errors.Is(err, store.ErrIdempotencyConflict) {
+			fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+			return
+		}
+		if err != nil {
+			h.log.ErrorContext(c.Request.Context(), "check idempotency key", "error", err)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the idempotency key. Try again shortly.")
+			return
+		}
+		if duplicate {
+			c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
+			return
+		}
+	}
+	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
 	hits, err := h.store.SuppressedAddresses(c.Request.Context(), projectID, all)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "check suppressions", "error", err)
@@ -159,18 +200,13 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	}
 	dropped := hits
 	req.To, req.CC, req.BCC = without(req.To), without(req.CC), without(req.BCC)
-	key := c.GetHeader("Idempotency-Key")
-	if len(key) > 255 {
-		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
-		return
-	}
 	e, duplicate, err := h.store.CreateEmail(c.Request.Context(), store.CreateEmailInput{
 		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
-		fail(c, http.StatusConflict, "idempotency_key_conflict", "That Idempotency-Key was already used with a different payload.")
+		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
 		return
 	}
 	if err != nil {
@@ -178,8 +214,11 @@ func (h *handlers) sendEmail(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the email. Try again shortly.")
 		return
 	}
-	_ = duplicate // the same row is the correct answer either way
-	c.JSON(http.StatusAccepted, gin.H{"id": e.ID, "status": e.Status})
+	status := http.StatusAccepted
+	if duplicate {
+		status = http.StatusOK
+	}
+	c.JSON(status, gin.H{"id": e.ID, "status": e.Status})
 }
 
 func (h *handlers) getEmail(c *gin.Context) {
@@ -204,8 +243,58 @@ func pageLimit(c *gin.Context) int {
 	return q.Limit
 }
 
+func parseCreatedBound(raw string) (time.Time, error) {
+	if t, err := time.Parse(time.DateOnly, raw); err == nil {
+		return t, nil
+	}
+	return time.Parse(time.RFC3339, raw)
+}
+
+func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
+	filter := store.EmailFilter{
+		Status: c.Query("status"), Q: c.Query("q"), Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
+	if raw, present := c.GetQuery("tag"); present {
+		key, value, ok := strings.Cut(raw, "=")
+		if !ok || key == "" || value == "" {
+			fail(c, http.StatusBadRequest, "invalid_filter", "tag must be an exact key=value pair.")
+			return filter, false
+		}
+		filter.TagKey, filter.TagValue = key, value
+	}
+	if raw, present := c.GetQuery("to"); present {
+		addresses, err := parseAddressList([]string{raw})
+		if err != nil || len(addresses) != 1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "to must be one valid email address.")
+			return filter, false
+		}
+		filter.To = addresses[0]
+	}
+	for _, param := range []string{"after", "before"} {
+		raw, present := c.GetQuery(param)
+		if !present {
+			continue
+		}
+		bound, err := parseCreatedBound(raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_filter", param+" must be an RFC 3339 timestamp or YYYY-MM-DD.")
+			return filter, false
+		}
+		if param == "after" {
+			filter.After = &bound
+		} else {
+			filter.Before = &bound
+		}
+	}
+	return filter, true
+}
+
 func (h *handlers) listEmails(c *gin.Context) {
-	emails, next, err := h.store.ListEmails(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), c.Query("cursor"), pageLimit(c))
+	filter, ok := emailListFilter(c)
+	if !ok {
+		return
+	}
+	emails, next, err := h.store.ListEmails(c.Request.Context(), keyOf(c).ProjectID, filter)
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

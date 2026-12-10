@@ -22,7 +22,7 @@ type Domain struct {
 	Region               *string
 	DKIMSelector         string
 	DKIMPrivateEncrypted []byte
-	DKIMPublicKey        string
+	DKIMPublicKey        *string
 	CheckedAt            *time.Time
 	CreatedAt            time.Time
 }
@@ -37,7 +37,7 @@ func scanDomain(row pgx.Row) (Domain, error) {
 const domainColumns = `id, project_id, name, status, sending, receiving, provider, region, dkim_selector,
 	dkim_private_encrypted, dkim_public_key, checked_at, created_at`
 
-func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, region *string, privateEncrypted []byte, publicKey string) (Domain, error) {
+func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
 		Provider: provider, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey}
 	err := s.db.QueryRow(ctx, `
