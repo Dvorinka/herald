@@ -31,6 +31,9 @@ dashboard's TypeScript client is generated from it, never written by hand.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 
+When every recipient is already suppressed the email is still durably recorded,
+but its initial status is `suppressed` and it never enters the outbox.
+
 An idempotent retry returns `200 OK` with the original email id and its current
 status.
 
