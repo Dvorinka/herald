@@ -308,7 +308,11 @@ export interface paths {
         delete: operations["deleteWebhookEndpoint"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update mutable webhook endpoint fields
+         * @description Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
+         */
+        patch: operations["updateWebhookEndpoint"];
         trace?: never;
     };
     "/v1/webhook-endpoints/{id}/test": {
@@ -322,6 +326,26 @@ export interface paths {
         put?: never;
         /** Send a webhook.test event to the endpoint */
         post: operations["testWebhookEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the endpoint signing secret
+         * @description Generates a new secret and returns it once. Every replaced secret remains as an additional signature for 24 hours, so overlapping rotations can produce more than two space-delimited signatures. Consumers must accept the webhook when any signature verifies.
+         */
+        post: operations["rotateWebhookEndpointSecret"];
         delete?: never;
         options?: never;
         head?: never;
@@ -369,10 +393,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** API keys in this project, without their secrets */
+        /**
+         * API keys in this project, without their secrets
+         * @description Requires the `admin` scope. Active and revoked keys are listed with metadata and display prefixes only; secrets and hashes are never returned.
+         */
         get: operations["listApiKeys"];
         put?: never;
-        /** Create an API key */
+        /**
+         * Create an API key
+         * @description Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+         */
         post: operations["createApiKey"];
         delete?: never;
         options?: never;
@@ -390,7 +420,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke an API key */
+        /**
+         * Revoke an API key
+         * @description Requires the `admin` scope. Revocation keeps the audit row. The key making the request cannot revoke itself (`400 cannot_revoke_current_key`); unknown, foreign-project and already-revoked ids are `404`.
+         */
         delete: operations["deleteApiKey"];
         options?: never;
         head?: never;
@@ -588,10 +621,20 @@ export interface components {
             /** @default  */
             description: string;
         };
-        CreateWebhookEndpointResponse: components["schemas"]["WebhookEndpoint"] & {
+        UpdateWebhookEndpointRequest: {
+            /**
+             * Format: uri
+             * @description Replacement public http(s) destination, validated against SSRF protections before it is stored.
+             */
+            url?: string;
+            events?: string[];
+            description?: string;
+        };
+        WebhookEndpointSecretResponse: components["schemas"]["WebhookEndpoint"] & {
             /** @description Write it down now; herald never returns it again */
             secret: string;
         };
+        CreateWebhookEndpointResponse: components["schemas"]["WebhookEndpointSecretResponse"];
         ApiKey: {
             id: string;
             name: string;
@@ -757,6 +800,11 @@ export interface components {
             status: "enabled" | "failing" | "disabled";
             /** Format: date-time */
             failing_since?: string | null;
+            /**
+             * Format: date-time
+             * @description Latest active rotation grace expiry. While non-null and in the future, deliveries carry the current signature plus every unexpired replaced secret's signature. Null when no rotation is active.
+             */
+            old_secret_expires_at?: string | null;
             /**
              * Format: date-time
              * @description When herald disables the endpoint if it keeps failing; five days after failing_since.
@@ -1435,6 +1483,36 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    updateWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWebhookEndpointRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     testWebhookEndpoint: {
         parameters: {
             query?: never;
@@ -1456,6 +1534,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookDelivery"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rotateWebhookEndpointSecret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotated; `secret` is shown only in this response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointSecretResponse"];
                 };
             };
             default: components["responses"]["Error"];
