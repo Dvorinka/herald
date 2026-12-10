@@ -43,6 +43,15 @@ replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
 `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`,
 `Content-Transfer-Encoding`, `DKIM-Signature`).
 
+Per-message `List-Unsubscribe` passes through verbatim to the provider handoff:
+send it as a header, e.g. `"List-Unsubscribe": "<https://app.example/unsubscribe?u=42>"`
+(RFC 2369 — a comma-separated list of `<absolute-uri>` values). The RFC 8058
+one-click companion `"List-Unsubscribe-Post": "List-Unsubscribe=One"` passes
+through the same way. Malformed values for either header are rejected with
+`400 invalid_header`; herald never generates or rewrites them. Unsubscribes
+arriving at those URLs are the caller's to handle until the v0.3 audience
+layer owns them.
+
 `Idempotency-Key` is unique per project for 24 hours. Comparison uses the
 canonical effective payload rather than raw JSON bytes: recipient order,
 recipient-address case and duplicate recipient entries do not matter; omitted

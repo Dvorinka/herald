@@ -148,7 +148,11 @@ paths:
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
-        `DKIM-Signature`).
+        `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
+        list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
+        (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
+        the provider handoff when well-formed and are rejected with
+        `400 invalid_header` otherwise; herald never generates them.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -728,7 +732,11 @@ components:
 
     Headers:
       type: object
-      description: Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields.
+      description: >-
+        Custom MIME headers. Names must be RFC 5322 field names and must not
+        replace herald-controlled fields. `List-Unsubscribe` and
+        `List-Unsubscribe-Post` pass through verbatim when well-formed
+        (RFC 2369 / RFC 8058) and are rejected otherwise.
       additionalProperties: { type: string }
 
     Me:

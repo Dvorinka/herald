@@ -372,7 +372,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 - [ ] Attachments: base64 or URL fetch, size limits, stored in object store
 - [ ] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
       `template_id` + `variables` on send
-- [ ] Per-message `List-Unsubscribe` header passthrough
+- [x] Per-message `List-Unsubscribe` header passthrough
 
 **Platform**
 - [ ] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
