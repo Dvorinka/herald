@@ -339,7 +339,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 
 **Exit criteria**
 - [x] `go vet`, `go test -race` green in CI against real Postgres; goose up/down clean
-- [ ] `docker compose up` to first sent email in under 10 minutes following the README
+- [x] `docker compose up` to first sent email in under 10 minutes following the README
 
 Invico production dogfood (14-day outbound, `in.invico.org` inbound) is deferred
 until after v0.1; it is not a v0.1 exit criterion.
