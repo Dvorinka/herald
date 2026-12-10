@@ -25,3 +25,15 @@ func TestEndpointDisableAtUsesFiveDays(t *testing.T) {
 		t.Fatalf("disable_at = %s, want %s", got, want)
 	}
 }
+
+func TestEndpointJSONHidesExpiredRotation(t *testing.T) {
+	expired := time.Now().UTC().Add(-time.Minute)
+	if got := endpointJSON(store.WebhookEndpoint{PreviousSecretExpiresAt: &expired})["old_secret_expires_at"]; got != nil {
+		t.Fatalf("expired rotation exposed as active: %v", got)
+	}
+	active := time.Now().UTC().Add(time.Hour)
+	got, ok := endpointJSON(store.WebhookEndpoint{PreviousSecretExpiresAt: &active})["old_secret_expires_at"].(*time.Time)
+	if !ok || !got.Equal(active) {
+		t.Fatalf("active rotation expiry = %v, want %s", got, active)
+	}
+}
