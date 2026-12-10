@@ -42,7 +42,7 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
-  idempotency: Map<string, S["SendEmailResponse"]>;
+  idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
 }
@@ -203,8 +203,10 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["E
   const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject, body.tags ?? {});
   e.from = body.from;
   e.to = body.to;
-  if (body.html !== undefined) e.html = body.html;
+  e.html = body.html ?? null;
   e.text = body.text ?? null;
+  e.reply_to = body.reply_to ?? null;
+  e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
   store.emails.unshift(e);
   store.outcomes.set(e.id, { at: now });
   store.events.set(e.id, emailEvents(e, now).slice(0, 1));

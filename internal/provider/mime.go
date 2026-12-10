@@ -21,6 +21,24 @@ var controlledHeaders = map[string]bool{
 
 func cleanHeader(v string) bool { return !strings.ContainsAny(v, "\r\n") }
 
+func validHeaderName(v string) bool {
+	if v == "" {
+		return false
+	}
+	for i := 0; i < len(v); i++ {
+		if v[i] < 33 || v[i] == ':' || v[i] > 126 {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidCustomHeader reports whether a caller-supplied header can be added
+// without replacing herald's controlled fields or corrupting the message.
+func ValidCustomHeader(name, value string) bool {
+	return validHeaderName(name) && cleanHeader(value) && !controlledHeaders[strings.ToLower(name)]
+}
+
 func encodeHeader(v string) string {
 	if strings.IndexFunc(v, func(r rune) bool { return r > 127 }) >= 0 {
 		return mime.QEncoding.Encode("utf-8", v)
@@ -55,7 +73,7 @@ func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
 		}
 	}
 	for k, v := range e.Headers {
-		if controlledHeaders[strings.ToLower(k)] || !cleanHeader(k) || !cleanHeader(v) {
+		if !ValidCustomHeader(k, v) {
 			return nil, fmt.Errorf("custom header %q is not allowed", k)
 		}
 	}
