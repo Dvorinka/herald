@@ -384,7 +384,10 @@ func TestAcceptanceID(t *testing.T) {
 	}{
 		{"Ok 01010160d7de98d8-example-000000", "01010160d7de98d8-example-000000"},
 		{"2.0.0 Ok: queued as postfix-id-1", "postfix-id-1"},
+		{"2.0.0 OK: QUEUED AS uppercase-id", "uppercase-id"},
 		{"2.6.0 message accepted for delivery", "2.6.0 message accepted for delivery"},
+		{"İqueued as unicode-safe", "unicode-safe"},
+		{"İqueued as ", "İqueued as"},
 	}
 	for _, tt := range tests {
 		if got := acceptanceID(tt.response); got != tt.want {

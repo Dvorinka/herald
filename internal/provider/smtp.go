@@ -188,12 +188,36 @@ func (c *smtpConn) data(raw []byte) (string, error) {
 
 func acceptanceID(msg string) string {
 	msg = strings.Join(strings.Fields(msg), " ")
-	lower := strings.ToLower(msg)
-	if strings.HasPrefix(lower, "ok ") {
+	if len(msg) >= len("ok ") && asciiFoldEqual(msg[:len("ok ")], "ok ") {
 		return strings.TrimSpace(msg[len("ok "):])
 	}
-	if at := strings.LastIndex(lower, "queued as "); at >= 0 {
+	if at := lastIndexASCIIFold(msg, "queued as "); at >= 0 {
 		return strings.TrimSpace(msg[at+len("queued as "):])
 	}
 	return msg
+}
+
+func asciiFoldEqual(s, lowerASCII string) bool {
+	if len(s) != len(lowerASCII) {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != lowerASCII[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func lastIndexASCIIFold(s, lowerASCII string) int {
+	for i := len(s) - len(lowerASCII); i >= 0; i-- {
+		if asciiFoldEqual(s[i:i+len(lowerASCII)], lowerASCII) {
+			return i
+		}
+	}
+	return -1
 }
