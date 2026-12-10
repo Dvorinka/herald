@@ -338,7 +338,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [x] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
 
 **Exit criteria**
-- [ ] `go vet`, `go test -race` green in CI against real Postgres; goose up/down clean
+- [x] `go vet`, `go test -race` green in CI against real Postgres; goose up/down clean
 - [ ] `docker compose up` to first sent email in under 10 minutes following the README
 
 Invico production dogfood (14-day outbound, `in.invico.org` inbound) is deferred
