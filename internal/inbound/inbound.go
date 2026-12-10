@@ -176,9 +176,20 @@ func Accept(ctx context.Context, st *store.Store, projectID, source string, reci
 		m.ProcessedAt = &now
 	}
 	if dup {
-		if m.Status == "duplicate" && m.ProcessedAt == nil {
-			if err := st.CompleteDuplicateParse(ctx, m.ID, parsed); err != nil {
-				return m, true, err
+		if m.ProcessedAt == nil {
+			if m.Status == "duplicate" {
+				if err := st.CompleteDuplicateParse(ctx, m.ID, parsed); err != nil {
+					return m, true, err
+				}
+			} else {
+				if err := st.CompleteInboundParse(ctx, m.ID, parsed); err != nil {
+					return m, true, err
+				}
+				if parsed.ParseError != nil {
+					m.Status = "failed"
+				} else {
+					m.Status = "parsed"
+				}
 			}
 			applyParsed()
 		}

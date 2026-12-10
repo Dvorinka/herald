@@ -62,7 +62,7 @@ func validEventFilter(v string) bool {
 		return true
 	}
 	parts := strings.Split(v, ".")
-	if len(parts) != 2 || (parts[0] != "email" && parts[0] != "inbound" && parts[0] != "webhook") {
+	if len(parts) != 2 || (parts[0] != "email" && parts[0] != "inbound" && parts[0] != "domain" && parts[0] != "webhook") {
 		return false
 	}
 	if parts[1] == "*" {
@@ -70,13 +70,19 @@ func validEventFilter(v string) bool {
 	}
 	if parts[0] == "email" {
 		switch parts[1] {
-		case "scheduled", "queued", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed":
+		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed":
 			return true
 		}
 	}
 	if parts[0] == "inbound" {
 		switch parts[1] {
-		case "received", "stored", "parsed", "parse_failed", "routed", "route_failed":
+		case "received", "stored", "duplicate", "failed", "routed", "route_failed":
+			return true
+		}
+	}
+	if parts[0] == "domain" {
+		switch parts[1] {
+		case "verified", "failed", "degraded":
 			return true
 		}
 	}

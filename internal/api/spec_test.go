@@ -38,3 +38,45 @@ func TestRoutesAreInTheSpec(t *testing.T) {
 		}
 	}
 }
+
+// The catalog in ROADMAP §9 must be representable in the public event
+// contract. This pins its v0.1 names and guards stale parser event names.
+func TestV01EventCatalogIsInTheSpec(t *testing.T) {
+	raw, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Components struct {
+			Schemas struct {
+				EventType struct {
+					Enum []string `yaml:"enum"`
+				} `yaml:"EventType"`
+			} `yaml:"schemas"`
+		} `yaml:"components"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatalf("parse api/openapi.yaml: %v", err)
+	}
+	have := map[string]bool{}
+	for _, typ := range spec.Components.Schemas.EventType.Enum {
+		have[typ] = true
+	}
+	for _, typ := range []string{
+		"email.attempted", "email.queued", "email.suppression_checked", "email.sent", "email.failed", "email.suppressed",
+		"inbound.received", "inbound.stored", "inbound.duplicate", "inbound.failed",
+		"domain.verified", "domain.failed", "webhook.test", "webhook.endpoint_disabled",
+	} {
+		if !have[typ] {
+			t.Errorf("api/openapi.yaml EventType lacks v0.1 catalog event %s", typ)
+		}
+	}
+	for _, stale := range []string{"inbound.parse_failed", "inbound.parsed"} {
+		if have[stale] {
+			t.Errorf("api/openapi.yaml still exposes %s, which is not an event in ROADMAP §9", stale)
+		}
+	}
+	if !have["domain.degraded"] {
+		t.Error("api/openapi.yaml EventType lacks the catalog's later domain.degraded event")
+	}
+}

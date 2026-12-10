@@ -8,6 +8,7 @@ type Ev = Schemas["Event"];
 const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "email.scheduled": ["Scheduled", "scheduled"],
   "email.queued": ["Accepted from the API", "queued"],
+  "email.attempted": ["Provider handoff attempt", "sending"],
   "email.suppression_checked": ["Suppression check passed", "ok"],
   "email.sent": ["Handed to the provider", "sent"],
   "email.delayed": ["Delivery delayed", "delayed"],
@@ -19,16 +20,18 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "inbound.received": ["Received", "received"],
   "inbound.stored": ["Stored, 202 returned", "ok"],
   "inbound.duplicate": ["Duplicate copy stored", "duplicate"],
-  "inbound.parsed": ["Parsed", "parsed"],
-  "inbound.parse_failed": ["Could not parse", "failed"],
+  "inbound.failed": ["Processing failed", "failed"],
   "inbound.routed": ["Routed", "routed"],
   "inbound.route_failed": ["Route failed", "failed"],
+  "domain.verified": ["Domain verified", "verified"],
+  "domain.failed": ["Domain verification failed", "failed"],
+  "domain.degraded": ["Domain DNS is degraded", "delayed"],
   "webhook.test": ["Test event", "neutral"],
   "webhook.endpoint_disabled": ["Endpoint switched off after continuous failure", "disabled"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.
-const QUIET = new Set<Ev["type"]>(["email.suppression_checked", "inbound.received"]);
+const QUIET = new Set<Ev["type"]>(["email.attempted", "email.suppression_checked", "inbound.received"]);
 
 export function Timeline({ events }: { events: Ev[] }) {
   return (

@@ -135,6 +135,77 @@ func sameInstant(got, want string) bool {
 	return err == nil && g.Equal(w)
 }
 
+func TestListEventsIsProjectScopedAndOrdered(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	ctx := context.Background()
+	_, _, otherKey, err := d.Store.CreateProject(ctx, "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	send := func(idem string) string {
+		t.Helper()
+		rec := jsonRequest(t, r, "POST", "/v1/emails", key, map[string]any{
+			"from": "Sender <sender@example.com>", "to": []string{"customer@example.com"},
+			"subject": "Event list", "text": "body",
+		}, map[string]string{"Idempotency-Key": idem})
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("send: %d %s", rec.Code, rec.Body)
+		}
+		var accepted struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil || accepted.ID == "" {
+			t.Fatalf("bad send response %q", rec.Body)
+		}
+		return accepted.ID
+	}
+	firstID := send("events-first")
+	secondID := send("events-second")
+
+	type eventList struct {
+		Data []struct {
+			ID       string  `json:"id"`
+			Type     string  `json:"type"`
+			Subject  string  `json:"subject_id"`
+			Detail   *string `json:"detail"`
+			Response *string `json:"response"`
+		} `json:"data"`
+	}
+	getEvents := func(path, token string) eventList {
+		t.Helper()
+		rec := jsonRequest(t, r, "GET", path, token, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+		var body eventList
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("events json: %v", err)
+		}
+		return body
+	}
+
+	subject := getEvents("/v1/events?subject_id="+firstID, key)
+	if len(subject.Data) != 1 || subject.Data[0].Type != "email.queued" || subject.Data[0].Subject != firstID {
+		t.Fatalf("subject events %+v, want the first email's queued event", subject.Data)
+	}
+	if subject.Data[0].Detail == nil || *subject.Data[0].Detail == "" {
+		t.Fatalf("queued event lacks public detail: %+v", subject.Data[0])
+	}
+
+	crossProject := getEvents("/v1/events?subject_id="+firstID, otherKey)
+	if len(crossProject.Data) != 0 {
+		t.Fatalf("another project can read subject events: %+v", crossProject.Data)
+	}
+
+	all := getEvents("/v1/events?limit=10", key)
+	if len(all.Data) != 2 || all.Data[0].Subject != secondID || all.Data[1].Subject != firstID {
+		t.Fatalf("project events %+v, want newest send first", all.Data)
+	}
+}
+
 func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
@@ -252,18 +323,92 @@ func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
 		t.Fatalf("reprocess duplicate copy: %d %s", reprocessDuplicate.Code, reprocessDuplicate.Body)
 	}
 
-	var stored, receivedEvents, duplicateEvents int
+	var stored, storedEvents, receivedEvents, sourcedReceivedEvents, duplicateEvents int
 	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM inbound_messages`).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE type = 'inbound.stored'`).Scan(&storedEvents); err != nil {
 		t.Fatal(err)
 	}
 	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE type = 'inbound.received'`).Scan(&receivedEvents); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE type = 'inbound.received' AND data->>'source' = 'push'`).Scan(&sourcedReceivedEvents); err != nil {
+		t.Fatal(err)
+	}
 	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE type = 'inbound.duplicate'`).Scan(&duplicateEvents); err != nil {
 		t.Fatal(err)
 	}
-	if stored != 3 || receivedEvents != 2 || duplicateEvents != 1 {
-		t.Fatalf("stored=%d received events=%d duplicate events=%d; want 3/2/1", stored, receivedEvents, duplicateEvents)
+	if stored != 3 || storedEvents != 3 || receivedEvents != 2 || sourcedReceivedEvents != 2 || duplicateEvents != 1 {
+		t.Fatalf("stored=%d stored events=%d received events=%d sourced=%d duplicate events=%d; want 3/3/2/2/1", stored, storedEvents, receivedEvents, sourcedReceivedEvents, duplicateEvents)
+	}
+}
+
+func TestInboundParseFailureEventContract(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	raw := []byte("From: sender@example.com\r\nTo: not an address\r\nMessage-ID: <bad-to@example.com>\r\n\r\nbody\r\n")
+	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
+	req.Header.Set("Authorization", "Bearer "+key)
+	req.Header.Set("Content-Type", "message/rfc822")
+	req.Header.Set("X-Herald-Rcpt-To", "rcpt@example.com")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("malformed inbound accept: %d %s", rec.Code, rec.Body)
+	}
+	var accepted struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil || accepted.ID == "" {
+		t.Fatalf("malformed inbound response %q", rec.Body)
+	}
+
+	detail := jsonRequest(t, r, "GET", "/v1/inbound/"+accepted.ID, key, nil, nil)
+	if detail.Code != http.StatusOK || !strings.Contains(detail.Body.String(), `"status":"failed"`) {
+		t.Fatalf("malformed inbound detail: %d %s", detail.Code, detail.Body)
+	}
+	for range 2 {
+		reprocessed := jsonRequest(t, r, "POST", "/v1/inbound/"+accepted.ID+"/reprocess", key, nil, nil)
+		if reprocessed.Code != http.StatusAccepted || !strings.Contains(reprocessed.Body.String(), `"status":"failed"`) {
+			t.Fatalf("malformed inbound reprocess: %d %s", reprocessed.Code, reprocessed.Body)
+		}
+	}
+
+	rows, err := d.DB.Query(context.Background(), `SELECT type, data->>'source', COALESCE(data->>'response', '') FROM events WHERE subject_id = $1 ORDER BY id`, accepted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var types, sources, responses []string
+	for rows.Next() {
+		var typ, source, response string
+		if err := rows.Scan(&typ, &source, &response); err != nil {
+			t.Fatal(err)
+		}
+		types = append(types, typ)
+		sources = append(sources, source)
+		responses = append(responses, response)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(types) != 2 || types[0] != "inbound.stored" || types[1] != "inbound.failed" {
+		t.Fatalf("event types %v, want [inbound.stored inbound.failed]", types)
+	}
+	if len(sources) != 2 || sources[0] != "push" || sources[1] != "push" {
+		t.Fatalf("event sources %v, want push on both events", sources)
+	}
+	if len(responses) != 2 || responses[0] != "" || !strings.Contains(responses[1], "To header") {
+		t.Fatalf("event responses %v, want the parse error on inbound.failed", responses)
+	}
+	var wrongNames int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE subject_id = $1 AND type IN ('inbound.parse_failed', 'inbound.received')`, accepted.ID).Scan(&wrongNames); err != nil {
+		t.Fatal(err)
+	}
+	if wrongNames != 0 {
+		t.Fatalf("parse failure wrote inbound.received or inbound.parse_failed events: %d", wrongNames)
 	}
 }
 

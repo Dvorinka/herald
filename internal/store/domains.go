@@ -94,12 +94,33 @@ func (s *Store) DomainByName(ctx context.Context, projectID, name string) (Domai
 }
 
 func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) error {
-	tag, err := s.db.Exec(ctx, `UPDATE domains SET status = $2, checked_at = now() WHERE id = $1`, domainID, status)
+	tx, err := s.db.Begin(ctx)
 	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var projectID, previous string
+	err = tx.QueryRow(ctx, `SELECT project_id, status FROM domains WHERE id = $1 FOR UPDATE`, domainID).Scan(&projectID, &previous)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock domain: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE domains SET status = $2, checked_at = now() WHERE id = $1`, domainID, status); err != nil {
 		return fmt.Errorf("mark domain checked: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if previous != status {
+		typ, detail := "domain.failed", "The required DNS records were not all found"
+		if status == "verified" {
+			typ, detail = "domain.verified", "The required DNS records were found"
+		}
+		if _, err := insertEventTx(ctx, tx, projectID, typ, "domain", domainID, map[string]any{"detail": detail}); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit domain check: %w", err)
 	}
 	return nil
 }
