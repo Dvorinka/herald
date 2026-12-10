@@ -30,7 +30,7 @@ export function useStats(range: Schemas["StatsRange"]) {
   });
 }
 
-export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined }) {
+export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined; mode?: Schemas["Mode"] | undefined }) {
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "emails", filter],
@@ -39,7 +39,7 @@ export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined;
         api.GET("/v1/emails", {
           params: {
             header: scoped(p),
-            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined },
+            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined, mode: filter.mode },
           },
         }),
       ),

@@ -1,10 +1,12 @@
 import { Menu, Moon, Search, Sun } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
+import { Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { modeSuffix, useMode, type Mode } from "@/lib/mode";
 import { ProjectContext } from "@/lib/project";
 import { useTheme } from "@/lib/theme";
 
@@ -39,6 +41,38 @@ function Crumbs() {
   );
 }
 
+/** Live/Test switch (ui.md section 1.3): traffic selection lives in the URL. */
+function ModeSwitch() {
+  const mode = useMode();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { project = "" } = useParams();
+  const setMode = (next: Mode) => {
+    const search = new URLSearchParams(params);
+    if (next === "test") search.set("mode", "test");
+    else search.delete("mode");
+    const qs = search.toString();
+    // The sandbox exists only in Test; leaving it for Live lands on Emails.
+    if (next === "live" && location.pathname.endsWith("/sandbox")) {
+      void navigate(`/p/${project}/emails${qs ? `?${qs}` : ""}`, { replace: true });
+      return;
+    }
+    void navigate(`${location.pathname}${qs ? `?${qs}` : ""}`, { replace: true });
+  };
+  return (
+    <Seg
+      label="Traffic mode"
+      value={mode}
+      onChange={setMode}
+      options={[
+        { value: "live", label: "Live" },
+        { value: "test", label: "Test" },
+      ]}
+    />
+  );
+}
+
 function isTyping(t: EventTarget | null) {
   return t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
@@ -51,6 +85,7 @@ export function AppShell() {
   const { toggle, resolved } = useTheme();
   const navigate = useNavigate();
   const location = useLocation();
+  const mode = useMode();
 
   // Ctrl/Cmd K opens the palette; G then a letter jumps to a screen.
   useEffect(() => {
@@ -67,14 +102,14 @@ export function AppShell() {
         return;
       }
       if (Date.now() - g < 1200) {
-        const n = ALL_NAV.find((x) => x.hotkey === e.key.toLowerCase());
-        if (n) void navigate(`/p/${project}/${n.path}`);
+        const n = ALL_NAV.find((x) => x.hotkey !== "" && x.hotkey === e.key.toLowerCase());
+        if (n) void navigate(`/p/${project}/${n.path}${modeSuffix(mode)}`);
         g = 0;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, project]);
+  }, [navigate, project, mode]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void Promise.all([loadPalette(), loadSendTest()]), 1200);
@@ -108,6 +143,7 @@ export function AppShell() {
               </Button>
               <Crumbs />
               <div className="topbar-actions">
+                <ModeSwitch />
                 <Button variant="ghost" size="icon" aria-label="Search or jump to" onClick={() => setPalette(true)}>
                   <Search />
                 </Button>
@@ -116,6 +152,7 @@ export function AppShell() {
                 </Button>
               </div>
             </header>
+            {mode === "test" && <div className="test-band" data-testid="test-band" />}
             <main className="main" id="main">
               <div className="main-inner">
                 <Suspense fallback={<Skeleton className="h-40 w-full rounded-[20px]" />}>

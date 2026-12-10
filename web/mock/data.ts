@@ -180,6 +180,20 @@ function seedEmails(store: ProjectStore) {
     store.emails.push(makeEmail(newId("em_"), status, created, recipient(), tpl.replace("{n}", String(n)), tags(n)));
   }
   store.emails.push(pinned);
+  // Sandbox fixtures: test-mode sends, recorded but never delivered (ui.md section 3.18).
+  const sandbox: [string, number, string, string, S["Tags"]][] = [
+    ["em_7TstBoxA1b2C", T0 - 26 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0151 is ready", { invoice: "INV-2026-0151" }],
+    ["em_8TstBoxD3e4F", T0 - 3 * HOUR, "morgan.diaz@example.net", "Welcome to Acme Billing", { kind: "welcome" }],
+    ["em_9TstBoxG5h6I", T0 - DAY - 2 * HOUR, "alex.kim@example.org", "Reset your password", { kind: "auth" }],
+  ];
+  for (const [id, at, to, subject, tags] of sandbox) {
+    const e = makeEmail(id, "test", at, to, subject, tags);
+    e.mode = "test";
+    e.sent_at = null;
+    e.provider = null;
+    e.provider_message_id = null;
+    store.emails.push(e);
+  }
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());

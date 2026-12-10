@@ -13,6 +13,35 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
+test("test mode switches traffic, shows the hatch band and opens the sandbox inbox", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await expect(page.getByTestId("nav-sandbox")).toHaveCount(0);
+  await page.getByRole("group", { name: "Traffic mode" }).getByRole("button", { name: "Test" }).click();
+  await expect(page).toHaveURL(/mode=test/);
+  await expect(page.getByTestId("test-band")).toBeVisible();
+  await expect(page.getByTestId("emails-table")).toContainText("INV-2026-0151");
+  await page.getByTestId("nav-sandbox").click();
+  await expect(page.getByTestId("sandbox-list")).toBeVisible();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(3);
+  const detail = page.getByTestId("sandbox-detail");
+  await expect(detail).toContainText("Your invoice INV-2026-0151 is ready");
+  await expect(page.getByTestId("sandbox-headers")).toContainText("List-Unsubscribe:");
+  await page.getByTestId("sandbox-row").nth(1).click();
+  await expect(detail).toContainText("Welcome to Acme Billing");
+  await page.getByTestId("sandbox-open").click();
+  await expect(page).toHaveURL(/\/emails\/em_8TstBoxD3e4F\?mode=test/);
+  await expect(page.getByText("herald did not send this")).toBeVisible();
+});
+
+test("the sandbox refuses to show test mail in Live mode", async ({ page }) => {
+  await page.goto(`${P}/sandbox`);
+  await expect(page.getByText("Sandbox is a Test-mode view")).toBeVisible();
+  await expect(page.getByTestId("sandbox-list")).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch to Test" }).click();
+  await expect(page.getByTestId("sandbox-list")).toBeVisible();
+});
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");

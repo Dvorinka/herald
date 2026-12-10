@@ -1,4 +1,4 @@
-import { Globe, Inbox, LayoutDashboard, Send, Webhook, type LucideIcon } from "lucide-react";
+import { FlaskConical, Globe, Inbox, LayoutDashboard, Send, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -18,6 +18,8 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "emails", label: "Emails", path: "emails", icon: Send, hotkey: "e" },
       { key: "inbound", label: "Inbound", path: "inbound", icon: Inbox, hotkey: "i" },
+      // Test mode only (ui.md sections 1.1, 3.18); sidebar and palette hide it in Live.
+      { key: "sandbox", label: "Sandbox", path: "sandbox", icon: FlaskConical, hotkey: "" },
     ],
   },
   { label: "Deliverability", items: [{ key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" }] },

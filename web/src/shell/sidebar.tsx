@@ -6,6 +6,7 @@ import { useHealth, useInboundList, useMe, useWebhookEndpoints } from "@/api/que
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { modeSuffix, useMode } from "@/lib/mode";
 import { springLayout } from "@/lib/motion";
 import { useProject } from "@/lib/project";
 
@@ -91,6 +92,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { openPalette } = useShell();
   const user = me.data?.user;
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
+  const mode = useMode();
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
     <nav className="sidebar h-full" aria-label="Main">
@@ -104,8 +106,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         {NAV.map((g, gi) => (
           <div className="nav-group" key={g.label ?? gi}>
             {g.label && <div className="nav-label">{g.label}</div>}
-            {g.items.map((it) => (
-              <NavLink key={it.key} to={`/p/${project}/${it.path}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
+            {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => (
+              <NavLink key={it.key} to={`/p/${project}/${it.path}${modeSuffix(mode)}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
                 {({ isActive }) => (
                   <>
                     {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}

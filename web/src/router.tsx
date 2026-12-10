@@ -10,6 +10,7 @@ const Emails = lazy(() => import("@/routes/emails"));
 const EmailDetail = lazy(() => import("@/routes/email"));
 const Inbound = lazy(() => import("@/routes/inbound"));
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
+const Sandbox = lazy(() => import("@/routes/sandbox"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
 const Setup = lazy(() => import("@/routes/setup"));
@@ -59,6 +60,7 @@ export const router = createBrowserRouter([
           { path: "overview", element: <Overview /> },
           { path: "emails", element: <Emails /> },
           { path: "emails/:id", element: <EmailDetail /> },
+          { path: "sandbox", element: <Sandbox /> },
           { path: "inbound", element: <Inbound /> },
           { path: "inbound/:id", element: <InboundMessage /> },
           { path: "domains", element: <Domains /> },

@@ -92,6 +92,12 @@ it, and a future `scheduled_at` does not queue it either. If every recipient
 is suppressed the status is `suppressed` instead, with `mode` still `test`.
 Sandbox mail is read with `GET /v1/emails?mode=test`; the default list and
 `mode=live` exclude it, while `GET /v1/emails/:id` returns it with its mode.
+The dashboard's Live/Test topbar switch selects between the two lists
+(`?mode=test` in the page URL, a hatched band under the topbar while active),
+and its Sandbox screen is the `mode=test` inbox: the list on the left, the
+rendered message and headers on the right, with *Open as email* for the full
+timeline. There is no clear-sandbox operation: test-mode mail is ordinary
+persisted email, so it follows the same retention and deletion rules.
 Test-mode keys keep their scopes for sending and reading, but they cannot
 manage API keys or push inbound mail: both answer
 `403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or

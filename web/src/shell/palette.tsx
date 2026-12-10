@@ -1,11 +1,12 @@
 import { Command } from "cmdk";
-import { ArrowRight, CornerDownLeft, Globe, Moon, Search, Send, Sun } from "lucide-react";
+import { ArrowRight, CornerDownLeft, FlaskConical, Globe, Moon, Search, Send, Sun } from "lucide-react";
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 
 import { useMe } from "@/api/queries";
 import { Blazon, Kbd } from "@/components/brand/marks";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { useTheme } from "@/lib/theme";
 
@@ -15,13 +16,25 @@ import { ALL_NAV, routeForId } from "./nav";
 export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onOpenChange: (o: boolean) => void; onSendTest: () => void }) {
   const project = useProject();
   const navigate = useNavigate();
+  const location = useLocation();
   const me = useMe();
   const { toggle, resolved } = useTheme();
+  const mode = useMode();
   const [q, setQ] = useState("");
   const go = (path: string) => {
     onOpenChange(false);
     setQ("");
     void navigate(path);
+  };
+  const toggleMode = () => {
+    const search = new URLSearchParams(location.search);
+    const toTest = mode !== "test";
+    if (toTest) search.set("mode", "test");
+    else search.delete("mode");
+    const qs = search.toString();
+    // The sandbox exists only in Test; leaving it for Live lands on Emails.
+    if (!toTest && location.pathname.endsWith("/sandbox")) go(`/p/${project}/emails${qs ? `?${qs}` : ""}`);
+    else go(`${location.pathname}${qs ? `?${qs}` : ""}`);
   };
   const idRoute = routeForId(q.trim());
   return (
@@ -37,23 +50,23 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
             <Command.Empty className="px-4 py-6 text-fg-muted">Nothing matches. Try an id like em_2xK9fQ7mRw4k.</Command.Empty>
             {idRoute && (
               <Command.Group heading="Open" className="palette-group-wrap">
-                <Command.Item value={`open ${q}`} onSelect={() => go(`/p/${project}/${idRoute}`)} className="palette-item">
+                <Command.Item value={`open ${q}`} onSelect={() => go(`/p/${project}/${idRoute}${modeSuffix(mode)}`)} className="palette-item">
                   <ArrowRight size={18} /> <span className="mono">{q.trim()}</span><span className="s">Open</span>
                 </Command.Item>
               </Command.Group>
             )}
             {q.trim().length > 1 && !idRoute && (
               <Command.Group heading="Search" className="palette-group-wrap">
-                <Command.Item value={`search emails ${q}`} onSelect={() => go(`/p/${project}/emails?q=${encodeURIComponent(q.trim())}`)} className="palette-item">
+                <Command.Item value={`search emails ${q}`} onSelect={() => go(`/p/${project}/emails?q=${encodeURIComponent(q.trim())}${mode === "test" ? "&mode=test" : ""}`)} className="palette-item">
                   <Search size={18} /> <span className="trunc">Emails matching “{q.trim()}”</span><span className="s">Recipient, subject, tag</span>
                 </Command.Item>
               </Command.Group>
             )}
             <Command.Group heading="Go to" className="palette-group-wrap">
-              {ALL_NAV.map((n) => (
-                <Command.Item key={n.key} value={`go ${n.label}`} onSelect={() => go(`/p/${project}/${n.path}`)} className="palette-item">
+              {ALL_NAV.filter((n) => n.key !== "sandbox" || mode === "test").map((n) => (
+                <Command.Item key={n.key} value={`go ${n.label}`} onSelect={() => go(`/p/${project}/${n.path}${modeSuffix(mode)}`)} className="palette-item">
                   <n.icon size={18} strokeWidth={1.5} /> <span>{n.label}</span>
-                  <span className="s"><Kbd>G</Kbd> <Kbd>{n.hotkey.toUpperCase()}</Kbd></span>
+                  {n.hotkey && <span className="s"><Kbd>G</Kbd> <Kbd>{n.hotkey.toUpperCase()}</Kbd></span>}
                 </Command.Item>
               ))}
             </Command.Group>
@@ -63,6 +76,10 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
               </Command.Item>
               <Command.Item value="add domain set up" onSelect={() => go(`/p/${project}/setup`)} className="palette-item">
                 <Globe size={18} strokeWidth={1.5} /> <span>Add a sending domain</span><span className="s">POST /v1/domains</span>
+              </Command.Item>
+              <Command.Item value="toggle live test mode sandbox" onSelect={toggleMode} className="palette-item">
+                <FlaskConical size={18} strokeWidth={1.5} /> <span>Switch to {mode === "test" ? "Live" : "Test"} mode</span>
+                <span className="s">{mode === "test" ? "Live traffic" : "Sandbox traffic"}</span>
               </Command.Item>
               <Command.Item value="toggle theme dark light" onSelect={() => { toggle(); onOpenChange(false); }} className="palette-item">
                 {resolved === "dark" ? <Sun size={18} strokeWidth={1.5} /> : <Moon size={18} strokeWidth={1.5} />} <span>Switch to {resolved === "dark" ? "light" : "dark"} theme</span>
