@@ -124,6 +124,10 @@ Against a running server, with `HERALD_API_URL` (default
 ```bash
 herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
 herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
+herald keys list
+herald keys create --name ci --scopes send,read   # prints the key once; store it now
+herald keys revoke <id>
+herald replay <webhook-delivery-id>
 ```
 
 `send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
