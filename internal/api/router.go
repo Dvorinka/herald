@@ -82,6 +82,12 @@ func New(d Deps) *gin.Engine {
 	h.registerDomainRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
 
+	// The Resend compatibility surface speaks Resend's request/response
+	// shapes over the same store paths. Same apiKey auth, same scopes —
+	// dashboard sessions are not accepted here.
+	resend := r.Group("/resend", authenticateWith(d.Log, d.Store, resendFail))
+	h.registerResendRoutes(resend)
+
 	return r
 }
 

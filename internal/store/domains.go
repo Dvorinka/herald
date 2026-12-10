@@ -93,6 +93,20 @@ func (s *Store) DomainByName(ctx context.Context, projectID, name string) (Domai
 	return d, nil
 }
 
+// DeleteDomain removes a domain and its DKIM material. Nothing references
+// domains.id, so the row delete is complete; past events keep their
+// subject_id as audit text.
+func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM domains WHERE project_id = $1 AND id = $2`, projectID, domainID)
+	if err != nil {
+		return fmt.Errorf("delete domain: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
