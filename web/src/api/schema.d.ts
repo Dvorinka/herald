@@ -436,6 +436,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feedback/ses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Amazon SES delivery feedback over SNS
+         * @description The endpoint an SNS topic subscription points at for SES delivery
+         *     feedback (bounces, complaints, deliveries). It is not called with an
+         *     API key or session: every request must carry a valid SNS signature,
+         *     and only the topic named by `HERALD_SES_SNS_TOPIC_ARN` is accepted.
+         *     `SubscriptionConfirmation` messages are signature-checked and
+         *     confirmed automatically. Notifications map onto `email.delivered`,
+         *     `email.delayed`, `email.bounced` and `email.complained`; hard bounces
+         *     and complaints suppress the recipient, soft bounces count toward the
+         *     suppression threshold. DSN bounces arriving through any inbound
+         *     source take the same path without SNS.
+         */
+        post: operations["postSesFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1732,6 +1761,36 @@ export interface operations {
                 content?: never;
             };
             default: components["responses"]["Error"];
+        };
+    };
+    postSesFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The message was accepted (or confirmed). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
 }

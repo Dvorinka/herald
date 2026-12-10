@@ -210,6 +210,37 @@ passes every scope check and is required for key management.
   `404`. The key making the request cannot revoke itself
   (`400 cannot_revoke_current_key`). Requires `admin`.
 
+## Provider feedback
+
+Delivery status comes back two ways, both landing on the same
+`email.delivered`, `email.delayed`, `email.bounced` and `email.complained`
+events:
+
+- **SES over SNS** — `POST /feedback/ses` is the HTTPS subscription target
+  for the SES event topic (`HERALD_SES_SNS_TOPIC_ARN` names the accepted
+  topic). It takes no API key: SNS `SignatureVersion` 1 and 2 signatures
+  are verified against the certificate at `SigningCertURL`, only
+  `*.amazonaws.com` hosts are fetched, and `SubscriptionConfirmation`
+  messages are confirmed automatically. SES `Delivery`, `Bounce` and
+  `Complaint` notifications map onto the events above; the email is matched
+  by the RFC `Message-ID` in `mail.commonHeaders` (which herald sets to the
+  email id), falling back to the provider message id.
+- **DSNs through inbound** — a `multipart/report; report-type=delivery-status`
+  message accepted by any inbound source is parsed for `Final-Recipient`,
+  `Action`, `Status` and `Diagnostic-Code`, and the original `Message-ID`
+  from the returned headers part finds the email. Non-DSN inbound is
+  untouched.
+
+Status only moves forward: a `delivered` email can still go `bounced` (a
+late DSN), but `bounced`, `complained`, `failed`, `canceled` and
+`suppressed` are terminal — later events are stored, never applied.
+Recipient rows follow the same vocabulary.
+
+Suppression follows ROADMAP §4.7: complaints and hard bounces suppress the
+address immediately; a `block`-class bounce (policy rejections, provider
+suppression lists) suppresses too; soft bounces suppress after
+`HERALD_SOFT_BOUNCE_THRESHOLD` (default 3) inside 7 days.
+
 ## Open questions (resolve during v0.1)
 
 - Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`

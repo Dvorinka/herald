@@ -36,6 +36,7 @@ tags:
   - name: webhooks
   - name: suppressions
   - name: api keys
+  - name: feedback
 
 paths:
   /v1/me:
@@ -667,6 +668,44 @@ paths:
       responses:
         "204": { description: Revoked }
         default: { $ref: "#/components/responses/Error" }
+
+  /feedback/ses:
+    post:
+      tags: [feedback]
+      operationId: postSesFeedback
+      summary: Amazon SES delivery feedback over SNS
+      description: |
+        The endpoint an SNS topic subscription points at for SES delivery
+        feedback (bounces, complaints, deliveries). It is not called with an
+        API key or session: every request must carry a valid SNS signature,
+        and only the topic named by `HERALD_SES_SNS_TOPIC_ARN` is accepted.
+        `SubscriptionConfirmation` messages are signature-checked and
+        confirmed automatically. Notifications map onto `email.delivered`,
+        `email.delayed`, `email.bounced` and `email.complained`; hard bounces
+        and complaints suppress the recipient, soft bounces count toward the
+        suppression threshold. DSN bounces arriving through any inbound
+        source take the same path without SNS.
+      x-herald-since: proposed
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: An SNS `Notification` or `SubscriptionConfirmation` message.
+      responses:
+        "200":
+          description: The message was accepted (or confirmed).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
