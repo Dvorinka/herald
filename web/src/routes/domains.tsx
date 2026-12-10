@@ -6,7 +6,7 @@ import { useDomainRecords, useDomains } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
-import { DnsActions, DnsRecords } from "@/components/dns-records";
+import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button } from "@/components/ui/button";
 import { outstanding } from "@/lib/dns";
 import { useProject } from "@/lib/project";
@@ -30,7 +30,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   if (left.length === 0) {
     return {
       title: `${d.name} is verified`,
-      text: d.sending ? `All ${n} required records resolve, so herald can sign and send from ${d.name}.` : `The MX record resolves, so mail to ${d.name} reaches herald.`,
+      text: d.sending ? (d.provider === "ses" ? `All ${n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.` : `All ${n} required records resolve, so herald can sign and send from ${d.name}.`) : `The MX record resolves, so mail to ${d.name} reaches herald.`,
     };
   }
   if (d.status === "failing") {
@@ -41,7 +41,9 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   }
   return {
     title: left.length === 1 ? `${left[0]?.purpose ?? "One record"} is missing` : left.length === n ? `Add ${n} records to verify ${d.name}` : `${left.length} records are missing`,
-    text: `Add ${left.length === 1 ? "it" : "them"} at your DNS host. ${goal} as soon as all ${n} resolve. Most hosts publish within minutes, some take up to a day.`,
+    text: d.provider === "ses" && d.sending
+      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the SES identity and Easy DKIM steps below before sending. Most hosts publish within minutes, some take up to a day.`
+      : `Add ${left.length === 1 ? "it" : "them"} at your DNS host. ${goal} as soon as all ${n} resolve. Most hosts publish within minutes, some take up to a day.`,
   };
 }
 
@@ -118,6 +120,7 @@ export default function Domains() {
           ) : (
             <>
               <Verify d={d} records={records.data.records} />
+              <ProviderInstructions instructions={records.data.instructions} />
               <section className="section">
                 <div className="section-head">
                   <h2>DNS records</h2>

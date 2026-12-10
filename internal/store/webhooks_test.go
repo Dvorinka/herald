@@ -81,7 +81,7 @@ func TestRotateWebhookEndpointSecretKeepsBoundedPredecessor(t *testing.T) {
 	projectID := webhookProject(t, s)
 	ep := createEndpoint(t, s, projectID, []string{"email.*"})
 
-	expiresAt := time.Date(2099, 12, 10, 12, 0, 0, 0, time.UTC)
+	expiresAt := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Microsecond)
 	got, err := s.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, []byte("new sealed"), expiresAt)
 	if err != nil {
 		t.Fatal(err)

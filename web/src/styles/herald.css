@@ -410,6 +410,10 @@ canvas.dither { display: block; color: var(--fg); }
 .diff dt { color: var(--fg-subtle); font-family: var(--font-sans); font-size: var(--text-sm); }
 .diff dd { margin: 0; font-family: var(--font-mono); overflow-wrap: anywhere; }
 .diff ins { text-decoration: none; background: color-mix(in oklab, var(--vert) 22%, transparent); border-radius: 3px; padding: 0 3px; }
+.provider-setup { margin: var(--space-5) 0; padding: var(--space-5) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--bg-sunken); }
+.provider-setup h2 { font-size: var(--text-lg); line-height: var(--leading-lg); margin-bottom: var(--space-3); }
+.provider-setup ol { margin: 0; padding-left: 1.4em; color: var(--fg-muted); max-width: 72ch; list-style: decimal; }
+.provider-setup li + li { margin-top: var(--space-2); }
 @media (max-width: 720px) {
   .recs li { grid-template-columns: 22px minmax(0, 1fr); gap: var(--space-2) var(--space-3); padding: var(--space-4) var(--space-2); }
   .recs li > :last-child { grid-column: 2; }
