@@ -11,6 +11,31 @@ The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
 each operation says which with `x-herald-since: v0.1` or `proposed`. The
 dashboard's TypeScript client is generated from it, never written by hand.
 
+## Dashboard sessions (proposed v0.2; not implemented yet)
+
+The draft session contract in `api/openapi.yaml` has three operations:
+`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
+Bootstrap is the only user-creating call that can run without a session, and
+only while the instance has no users. A fresh instance with no projects needs no
+credential. When a v0.1 deployment already has a project, the call must carry
+that project's admin API key as `Authorization: Bearer hk_...`; the first user
+then becomes its owner. That keeps a public upgrade deployment from handing the
+existing project to whoever reaches the setup form first. On an instance with
+no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
+ordinary `401 unauthorized`, so the first-run UI knows to offer account
+creation instead of login.
+
+Successful bootstrap and login responses return the `GET /v1/me` shape and set
+two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
+(`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
+read it). Both are `Secure` when herald is served over HTTPS. A
+mutating session-authenticated call sends the CSRF cookie's value back in the
+`X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
+token bound to that session. Passwords are stored only as Argon2id hashes. The
+login request already reserves `totp_code` for accounts with TOTP enabled;
+TOTP enrollment and invite-management operations are separate proposed v0.2
+slices.
+
 ## Outbound
 
 ### `POST /v1/emails`
