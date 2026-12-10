@@ -195,7 +195,10 @@ export interface paths {
         /** Suppression list entries */
         get: operations["listSuppressions"];
         put?: never;
-        /** Add an address or domain suppression */
+        /**
+         * Add an address or domain suppression
+         * @description Creates a project-scoped suppression. `type` defaults to `manual`; `bounce` and `complaint` are accepted so operators can record imported or historical feedback, but automatic creation waits for provider feedback ingestion. Addresses are normalized to their lowercase mailbox. A domain matches that recipient domain exactly, not subdomains.
+         */
         post: operations["createSuppression"];
         delete?: never;
         options?: never;
@@ -610,10 +613,11 @@ export interface components {
             data: components["schemas"]["Suppression"][];
         };
         CreateSuppressionRequest: {
-            /** @default manual */
-            type: components["schemas"]["SuppressionType"];
-            /** Format: email */
+            /** @description Optional. Omitted entries are created as manual suppressions. */
+            type?: components["schemas"]["SuppressionType"];
+            /** @description Email address to suppress. Display-name forms are accepted and normalized to the lowercase mailbox. */
             address?: string;
+            /** @description Exact recipient domain to suppress. Subdomains are separate domains. */
             domain?: string;
             reason: string;
             notes?: string;

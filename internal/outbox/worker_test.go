@@ -28,6 +28,7 @@ type smtpSink struct {
 	host       string
 	port       int
 	raw        chan string
+	rcpt       chan string
 	rejectData string
 }
 
@@ -49,7 +50,7 @@ func startSMTPSinkWithDataResponse(t *testing.T, rejectData string) smtpSink {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	s := smtpSink{raw: make(chan string, 1), rejectData: rejectData}
+	s := smtpSink{raw: make(chan string, 1), rcpt: make(chan string, 20), rejectData: rejectData}
 	fmt.Sscanf(ln.Addr().String(), "127.0.0.1:%d", &s.port)
 	s.host = "127.0.0.1"
 	go func() {
@@ -72,7 +73,10 @@ func startSMTPSinkWithDataResponse(t *testing.T, rejectData string) smtpSink {
 					switch {
 					case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
 						write("250-sink.test\r\n250 OK")
-					case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
+					case strings.HasPrefix(upper, "MAIL FROM:"):
+						write("250 OK")
+					case strings.HasPrefix(upper, "RCPT TO:"):
+						s.rcpt <- line
 						write("250 OK")
 					case upper == "DATA":
 						if s.rejectData != "" {

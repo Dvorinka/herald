@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/gin-gonic/gin"
@@ -10,6 +11,12 @@ import (
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/store"
 )
+
+var suppressionDomain = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$`)
+
+func validSuppressionType(typ string) bool {
+	return typ == "manual" || typ == "bounce" || typ == "complaint"
+}
 
 type createSuppressionRequest struct {
 	Type    string  `json:"type"`
@@ -25,7 +32,12 @@ func suppressionJSON(s store.Suppression) gin.H {
 }
 
 func (h *handlers) listSuppressions(c *gin.Context) {
-	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, c.Query("type"))
+	typ := c.Query("type")
+	if typ != "" && !validSuppressionType(typ) {
+		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint or manual.")
+		return
+	}
+	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
 		return
@@ -46,31 +58,39 @@ func (h *handlers) createSuppression(c *gin.Context) {
 	if req.Type == "" {
 		req.Type = "manual"
 	}
-	if req.Type != "manual" && req.Type != "bounce" && req.Type != "complaint" {
+	if !validSuppressionType(req.Type) {
 		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint or manual.")
 		return
 	}
-	if (req.Address == nil) == (req.Domain == nil) || strings.TrimSpace(req.Reason) == "" {
+	reason := strings.TrimSpace(req.Reason)
+	if (req.Address == nil) == (req.Domain == nil) || reason == "" {
 		fail(c, http.StatusBadRequest, "invalid_request", "Give exactly one of address or domain, plus a reason.")
 		return
 	}
 	if req.Address != nil {
-		v := strings.ToLower(strings.TrimSpace(*req.Address))
-		if _, err := parseAddressList([]string{v}); err != nil {
+		v := strings.TrimSpace(*req.Address)
+		if len(v) > 320 {
+			fail(c, http.StatusBadRequest, "invalid_request", "address must be at most 320 characters.")
+			return
+		}
+		v = strings.ToLower(v)
+		parsed, err := parseAddressList([]string{v})
+		if err != nil {
 			fail(c, http.StatusBadRequest, "invalid_request", "address must be a valid email address.")
 			return
 		}
+		v = parsed[0]
 		req.Address = &v
 	}
 	if req.Domain != nil {
 		v := strings.ToLower(strings.TrimSpace(*req.Domain))
-		if v == "" || strings.ContainsAny(v, "@/ ") {
+		if len(v) > 253 || !suppressionDomain.MatchString(v) {
 			fail(c, http.StatusBadRequest, "invalid_request", "domain must be a domain name, not an address or URL.")
 			return
 		}
 		req.Domain = &v
 	}
-	sup, err := h.store.CreateSuppression(c.Request.Context(), keyOf(c).ProjectID, req.Type, req.Address, req.Domain, req.Reason, req.Notes)
+	sup, err := h.store.CreateSuppression(c.Request.Context(), keyOf(c).ProjectID, req.Type, req.Address, req.Domain, reason, req.Notes)
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "suppression_exists", "That address or domain is already suppressed.")
 		return

@@ -250,17 +250,20 @@ events carry `data.provider`. The event log is the single source of truth for:
 
 ### 4.7 Suppression logic
 
-Checked on every recipient (to, cc, bcc) before provider handoff:
+Checked on every recipient (to, cc, bcc) at send acceptance and again before every provider handoff:
 
 ```
-instance-wide domain block → project domain block → address suppression
+instance-wide domain block (later) → project exact-domain block → exact address suppression
 → (v0.3) contact unsubscribed for this topic → allowed
 ```
 
-- Hard bounces and complaints auto-suppress. Soft bounces suppress after
-  3 in 7 days (configurable).
-- One suppressed recipient does not fail the whole message unless it is the
-  only recipient — suppressed recipients are dropped and recorded.
+- v0.1 entries are project-scoped and created manually. Automatic creation
+  starts when provider feedback ingestion ships in v0.2: hard bounces and
+  complaints suppress immediately; soft bounces suppress after 3 in 7 days
+  (configurable).
+- One suppressed recipient does not fail the whole message while other
+  recipients remain deliverable — suppressed recipients are dropped and
+  recorded rather than sent to the provider.
 - Transactional vs. marketing (v0.3): unsubscribes block marketing topics only;
   bounces and complaints block everything.
 
@@ -322,7 +325,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [x] Reference pushers in `examples/`: Cloudflare Email Worker (R2-first) and SES → Lambda, both using recipient-safe JSON pushes
 
 **Protect and notify**
-- [ ] Suppressions: auto (hard bounce, complaint) + manual, CRUD API, enforced per §4.7
+- [ ] Suppressions: manual list/create/delete API, enforced per §4.7 (automatic feedback suppression is v0.2)
 - [x] Event log (`events`) written for every transition
 - [x] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
 - [x] Webhook endpoint auto-disable after 5 days of continuous failure with `webhook.endpoint_disabled`
@@ -359,6 +362,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 - [ ] SES feedback ingestion (SNS HTTPS subscription, signature-verified) → delivered/bounced/complained
 - [ ] DSN parsing for SMTP providers: bounce mailbox inbound route → bounce events
 - [ ] Bounce classification (hard / soft / block / unknown) with reason codes
+- [ ] Automatic suppression creation from hard bounces, complaints and repeated soft bounces per §4.7
 
 **Content**
 - [ ] `POST /v1/emails/batch` — up to 100 messages, one transaction
