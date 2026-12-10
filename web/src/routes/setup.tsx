@@ -8,7 +8,7 @@ import { Call } from "@/components/brand/call";
 import { Journey, Seal, type JourneyStep } from "@/components/brand/devices";
 import { Glyph, Mark } from "@/components/brand/marks";
 import { ErrorState, Loading } from "@/components/common";
-import { DnsActions, DnsRecords } from "@/components/dns-records";
+import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -108,16 +108,21 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
   const records = useDomainRecords(id);
   if (records.isError) return <ErrorState error={records.error} retry={() => void records.refetch()} />;
   if (!records.data) return <Loading rows={5} />;
-  const { domain: d, records: recs } = records.data;
+  const { domain: d, records: recs, instructions } = records.data;
   const left = outstanding(recs);
   const done = left.length === 0;
+  const ses = d.provider === "ses";
   return (
     <>
       <h1>{done ? `${d.name} is verified` : "Add these records at your DNS host"}</h1>
       <p className="lead">
         {done
-          ? "Every required record resolves. herald can sign and send from it now."
-          : `They prove you own ${d.name} and let your provider sign mail for it. Keep this page open while you add them; herald notices each one on its own.`}
+          ? ses
+            ? "Every record herald can check resolves. SES signs after its identity and Easy DKIM setup are complete in AWS."
+            : "Every required record resolves. herald can sign and send from it now."
+          : ses
+            ? `These are the records herald can check for ${d.name}. SES owns identity verification and DKIM signing; finish that setup with the steps below.`
+            : `They prove you own ${d.name} and let your provider sign mail for it. Keep this page open while you add them; herald notices each one on its own.`}
       </p>
       <div className="poll">
         <Seal of={d.records_required} done={d.records_found} size={132}>
@@ -130,6 +135,7 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
           <DnsActions id={id} records={recs} checkedAt={d.checked_at} every={done ? null : POLL} size="sm" />
         </div>
       </div>
+      <ProviderInstructions instructions={instructions} />
       <DnsRecords records={recs} />
       <details className="api">
         <summary><Terminal size={16} />Show the API calls this step makes</summary>

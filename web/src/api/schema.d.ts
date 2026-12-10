@@ -64,11 +64,14 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description v0.1 has `limit` and `cursor`; `status` and `q` are proposed filters.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
          */
         get: operations["listEmails"];
         put?: never;
-        /** Queue an email */
+        /**
+         * Queue an email
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
+         */
         post: operations["sendEmail"];
         delete?: never;
         options?: never;
@@ -230,7 +233,10 @@ export interface paths {
         /** Domains with their verification state */
         get: operations["listDomains"];
         put?: never;
-        /** Add a sending domain */
+        /**
+         * Add a sending domain
+         * @description `provider` and `region` describe the instance's single v0.1 outbound provider. A request naming another provider is a 422 `provider_mismatch`; per-domain providers arrive in v0.2. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
+         */
         post: operations["createDomain"];
         delete?: never;
         options?: never;
@@ -247,7 +253,7 @@ export interface paths {
         };
         /**
          * The DNS records to publish, with what herald last found
-         * @description v0.1 returns the values; `state` and `found` are proposed.
+         * @description Returns the DNS records herald can know locally. SES domain identity verification and Easy DKIM records are produced by the AWS control plane; herald cannot know their tokens through the SES SMTP interface, so `instructions` carries those setup steps instead. `state` and `found` are proposed.
          */
         get: operations["listDomainRecords"];
         put?: never;
@@ -308,7 +314,11 @@ export interface paths {
         delete: operations["deleteWebhookEndpoint"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Update mutable webhook endpoint fields
+         * @description Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
+         */
+        patch: operations["updateWebhookEndpoint"];
         trace?: never;
     };
     "/v1/webhook-endpoints/{id}/test": {
@@ -322,6 +332,26 @@ export interface paths {
         put?: never;
         /** Send a webhook.test event to the endpoint */
         post: operations["testWebhookEndpoint"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate the endpoint signing secret
+         * @description Generates a new secret and returns it once. Every replaced secret remains as an additional signature for 24 hours, so overlapping rotations can produce more than two space-delimited signatures. Consumers must accept the webhook when any signature verifies.
+         */
+        post: operations["rotateWebhookEndpointSecret"];
         delete?: never;
         options?: never;
         head?: never;
@@ -369,10 +399,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** API keys in this project, without their secrets */
+        /**
+         * API keys in this project, without their secrets
+         * @description Requires the `admin` scope. Active and revoked keys are listed with metadata and display prefixes only; secrets and hashes are never returned.
+         */
         get: operations["listApiKeys"];
         put?: never;
-        /** Create an API key */
+        /**
+         * Create an API key
+         * @description Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+         */
         post: operations["createApiKey"];
         delete?: never;
         options?: never;
@@ -390,7 +426,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke an API key */
+        /**
+         * Revoke an API key
+         * @description Requires the `admin` scope. Revocation keeps the audit row. The key making the request cannot revoke itself (`400 cannot_revoke_current_key`); unknown, foreign-project and already-revoked ids are `404`.
+         */
         delete: operations["deleteApiKey"];
         options?: never;
         head?: never;
@@ -410,6 +449,10 @@ export interface components {
             };
         };
         Tags: {
+            [key: string]: string;
+        };
+        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. */
+        Headers: {
             [key: string]: string;
         };
         Me: {
@@ -523,7 +566,7 @@ export interface components {
             html?: string;
             text?: string;
             reply_to?: string;
-            headers?: components["schemas"]["Tags"];
+            headers?: components["schemas"]["Headers"];
             tags?: components["schemas"]["Tags"];
             cc?: string[];
             bcc?: string[];
@@ -589,10 +632,20 @@ export interface components {
             /** @default  */
             description: string;
         };
-        CreateWebhookEndpointResponse: components["schemas"]["WebhookEndpoint"] & {
+        UpdateWebhookEndpointRequest: {
+            /**
+             * Format: uri
+             * @description Replacement public http(s) destination, validated against SSRF protections before it is stored.
+             */
+            url?: string;
+            events?: string[];
+            description?: string;
+        };
+        WebhookEndpointSecretResponse: components["schemas"]["WebhookEndpoint"] & {
             /** @description Write it down now; herald never returns it again */
             secret: string;
         };
+        CreateWebhookEndpointResponse: components["schemas"]["WebhookEndpointSecretResponse"];
         ApiKey: {
             id: string;
             name: string;
@@ -720,6 +773,13 @@ export interface components {
         };
         CreateDomainRequest: {
             name: string;
+            /**
+             * @description Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+             * @enum {string}
+             */
+            provider?: "ses" | "smtp";
+            /** @description The provider region, when the provider has one (for SES, the AWS region). */
+            region?: string;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -737,6 +797,8 @@ export interface components {
         DomainRecords: {
             domain: components["schemas"]["Domain"];
             records: components["schemas"]["DnsRecord"][];
+            /** @description Human setup steps for provider-managed records herald cannot know locally. Empty when every required record is listed in `records`. */
+            instructions: string[];
         };
         WebhookEndpoint: {
             /** @example we_01JE70 */
@@ -749,6 +811,11 @@ export interface components {
             status: "enabled" | "failing" | "disabled";
             /** Format: date-time */
             failing_since?: string | null;
+            /**
+             * Format: date-time
+             * @description Latest active rotation grace expiry. While non-null and in the future, deliveries carry the current signature plus every unexpired replaced secret's signature. Null when no rotation is active.
+             */
+            old_secret_expires_at?: string | null;
             /**
              * Format: date-time
              * @description When herald disables the endpoint if it keeps failing; five days after failing_since.
@@ -896,6 +963,14 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 status?: components["schemas"]["EmailStatus"];
+                /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. */
+                tag?: string;
+                /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */
+                to?: string;
+                /** @description Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                after?: string;
+                /** @description Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                before?: string;
                 /** @description Matches recipient, sender, subject or tag value. */
                 q?: string;
             };
@@ -926,7 +1001,7 @@ export interface operations {
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
                 "Herald-Project"?: components["parameters"]["Project"];
-                /** @description Repeating a request with the same key returns the first result. */
+                /** @description Unique per project for 24 hours. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
                 "Idempotency-Key"?: string;
             };
             path?: never;
@@ -938,13 +1013,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted */
+            /** @description Idempotent duplicate. The original email id and its current status are returned; no duplicate email is created. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description Accepted. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description The Idempotency-Key was already used with a different effective payload (`idempotency_conflict`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];
@@ -1427,6 +1520,36 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    updateWebhookEndpoint: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateWebhookEndpointRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpoint"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     testWebhookEndpoint: {
         parameters: {
             query?: never;
@@ -1448,6 +1571,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookDelivery"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rotateWebhookEndpointSecret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rotated; `secret` is shown only in this response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookEndpointSecretResponse"];
                 };
             };
             default: components["responses"]["Error"];

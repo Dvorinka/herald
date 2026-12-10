@@ -26,7 +26,7 @@ type errorBody struct {
 }
 
 func deps(pool *pgxpool.Pool) Deps {
-	return Deps{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), DB: pool, Store: store.New(pool)}
+	return Deps{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), DB: pool, Store: store.New(pool), OutboundProvider: "smtp"}
 }
 
 func do(t *testing.T, h http.Handler, method, path string, header map[string]string) (*httptest.ResponseRecorder, errorBody) {

@@ -72,7 +72,7 @@ client -> POST /v1/emails
   -> row in `emails` (status=queued)
   -> worker picks it up -> provider adapter
        ses:   AWS SigV4 -> email-smtp.<region>.amazonaws.com:587 STARTTLS
-       smtp:  generic relay, STARTTLS (security: starttls | none)
+       smtp:  generic relay, STARTTLS or implicit TLS (security: starttls | tls | none)
   -> provider accepts -> status=sent
   -> provider event webhook -> status=delivered | bounced | complained
   -> every transition fans out to webhook endpoints (signed)
@@ -91,7 +91,7 @@ Port 25 is optional. In v0.1 senders and providers push raw RFC822 to
 
 ```
 SES receipt rule -> S3 -> SNS -> Lambda ──┐
-                                         ├─> POST /v1/inbound (HMAC auth)
+                                         ├─> POST /v1/inbound (Bearer hk_ key)
 CF Email Routing -> Worker -> R2 ────────┘        |
 herald MX on :25 (v0.2) ──────────────────────────┤
 provider webhook, IMAP poller (v0.4) ─────────────┤

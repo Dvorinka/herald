@@ -12,7 +12,7 @@
 | PostgreSQL | 16+ | Only datastore; goose manages schema |
 | Docker + Compose | recent | Dev Postgres without polluting your system |
 | just | recent | Task runner — `just --list` shows everything |
-| Node.js | 24+ (`web/package.json`) | Dashboard and landing page |
+| Node.js | 24+ (`web/package.json`) | Dashboard, landing page, reference Worker end-to-end test |
 | pnpm | pinned in `web/package.json` | Dashboard package manager |
 | direnv | optional | `.envrc` auto-loads dev config |
 

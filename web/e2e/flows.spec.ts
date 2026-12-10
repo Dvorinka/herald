@@ -49,7 +49,8 @@ test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();
   await expect(page.getByText(/Checked (just now|\d+ s ago)/)).toBeVisible();
-  await expect(page.getByRole("heading", { name: "DKIM key 3 is missing" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "SPF sender policy is missing" })).toBeVisible();
+  await expect(page.getByTestId("provider-instructions")).toContainText("Easy DKIM");
 });
 
 test("setup: add a domain, watch DNS verify, send the first email", async ({ page }) => {
@@ -59,6 +60,7 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await page.getByTestId("domain-input").fill(name);
   await page.getByTestId("add-domain").click();
   await expect(page.getByTestId("dns-records")).toBeVisible();
+  await expect(page.getByTestId("provider-instructions")).toContainText("Amazon SES");
   await expect(page.getByTestId("continue")).toBeDisabled();
   await expect(async () => {
     await page.getByTestId("check-dns").click();

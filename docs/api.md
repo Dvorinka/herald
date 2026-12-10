@@ -31,15 +31,46 @@ dashboard's TypeScript client is generated from it, never written by hand.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 
+When every recipient is already suppressed the email is still durably recorded,
+but its initial status is `suppressed` and it never enters the outbox.
+
+An idempotent retry returns `200 OK` with the original email id and its current
+status.
+
+At least one of `html` or `text` must be non-empty. Empty `html`, `text` or
+`reply_to` values are treated as omitted. Custom headers may supplement but never
+replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
+`Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`,
+`Content-Transfer-Encoding`, `DKIM-Signature`).
+
+`Idempotency-Key` is unique per project for 24 hours. Comparison uses the
+canonical effective payload rather than raw JSON bytes: recipient order,
+recipient-address case and duplicate recipient entries do not matter; omitted
+and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text`
+or `reply_to` is the same as omitted. Repeating that payload returns the
+original email id and its current status; no duplicate is created. A changed
+effective payload returns `409 idempotency_conflict`.
+
 ### `GET /v1/emails/:id`
 
 `{ "id", "status", "last_event", "created_at", "sent_at", ... }`
 
 Status enum: `queued → sent → delivered | bounced | complained | failed`
 
-### `GET /v1/emails?limit=&cursor=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
 
-Cursor-paginated list, newest first.
+Cursor-paginated list, newest first. Filters combine with AND:
+
+- `status` — exact lifecycle status
+- `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
+- `to` — exact recipient mailbox in the To list, case-insensitive
+- `after` / `before` — `created_at` bounds; `after` is inclusive, `before`
+  exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
+  UTC midnight.
+- `q` — simple substring match over recipient, sender, subject or tag value
+
+Malformed filters return `400` with code `invalid_filter`; an unknown cursor
+returns `invalid_cursor`.
 
 ## Inbound
 
@@ -93,19 +124,41 @@ ships in v0.2; v0.1 operators create entries manually, using the `bounce` and
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
-  → returns `secret` once (used to verify `Herald-Signature`)
-- `GET /v1/webhook-endpoints`, `DELETE /v1/webhook-endpoints/:id`
+  → returns `secret` once, for verifying `webhook-signature`
+- `GET /v1/webhook-endpoints`, `GET /v1/webhook-endpoints/:id`,
+  `DELETE /v1/webhook-endpoints/:id`
+- `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events` and
+  `description` (maximum 1024 characters); a changed URL passes the same SSRF
+  validation as creation
+- `POST /v1/webhook-endpoints/:id/rotate-secret` — returns the replacement
+  `secret` once and keeps every replaced secret as an additional signature for
+  24 h
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
+- `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
+- `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
 
-Webhook URLs must be public HTTP(S) destinations at creation time and again on
-every delivery attempt. Private, loopback, link-local, metadata-service and other
-non-public addresses are refused, including DNS answers that change after the
-endpoint is created. Operators who deliberately send hooks inside their own
-network can allow exact hostnames, IPs or CIDRs with
+Endpoint updates do not rewrite history. Event-filter changes affect only
+events fanned out after the update. A queued delivery keeps the event body fixed
+when it was created, but uses the endpoint URL and signing state visible when
+the delivery is claimed.
+
+Webhook URLs must be public HTTP(S) destinations at creation or update time and
+again on every delivery attempt. Private, loopback, link-local, metadata-service
+and other non-public addresses are refused, including DNS answers that change
+after the endpoint is created. Operators who deliberately send hooks inside
+their own network can allow exact hostnames, IPs or CIDRs with
 `HERALD_WEBHOOK_PRIVATE_ALLOWLIST`.
 
 Signature: Standard Webhooks scheme — `webhook-id`, `webhook-timestamp`,
 `webhook-signature` headers, HMAC-SHA256 over `{id}.{timestamp}.{body}`.
+During a rotation grace, `webhook-signature` carries the current signature
+first, followed by every unexpired replaced secret's signature as one
+space-delimited list. That is normally two signatures; back-to-back rotations
+can produce more so no already advertised grace is shortened. Consumers accept
+the request when any signature verifies. The endpoint's
+`old_secret_expires_at` is the latest active rotation expiry and null when no
+rotation is active. Secrets are encrypted at rest and never returned after the
+create or rotate response.
 
 Retries are immediate, then 5 s, 5 m, 30 m, 2 h, 5 h, 10 h and 10 h. An
 endpoint that fails continuously for five days is disabled and herald records
@@ -118,14 +171,29 @@ Events: `email.queued|sent|delivered|bounced|complained|failed`,
 ## Domains
 
 - `GET /v1/domains` — verified state per domain
-- `POST /v1/domains` — `{ "name": "invico.org" }`
-- `GET /v1/domains/:id/records` — the exact SPF/DKIM/DMARC values to publish
-- `POST /v1/domains/:id/verify` — re-check DNS
+- `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
+- `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
+- `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
+
+For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
 
 ## API keys
 
-- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `hk_...` once
-- `GET /v1/api-keys`, `DELETE /v1/api-keys/:id`
+Keys are per-project bearer tokens. The plaintext is shown once — in the
+create response or the `herald init` output — and herald stores only its
+SHA-256 hash. Scopes are `send`, `read`, `inbound` and `admin`; `admin`
+passes every scope check and is required for key management.
+
+- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `201`
+  with `key: "hk_..."` once. `name` must be non-blank and at most 120 characters;
+  `scopes` must be non-empty and contain only the four documented values. Requires `admin`.
+- `GET /v1/api-keys` — active and revoked keys in the key's own project,
+  with metadata and display prefixes only, never secrets or hashes. Requires
+  `admin`.
+- `DELETE /v1/api-keys/:id` — revokes the key without deleting its audit row
+  and returns `204`. Unknown, foreign-project and already-revoked ids are
+  `404`. The key making the request cannot revoke itself
+  (`400 cannot_revoke_current_key`). Requires `admin`.
 
 ## Open questions (resolve during v0.1)
 

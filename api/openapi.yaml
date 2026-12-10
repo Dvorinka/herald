@@ -92,7 +92,7 @@ paths:
       tags: [emails]
       operationId: listEmails
       summary: Sent and scheduled emails, newest first
-      description: v0.1 has `limit` and `cursor`; `status` and `q` are proposed filters.
+      description: Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -101,6 +101,32 @@ paths:
         - name: status
           in: query
           schema: { $ref: "#/components/schemas/EmailStatus" }
+        - name: tag
+          in: query
+          description: Exact tag pair encoded as `key=value`; the first `=` separates the key from the value.
+          schema: { type: string, minLength: 3, maxLength: 400, pattern: '^[^=]+=.+' }
+        - name: to
+          in: query
+          description: Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: after
+          in: query
+          description: Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
+        - name: before
+          in: query
+          description: Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
         - name: q
           in: query
           description: Matches recipient, sender, subject or tag value.
@@ -116,12 +142,27 @@ paths:
       tags: [emails]
       operationId: sendEmail
       summary: Queue an email
+      description: >-
+        At least one of `html` or `text` must be non-empty. Empty `html`,
+        `text` or `reply_to` values are treated as omitted. Custom headers may
+        supplement but never replace herald-controlled fields (`From`, `To`,
+        `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
+        `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
+        `DKIM-Signature`).
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - name: Idempotency-Key
           in: header
-          description: Repeating a request with the same key returns the first result.
+          description: >-
+            Unique per project for 24 hours. The comparison uses the canonical
+            effective payload, not raw JSON bytes: recipient order,
+            recipient-address case and duplicate recipient entries do not
+            matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are
+            equivalent; empty `html`, `text` or `reply_to` is the same as
+            omitted. The same effective payload returns the original email
+            with `200` and the same id. A changed effective payload returns
+            `409 idempotency_conflict`.
           schema: { type: string, maxLength: 255 }
       requestBody:
         required: true
@@ -129,11 +170,23 @@ paths:
           application/json:
             schema: { $ref: "#/components/schemas/SendEmailRequest" }
       responses:
-        "202":
-          description: Accepted
+        "200":
+          description: >-
+            Idempotent duplicate. The original email id and its current status
+            are returned; no duplicate email is created.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SendEmailResponse" }
+        "202":
+          description: Accepted.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendEmailResponse" }
+        "409":
+          description: The Idempotency-Key was already used with a different effective payload (`idempotency_conflict`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/emails/{id}:
@@ -345,6 +398,11 @@ paths:
       tags: [domains]
       operationId: createDomain
       summary: Add a sending domain
+      description: >-
+        `provider` and `region` describe the instance's single v0.1 outbound
+        provider. A request naming another provider is a 422
+        `provider_mismatch`; per-domain providers arrive in v0.2. SES domains
+        use provider-managed DKIM, so herald stores no DKIM key for them.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -367,7 +425,12 @@ paths:
       operationId: listDomainRecords
       summary: The DNS records to publish, with what herald last found
       x-herald-since: v0.1
-      description: v0.1 returns the values; `state` and `found` are proposed.
+      description: >-
+        Returns the DNS records herald can know locally. SES domain identity
+        verification and Easy DKIM records are produced by the AWS control
+        plane; herald cannot know their tokens through the SES SMTP interface,
+        so `instructions` carries those setup steps instead. `state` and
+        `found` are proposed.
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -437,13 +500,35 @@ paths:
       tags: [webhooks]
       operationId: getWebhookEndpoint
       summary: One endpoint with its health
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
       responses:
         "200":
           description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpoint" }
+        default: { $ref: "#/components/responses/Error" }
+
+    patch:
+      tags: [webhooks]
+      operationId: updateWebhookEndpoint
+      summary: Update mutable webhook endpoint fields
+      description: Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
+      x-herald-since: v0.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateWebhookEndpointRequest" }
+      responses:
+        "200":
+          description: Updated
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookEndpoint" }
@@ -478,12 +563,30 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDelivery" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/webhook-endpoints/{id}/rotate-secret:
+    post:
+      tags: [webhooks]
+      operationId: rotateWebhookEndpointSecret
+      summary: Rotate the endpoint signing secret
+      description: Generates a new secret and returns it once. Every replaced secret remains as an additional signature for 24 hours, so overlapping rotations can produce more than two space-delimited signatures. Consumers must accept the webhook when any signature verifies.
+      x-herald-since: v0.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Rotated; `secret` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookEndpointSecretResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-endpoints/{id}/deliveries:
     get:
       tags: [webhooks]
       operationId: listWebhookDeliveries
       summary: Deliveries to one endpoint, newest first
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -502,7 +605,7 @@ paths:
       tags: [webhooks]
       operationId: replayWebhookDelivery
       summary: Deliver the same event again, now
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -519,6 +622,7 @@ paths:
       tags: [api keys]
       operationId: listApiKeys
       summary: API keys in this project, without their secrets
+      description: Requires the `admin` scope. Active and revoked keys are listed with metadata and display prefixes only; secrets and hashes are never returned.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -533,6 +637,7 @@ paths:
       tags: [api keys]
       operationId: createApiKey
       summary: Create an API key
+      description: Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -554,6 +659,7 @@ paths:
       tags: [api keys]
       operationId: deleteApiKey
       summary: Revoke an API key
+      description: Requires the `admin` scope. Revocation keeps the audit row. The key making the request cannot revoke itself (`400 cannot_revoke_current_key`); unknown, foreign-project and already-revoked ids are `404`.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -567,7 +673,7 @@ components:
     apiKey:
       type: http
       scheme: bearer
-      description: An API key, `hk_...`.
+      description: An API key, `hk_...`, scoped with `send`, `read`, `inbound` or `admin`.
     session:
       type: apiKey
       in: cookie
@@ -618,6 +724,11 @@ components:
 
     Tags:
       type: object
+      additionalProperties: { type: string }
+
+    Headers:
+      type: object
+      description: Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields.
       additionalProperties: { type: string }
 
     Me:
@@ -772,7 +883,7 @@ components:
         html: { type: string }
         text: { type: string }
         reply_to: { type: string }
-        headers: { $ref: "#/components/schemas/Tags" }
+        headers: { $ref: "#/components/schemas/Headers" }
         tags: { $ref: "#/components/schemas/Tags" }
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
@@ -862,15 +973,29 @@ components:
           format: uri
           description: Public http(s) destination. Private, loopback, link-local and metadata-service addresses are rejected unless the operator explicitly allowlists them.
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
-        description: { type: string, default: "" }
+        description: { type: string, default: "", maxLength: 1024 }
 
-    CreateWebhookEndpointResponse:
+    UpdateWebhookEndpointRequest:
+      type: object
+      minProperties: 1
+      properties:
+        url:
+          type: string
+          format: uri
+          description: Replacement public http(s) destination, validated against SSRF protections before it is stored.
+        events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
+        description: { type: string, maxLength: 1024 }
+
+    WebhookEndpointSecretResponse:
       allOf:
         - $ref: "#/components/schemas/WebhookEndpoint"
         - type: object
           required: [secret]
           properties:
             secret: { type: string, description: Write it down now; herald never returns it again }
+
+    CreateWebhookEndpointResponse:
+      $ref: "#/components/schemas/WebhookEndpointSecretResponse"
 
     ApiKey:
       type: object
@@ -894,7 +1019,7 @@ components:
       type: object
       required: [name, scopes]
       properties:
-        name: { type: string, minLength: 1, maxLength: 120 }
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
         scopes: { type: array, minItems: 1, items: { type: string, enum: [send, read, inbound, admin] } }
 
     CreateApiKeyResponse:
@@ -1064,6 +1189,14 @@ components:
           type: string
           maxLength: 253
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+        provider:
+          type: string
+          enum: [ses, smtp]
+          description: Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+        region:
+          type: string
+          maxLength: 64
+          description: The provider region, when the provider has one (for SES, the AWS region).
 
     DnsRecord:
       type: object
@@ -1081,10 +1214,14 @@ components:
 
     DomainRecords:
       type: object
-      required: [domain, records]
+      required: [domain, records, instructions]
       properties:
         domain: { $ref: "#/components/schemas/Domain" }
         records: { type: array, items: { $ref: "#/components/schemas/DnsRecord" } }
+        instructions:
+          type: array
+          items: { type: string }
+          description: Human setup steps for provider-managed records herald cannot know locally. Empty when every required record is listed in `records`.
 
     WebhookEndpoint:
       type: object
@@ -1092,10 +1229,14 @@ components:
       properties:
         id: { type: string, examples: [we_01JE70] }
         url: { type: string, format: uri }
-        description: { type: string }
+        description: { type: string, maxLength: 1024 }
         events: { type: array, items: { type: string, examples: ["email.*"] } }
         status: { type: string, enum: [enabled, failing, disabled] }
         failing_since: { type: [string, "null"], format: date-time }
+        old_secret_expires_at:
+          type: [string, "null"]
+          format: date-time
+          description: Latest active rotation grace expiry. While non-null and in the future, deliveries carry the current signature plus every unexpired replaced secret's signature. Null when no rotation is active.
         disable_at:
           type: [string, "null"]
           format: date-time

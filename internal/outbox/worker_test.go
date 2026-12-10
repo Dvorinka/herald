@@ -307,7 +307,8 @@ func TestDomainPrivateKeySignsDKIM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.CreateDomain(ctx, projectID, "example.com", nil, nil, sealed, base64.StdEncoding.EncodeToString(pubDER)); err != nil {
+	publicKey := base64.StdEncoding.EncodeToString(pubDER)
+	if _, err := st.CreateDomain(ctx, projectID, "example.com", nil, nil, sealed, &publicKey); err != nil {
 		t.Fatal(err)
 	}
 	text := "signed"
@@ -329,6 +330,64 @@ func TestDomainPrivateKeySignsDKIM(t *testing.T) {
 	case raw := <-sink.raw:
 		if !strings.HasPrefix(raw, "DKIM-Signature:") || !strings.Contains(raw, "d=example.com") || !strings.Contains(raw, "s=herald") {
 			t.Fatalf("missing expected DKIM signature:\n%s", raw)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("smtp sink received no message")
+	}
+}
+
+func TestSESProviderDoesNotSignWithLegacyHeraldKey(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
+	sealed, err := secret.Seal(secret.Key{}, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubDER, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := base64.StdEncoding.EncodeToString(pubDER)
+	// Rows created before provider-aware DKIM may have key material even when
+	// their provider is SES. The effective provider, not the row's history,
+	// decides whether herald signs.
+	sesProvider := "ses"
+	if _, err := st.CreateDomain(ctx, projectID, "example.com", &sesProvider, nil, sealed, &publicKey); err != nil {
+		t.Fatal(err)
+	}
+	text := "ses signs"
+	if _, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "SES", Text: &text, To: []string{"to@example.net"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSink(t)
+	p, err := provider.NewSMTP("ses", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}).ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	select {
+	case raw := <-sink.raw:
+		if strings.Contains(raw, "DKIM-Signature:") {
+			t.Fatalf("ses handoff carries a herald DKIM signature:\n%s", raw)
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("smtp sink received no message")

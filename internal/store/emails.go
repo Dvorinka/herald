@@ -131,6 +131,55 @@ func (s *Store) emailByIDTx(ctx context.Context, tx pgx.Tx, projectID, emailID s
 	return e, nil
 }
 
+func (s *Store) idempotentEmailTx(ctx context.Context, tx pgx.Tx, projectID, key string, bodyHash []byte) (Email, bool, error) {
+	if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND expires_at <= now()`, projectID); err != nil {
+		return Email{}, false, fmt.Errorf("sweep idempotency keys: %w", err)
+	}
+	var priorID string
+	var priorHash []byte
+	err := tx.QueryRow(ctx, `
+		SELECT email_id, body_hash FROM idempotency_keys
+		WHERE project_id = $1 AND key = $2`, projectID, key,
+	).Scan(&priorID, &priorHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, false, nil
+	}
+	if err != nil {
+		return Email{}, false, fmt.Errorf("read idempotency key: %w", err)
+	}
+	if string(priorHash) != string(bodyHash) {
+		return Email{}, false, ErrIdempotencyConflict
+	}
+	e, err := s.emailByIDTx(ctx, tx, projectID, priorID)
+	return e, true, err
+}
+
+// FindIdempotentEmail returns an existing email before send-time suppression
+// checks. CreateEmail repeats the check transactionally to cover racing sends.
+func (s *Store) FindIdempotentEmail(ctx context.Context, projectID, key string, bodyHash []byte) (Email, bool, error) {
+	if key == "" {
+		return Email{}, false, nil
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Email{}, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	e, found, err := s.idempotentEmailTx(ctx, tx, projectID, key, bodyHash)
+	if err != nil {
+		return Email{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Email{}, false, err
+	}
+	if !found {
+		return Email{}, false, nil
+	}
+	e.Recipients, err = s.emailRecipients(ctx, e.ID)
+	return e, true, err
+}
+
 // CreateEmail inserts the outbound row, its recipients, its idempotency key
 // and its first events in one transaction. The row exists before any provider
 // attempt, as the outbox requires.
@@ -142,37 +191,25 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	defer tx.Rollback(ctx)
 
 	if in.IdempotencyKey != "" {
-		if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND expires_at <= now()`, in.ProjectID); err != nil {
-			return Email{}, false, fmt.Errorf("sweep idempotency keys: %w", err)
+		existing, found, err := s.idempotentEmailTx(ctx, tx, in.ProjectID, in.IdempotencyKey, in.BodyHash)
+		if err != nil {
+			return Email{}, false, err
 		}
-		var priorID string
-		var priorHash []byte
-		err := tx.QueryRow(ctx, `
-			SELECT email_id, body_hash FROM idempotency_keys
-			WHERE project_id = $1 AND key = $2`, in.ProjectID, in.IdempotencyKey,
-		).Scan(&priorID, &priorHash)
-		if err == nil {
-			if string(priorHash) != string(in.BodyHash) {
-				return Email{}, false, ErrIdempotencyConflict
-			}
-			existing, err := s.emailByIDTx(ctx, tx, in.ProjectID, priorID)
-			if err != nil {
-				return Email{}, false, err
-			}
+		if found {
 			if err := tx.Commit(ctx); err != nil {
 				return Email{}, false, err
 			}
 			existing.Recipients, err = s.emailRecipients(ctx, existing.ID)
 			return existing, true, err
 		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return Email{}, false, fmt.Errorf("read idempotency key: %w", err)
-		}
 	}
 
 	status := "queued"
 	if in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
 		status = "scheduled"
+	}
+	if len(in.To)+len(in.CC)+len(in.BCC) == 0 {
+		status = "suppressed"
 	}
 	e := Email{
 		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Sender: in.Sender, Subject: in.Subject,
@@ -210,6 +247,10 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	if status == "scheduled" {
 		eventType = "email.scheduled"
 		detail = "Scheduled by the API"
+	}
+	if status == "suppressed" {
+		eventType = "email.suppressed"
+		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
 	first, err := insertEventTx(ctx, tx, in.ProjectID, eventType, "email", e.ID, map[string]any{"detail": detail})
 	if err != nil {
@@ -279,34 +320,68 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 	return e, nil
 }
 
-// ListEmails pages newest first. q is intentionally simple v0.1 search over
+// EmailFilter carries the exact v0.1 email-list filters plus the free-text q.
+type EmailFilter struct {
+	Status   string
+	Q        string
+	TagKey   string
+	TagValue string
+	To       string
+	After    *time.Time
+	Before   *time.Time
+	Cursor   string
+	Limit    int
+}
+
+// ListEmails pages newest first. Q is intentionally simple v0.1 search over
 // sender, subject, recipient and tag values; it is not a search engine.
-func (s *Store) ListEmails(ctx context.Context, projectID, status, q, cursor string, limit int) ([]Email, string, error) {
+func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
-	if status != "" {
-		args = append(args, status)
+	if filter.Status != "" {
+		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
-	if q != "" {
-		args = append(args, "%"+q+"%")
+	if filter.TagKey != "" {
+		args = append(args, filter.TagKey, filter.TagValue)
+		where += fmt.Sprintf(" AND tags ->> $%d::text = $%d::text", len(args)-1, len(args))
+	}
+	if filter.To != "" {
+		args = append(args, filter.To)
+		where += fmt.Sprintf(` AND EXISTS (
+			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.kind = 'to' AND lower(r.address) = lower($%d::text)
+		)`, len(args))
+	}
+	if filter.After != nil {
+		args = append(args, *filter.After)
+		where += fmt.Sprintf(" AND created_at >= $%d", len(args))
+	}
+	if filter.Before != nil {
+		args = append(args, *filter.Before)
+		where += fmt.Sprintf(" AND created_at < $%d", len(args))
+	}
+	if filter.Q != "" {
+		args = append(args, "%"+filter.Q+"%")
 		n := len(args)
-		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR tags::text ILIKE $%d OR EXISTS (
+		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR EXISTS (
+			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
+		) OR EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
 		))`, n, n, n, n)
 	}
-	if cursor != "" {
+	if filter.Cursor != "" {
 		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {
 			return nil, "", err
 		}
 		if !exists {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
+		args = append(args, filter.Cursor)
 		where += fmt.Sprintf(" AND id < $%d", len(args))
 	}
 	args = append(args, limit+1)

@@ -3,13 +3,14 @@
 // data.ts; mutations change the in-memory store until the dev server restarts.
 // Not part of the production build (vite.config.ts only adds it to `serve`,
 // and to `preview` when HERALD_MOCK=1 for the e2e smoke).
+import { randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, checkDns, me, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
+import { addDomain, addEmail, attempt, checkDns, domainInstructions, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -64,26 +65,165 @@ function find<T extends { id: string }>(items: T[], id: string, what: string): T
   return x;
 }
 
+function createdBound(url: URL, name: "after" | "before"): number | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return null;
+  const parts = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(?:Z|([+-])(\d{2}):(\d{2})))?$/.exec(raw);
+  const year = Number(parts?.[1]);
+  const month = Number(parts?.[2]);
+  const day = Number(parts?.[3]);
+  const validDate = parts !== null && new Date(Date.UTC(year, month - 1, day)).getUTCDate() === day && month >= 1 && month <= 12;
+  const validTime = parts?.[4] === undefined || (Number(parts[4]) < 24 && Number(parts[5]) < 60 && Number(parts[6]) < 60 && (parts[7] === undefined || (Number(parts[8]) < 24 && Number(parts[9]) < 60)));
+  const ms = validDate && validTime && parts ? Date.parse(parts[4] === undefined ? `${raw}T00:00:00Z` : raw) : Number.NaN;
+  if (Number.isNaN(ms)) throw new HttpError(400, "invalid_filter", `${name} must be an RFC 3339 timestamp or YYYY-MM-DD.`);
+  return ms;
+}
+
 const isObj = (v: unknown): v is object => typeof v === "object" && v !== null;
 /** One field of a parsed JSON body, still unchecked. */
 const field = (v: object, k: string): unknown => (k in v ? Reflect.get(v, k) : undefined);
 
-function parseSend(v: unknown): S["SendEmailRequest"] {
-  if (!isObj(v)) throw new HttpError(422, "invalid_request", "Expected a JSON object.");
-  const [from, to, subject, html, text, tags] = ["from", "to", "subject", "html", "text", "tags"].map((k) => field(v, k));
-  if (typeof from !== "string" || from.trim() === "") throw new HttpError(422, "invalid_from", "`from` is required.");
-  if (!Array.isArray(to) || to.length === 0 || !to.every((t) => typeof t === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t))) {
-    throw new HttpError(422, "invalid_to", "`to` needs at least one valid address.");
+const controlledHeaders = new Set(["from", "to", "cc", "bcc", "subject", "date", "message-id", "reply-to", "mime-version", "content-type", "content-transfer-encoding", "dkim-signature"]);
+
+function stringMap(v: unknown): Record<string, string> | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "Headers and tags must be objects of strings.");
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(v)) {
+    if (typeof value !== "string") throw new HttpError(400, "invalid_request", "Headers and tags must be objects of strings.");
+    out[key] = value;
   }
-  if (typeof subject !== "string" || subject.trim() === "") throw new HttpError(422, "invalid_subject", "`subject` is required.");
-  return {
-    from,
-    to,
-    subject,
-    ...(typeof html === "string" ? { html } : {}),
-    ...(typeof text === "string" ? { text } : {}),
-    ...(isObj(tags) ? { tags: Object.fromEntries(Object.entries(tags).map(([k, x]) => [k, String(x)])) } : {}),
+  return out;
+}
+
+function parseSend(v: unknown): S["SendEmailRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+  const [from, to, cc, bcc, subject, html, text, replyTo, headers, tags, scheduledAt] = ["from", "to", "cc", "bcc", "subject", "html", "text", "reply_to", "headers", "tags", "scheduled_at"].map((k) => field(v, k));
+  if (typeof from !== "string" || from.trim() === "" || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(from.replace(/^.*<([^<>]+)>$/, "$1").trim())) throw new HttpError(400, "invalid_sender", "`from` must be a valid email address.");
+  const addressList = (value: unknown, required = false): string[] | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value) || (required && value.length === 0) || value.length > 50 || !value.every((t) => typeof t === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t))) {
+      throw new HttpError(400, "invalid_recipient", "Recipient lists need valid addresses.");
+    }
+    return [...new Set(value.map((t: string) => t.toLowerCase()))];
   };
+  const toList = addressList(to, true);
+  if (!toList) throw new HttpError(400, "invalid_recipient", "`to` needs at least one valid address.");
+  const ccList = addressList(cc);
+  const bccList = addressList(bcc);
+  const tagValues = stringMap(tags);
+  if (typeof subject !== "string" || subject.trim() === "" || subject.length > 998) throw new HttpError(400, "invalid_request", "`subject` is required and must be at most 998 characters.");
+  if (subject.includes("\n") || subject.includes("\r")) throw new HttpError(400, "invalid_subject", "subject must not contain newlines.");
+  if ((html !== undefined && html !== null && typeof html !== "string") || (text !== undefined && text !== null && typeof text !== "string")) throw new HttpError(400, "invalid_request", "`html` and `text` must be strings.");
+  if ((typeof html !== "string" || html === "") && (typeof text !== "string" || text === "")) throw new HttpError(400, "invalid_request", "Send html, text, or both.");
+  const customHeaders = stringMap(headers);
+  for (const [name, value] of Object.entries(customHeaders ?? {})) {
+    if (!/^(?:[!-9]|[;-~])+$/.test(name) || controlledHeaders.has(name.toLowerCase()) || value.includes("\n") || value.includes("\r")) {
+      throw new HttpError(400, "invalid_header", "Custom headers must be valid and must not replace herald-controlled headers.");
+    }
+  }
+  if (replyTo !== undefined && replyTo !== null && (typeof replyTo !== "string" || (replyTo !== "" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo.replace(/^.*<([^<>]+)>$/, "$1").trim())))) throw new HttpError(400, "invalid_reply_to", "reply_to must be a valid RFC 5322 address.");
+  if (scheduledAt !== undefined && scheduledAt !== null && (typeof scheduledAt !== "string" || !Number.isFinite(Date.parse(scheduledAt)))) throw new HttpError(400, "invalid_request", "scheduled_at must be a valid date-time.");
+  return {
+    from: from.trim(),
+    to: toList,
+    subject,
+    ...(typeof html === "string" && html !== "" ? { html } : {}),
+    ...(typeof text === "string" && text !== "" ? { text } : {}),
+    ...(typeof replyTo === "string" && replyTo !== "" ? { reply_to: replyTo } : {}),
+    ...(customHeaders ? { headers: customHeaders } : {}),
+    ...(tagValues ? { tags: tagValues } : {}),
+    ...(ccList ? { cc: ccList } : {}),
+    ...(bccList ? { bcc: bccList } : {}),
+    ...(typeof scheduledAt === "string" ? { scheduled_at: scheduledAt } : {}),
+  };
+}
+
+function canonicalSend(body: S["SendEmailRequest"]): string {
+  return JSON.stringify({
+    from: body.from,
+    to: [...new Set(body.to.map((x) => x.toLowerCase()))].toSorted(),
+    cc: [...new Set((body.cc ?? []).map((x) => x.toLowerCase()))].toSorted(),
+    bcc: [...new Set((body.bcc ?? []).map((x) => x.toLowerCase()))].toSorted(),
+    subject: body.subject,
+    html: body.html,
+    text: body.text,
+    reply_to: body.reply_to,
+    headers: Object.fromEntries(Object.entries(body.headers ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
+    tags: Object.fromEntries(Object.entries(body.tags ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
+    scheduled_at: body.scheduled_at,
+  });
+}
+
+const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
+
+function validEventFilter(v: string) {
+  if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
+  const parts = v.split(".");
+  if (parts.length !== 2) return false;
+  const group = parts[0] ?? "";
+  const action = parts[1] ?? "";
+  if (group !== "email" && group !== "inbound" && group !== "webhook") return false;
+  if (action === "*") return true;
+  if (group === "email") return ["scheduled", "queued", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed"].includes(action);
+  if (group === "inbound") return ["received", "stored", "parsed", "parse_failed", "routed", "route_failed"].includes(action);
+  return ["test", "endpoint_disabled"].includes(action);
+}
+
+function webhookURL(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return "url must be http or https.";
+  }
+  if ((u.protocol !== "https:" && u.protocol !== "http:") || u.host === "") return "url must be http or https.";
+  const host = u.hostname.toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost") || /^((127|0)\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) {
+    return "invalid_webhook_url";
+  }
+  return null;
+}
+
+function endpointOut(ep: S["WebhookEndpoint"]) {
+  if (ep.old_secret_expires_at != null && Date.parse(ep.old_secret_expires_at) <= Date.now()) {
+    ep.old_secret_expires_at = null;
+  }
+  return ep;
+}
+
+function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+  const out: S["UpdateWebhookEndpointRequest"] = {};
+  let present = false;
+  const url = field(v, "url");
+  if (url !== undefined) {
+    present = true;
+    if (typeof url !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    const invalid = webhookURL(url);
+    if (invalid === "invalid_webhook_url") throw new HttpError(400, "invalid_webhook_url", "The webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.");
+    if (invalid) throw new HttpError(400, "invalid_request", invalid);
+    out.url = url;
+  }
+  const events = field(v, "events");
+  if (events !== undefined) {
+    present = true;
+    if (!Array.isArray(events) || events.some((x) => typeof x !== "string")) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    if (events.length === 0) throw new HttpError(400, "invalid_request", "events must not be empty.");
+    const bad = events.find((x) => !validEventFilter(String(x)));
+    if (bad) throw new HttpError(400, "invalid_event_filter", `${String(bad)} is not a valid event filter.`);
+    out.events = events.map(String);
+  }
+  const description = field(v, "description");
+  if (description !== undefined) {
+    present = true;
+    if (typeof description !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    if ([...description].length > 1024) throw new HttpError(400, "invalid_request", "description must be at most 1024 characters.");
+    out.description = description;
+  }
+  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events or description is required.");
+  if (!partial && (out.url === undefined || out.events === undefined)) throw new HttpError(400, "invalid_request", "url must be http or https and events must not be empty.");
+  return out;
 }
 
 type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
@@ -100,21 +240,48 @@ const routes: Route[] = [
     const s = storeFor(req);
     const status = url.searchParams.get("status");
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const rawTag = url.searchParams.get("tag");
+    const sep = rawTag?.indexOf("=") ?? -1;
+    if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
+    const tag: readonly [string, string] | null = rawTag === null ? null : [rawTag.slice(0, sep), rawTag.slice(sep + 1)];
+    const toFilter = url.searchParams.get("to");
+    if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
+    const after = createdBound(url, "after");
+    const before = createdBound(url, "before");
     const list = s.emails
       .map((e) => settle(s, e))
       .filter((e) => !status || e.status === status)
-      .filter((e) => !q || [e.from, e.subject, ...e.to, ...Object.values(e.tags), e.id].some((x) => x.toLowerCase().includes(q)))
+      .filter((e) => !tag || e.tags[tag[0]] === tag[1])
+      .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
+      .filter((e) => {
+        const created = new Date(e.created_at).getTime();
+        return (after === null || created >= after) && (before === null || created < before);
+      })
+      .filter((e) => {
+        if (!q) return true;
+        const extra = s.extraRecipients.get(e.id);
+        return [e.from, e.subject, ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
+      })
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
     const s = storeFor(req);
+    const body = parseSend(await readJson(req));
+    const fingerprint = canonicalSend(body);
     const key = req.headers["idempotency-key"];
-    const prior = typeof key === "string" ? s.idempotency.get(key) : undefined;
-    if (prior) return [202, prior];
-    const e = addEmail(s, parseSend(await readJson(req)));
+    if (typeof key === "string" && key.length > 255) throw new HttpError(400, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.");
+    const prior = typeof key === "string" && key !== "" ? s.idempotency.get(key) : undefined;
+    if (prior && prior.expiresAt > Date.now()) {
+      if (prior.body !== fingerprint) throw new HttpError(409, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.");
+      const email = s.emails.find((e) => e.id === prior.response.id);
+      const status = email ? settle(s, email).status : prior.response.status;
+      return [200, { id: prior.response.id, status } satisfies S["SendEmailResponse"]];
+    }
+    if (prior && typeof key === "string") s.idempotency.delete(key);
+    const e = addEmail(s, body);
     const out: S["SendEmailResponse"] = { id: e.id, status: e.status };
-    if (typeof key === "string") s.idempotency.set(key, out);
+    if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
@@ -160,20 +327,63 @@ const routes: Route[] = [
     if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(name)) {
       throw new HttpError(422, "invalid_domain", "That is not a domain name. Use something like mail.example.com.");
     }
+    const rawProvider = isObj(body) ? field(body, "provider") : undefined;
+    const requestedProvider = typeof rawProvider === "string" ? rawProvider.trim().toLowerCase() : rawProvider;
+    if (requestedProvider !== undefined) {
+      if (requestedProvider !== "ses" && requestedProvider !== "smtp") throw new HttpError(400, "invalid_provider", "provider must be ses or smtp.");
+      if (requestedProvider !== "ses") throw new HttpError(422, "provider_mismatch", "This mock instance sends through ses; per-domain providers arrive in v0.2.");
+    }
+    const rawRegion = isObj(body) ? field(body, "region") : undefined;
+    const region = typeof rawRegion === "string" ? rawRegion.trim().toLowerCase() : "";
+    if (rawRegion !== undefined && (region === "" || region.length > 64)) throw new HttpError(400, "invalid_region", "region must be a non-empty value of at most 64 characters.");
     if (s.domains.some((d) => d.name === name)) throw new HttpError(409, "domain_exists", `${name} is already in this project.`);
-    return [201, addDomain(s, name)];
+    return [201, addDomain(s, name, region || undefined)];
   }],
   ["GET", /^\/v1\/domains\/([\w-]+)\/records$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const d = find(s.domains, id, "domain");
-    return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [] }];
+    return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [], instructions: domainInstructions(d) }];
   }],
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
   }],
-  ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints }]],
-  ["GET", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).endpoints, id, "webhook endpoint")]],
+  ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
+  ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = endpointFields(await readJson(req), false);
+    const ep: S["WebhookEndpoint"] = {
+      id: newId("we_"),
+      url: body.url ?? "",
+      description: body.description ?? "",
+      events: body.events ?? [],
+      status: "enabled",
+      failing_since: null,
+      old_secret_expires_at: null,
+      disable_at: null,
+      waiting: 0,
+      created_at: iso(Date.now()),
+    };
+    s.endpoints.unshift(ep);
+    return [201, { ...ep, secret: webhookSecret() }];
+  }],
+  ["GET", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => [200, endpointOut(find(storeFor(req).endpoints, id, "webhook endpoint"))]],
+  ["PATCH", /^\/v1\/webhook-endpoints\/([\w-]+)$/, async ([, id = ""], req) => {
+    const ep = find(storeFor(req).endpoints, id, "webhook endpoint");
+    Object.assign(ep, endpointFields(await readJson(req), true));
+    return [200, endpointOut(ep)];
+  }],
+  ["DELETE", /^\/v1\/webhook-endpoints\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.endpoints, id, "webhook endpoint");
+    s.endpoints = s.endpoints.filter((e) => e.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/rotate-secret$/, ([, id = ""], req) => {
+    const ep = find(storeFor(req).endpoints, id, "webhook endpoint");
+    ep.old_secret_expires_at = iso(Date.now() + 24 * 60 * 60_000);
+    return [200, { ...endpointOut(ep), secret: webhookSecret() }];
+  }],
   ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/test$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, testDelivery(s, find(s.endpoints, id, "webhook endpoint"))];
