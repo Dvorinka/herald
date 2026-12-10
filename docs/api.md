@@ -31,6 +31,9 @@ dashboard's TypeScript client is generated from it, never written by hand.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 
+When every recipient is already suppressed the email is still durably recorded,
+but its initial status is `suppressed` and it never enters the outbox.
+
 An idempotent retry returns `200 OK` with the original email id and its current
 status.
 
@@ -54,9 +57,20 @@ effective payload returns `409 idempotency_conflict`.
 
 Status enum: `queued → sent → delivered | bounced | complained | failed`
 
-### `GET /v1/emails?limit=&cursor=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
 
-Cursor-paginated list, newest first.
+Cursor-paginated list, newest first. Filters combine with AND:
+
+- `status` — exact lifecycle status
+- `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
+- `to` — exact recipient mailbox in the To list, case-insensitive
+- `after` / `before` — `created_at` bounds; `after` is inclusive, `before`
+  exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
+  UTC midnight.
+- `q` — simple substring match over recipient, sender, subject or tag value
+
+Malformed filters return `400` with code `invalid_filter`; an unknown cursor
+returns `invalid_cursor`.
 
 ## Inbound
 

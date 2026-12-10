@@ -303,7 +303,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 **Send**
 - [x] `POST /v1/emails` — to/cc/bcc, html/text, reply_to, headers, tags
 - [x] `Idempotency-Key` semantics per §4.2
-- [ ] `GET /v1/emails/:id`, `GET /v1/emails` (cursor pagination, filters: status, tag, to, date)
+- [x] `GET /v1/emails/:id`, `GET /v1/emails` (cursor pagination, filters: status, tag, to, date)
 - [x] Outbox worker with retry schedule and `SKIP LOCKED` claiming
 - [x] Provider adapters: `ses` (SMTP interface, SigV4-derived credentials) and `smtp` (STARTTLS / implicit TLS)
 

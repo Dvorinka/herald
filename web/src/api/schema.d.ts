@@ -64,7 +64,7 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description v0.1 has `limit` and `cursor`; `status` and `q` are proposed filters.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
          */
         get: operations["listEmails"];
         put?: never;
@@ -959,6 +959,14 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 status?: components["schemas"]["EmailStatus"];
+                /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. */
+                tag?: string;
+                /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */
+                to?: string;
+                /** @description Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                after?: string;
+                /** @description Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                before?: string;
                 /** @description Matches recipient, sender, subject or tag value. */
                 q?: string;
             };
