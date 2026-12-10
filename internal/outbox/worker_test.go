@@ -360,6 +360,58 @@ func TestPermanentRecipientRejectionCreatesBounceSuppression(t *testing.T) {
 	}
 }
 
+func TestBounceSuppressionFailureStillFailsEmail(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "fail even when suppression storage fails"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Hard bounce", Text: &text, To: []string{"bad@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION reject_suppression_insert() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'suppression storage unavailable';
+		END;
+		$$ LANGUAGE plpgsql`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TRIGGER reject_suppression_insert BEFORE INSERT ON suppressions
+		FOR EACH ROW EXECUTE FUNCTION reject_suppression_insert()`); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := startSMTPSinkWithRecipientReject(t, "bad@example.com")
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	processed, err := w.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" {
+		t.Fatalf("status=%s, want failed", got.Status)
+	}
+}
+
 func TestDomainPrivateKeySignsDKIM(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)
