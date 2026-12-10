@@ -125,11 +125,18 @@ function parseSend(v: unknown): S["SendEmailRequest"] {
 }
 
 function canonicalSend(body: S["SendEmailRequest"]): string {
-  const list = (v: string[] | undefined) => [...new Set((v ?? []).map((x) => x.toLowerCase()))].sort();
-  const map = (v: Record<string, string> | undefined) => Object.fromEntries(Object.keys(v ?? {}).sort().map((k) => [k, v?.[k] ?? ""]));
   return JSON.stringify({
-    from: body.from, to: list(body.to), cc: list(body.cc), bcc: list(body.bcc), subject: body.subject,
-    html: body.html, text: body.text, reply_to: body.reply_to, headers: map(body.headers), tags: map(body.tags), scheduled_at: body.scheduled_at,
+    from: body.from,
+    to: [...new Set(body.to.map((x) => x.toLowerCase()))].toSorted(),
+    cc: [...new Set((body.cc ?? []).map((x) => x.toLowerCase()))].toSorted(),
+    bcc: [...new Set((body.bcc ?? []).map((x) => x.toLowerCase()))].toSorted(),
+    subject: body.subject,
+    html: body.html,
+    text: body.text,
+    reply_to: body.reply_to,
+    headers: Object.fromEntries(Object.entries(body.headers ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
+    tags: Object.fromEntries(Object.entries(body.tags ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
+    scheduled_at: body.scheduled_at,
   });
 }
 

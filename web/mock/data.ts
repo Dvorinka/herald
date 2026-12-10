@@ -206,7 +206,7 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["E
   e.html = body.html ?? null;
   e.text = body.text ?? null;
   e.reply_to = body.reply_to ?? null;
-  e.headers.push(...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value })));
+  e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
   store.emails.unshift(e);
   store.outcomes.set(e.id, { at: now });
   store.events.set(e.id, emailEvents(e, now).slice(0, 1));
