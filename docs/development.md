@@ -18,8 +18,25 @@
 
 ## First run
 
+Fastest credential-free proof of the v0.1 send path:
+
 ```bash
 git clone https://github.com/Dvorinka/herald.git && cd herald
+just first-send
+```
+
+`just first-send` runs `docker compose` with `docker-compose.dev.yml`, starts
+Postgres, migrations, the API and a pinned [Mailpit](https://mailpit.axllent.com)
+SMTP sink on ephemeral localhost ports, creates a throwaway project, sends one
+email through `POST /v1/emails`, waits for `sent`, and checks Mailpit captured
+it. It prints the API and Mailpit URLs plus elapsed time. This proves herald's
+outbound path to a real SMTP acceptor; it is not mailbox delivery and does not
+satisfy the Invico production exit criteria. Set `HERALD_SECRET_KEY` to keep the
+same encryption key across runs; otherwise a throwaway key is generated.
+
+For the host path or a real provider:
+
+```bash
 cp .env.example .env        # then fill HERALD_SECRET_KEY and one outbound transport
 just db                     # Postgres in Docker
 just migrate                # goose up
@@ -28,11 +45,21 @@ just dev                    # API on :8080 (HERALD_ADDR)
 curl localhost:8080/readyz  # {"status":"ready"}
 ```
 
-Or everything in containers: `docker compose up --build` (Postgres, a
-one-shot `migrate`, then the API). The API refuses to boot until
-`HERALD_SECRET_KEY` and one outbound transport (`ses` or `smtp`) are set;
-there is deliberately no fake default provider. Ports move with `HERALD_DB_PORT`
-and `HERALD_PORT` if 5432 or 8080 are taken.
+Or everything in containers with a real provider: `docker compose up --build`
+(Postgres, a one-shot `migrate`, then the API). The API refuses to boot until
+`HERALD_SECRET_KEY` and one outbound transport (`ses` or `smtp`) are set; there
+is deliberately no fake default provider. Ports move with `HERALD_DB_PORT` and
+`HERALD_PORT` if 5432 or 8080 are taken.
+
+For the same containerized proof without the script, run the dev profile and
+bootstrap by hand:
+
+```bash
+# HERALD_SECRET_KEY must be set first (openssl rand -base64 32), as for any serve boot.
+docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile dev up -d --build --wait
+docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile dev exec -T api /herald init acme "Acme Inc"
+# API on HERALD_PORT (default 8080), Mailpit UI on HERALD_MAILPIT_UI_PORT (default 8025)
+```
 
 ## Repository layout
 
@@ -46,6 +73,7 @@ internal/id/        prefixed, time-sorted ids
 internal/testdb/    scratch Postgres database per test
 migrations/         goose SQL, embedded, timestamped, append-only
 examples/           reference inbound pushers (Cloudflare Worker, SES Lambda)
+scripts/first-send/ credential-free Compose first-send smoke (`just first-send`)
 web/                the dashboard; web/site/ is the landing page
 web/mock/           dev /v1 mock (inside web/)
 assets/             logo, hero and other brand images
