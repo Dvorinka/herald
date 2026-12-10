@@ -267,6 +267,10 @@ client fields (`template_id`, `template_version`, `variables`) before
 rendering, so an idempotent replay returns the original email even if the
 template has since changed or been deleted.
 
+Dashboard: Mail → Templates is a plain client of these endpoints — it lists
+templates, edits subject/HTML/text (each save appends a version), previews a
+pinned version with sample variables, test-sends it, and deletes it.
+
 ## Open questions (resolve during v0.1)
 
 - Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`
