@@ -107,8 +107,8 @@ each as its own small PR or PR stack:
    Standard Webhooks signatures, retry schedule, test endpoint.
 7. **Domains and keys**: domain records + DNS verify, API-key management over
    the API once the spec has the operations.
-8. **Dogfood proof**: Invico sends outbound and receives inbound through
-   herald well enough to satisfy the v0.1 exit criteria in `ROADMAP.md`.
+8. **Dogfood proof — deferred**: production dogfood (Invico first) is postponed
+   until after v0.1; it is no longer a v0.1 exit criterion in `ROADMAP.md`.
 
 Later releases add SMTP/IMAP listeners, provider APIs, direct delivery,
 dashboard screens, audience features, and deliverability tooling. Build the

@@ -338,10 +338,11 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [x] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
 
 **Exit criteria**
-- [ ] Invico sends all outbound mail through herald for 14 days with no lost or duplicated message
-- [ ] Invico's inbound (`in.invico.org`) flows CF Worker → herald with byte-identical raw retrieval
 - [ ] `go vet`, `go test -race` green in CI against real Postgres; goose up/down clean
 - [ ] `docker compose up` to first sent email in under 10 minutes following the README
+
+Invico production dogfood (14-day outbound, `in.invico.org` inbound) is deferred
+until after v0.1; it is not a v0.1 exit criterion.
 
 ### v0.2 — Operator experience
 
