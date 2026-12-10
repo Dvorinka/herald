@@ -369,7 +369,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 
 **Content**
 - [ ] `POST /v1/emails/batch` — up to 100 messages, one transaction
-- [ ] Attachments: base64 or URL fetch, size limits, stored in object store
+- [x] Attachments: base64 on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row (URL fetch and object store remain; see Platform)
 - [ ] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
       `template_id` + `variables` on send
 - [ ] Per-message `List-Unsubscribe` header passthrough
