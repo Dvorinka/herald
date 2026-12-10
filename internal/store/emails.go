@@ -131,6 +131,55 @@ func (s *Store) emailByIDTx(ctx context.Context, tx pgx.Tx, projectID, emailID s
 	return e, nil
 }
 
+func (s *Store) idempotentEmailTx(ctx context.Context, tx pgx.Tx, projectID, key string, bodyHash []byte) (Email, bool, error) {
+	if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND expires_at <= now()`, projectID); err != nil {
+		return Email{}, false, fmt.Errorf("sweep idempotency keys: %w", err)
+	}
+	var priorID string
+	var priorHash []byte
+	err := tx.QueryRow(ctx, `
+		SELECT email_id, body_hash FROM idempotency_keys
+		WHERE project_id = $1 AND key = $2`, projectID, key,
+	).Scan(&priorID, &priorHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, false, nil
+	}
+	if err != nil {
+		return Email{}, false, fmt.Errorf("read idempotency key: %w", err)
+	}
+	if string(priorHash) != string(bodyHash) {
+		return Email{}, false, ErrIdempotencyConflict
+	}
+	e, err := s.emailByIDTx(ctx, tx, projectID, priorID)
+	return e, true, err
+}
+
+// FindIdempotentEmail returns an existing email before send-time suppression
+// checks. CreateEmail repeats the check transactionally to cover racing sends.
+func (s *Store) FindIdempotentEmail(ctx context.Context, projectID, key string, bodyHash []byte) (Email, bool, error) {
+	if key == "" {
+		return Email{}, false, nil
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Email{}, false, err
+	}
+	defer tx.Rollback(ctx)
+
+	e, found, err := s.idempotentEmailTx(ctx, tx, projectID, key, bodyHash)
+	if err != nil {
+		return Email{}, false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Email{}, false, err
+	}
+	if !found {
+		return Email{}, false, nil
+	}
+	e.Recipients, err = s.emailRecipients(ctx, e.ID)
+	return e, true, err
+}
+
 // CreateEmail inserts the outbound row, its recipients, its idempotency key
 // and its first events in one transaction. The row exists before any provider
 // attempt, as the outbox requires.
@@ -142,31 +191,16 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	defer tx.Rollback(ctx)
 
 	if in.IdempotencyKey != "" {
-		if _, err := tx.Exec(ctx, `DELETE FROM idempotency_keys WHERE project_id = $1 AND expires_at <= now()`, in.ProjectID); err != nil {
-			return Email{}, false, fmt.Errorf("sweep idempotency keys: %w", err)
+		existing, found, err := s.idempotentEmailTx(ctx, tx, in.ProjectID, in.IdempotencyKey, in.BodyHash)
+		if err != nil {
+			return Email{}, false, err
 		}
-		var priorID string
-		var priorHash []byte
-		err := tx.QueryRow(ctx, `
-			SELECT email_id, body_hash FROM idempotency_keys
-			WHERE project_id = $1 AND key = $2`, in.ProjectID, in.IdempotencyKey,
-		).Scan(&priorID, &priorHash)
-		if err == nil {
-			if string(priorHash) != string(in.BodyHash) {
-				return Email{}, false, ErrIdempotencyConflict
-			}
-			existing, err := s.emailByIDTx(ctx, tx, in.ProjectID, priorID)
-			if err != nil {
-				return Email{}, false, err
-			}
+		if found {
 			if err := tx.Commit(ctx); err != nil {
 				return Email{}, false, err
 			}
 			existing.Recipients, err = s.emailRecipients(ctx, existing.ID)
 			return existing, true, err
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return Email{}, false, fmt.Errorf("read idempotency key: %w", err)
 		}
 	}
 

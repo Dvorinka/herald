@@ -2,6 +2,7 @@ package migrations_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -39,5 +40,32 @@ func TestUpDownUp(t *testing.T) {
 	}
 	if _, err := p.Up(ctx); err != nil {
 		t.Fatalf("up again: %v", err)
+	}
+}
+
+func TestDownRejectsProviderManagedRows(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO projects (id, slug, name) VALUES ('prj_migration', 'migration', 'Migration')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO domains (id, project_id, name, provider) VALUES ('dom_ses_only', 'prj_migration', 'ses-only.test', 'ses')`); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := migrations.Provider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.Down(ctx); err == nil || !strings.Contains(err.Error(), "cannot roll back provider-aware DKIM") || !strings.Contains(err.Error(), "ses-only.test") {
+		t.Fatalf("down error = %v; want provider-managed row named in a clear rollback refusal", err)
+	}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM domains WHERE id = 'dom_ses_only'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Down(ctx); err != nil {
+		t.Fatalf("down after removing provider-managed row: %v", err)
 	}
 }

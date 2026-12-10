@@ -68,7 +68,10 @@ export interface paths {
          */
         get: operations["listEmails"];
         put?: never;
-        /** Queue an email */
+        /**
+         * Queue an email
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
+         */
         post: operations["sendEmail"];
         delete?: never;
         options?: never;
@@ -227,7 +230,10 @@ export interface paths {
         /** Domains with their verification state */
         get: operations["listDomains"];
         put?: never;
-        /** Add a sending domain */
+        /**
+         * Add a sending domain
+         * @description `provider` and `region` describe the instance's single v0.1 outbound provider. A request naming another provider is a 422 `provider_mismatch`; per-domain providers arrive in v0.2. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
+         */
         post: operations["createDomain"];
         delete?: never;
         options?: never;
@@ -244,7 +250,7 @@ export interface paths {
         };
         /**
          * The DNS records to publish, with what herald last found
-         * @description v0.1 returns the values; `state` and `found` are proposed.
+         * @description Returns the DNS records herald can know locally. SES domain identity verification and Easy DKIM records are produced by the AWS control plane; herald cannot know their tokens through the SES SMTP interface, so `instructions` carries those setup steps instead. `state` and `found` are proposed.
          */
         get: operations["listDomainRecords"];
         put?: never;
@@ -442,6 +448,10 @@ export interface components {
         Tags: {
             [key: string]: string;
         };
+        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. */
+        Headers: {
+            [key: string]: string;
+        };
         Me: {
             user: {
                 id: string;
@@ -553,7 +563,7 @@ export interface components {
             html?: string;
             text?: string;
             reply_to?: string;
-            headers?: components["schemas"]["Tags"];
+            headers?: components["schemas"]["Headers"];
             tags?: components["schemas"]["Tags"];
             cc?: string[];
             bcc?: string[];
@@ -759,6 +769,13 @@ export interface components {
         };
         CreateDomainRequest: {
             name: string;
+            /**
+             * @description Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+             * @enum {string}
+             */
+            provider?: "ses" | "smtp";
+            /** @description The provider region, when the provider has one (for SES, the AWS region). */
+            region?: string;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -776,6 +793,8 @@ export interface components {
         DomainRecords: {
             domain: components["schemas"]["Domain"];
             records: components["schemas"]["DnsRecord"][];
+            /** @description Human setup steps for provider-managed records herald cannot know locally. Empty when every required record is listed in `records`. */
+            instructions: string[];
         };
         WebhookEndpoint: {
             /** @example we_01JE70 */
@@ -970,7 +989,7 @@ export interface operations {
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
                 "Herald-Project"?: components["parameters"]["Project"];
-                /** @description Repeating a request with the same key returns the first result. */
+                /** @description Unique per project for 24 hours. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
                 "Idempotency-Key"?: string;
             };
             path?: never;
@@ -982,13 +1001,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted */
+            /** @description Idempotent duplicate. The original email id and its current status are returned; no duplicate email is created. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description Accepted. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description The Idempotency-Key was already used with a different effective payload (`idempotency_conflict`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];

@@ -97,6 +97,9 @@ func envelopeSender(from string) (string, string, error) {
 }
 
 func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte) ([]byte, error) {
+	if w.provider != nil && strings.EqualFold(w.provider.Name(), "ses") {
+		return raw, nil
+	}
 	_, domain, err := envelopeSender(e.Sender)
 	if err != nil {
 		return nil, err
