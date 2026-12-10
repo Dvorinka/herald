@@ -213,7 +213,9 @@ passes every scope check and is required for key management.
 ## Projects
 
 Projects are instance-level; an `admin` key in any project manages them.
-Scoped keys see only their own project through their routes.
+Scoped keys see only their own project through their routes. The dashboard's
+Projects screen (sidebar, Instance) is this API as a page: create (first key
+shown once), rename, open, and delete with the protections below.
 
 - `GET /v1/projects` — every project (`id`, `slug`, `name`, `created_at`). Requires `admin`.
 - `POST /v1/projects` — `{ "slug", "name", "scopes"? }` → `201` with
