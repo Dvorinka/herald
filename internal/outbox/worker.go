@@ -200,5 +200,50 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		}
 		return w.store.MarkEmailProviderFailed(ctx, e.ID, w.provider.Name(), "The provider could not be reached after every retry.", err.Error())
 	}
+	if recipient := provider.RejectedRecipient(err); recipient != "" {
+		if err := w.autoSuppressBounce(ctx, e.ProjectID, recipient, err.Error()); err != nil {
+			w.log.ErrorContext(ctx, "create bounce suppression", "email_id", e.ID, "error", err)
+		}
+	}
 	return w.store.MarkEmailProviderFailed(ctx, e.ID, w.provider.Name(), "The provider rejected the message.", err.Error())
+}
+
+func (w *Worker) autoSuppressBounce(ctx context.Context, projectID, recipient, response string) error {
+	recipient = strings.ToLower(recipient)
+	notes := bounceSuppressionNotes(response)
+	_, err := w.store.CreateSuppression(ctx, projectID, "bounce", &recipient, nil, "Hard bounce reported by the provider during recipient handoff", &notes)
+	if errors.Is(err, store.ErrExists) {
+		return nil
+	}
+	return err
+}
+
+func bounceSuppressionNotes(response string) string {
+	fields := strings.Fields(response)
+	if len(fields) >= 2 && fields[0] == "smtp" && len(fields[1]) == 3 {
+		summary := "smtp " + fields[1]
+		if len(fields) >= 3 && isEnhancedStatusCode(fields[2]) {
+			summary += " " + fields[2]
+		}
+		return summary + " permanent recipient rejection"
+	}
+	return "provider permanent recipient rejection"
+}
+
+func isEnhancedStatusCode(s string) bool {
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" {
+			return false
+		}
+		for _, r := range part {
+			if r < '0' || r > '9' {
+				return false
+			}
+		}
+	}
+	return true
 }

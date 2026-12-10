@@ -197,7 +197,7 @@ export interface paths {
         put?: never;
         /**
          * Add an address or domain suppression
-         * @description Creates a project-scoped suppression. `type` defaults to `manual`; `bounce` and `complaint` are accepted so operators can record imported or historical feedback, but automatic creation waits for provider feedback ingestion. Addresses are normalized to their lowercase mailbox. A domain matches that recipient domain exactly, not subdomains.
+         * @description Creates a project-scoped suppression. `type` defaults to `manual`; `bounce` and `complaint` are accepted so operators can record imported or historical feedback. A permanent recipient rejection during SMTP handoff creates a `bounce` entry automatically; complaint and soft-bounce automation waits for provider feedback ingestion in v0.2. Addresses are normalized to their lowercase mailbox. A domain matches that recipient domain exactly, not subdomains.
          */
         post: operations["createSuppression"];
         delete?: never;

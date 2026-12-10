@@ -54,7 +54,7 @@ ship.
 | Duplicates | Byte-identical retries dedupe on SHA-256. A shifted copy is stored as a duplicate only when `Message-ID` and the end-to-end content fingerprint (non-transport headers plus exact body) both match; distinct content under the same Message-ID is processed as new mail. | `Idempotency-Key` on the API, `Message-ID` on submission. |
 | Events | `inbound.received` and `inbound.failed`, with `data.source` naming the source. | The `email.*` events, with `data.provider` naming the provider. |
 | Raw | `GET /v1/inbound/:id/raw` is byte-identical, whatever the source. | The provider's raw response is kept on the event. |
-| Errors | Size and auth failures store nothing and are refused at the door. | Every error is classed as transient (retry with backoff) or permanent (`failed`). |
+| Errors | Size and auth failures store nothing and are refused at the door. | Every error is classed as transient (retry with backoff) or permanent (`failed`); recipient-specific permanent rejections name the recipient so the core can auto-suppress the hard bounce. |
 | Size | One limit for every source: 40 MB by default. | The provider's own limit, checked before handoff. |
 | Secrets | Ingest tokens and mailbox credentials are hashed or encrypted, write-only, never logged. | Same for provider credentials and DKIM keys. |
 
@@ -290,7 +290,8 @@ For contributors and agents. A new transport is a small, self-contained PR.
    inbound accept function and never writes inbound tables itself. An
    outbound provider implements the one provider interface: send a message
    and return the provider's id, with errors classed as transient or
-   permanent.
+   permanent. When a permanent failure is tied to one envelope recipient,
+   the provider error names that recipient.
 3. **Pass the shared tests.**
    - A crash between receiving and acknowledging loses nothing, and the
      sender's retry creates no duplicate.

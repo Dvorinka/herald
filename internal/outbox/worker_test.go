@@ -25,32 +25,41 @@ import (
 )
 
 type smtpSink struct {
-	host       string
-	port       int
-	raw        chan string
-	rcpt       chan string
-	rejectData string
+	host            string
+	port            int
+	raw             chan string
+	rcpt            chan string
+	rejectData      string
+	rejectRecipient string
 }
 
 func startSMTPSink(t *testing.T) smtpSink {
-	return startSMTPSinkWithDataResponse(t, "")
+	return startSMTPSinkWithOptions(t, "", "")
 }
 
 func startSMTPSinkWithReject(t *testing.T, rejectData bool) smtpSink {
 	if !rejectData {
 		return startSMTPSink(t)
 	}
-	return startSMTPSinkWithDataResponse(t, "451 4.3.0 temporary failure")
+	return startSMTPSinkWithOptions(t, "451 4.3.0 temporary failure", "")
 }
 
 func startSMTPSinkWithDataResponse(t *testing.T, rejectData string) smtpSink {
+	return startSMTPSinkWithOptions(t, rejectData, "")
+}
+
+func startSMTPSinkWithRecipientReject(t *testing.T, recipient string) smtpSink {
+	return startSMTPSinkWithOptions(t, "", recipient)
+}
+
+func startSMTPSinkWithOptions(t *testing.T, rejectData, rejectRecipient string) smtpSink {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	s := smtpSink{raw: make(chan string, 1), rcpt: make(chan string, 20), rejectData: rejectData}
+	s := smtpSink{raw: make(chan string, 1), rcpt: make(chan string, 20), rejectData: rejectData, rejectRecipient: rejectRecipient}
 	fmt.Sscanf(ln.Addr().String(), "127.0.0.1:%d", &s.port)
 	s.host = "127.0.0.1"
 	go func() {
@@ -77,7 +86,11 @@ func startSMTPSinkWithDataResponse(t *testing.T, rejectData string) smtpSink {
 						write("250 OK")
 					case strings.HasPrefix(upper, "RCPT TO:"):
 						s.rcpt <- line
-						write("250 OK")
+						if s.rejectRecipient != "" && strings.Contains(upper, "<"+strings.ToUpper(s.rejectRecipient)+">") {
+							write("550 5.1.1 user unknown")
+						} else {
+							write("250 OK")
+						}
 					case upper == "DATA":
 						if s.rejectData != "" {
 							write("%s", s.rejectData)
@@ -352,6 +365,125 @@ func TestProviderRejectionEventKeepsSMTPResponse(t *testing.T) {
 	}
 	if detail != "The provider rejected the message." || !strings.Contains(response, "smtp 550 5.1.1 mailbox missing") || providerName != "smtp" {
 		t.Fatalf("failure event detail=%q response=%q provider=%q", detail, response, providerName)
+	}
+}
+
+func TestPermanentRecipientRejectionCreatesBounceSuppression(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "stop after a hard bounce"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Hard bounce", Text: &text, To: []string{"bad@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSinkWithRecipientReject(t, "bad@example.com")
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	processed, err := w.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" {
+		t.Fatalf("status=%s, want failed", got.Status)
+	}
+
+	var typ, address, reason, notes string
+	if err := pool.QueryRow(ctx, `
+		SELECT type, address, reason, coalesce(notes, '') FROM suppressions
+		WHERE project_id = $1 AND lower(address) = 'bad@example.com'`, projectID,
+	).Scan(&typ, &address, &reason, &notes); err != nil {
+		t.Fatal(err)
+	}
+	if typ != "bounce" || address != "bad@example.com" || !strings.Contains(reason, "Hard bounce") || notes != "smtp 550 5.1.1 permanent recipient rejection" {
+		t.Fatalf("suppression type=%q address=%q reason=%q notes=%q", typ, address, reason, notes)
+	}
+
+	next, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Blocked retry", Text: &text, To: []string{"bad@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err = w.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("second ProcessOnce processed=%v err=%v", processed, err)
+	}
+	got, err = st.GetEmail(ctx, projectID, next.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "suppressed" {
+		t.Fatalf("second status=%s, want suppressed", got.Status)
+	}
+}
+
+func TestBounceSuppressionFailureStillFailsEmail(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "fail even when suppression storage fails"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Hard bounce", Text: &text, To: []string{"bad@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE FUNCTION reject_suppression_insert() RETURNS trigger AS $$
+		BEGIN
+			RAISE EXCEPTION 'suppression storage unavailable';
+		END;
+		$$ LANGUAGE plpgsql`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		CREATE TRIGGER reject_suppression_insert BEFORE INSERT ON suppressions
+		FOR EACH ROW EXECUTE FUNCTION reject_suppression_insert()`); err != nil {
+		t.Fatal(err)
+	}
+
+	sink := startSMTPSinkWithRecipientReject(t, "bad@example.com")
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	processed, err := w.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "failed" {
+		t.Fatalf("status=%s, want failed", got.Status)
 	}
 }
 
