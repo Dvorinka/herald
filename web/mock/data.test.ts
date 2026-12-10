@@ -13,6 +13,8 @@ describe("mock DNS", () => {
     acme.dnsClock.set(d.id, Date.now() - 120_000);
     const after = checkDns(acme, d);
     expect(after.records.every((r) => r.state === "found")).toBe(true);
+    expect(after.records.some((r) => r.purpose.includes("DKIM"))).toBe(false);
+    expect(after.instructions.join(" ")).toContain("Easy DKIM");
     expect(after.domain.status).toBe("verified");
     expect(after.domain.checked_at).not.toBeNull();
   });

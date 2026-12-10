@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, checkDns, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
+import { addDomain, addEmail, attempt, checkDns, domainInstructions, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -69,22 +69,76 @@ const isObj = (v: unknown): v is object => typeof v === "object" && v !== null;
 /** One field of a parsed JSON body, still unchecked. */
 const field = (v: object, k: string): unknown => (k in v ? Reflect.get(v, k) : undefined);
 
-function parseSend(v: unknown): S["SendEmailRequest"] {
-  if (!isObj(v)) throw new HttpError(422, "invalid_request", "Expected a JSON object.");
-  const [from, to, subject, html, text, tags] = ["from", "to", "subject", "html", "text", "tags"].map((k) => field(v, k));
-  if (typeof from !== "string" || from.trim() === "") throw new HttpError(422, "invalid_from", "`from` is required.");
-  if (!Array.isArray(to) || to.length === 0 || !to.every((t) => typeof t === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t))) {
-    throw new HttpError(422, "invalid_to", "`to` needs at least one valid address.");
+const controlledHeaders = new Set(["from", "to", "cc", "bcc", "subject", "date", "message-id", "reply-to", "mime-version", "content-type", "content-transfer-encoding", "dkim-signature"]);
+
+function stringMap(v: unknown): Record<string, string> | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "Headers and tags must be objects of strings.");
+  const out: Record<string, string> = {};
+  for (const [key, value] of Object.entries(v)) {
+    if (typeof value !== "string") throw new HttpError(400, "invalid_request", "Headers and tags must be objects of strings.");
+    out[key] = value;
   }
-  if (typeof subject !== "string" || subject.trim() === "") throw new HttpError(422, "invalid_subject", "`subject` is required.");
-  return {
-    from,
-    to,
-    subject,
-    ...(typeof html === "string" ? { html } : {}),
-    ...(typeof text === "string" ? { text } : {}),
-    ...(isObj(tags) ? { tags: Object.fromEntries(Object.entries(tags).map(([k, x]) => [k, String(x)])) } : {}),
+  return out;
+}
+
+function parseSend(v: unknown): S["SendEmailRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+  const [from, to, cc, bcc, subject, html, text, replyTo, headers, tags, scheduledAt] = ["from", "to", "cc", "bcc", "subject", "html", "text", "reply_to", "headers", "tags", "scheduled_at"].map((k) => field(v, k));
+  if (typeof from !== "string" || from.trim() === "" || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(from.replace(/^.*<([^<>]+)>$/, "$1").trim())) throw new HttpError(400, "invalid_sender", "`from` must be a valid email address.");
+  const addressList = (value: unknown, required = false): string[] | undefined => {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value) || (required && value.length === 0) || value.length > 50 || !value.every((t) => typeof t === "string" && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(t))) {
+      throw new HttpError(400, "invalid_recipient", "Recipient lists need valid addresses.");
+    }
+    return [...new Set(value.map((t: string) => t.toLowerCase()))];
   };
+  const toList = addressList(to, true);
+  if (!toList) throw new HttpError(400, "invalid_recipient", "`to` needs at least one valid address.");
+  const ccList = addressList(cc);
+  const bccList = addressList(bcc);
+  const tagValues = stringMap(tags);
+  if (typeof subject !== "string" || subject.trim() === "" || subject.length > 998) throw new HttpError(400, "invalid_request", "`subject` is required and must be at most 998 characters.");
+  if (subject.includes("\n") || subject.includes("\r")) throw new HttpError(400, "invalid_subject", "subject must not contain newlines.");
+  if ((html !== undefined && html !== null && typeof html !== "string") || (text !== undefined && text !== null && typeof text !== "string")) throw new HttpError(400, "invalid_request", "`html` and `text` must be strings.");
+  if ((typeof html !== "string" || html === "") && (typeof text !== "string" || text === "")) throw new HttpError(400, "invalid_request", "Send html, text, or both.");
+  const customHeaders = stringMap(headers);
+  for (const [name, value] of Object.entries(customHeaders ?? {})) {
+    if (!/^(?:[!-9]|[;-~])+$/.test(name) || controlledHeaders.has(name.toLowerCase()) || value.includes("\n") || value.includes("\r")) {
+      throw new HttpError(400, "invalid_header", "Custom headers must be valid and must not replace herald-controlled headers.");
+    }
+  }
+  if (replyTo !== undefined && replyTo !== null && (typeof replyTo !== "string" || (replyTo !== "" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo.replace(/^.*<([^<>]+)>$/, "$1").trim())))) throw new HttpError(400, "invalid_reply_to", "reply_to must be a valid RFC 5322 address.");
+  if (scheduledAt !== undefined && scheduledAt !== null && (typeof scheduledAt !== "string" || !Number.isFinite(Date.parse(scheduledAt)))) throw new HttpError(400, "invalid_request", "scheduled_at must be a valid date-time.");
+  return {
+    from: from.trim(),
+    to: toList,
+    subject,
+    ...(typeof html === "string" && html !== "" ? { html } : {}),
+    ...(typeof text === "string" && text !== "" ? { text } : {}),
+    ...(typeof replyTo === "string" && replyTo !== "" ? { reply_to: replyTo } : {}),
+    ...(customHeaders ? { headers: customHeaders } : {}),
+    ...(tagValues ? { tags: tagValues } : {}),
+    ...(ccList ? { cc: ccList } : {}),
+    ...(bccList ? { bcc: bccList } : {}),
+    ...(typeof scheduledAt === "string" ? { scheduled_at: scheduledAt } : {}),
+  };
+}
+
+function canonicalSend(body: S["SendEmailRequest"]): string {
+  return JSON.stringify({
+    from: body.from,
+    to: [...new Set(body.to.map((x) => x.toLowerCase()))].toSorted(),
+    cc: [...new Set((body.cc ?? []).map((x) => x.toLowerCase()))].toSorted(),
+    bcc: [...new Set((body.bcc ?? []).map((x) => x.toLowerCase()))].toSorted(),
+    subject: body.subject,
+    html: body.html,
+    text: body.text,
+    reply_to: body.reply_to,
+    headers: Object.fromEntries(Object.entries(body.headers ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
+    tags: Object.fromEntries(Object.entries(body.tags ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
+    scheduled_at: body.scheduled_at,
+  });
 }
 
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
@@ -181,12 +235,21 @@ const routes: Route[] = [
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
     const s = storeFor(req);
+    const body = parseSend(await readJson(req));
+    const fingerprint = canonicalSend(body);
     const key = req.headers["idempotency-key"];
-    const prior = typeof key === "string" ? s.idempotency.get(key) : undefined;
-    if (prior) return [202, prior];
-    const e = addEmail(s, parseSend(await readJson(req)));
+    if (typeof key === "string" && key.length > 255) throw new HttpError(400, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.");
+    const prior = typeof key === "string" && key !== "" ? s.idempotency.get(key) : undefined;
+    if (prior && prior.expiresAt > Date.now()) {
+      if (prior.body !== fingerprint) throw new HttpError(409, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.");
+      const email = s.emails.find((e) => e.id === prior.response.id);
+      const status = email ? settle(s, email).status : prior.response.status;
+      return [200, { id: prior.response.id, status } satisfies S["SendEmailResponse"]];
+    }
+    if (prior && typeof key === "string") s.idempotency.delete(key);
+    const e = addEmail(s, body);
     const out: S["SendEmailResponse"] = { id: e.id, status: e.status };
-    if (typeof key === "string") s.idempotency.set(key, out);
+    if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
@@ -232,13 +295,22 @@ const routes: Route[] = [
     if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(name)) {
       throw new HttpError(422, "invalid_domain", "That is not a domain name. Use something like mail.example.com.");
     }
+    const rawProvider = isObj(body) ? field(body, "provider") : undefined;
+    const requestedProvider = typeof rawProvider === "string" ? rawProvider.trim().toLowerCase() : rawProvider;
+    if (requestedProvider !== undefined) {
+      if (requestedProvider !== "ses" && requestedProvider !== "smtp") throw new HttpError(400, "invalid_provider", "provider must be ses or smtp.");
+      if (requestedProvider !== "ses") throw new HttpError(422, "provider_mismatch", "This mock instance sends through ses; per-domain providers arrive in v0.2.");
+    }
+    const rawRegion = isObj(body) ? field(body, "region") : undefined;
+    const region = typeof rawRegion === "string" ? rawRegion.trim().toLowerCase() : "";
+    if (rawRegion !== undefined && (region === "" || region.length > 64)) throw new HttpError(400, "invalid_region", "region must be a non-empty value of at most 64 characters.");
     if (s.domains.some((d) => d.name === name)) throw new HttpError(409, "domain_exists", `${name} is already in this project.`);
-    return [201, addDomain(s, name)];
+    return [201, addDomain(s, name, region || undefined)];
   }],
   ["GET", /^\/v1\/domains\/([\w-]+)\/records$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const d = find(s.domains, id, "domain");
-    return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [] }];
+    return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [], instructions: domainInstructions(d) }];
   }],
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);

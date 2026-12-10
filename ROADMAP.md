@@ -150,9 +150,12 @@ Rules:
   is recorded, status stays `bounced`).
 - **Retry schedule** for transient provider errors: 30 s, 2 m, 10 m, 30 m,
   2 h, 6 h — then `failed`. Configurable per instance.
-- **Idempotency:** `Idempotency-Key` is unique per project for 24 h. Same key
-  and same body returns the original email. Same key and different body
-  returns `409 idempotency_conflict`.
+- **Idempotency:** `Idempotency-Key` is unique per project for 24 h. A retry
+  with the same canonical effective payload returns the original email with
+  `200`; a changed payload returns `409 idempotency_conflict`. Recipient order,
+  recipient-address case and duplicate entries do not affect the payload hash;
+  omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent, as are
+  omitted and empty `html`, `text` or `reply_to`.
 - **Batch** sends are N independent emails created in one transaction; each
   gets its own id, status, and events.
 
@@ -298,8 +301,8 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [x] Single-project bootstrap: `herald init` CLI creates project + first API key
 
 **Send**
-- [ ] `POST /v1/emails` — to/cc/bcc, html/text, reply_to, headers, tags
-- [ ] `Idempotency-Key` semantics per §4.2
+- [x] `POST /v1/emails` — to/cc/bcc, html/text, reply_to, headers, tags
+- [x] `Idempotency-Key` semantics per §4.2
 - [ ] `GET /v1/emails/:id`, `GET /v1/emails` (cursor pagination, filters: status, tag, to, date)
 - [x] Outbox worker with retry schedule and `SKIP LOCKED` claiming
 - [x] Provider adapters: `ses` (SMTP interface, SigV4-derived credentials) and `smtp` (STARTTLS / implicit TLS)
@@ -320,8 +323,8 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [x] `POST /v1/webhook-endpoints/:id/test`, delivery log per endpoint
 
 **Domains and keys**
-- [ ] Domains: SPF include, DKIM (provider-managed for SES, generated key for SMTP), DMARC suggestion
-- [ ] `GET /v1/domains/:id/records`, `POST /v1/domains/:id/verify` (live DNS check)
+- [x] Domains: SPF include, DKIM (provider-managed for SES, generated key for SMTP), DMARC suggestion
+- [x] `GET /v1/domains/:id/records`, `POST /v1/domains/:id/verify` (live DNS check)
 - [x] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
 
 **Exit criteria**
