@@ -81,6 +81,51 @@ func TestSendIdempotency(t *testing.T) {
 	}
 }
 
+func TestSendWithOnlySuppressedRecipientsIsTerminal(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	suppression := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "manual", "address": "blocked@example.com", "reason": "test",
+	}, nil)
+	if suppression.Code != http.StatusCreated {
+		t.Fatalf("create suppression: %d %s", suppression.Code, suppression.Body)
+	}
+
+	rec := jsonRequest(t, r, "POST", "/v1/emails", key, map[string]any{
+		"from": "Sender <sender@example.com>", "to": []string{"blocked@example.com"},
+		"subject": "Do not send", "text": "body",
+	}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("suppressed send: %d %s", rec.Code, rec.Body)
+	}
+	var body struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil || body.ID == "" {
+		t.Fatalf("bad suppressed send response %q", rec.Body)
+	}
+	if body.Status != "suppressed" {
+		t.Fatalf("status=%s, want suppressed", body.Status)
+	}
+
+	var recipients, queuedEvents, suppressedEvents int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM email_recipients WHERE email_id = $1`, body.ID).Scan(&recipients); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.queued'`, body.ID).Scan(&queuedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.suppressed'`, body.ID).Scan(&suppressedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if recipients != 0 || queuedEvents != 0 || suppressedEvents == 0 {
+		t.Fatalf("recipients=%d queued events=%d suppressed events=%d; want 0/0/at least one", recipients, queuedEvents, suppressedEvents)
+	}
+}
+
 func sameInstant(got, want string) bool {
 	g, err := time.Parse(time.RFC3339, got)
 	if err != nil {

@@ -174,6 +174,9 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	if in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
 		status = "scheduled"
 	}
+	if len(in.To)+len(in.CC)+len(in.BCC) == 0 {
+		status = "suppressed"
+	}
 	e := Email{
 		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
@@ -210,6 +213,10 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	if status == "scheduled" {
 		eventType = "email.scheduled"
 		detail = "Scheduled by the API"
+	}
+	if status == "suppressed" {
+		eventType = "email.suppressed"
+		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
 	first, err := insertEventTx(ctx, tx, in.ProjectID, eventType, "email", e.ID, map[string]any{"detail": detail})
 	if err != nil {
