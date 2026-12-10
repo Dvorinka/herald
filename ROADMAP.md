@@ -135,7 +135,7 @@ the first migration so multi-project never needs a data migration.
                 │            attempts exhausted            → failed
                 ▼
            status=sent  (provider message id stored)
-                │   provider feedback (SES SNS / bounce mailbox / DSN)
+                │   provider feedback (v0.2: SES SNS / bounce mailbox / DSN)
                 ├────────► delivered
                 ├────────► bounced     (hard → auto-suppress)
                 ├────────► complained  (→ auto-suppress)
@@ -221,8 +221,14 @@ Rules:
 ### 4.5 Event model
 
 Everything that happens is an immutable row in `events`
-(`id, project_id, type, subject_type, subject_id, data, occurred_at`). The
-event log is the single source of truth for:
+(`id, project_id, type, subject_type, subject_id, data, created_at`). Webhook
+payloads expose that instant as `occurred_at`. In the
+outbound worker, `email.attempted` is the claim into `sending`; a due
+scheduled email first writes `email.queued` in that same claim transaction. A
+transient provider failure returns to `queued` as an `email.queued` event
+carrying the provider error. `email.delayed` is reserved for provider-side
+soft-failure feedback, never for herald's own retry backoff. Provider handoff
+events carry `data.provider`. The event log is the single source of truth for:
 
 - the message timeline in the UI,
 - webhook fan-out (dispatcher reads events, not handler code paths),
@@ -321,7 +327,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 
 **Protect and notify**
 - [x] Suppressions: manual CRUD plus SMTP hard-bounce auto-suppression, enforced per §4.7 (complaint and soft-bounce automation are v0.2)
-- [ ] Event log (`events`) written for every transition
+- [x] Event log (`events`) written for every transition
 - [x] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
 - [x] Webhook endpoint auto-disable after 5 days of continuous failure with `webhook.endpoint_disabled`
 - [x] `POST /v1/webhook-endpoints/:id/test`, delivery log per endpoint
@@ -641,13 +647,15 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 
 | Event | When | From |
 |---|---|---|
-| `email.queued` | Accepted by API | v0.1 |
+| `email.queued` | Accepted by API, became due, or returned to the outbox for retry | v0.1 |
 | `email.scheduled` | Accepted with future `scheduled_at` | v0.2 |
+| `email.attempted` | Worker claimed the email for a provider handoff (`sending`) | v0.1 |
+| `email.suppression_checked` | Suppression check passed before a provider handoff | v0.1 |
 | `email.sent` | Provider accepted | v0.1 |
 | `email.delivered` | Provider confirmed delivery | v0.2 |
 | `email.delayed` | Soft failure, still retrying at provider | v0.2 |
-| `email.bounced` | Hard or soft bounce (with classification) | v0.1 |
-| `email.complained` | Recipient marked as spam | v0.1 |
+| `email.bounced` | Provider feedback reports a hard or soft bounce | v0.2 |
+| `email.complained` | Provider feedback reports a spam complaint | v0.2 |
 | `email.failed` | Herald gave up (retries exhausted, rejected) | v0.1 |
 | `email.suppressed` | Recipient blocked by suppression | v0.1 |
 | `email.opened` / `email.clicked` | Tracking enabled only | v0.3 |
@@ -657,10 +665,13 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `inbound.duplicate` | Shifted copy stored without firing a second logical receive | v0.1 |
 | `inbound.failed` | Processing failed (raw still stored) | v0.1 |
 | `inbound.routed` | Route rule matched and action ran | v0.4 |
+| `inbound.route_failed` | A matched route action failed | v0.4 |
 | `contact.created` / `contact.updated` / `contact.deleted` | Audience changes | v0.3 |
 | `contact.subscribed` / `contact.unsubscribed` | Consent changes per topic | v0.3 |
 | `broadcast.started` / `broadcast.completed` | Campaign lifecycle | v0.3 |
-| `domain.verified` / `domain.degraded` | DNS state change | v0.1 / v0.5 |
+| `domain.verified` | Required DNS records were found | v0.1 |
+| `domain.failed` | A DNS verification check did not find all required records | v0.1 |
+| `domain.degraded` | A previously verified domain later loses required DNS records | v0.5 |
 | `webhook.test` | Manual test fire | v0.1 |
 | `webhook.endpoint_disabled` | Auto-disabled after failures | v0.1 |
 

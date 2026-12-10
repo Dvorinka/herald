@@ -105,6 +105,15 @@ Returns the stored RFC822 verbatim (`message/rfc822`).
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 
+## Events
+
+### `GET /v1/events?subject_id=&limit=&cursor=`
+
+Project-scoped event log, cursor-paginated. With `subject_id` events return
+oldest first for that subject; without it they return newest first. The public
+row carries `detail` and the verbatim `response` when one exists; webhook
+payloads carry the full event fields.
+
 ## Suppressions
 
 - `GET /v1/suppressions?type=bounce|complaint|manual`
@@ -168,9 +177,11 @@ Retries are immediate, then 5 s, 5 m, 30 m, 2 h, 5 h, 10 h and 10 h. An
 endpoint that fails continuously for five days is disabled and herald records
 `webhook.endpoint_disabled` once.
 
-Events: `email.queued|sent|delivered|bounced|complained|failed`,
-`inbound.received`, `inbound.stored`, `inbound.duplicate`, `webhook.test`,
-`webhook.endpoint_disabled`.
+v0.1 events: `email.queued|attempted|suppression_checked|sent|failed|suppressed`,
+`inbound.stored|duplicate|received|failed`, `domain.verified|failed`,
+`webhook.test`, and `webhook.endpoint_disabled`. Provider feedback events
+(`email.delivered`, `email.delayed`, `email.bounced`, `email.complained`) arrive
+with the v0.2 feedback ingestion paths.
 
 ## Domains
 

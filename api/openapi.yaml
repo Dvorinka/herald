@@ -211,7 +211,7 @@ paths:
       tags: [events]
       operationId: listEvents
       summary: Events, optionally for one email, inbound message or delivery
-      x-herald-since: proposed
+      x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Limit"
@@ -1035,6 +1035,7 @@ components:
       enum:
         - email.scheduled
         - email.queued
+        - email.attempted
         - email.suppression_checked
         - email.sent
         - email.delayed
@@ -1046,10 +1047,12 @@ components:
         - inbound.received
         - inbound.stored
         - inbound.duplicate
-        - inbound.parsed
-        - inbound.parse_failed
+        - inbound.failed
         - inbound.routed
         - inbound.route_failed
+        - domain.verified
+        - domain.failed
+        - domain.degraded
         - webhook.test
         - webhook.endpoint_disabled
 

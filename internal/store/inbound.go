@@ -231,32 +231,36 @@ func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, pars
 	if parsed.ParseError != nil {
 		status = "failed"
 	}
-	var projectID string
-	err = tx.QueryRow(ctx, `
-		UPDATE inbound_messages SET status = $2, mail_from = $3, mail_to = $4, mail_cc = $5, subject = $6, message_id = $7,
-			in_reply_to = $8, header_date = $9, headers = $10, parse_error = $11, processed_at = now()
-		WHERE id = $1 RETURNING project_id`,
-		messageID, status, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
-	).Scan(&projectID)
+	var projectID, source, previous string
+	err = tx.QueryRow(ctx, `SELECT project_id, source, status FROM inbound_messages WHERE id = $1 FOR UPDATE`, messageID).Scan(&projectID, &source, &previous)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
+		return fmt.Errorf("lock inbound parse: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE inbound_messages SET status = $2, mail_from = $3, mail_to = $4, mail_cc = $5, subject = $6, message_id = $7,
+			in_reply_to = $8, header_date = $9, headers = $10, parse_error = $11, processed_at = now()
+		WHERE id = $1`,
+		messageID, status, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
+	); err != nil {
 		return fmt.Errorf("complete inbound parse: %w", err)
 	}
-	typ := "inbound.received"
-	detail := "Raw message stored and parsed"
-	if status == "failed" {
-		typ = "inbound.parse_failed"
-		detail = "Raw message stored, but its headers could not be parsed"
+	if previous != status {
+		typ := "inbound.received"
+		detail := "Raw message stored and parsed"
+		eventData := map[string]any{"detail": detail, "inbound_id": messageID, "source": source}
+		if status == "failed" {
+			typ = "inbound.failed"
+			detail = "Raw message stored, but its headers could not be parsed"
+			eventData["detail"] = detail
+			eventData["response"] = *parsed.ParseError
+		}
+		if _, err := insertEventTx(ctx, tx, projectID, typ, "inbound", messageID, eventData); err != nil {
+			return err
+		}
 	}
-	ev, err := insertEventTx(ctx, tx, projectID, typ, "inbound", messageID, map[string]any{
-		"detail": detail, "inbound_id": messageID,
-	})
-	if err != nil {
-		return err
-	}
-	_ = ev
 	return tx.Commit(ctx)
 }
 

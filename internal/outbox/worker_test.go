@@ -29,23 +29,30 @@ type smtpSink struct {
 	port            int
 	raw             chan string
 	rcpt            chan string
-	rejectData      bool
+	rejectData      string
 	rejectRecipient string
 }
 
 func startSMTPSink(t *testing.T) smtpSink {
-	return startSMTPSinkWithOptions(t, false, "")
+	return startSMTPSinkWithOptions(t, "", "")
 }
 
 func startSMTPSinkWithReject(t *testing.T, rejectData bool) smtpSink {
+	if !rejectData {
+		return startSMTPSink(t)
+	}
+	return startSMTPSinkWithOptions(t, "451 4.3.0 temporary failure", "")
+}
+
+func startSMTPSinkWithDataResponse(t *testing.T, rejectData string) smtpSink {
 	return startSMTPSinkWithOptions(t, rejectData, "")
 }
 
 func startSMTPSinkWithRecipientReject(t *testing.T, recipient string) smtpSink {
-	return startSMTPSinkWithOptions(t, false, recipient)
+	return startSMTPSinkWithOptions(t, "", recipient)
 }
 
-func startSMTPSinkWithOptions(t *testing.T, rejectData bool, rejectRecipient string) smtpSink {
+func startSMTPSinkWithOptions(t *testing.T, rejectData, rejectRecipient string) smtpSink {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -85,8 +92,8 @@ func startSMTPSinkWithOptions(t *testing.T, rejectData bool, rejectRecipient str
 							write("250 OK")
 						}
 					case upper == "DATA":
-						if s.rejectData {
-							write("451 4.3.0 temporary failure")
+						if s.rejectData != "" {
+							write("%s", s.rejectData)
 							continue
 						}
 						write("354 End data with <CR><LF>.<CR><LF>")
@@ -164,12 +171,21 @@ func TestSendThroughRealSMTPListener(t *testing.T) {
 	if got.Status != "sent" || got.ProviderMessageID == nil || !strings.Contains(*got.ProviderMessageID, "sink-message-1") {
 		t.Fatalf("email after send: status=%s provider id=%v", got.Status, got.ProviderMessageID)
 	}
-	var events int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.sent'`, e.ID).Scan(&events); err != nil {
+	var sent, attempted, queued, suppressionChecked int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.sent'`, e.ID).Scan(&sent); err != nil {
 		t.Fatal(err)
 	}
-	if events != 1 {
-		t.Fatalf("email.sent events=%d", events)
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.attempted' AND data->>'provider' = 'smtp'`, e.ID).Scan(&attempted); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.queued'`, e.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.suppression_checked' AND data->>'provider' = 'smtp'`, e.ID).Scan(&suppressionChecked); err != nil {
+		t.Fatal(err)
+	}
+	if sent != 1 || attempted != 1 || queued != 1 || suppressionChecked != 1 {
+		t.Fatalf("events sent=%d attempted=%d queued=%d suppression_checked=%d, want 1/1/1/1", sent, attempted, queued, suppressionChecked)
 	}
 }
 
@@ -232,15 +248,32 @@ func TestTransientRetriesFollowScheduleThenFail(t *testing.T) {
 		}
 	}
 
-	var delayed, failed int
+	var queued, attempted, delayed, failed, providerEvents, suppressionChecked int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.queued'`, e.ID).Scan(&queued); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.attempted' AND data->>'provider' = 'smtp'`, e.ID).Scan(&attempted); err != nil {
+		t.Fatal(err)
+	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.delayed'`, e.ID).Scan(&delayed); err != nil {
 		t.Fatal(err)
 	}
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.failed'`, e.ID).Scan(&failed); err != nil {
 		t.Fatal(err)
 	}
-	if delayed != len(delays) || failed != 1 {
-		t.Fatalf("events delayed=%d failed=%d, want %d and 1", delayed, failed, len(delays))
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type IN ('email.queued', 'email.failed') AND data->>'provider' = 'smtp'`, e.ID).Scan(&providerEvents); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'email.suppression_checked' AND data->>'provider' = 'smtp'`, e.ID).Scan(&suppressionChecked); err != nil {
+		t.Fatal(err)
+	}
+	wantQueued := len(delays) + 1 // initial accept plus one requeue per transient attempt
+	wantAttempts := len(delays) + 1
+	if queued != wantQueued || attempted != wantAttempts || delayed != 0 || failed != 1 || suppressionChecked != wantAttempts {
+		t.Fatalf("events queued=%d attempted=%d delayed=%d failed=%d suppression_checked=%d, want %d/%d/0/1/%d", queued, attempted, delayed, failed, suppressionChecked, wantQueued, wantAttempts, wantAttempts)
+	}
+	if providerEvents != len(delays)+1 {
+		t.Fatalf("provider-named retry/failure events=%d, want %d", providerEvents, len(delays)+1)
 	}
 }
 
@@ -292,6 +325,46 @@ func TestSuppressionIsEnforcedBeforeProviderHandoff(t *testing.T) {
 	}
 	if recipientStatus != "suppressed" {
 		t.Fatalf("recipient status=%s", recipientStatus)
+	}
+}
+
+func TestProviderRejectionEventKeepsSMTPResponse(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "rejected"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Reject", Text: &text, To: []string{"missing@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSinkWithDataResponse(t, "550 5.1.1 mailbox missing")
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	processed, err := w.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+
+	var detail, response, providerName string
+	err = pool.QueryRow(ctx, `SELECT data->>'detail', data->>'response', data->>'provider' FROM events WHERE subject_id = $1 AND type = 'email.failed'`, e.ID).Scan(&detail, &response, &providerName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if detail != "The provider rejected the message." || !strings.Contains(response, "smtp 550 5.1.1 mailbox missing") || providerName != "smtp" {
+		t.Fatalf("failure event detail=%q response=%q provider=%q", detail, response, providerName)
 	}
 }
 

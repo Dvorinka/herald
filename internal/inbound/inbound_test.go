@@ -2,8 +2,46 @@ package inbound
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
 	"testing"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/testdb"
 )
+
+func TestExactRetryCompletesUnprocessedStoredMessage(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	project, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nMessage-ID: <retry@example.com>\r\n\r\nbody\r\n")
+	parsed := Parse(raw)
+	sha := sha256.Sum256(raw)
+	stored, duplicate, err := st.StoreInboundRaw(ctx, project.ID, "push", []string{"recipient@example.com"}, raw, sha[:], DedupeHash(raw), parsed.MessageID)
+	if err != nil || duplicate || stored.Status != "received" {
+		t.Fatalf("stored message=%+v duplicate=%v err=%v", stored, duplicate, err)
+	}
+
+	processed, duplicate, err := Accept(ctx, st, project.ID, "push", []string{"recipient@example.com"}, raw)
+	if err != nil || !duplicate || processed.Status != "parsed" || processed.ProcessedAt == nil {
+		t.Fatalf("retried message=%+v duplicate=%v err=%v", processed, duplicate, err)
+	}
+	var storedEvents, receivedEvents int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'inbound.stored'`, stored.ID).Scan(&storedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM events WHERE subject_id = $1 AND type = 'inbound.received'`, stored.ID).Scan(&receivedEvents); err != nil {
+		t.Fatal(err)
+	}
+	if storedEvents != 1 || receivedEvents != 1 {
+		t.Fatalf("retry events stored=%d received=%d, want exactly 1/1", storedEvents, receivedEvents)
+	}
+}
 
 func TestParseMinimalHeaders(t *testing.T) {
 	raw := []byte("From: Sender <sender@example.com>\r\nTo: First <first@example.com>, second@example.com\r\nCc: Copy <copy@example.com>\r\nSubject: Hello\r\nDate: Tue, 09 Dec 2026 10:00:00 +0000\r\nMessage-ID: <m1@example.com>\r\nIn-Reply-To: <root@example.com>\r\n\r\nbody\r\n")
