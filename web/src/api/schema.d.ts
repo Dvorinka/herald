@@ -366,10 +366,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** API keys in this project, without their secrets */
+        /**
+         * API keys in this project, without their secrets
+         * @description Requires the `admin` scope. Active and revoked keys are listed with metadata and display prefixes only; secrets and hashes are never returned.
+         */
         get: operations["listApiKeys"];
         put?: never;
-        /** Create an API key */
+        /**
+         * Create an API key
+         * @description Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+         */
         post: operations["createApiKey"];
         delete?: never;
         options?: never;
@@ -387,7 +393,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Revoke an API key */
+        /**
+         * Revoke an API key
+         * @description Requires the `admin` scope. Revocation keeps the audit row. The key making the request cannot revoke itself (`400 cannot_revoke_current_key`); unknown, foreign-project and already-revoked ids are `404`.
+         */
         delete: operations["deleteApiKey"];
         options?: never;
         head?: never;

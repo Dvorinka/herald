@@ -91,7 +91,7 @@ Port 25 is optional. In v0.1 senders and providers push raw RFC822 to
 
 ```
 SES receipt rule -> S3 -> SNS -> Lambda ──┐
-                                         ├─> POST /v1/inbound (HMAC auth)
+                                         ├─> POST /v1/inbound (Bearer hk_ key)
 CF Email Routing -> Worker -> R2 ────────┘        |
 herald MX on :25 (v0.2) ──────────────────────────┤
 provider webhook, IMAP poller (v0.4) ─────────────┤

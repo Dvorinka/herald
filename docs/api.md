@@ -117,8 +117,21 @@ Events: `email.queued|sent|delivered|bounced|complained|failed`,
 
 ## API keys
 
-- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `hk_...` once
-- `GET /v1/api-keys`, `DELETE /v1/api-keys/:id`
+Keys are per-project bearer tokens. The plaintext is shown once — in the
+create response or the `herald init` output — and herald stores only its
+SHA-256 hash. Scopes are `send`, `read`, `inbound` and `admin`; `admin`
+passes every scope check and is required for key management.
+
+- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `201`
+  with `key: "hk_..."` once. `name` must be non-blank and at most 120 characters;
+  `scopes` must be non-empty and contain only the four documented values. Requires `admin`.
+- `GET /v1/api-keys` — active and revoked keys in the key's own project,
+  with metadata and display prefixes only, never secrets or hashes. Requires
+  `admin`.
+- `DELETE /v1/api-keys/:id` — revokes the key without deleting its audit row
+  and returns `204`. Unknown, foreign-project and already-revoked ids are
+  `404`. The key making the request cannot revoke itself
+  (`400 cannot_revoke_current_key`). Requires `admin`.
 
 ## Open questions (resolve during v0.1)
 
