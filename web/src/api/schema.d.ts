@@ -79,6 +79,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/emails/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue up to 100 emails in one transaction
+         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling. Valid items are created in one transaction; an item that fails validation, idempotency or suppression checks never blocks its neighbours. Results are returned in request order: a created (or idempotent-duplicate) item carries `id` and `status`; a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
+         */
+        post: operations["sendEmailsBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails/{id}": {
         parameters: {
             query?: never;
@@ -577,6 +597,26 @@ export interface components {
             id: string;
             status: components["schemas"]["EmailStatus"];
         };
+        BatchEmailItem: components["schemas"]["SendEmailRequest"] & {
+            /** @description Per-item equivalent of the `Idempotency-Key` header on single sends. Unique per project for 24 hours; the same effective payload returns the original email, a changed payload rejects only this item with `idempotency_conflict`. */
+            idempotency_key?: string;
+        };
+        BatchSendRequest: {
+            emails: components["schemas"]["BatchEmailItem"][];
+        };
+        BatchItemError: {
+            code: string;
+            message: string;
+        };
+        /** @description One per requested email, in request order. Exactly one of `id` (created or idempotent duplicate) and `error` (rejected item) is present. */
+        BatchEmailResult: {
+            id?: string;
+            status?: components["schemas"]["EmailStatus"];
+            error?: components["schemas"]["BatchItemError"];
+        };
+        BatchSendResponse: {
+            data: components["schemas"]["BatchEmailResult"][];
+        };
         AcceptInboundRequest: {
             /**
              * Format: byte
@@ -1033,6 +1073,43 @@ export interface operations {
             };
             /** @description The Idempotency-Key was already used with a different effective payload (`idempotency_conflict`). */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendEmailsBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchSendRequest"];
+            };
+        };
+        responses: {
+            /** @description Batch accepted. `data` has one result per requested email, in request order. Items whose only recipients were suppressed are created with status `suppressed`, exactly as in single sends. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchSendResponse"];
+                };
+            };
+            /** @description The batch envelope is invalid (`invalid_json`, or `invalid_request` when `emails` is empty or holds more than 100 items). Per-item problems are reported per item in the `202` response, not here. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
