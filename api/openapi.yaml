@@ -92,7 +92,7 @@ paths:
       tags: [emails]
       operationId: listEmails
       summary: Sent and scheduled emails, newest first
-      description: v0.1 has `limit` and `cursor`; `status` and `q` are proposed filters.
+      description: Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -101,6 +101,32 @@ paths:
         - name: status
           in: query
           schema: { $ref: "#/components/schemas/EmailStatus" }
+        - name: tag
+          in: query
+          description: Exact tag pair encoded as `key=value`; the first `=` separates the key from the value.
+          schema: { type: string, minLength: 3, maxLength: 400, pattern: '^[^=]+=.+' }
+        - name: to
+          in: query
+          description: Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: after
+          in: query
+          description: Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
+        - name: before
+          in: query
+          description: Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
         - name: q
           in: query
           description: Matches recipient, sender, subject or tag value.

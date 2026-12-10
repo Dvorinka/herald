@@ -857,7 +857,7 @@ client.
 
 | Need | Proposed call | Used by |
 |---|---|---|
-| List filters | `GET /v1/emails?status=&to=&from=&domain=&tag=&q=&after=&before=` (same for `/v1/inbound`) | Lists, palette, overview links |
+| List filters beyond v0.1 | `GET /v1/emails?from=&domain=` (v0.1 already has `status`, `to`, `tag`, `q`, `after`, `before`; the same family is still needed for `/v1/inbound`) | Lists, palette, overview links |
 | Events of one subject | `GET /v1/events?subject_id=em_…` | Timelines |
 | Event log and stream | `GET /v1/events`, `GET /v1/events/stream` (SSE) | Event log, live lists |
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
