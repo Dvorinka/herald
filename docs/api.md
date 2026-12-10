@@ -11,6 +11,20 @@ The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
 each operation says which with `x-herald-since: v0.1` or `proposed`. The
 dashboard's TypeScript client is generated from it, never written by hand.
 
+## Rate limits
+
+Every authenticated `/v1` request spends one token from the API key's bucket
+and one from the project's bucket (Postgres token buckets, refilled
+continuously). Bucket sizes are requests per minute — both the sustained
+rate and the burst — controlled by `HERALD_RATE_LIMIT_KEY_PER_MINUTE`
+(default 600) and `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` (default 3000);
+set either to `0` to disable that bucket. `/healthz` and `/readyz` are not
+limited.
+
+An empty bucket returns `429` with code `rate_limited` and a `Retry-After`
+header (whole seconds until a token is available). A rejected request
+consumes nothing from either bucket.
+
 ## Outbound
 
 ### `POST /v1/emails`

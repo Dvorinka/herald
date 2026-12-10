@@ -111,7 +111,7 @@ func TestAuth(t *testing.T) {
 
 	// A test-only route on the real middleware chain.
 	r := New(d)
-	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
+	v1 := r.Group("/v1", authenticate(d.Log, d.Store, store.RateLimit{}))
 	v1.GET("/probe/send", need(apikey.Send), func(c *gin.Context) { c.String(http.StatusOK, keyOf(c).ProjectSlug) })
 	v1.GET("/probe/read", need(apikey.Read), func(c *gin.Context) { c.String(http.StatusOK, keyOf(c).ProjectSlug) })
 

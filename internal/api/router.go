@@ -31,6 +31,10 @@ type Deps struct {
 	WebhookGuard     *netguard.Guard
 	OutboundProvider string
 	LookupTXT        func(context.Context, string) ([]string, error)
+	// RateLimitKeyPerMinute and RateLimitProjectPerMinute size the token
+	// buckets in requests per minute; zero disables that bucket.
+	RateLimitKeyPerMinute     int
+	RateLimitProjectPerMinute int
 }
 
 type handlers struct {
@@ -60,7 +64,10 @@ func New(d Deps) *gin.Engine {
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
-	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
+	v1 := r.Group("/v1", authenticate(d.Log, d.Store, store.RateLimit{
+		KeyPerMinute:     d.RateLimitKeyPerMinute,
+		ProjectPerMinute: d.RateLimitProjectPerMinute,
+	}))
 	inboundMaxBytes := d.InboundMaxBytes
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes
