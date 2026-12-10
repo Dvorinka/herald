@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +35,9 @@ func TestCloudflareWorkerToHeraldEndToEnd(t *testing.T) {
 
 	tmp := t.TempDir()
 	binary := filepath.Join(tmp, "herald")
+	if runtime.GOOS == "windows" {
+		binary += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", binary, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build herald: %v\n%s", err, redactKeys(string(out)))
