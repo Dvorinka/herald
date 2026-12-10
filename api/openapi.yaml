@@ -38,11 +38,125 @@ tags:
   - name: api keys
 
 paths:
+  /v1/auth/bootstrap:
+    post:
+      tags: [session]
+      operationId: bootstrapAuth
+      summary: Create the first owner account
+      description: >-
+        Creates the first dashboard user and starts their session. This is the
+        only user-creating call that can run without a session, and it works
+        only while the instance has no users; afterwards it returns
+        `409 bootstrap_complete`. On a fresh instance with no projects it needs
+        no credential. When a v0.1 CLI-bootstrapped project already exists, the
+        call must also carry that project's admin API key as
+        `Authorization: Bearer hk_...`; the first user becomes its owner. This
+        keeps deploying the v0.2 upgrade on a public instance from handing an
+        existing project to whoever reaches the setup form first. On success
+        herald sets the `herald_session` cookie (`HttpOnly`, `SameSite=Lax`,
+        `Secure` when served over HTTPS) and the `herald_csrf` cookie
+        (`SameSite=Strict`, `Secure` when served over HTTPS). Mutating
+        session-authenticated calls send the CSRF cookie's value back in
+        `X-Herald-CSRF`.
+      x-herald-since: proposed
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BootstrapRequest" }
+      responses:
+        "201":
+          description: Account created and session started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: Existing projects are present but the admin API key is absent or invalid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The supplied API key is not an admin key for an existing project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The instance already has a user (`bootstrap_complete`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/auth/login:
+    post:
+      tags: [session]
+      operationId: login
+      summary: Log in with email and password
+      description: >-
+        Verifies the email and password and starts a dashboard session with the
+        same cookies described by `POST /v1/auth/bootstrap`. Accounts with TOTP
+        enabled also require `totp_code`. A missing or wrong code returns the
+        same `401 invalid_credentials` as a wrong password, so the response is
+        not an oracle for whether the password was correct.
+      x-herald-since: proposed
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Logged in; session started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: The email, password, or required TOTP code is not valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many authentication attempts; wait and retry
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/auth/logout:
+    post:
+      tags: [session]
+      operationId: logout
+      summary: End the current dashboard session
+      description: Revokes the session identified by `herald_session` and clears both the session and CSRF cookies.
+      x-herald-since: proposed
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "204": { description: Logged out }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /v1/me:
     get:
       tags: [session]
       operationId: getMe
       summary: The signed-in user and the projects they can open
+      description: >-
+        Returns the current session's user and every project their memberships
+        let them open. Without a valid session this is `401 unauthorized`,
+        except on an instance that has no users yet, where it is
+        `401 bootstrap_required` so first-run setup knows to offer the bootstrap
+        form instead of the login form.
       x-herald-since: proposed
       security:
         - session: []
@@ -52,7 +166,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
-        "401": { $ref: "#/components/responses/Error" }
+        "401":
+          description: No valid session (`unauthorized`), or the instance has no users yet (`bootstrap_required`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /v1/instance/health:
     get:
@@ -678,7 +796,13 @@ components:
       type: apiKey
       in: cookie
       name: herald_session
-      description: Dashboard session (proposed, v0.2).
+      description: >-
+        Dashboard session cookie (proposed, v0.2). The session cookie is
+        `HttpOnly` and `SameSite=Lax`. The paired `herald_csrf` cookie is not
+        `HttpOnly`, so the same-origin dashboard can read it and send
+        `X-Herald-CSRF` on mutating calls. herald accepts the header only when
+        it matches the CSRF token bound to that session. Both cookies are
+        `Secure` when herald is served over HTTPS.
 
   parameters:
     Project:
@@ -687,6 +811,12 @@ components:
       required: false
       description: Project slug, for sessions that can open several projects.
       schema: { type: string, pattern: "^[a-z0-9-]{1,63}$" }
+    CSRF:
+      name: X-Herald-CSRF
+      in: header
+      required: true
+      description: Value of the `herald_csrf` cookie, required on mutating session-authenticated calls.
+      schema: { type: string, minLength: 1, maxLength: 256 }
     Id:
       name: id
       in: path
@@ -730,6 +860,48 @@ components:
       type: object
       description: Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields.
       additionalProperties: { type: string }
+
+    BootstrapRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Display name for the first owner account.
+        email:
+          type: string
+          format: email
+          maxLength: 320
+          description: Sign-in email, normalized to lowercase before storage.
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 12
+          maxLength: 1024
+          description: The account password. herald stores only an Argon2id password hash.
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 1024
+        totp_code:
+          type: string
+          writeOnly: true
+          pattern: "^[0-9]{6}$"
+          description: Current six-digit authenticator code, required when the account has TOTP enabled.
 
     Me:
       type: object
