@@ -68,7 +68,10 @@ export interface paths {
          */
         get: operations["listEmails"];
         put?: never;
-        /** Queue an email */
+        /**
+         * Queue an email
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
+         */
         post: operations["sendEmail"];
         delete?: never;
         options?: never;
@@ -409,6 +412,10 @@ export interface components {
         Tags: {
             [key: string]: string;
         };
+        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. */
+        Headers: {
+            [key: string]: string;
+        };
         Me: {
             user: {
                 id: string;
@@ -520,7 +527,7 @@ export interface components {
             html?: string;
             text?: string;
             reply_to?: string;
-            headers?: components["schemas"]["Tags"];
+            headers?: components["schemas"]["Headers"];
             tags?: components["schemas"]["Tags"];
             cc?: string[];
             bcc?: string[];
@@ -922,7 +929,7 @@ export interface operations {
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
                 "Herald-Project"?: components["parameters"]["Project"];
-                /** @description Repeating a request with the same key returns the first result. */
+                /** @description Unique per project for 24 hours. The comparison uses the canonical effective payload, not raw JSON bytes: recipient order, recipient-address case and duplicate recipient entries do not matter; omitted and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text` or `reply_to` is the same as omitted. The same effective payload returns the original email with `200` and the same id. A changed effective payload returns `409 idempotency_conflict`. */
                 "Idempotency-Key"?: string;
             };
             path?: never;
@@ -934,13 +941,31 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Accepted */
+            /** @description Idempotent duplicate. The original email id and its current status are returned; no duplicate email is created. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description Accepted. */
             202: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description The Idempotency-Key was already used with a different effective payload (`idempotency_conflict`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];

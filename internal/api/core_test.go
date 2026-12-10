@@ -55,7 +55,7 @@ func TestSendIdempotency(t *testing.T) {
 		t.Fatalf("first send: %d %s", first.Code, first.Body)
 	}
 	second := jsonRequest(t, r, "POST", "/v1/emails", key, payload, map[string]string{"Idempotency-Key": "invoice-1"})
-	if second.Code != http.StatusAccepted {
+	if second.Code != http.StatusOK {
 		t.Fatalf("repeat send: %d %s", second.Code, second.Body)
 	}
 	var a, b struct {

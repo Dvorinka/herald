@@ -31,6 +31,23 @@ dashboard's TypeScript client is generated from it, never written by hand.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 
+An idempotent retry returns `200 OK` with the original email id and its current
+status.
+
+At least one of `html` or `text` must be non-empty. Empty `html`, `text` or
+`reply_to` values are treated as omitted. Custom headers may supplement but never
+replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
+`Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`,
+`Content-Transfer-Encoding`, `DKIM-Signature`).
+
+`Idempotency-Key` is unique per project for 24 hours. Comparison uses the
+canonical effective payload rather than raw JSON bytes: recipient order,
+recipient-address case and duplicate recipient entries do not matter; omitted
+and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text`
+or `reply_to` is the same as omitted. Repeating that payload returns the
+original email id and its current status; no duplicate is created. A changed
+effective payload returns `409 idempotency_conflict`.
+
 ### `GET /v1/emails/:id`
 
 `{ "id", "status", "last_event", "created_at", "sent_at", ... }`
