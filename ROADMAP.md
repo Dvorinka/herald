@@ -377,7 +377,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 **Platform**
 - [ ] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
 - [ ] Multi-project management in API and UI
-- [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
+- [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [ ] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [ ] Rate limits per API key and per project (token bucket in Postgres)
 - [ ] Retention settings + nightly sweeper per §4.8
