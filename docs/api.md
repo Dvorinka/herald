@@ -210,6 +210,54 @@ passes every scope check and is required for key management.
   `404`. The key making the request cannot revoke itself
   (`400 cannot_revoke_current_key`). Requires `admin`.
 
+## Resend compatibility (proposed v0.2)
+
+`/resend/*` is a translation surface, not herald's native API. It accepts
+Resend's public request and response shapes so an existing Resend
+integration migrates by changing only the base URL and the key — herald
+`hk_` keys go in `Authorization: Bearer` exactly like `re_` keys do on
+Resend. Dashboard sessions are not accepted here.
+
+Covered: `POST /resend/emails`, `GET /resend/emails`,
+`GET /resend/emails/:email_id`, `POST /resend/emails/batch` (≤100),
+`GET`/`POST /resend/domains`, `GET`/`DELETE /resend/domains/:domain_id`,
+`POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
+`/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
+receiving/inbox endpoints, templates, contacts, segments, broadcasts,
+automations, metrics, OAuth — is out of scope and returns `404`.
+
+Differences an integrator should know:
+
+- Errors use Resend's shape `{ "statusCode", "name", "message" }`; `name`
+  is herald's stable error code (`not_found`, `unsupported_option`, …),
+  not Resend's error names.
+- `POST /resend/emails` answers `200 { "id" }` like Resend, not herald's
+  `202`. `Idempotency-Key` keeps herald's canonical-payload semantics.
+- List pagination matches Resend exactly: `after` takes the `id` of the
+  last item (herald's cursor is the same value), `has_more` mirrors
+  `next_cursor`, and `before` returns `400 unsupported_option` — herald
+  pages forward only.
+- Fields herald cannot honor are rejected `422 unsupported_option` rather
+  than silently ignored: `template`, `attachments`, `topic_id`, multi-value
+  `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
+  `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
+  `capabilities.receiving`), `domain_id` on key creation, and `before` on
+  the paginated email list.
+- `tags` travel as Resend's `[{name, value}]` array and map onto herald's
+  `key=value` tag map. `last_event` maps herald statuses onto Resend's
+  event names (`delayed` → `delivery_delayed`, `sending` → `queued`;
+  `clicked`/`opened` never occur without tracking).
+- Domain `records` follow Resend's record shape with one herald
+  extension: `record: "DMARC"`, since Resend has no DMARC record type.
+  `capabilities.receiving` is always `disabled` — herald inbound is not
+  bound to domain verification in v0.2.
+- Timestamps are RFC 3339 (herald's convention), not Resend's
+  `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
+  SDKs.
+- `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
+  `permission: sending_access` maps to the `send` scope only;
+  `full_access` maps to all four scopes.
+
 ## Open questions (resolve during v0.1)
 
 - Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`
