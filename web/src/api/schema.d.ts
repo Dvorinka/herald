@@ -64,13 +64,13 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
          */
         get: operations["listEmails"];
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`).
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -125,7 +125,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a raw RFC 822 message pushed by an inbound source
-         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
+         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail. Requires a live key (v0.2); a test-mode key is refused with `403 test_mode_forbidden`, so sandbox credentials cannot inject mail into the live inbound log.
          */
         post: operations["acceptInbound"];
         delete?: never;
@@ -407,7 +407,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key
-         * @description Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+         * @description Requires the `admin` scope of a live key. The plaintext key is returned only in this response; herald stores only its SHA-256 hash. `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends with it are accepted, evented and kept in the sandbox (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage API keys or push inbound mail (`403 test_mode_forbidden`). Omitting `mode` mints a live key.
          */
         post: operations["createApiKey"];
         delete?: never;
@@ -512,12 +512,18 @@ export interface components {
                 start: string;
             })[];
         };
+        /**
+         * @description `live` is real mail. `test` (v0.2) is accepted and evented but never delivered; sends keep it in the sandbox, keys carry it as the `hk_test_` prefix.
+         * @enum {string}
+         */
+        Mode: "live" | "test";
         /** @enum {string} */
-        EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled";
+        EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test";
         EmailSummary: {
             /** @example em_01JE6X2M8Q */
             id: string;
             status: components["schemas"]["EmailStatus"];
+            mode: components["schemas"]["Mode"];
             from: string;
             to: string[];
             subject: string;
@@ -576,6 +582,7 @@ export interface components {
         SendEmailResponse: {
             id: string;
             status: components["schemas"]["EmailStatus"];
+            mode: components["schemas"]["Mode"];
         };
         AcceptInboundRequest: {
             /**
@@ -650,6 +657,7 @@ export interface components {
             id: string;
             name: string;
             prefix: string;
+            mode: components["schemas"]["Mode"];
             scopes: ("send" | "read" | "inbound" | "admin")[];
             /** Format: date-time */
             created_at: string;
@@ -664,13 +672,18 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             scopes: ("send" | "read" | "inbound" | "admin")[];
+            /**
+             * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
+             * @default live
+             */
+            mode: components["schemas"]["Mode"];
         };
         CreateApiKeyResponse: components["schemas"]["ApiKey"] & {
             /** @description Shown once */
             key: string;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -973,6 +986,8 @@ export interface operations {
                 before?: string;
                 /** @description Matches recipient, sender, subject or tag value. */
                 q?: string;
+                /** @description `live` (the default when omitted) lists only email sent with live keys. `test` lists the sandbox: email accepted with a test-mode key (`hk_test_...`), recorded and evented but never delivered. */
+                mode?: components["schemas"]["Mode"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

@@ -1,6 +1,7 @@
 # Herald API — v0.1 surface
 
-Base URL: `https://<herald-host>/v1` · Auth: `Authorization: Bearer hk_...`
+Base URL: `https://<herald-host>/v1` · Auth: `Authorization: Bearer hk_live_...`
+(or `hk_test_...` for test-mode keys, see below)
 
 Conventions: JSON in/out · idempotency via `Idempotency-Key` header on POST ·
 errors as `{ "error": { "code": "...", "message": "..." } }` · all timestamps
@@ -55,7 +56,10 @@ effective payload returns `409 idempotency_conflict`.
 
 `{ "id", "status", "last_event", "created_at", "sent_at", ... }`
 
-Status enum: `queued → sent → delivered | bounced | complained | failed`
+Status enum: `queued → sent → delivered | bounced | complained | failed`, plus
+`scheduled`, `sending`, `suppressed`, `canceled`, and `test` (test-mode sends
+only; terminal, never delivered). Every email also carries `mode`: `live` or
+`test`.
 
 ### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
 
@@ -68,9 +72,30 @@ Cursor-paginated list, newest first. Filters combine with AND:
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
 - `q` — simple substring match over recipient, sender, subject or tag value
+- `mode` — `live` or `test`. Omitted means live mail only; `mode=test` is the
+  sandbox inbox (email accepted with a test-mode key). Any other value is
+  `400 invalid_filter`, like the other filters.
 
 Malformed filters return `400` with code `invalid_filter`; an unknown cursor
 returns `invalid_cursor`.
+
+### Test-mode keys
+
+Mint one with `POST /v1/api-keys` and `"mode": "test"`; the key starts
+`hk_test_...` and its record carries `"mode": "test"` (live keys carry
+`"mode": "live"`). A send with a test-mode key is validated,
+suppression-checked, persisted and idempotency-recorded exactly like a live
+send, and the `202` response is `{ "id", "status": "test", "mode": "test" }`.
+The email records one `email.test` event (plus `email.suppressed` for dropped
+recipients) and is **never handed to a provider** — the worker never claims
+it, and a future `scheduled_at` does not queue it either. If every recipient
+is suppressed the status is `suppressed` instead, with `mode` still `test`.
+Sandbox mail is read with `GET /v1/emails?mode=test`; the default list and
+`mode=live` exclude it, while `GET /v1/emails/:id` returns it with its mode.
+Test-mode keys keep their scopes for sending and reading, but they cannot
+manage API keys or push inbound mail: both answer
+`403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
+inject mail into the live inbound log.
 
 ## Inbound
 
@@ -181,7 +206,9 @@ v0.1 events: `email.queued|attempted|suppression_checked|sent|failed|suppressed`
 `inbound.stored|duplicate|received|failed`, `domain.verified|failed`,
 `webhook.test`, and `webhook.endpoint_disabled`. Provider feedback events
 (`email.delivered`, `email.delayed`, `email.bounced`, `email.complained`) arrive
-with the v0.2 feedback ingestion paths.
+with the v0.2 feedback ingestion paths. `email.test` (test-mode sends) also
+arrives in v0.2; webhook endpoints may subscribe to it like any `email.*`
+event.
 
 ## Domains
 
@@ -199,9 +226,11 @@ create response or the `herald init` output — and herald stores only its
 SHA-256 hash. Scopes are `send`, `read`, `inbound` and `admin`; `admin`
 passes every scope check and is required for key management.
 
-- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `201`
+- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"], "mode"? }` → `201`
   with `key: "hk_..."` once. `name` must be non-blank and at most 120 characters;
-  `scopes` must be non-empty and contain only the four documented values. Requires `admin`.
+  `scopes` must be non-empty and contain only the four documented values;
+  `mode` is `live` (the default when omitted) or `test` for a test-mode key
+  (`hk_test_...`, see Test-mode keys above). Requires `admin` on a live key.
 - `GET /v1/api-keys` — active and revoked keys in the key's own project,
   with metadata and display prefixes only, never secrets or hashes. Requires
   `admin`.

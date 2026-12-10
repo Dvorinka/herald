@@ -69,6 +69,7 @@ function emailEvents(e: S["Email"], created: number): S["Event"][] {
   });
   const to = e.to[0] ?? "";
   const host = to.split("@")[1] ?? "example.com";
+  if (e.status === "test") return [ev("email.test", 0, "Accepted with a test-mode key; recorded in the sandbox, never handed to a provider")];
   if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API")];
   const out = [ev("email.queued", 0, "Accepted by the API")];
   if (e.status === "suppressed") {
@@ -114,6 +115,7 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
   const e: S["Email"] = {
     id,
     status,
+    mode: "live",
     from,
     to: [to],
     subject,
@@ -202,9 +204,15 @@ export function settle(store: ProjectStore, e: S["Email"]) {
   return e;
 }
 
-export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["Email"] {
+export function addEmail(store: ProjectStore, body: S["SendEmailRequest"], mode: S["Mode"] = "live"): S["Email"] {
   const now = Date.now();
-  const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject, body.tags ?? {});
+  const e = makeEmail(newId("em_"), mode === "test" ? "test" : "queued", now, body.to[0] ?? "", body.subject, body.tags ?? {});
+  if (mode === "test") {
+    e.mode = "test";
+    e.sent_at = null;
+    e.provider = null;
+    e.provider_message_id = null;
+  }
   e.from = body.from;
   e.to = body.to;
   e.html = body.html ?? null;
@@ -213,7 +221,7 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["E
   e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
   store.emails.unshift(e);
   store.extraRecipients.set(e.id, { cc: body.cc ?? [], bcc: body.bcc ?? [] });
-  store.outcomes.set(e.id, { at: now });
+  if (mode === "live") store.outcomes.set(e.id, { at: now });
   store.events.set(e.id, emailEvents(e, now).slice(0, 1));
   return e;
 }
