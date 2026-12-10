@@ -384,7 +384,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 
 **Developer experience**
 - [ ] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
-- [ ] Generated TypeScript SDK (`@herald/sdk`) and Go client package
+- [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [ ] `herald` CLI: send, tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
