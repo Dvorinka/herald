@@ -51,6 +51,13 @@ or `reply_to` is the same as omitted. Repeating that payload returns the
 original email id and its current status; no duplicate is created. A changed
 effective payload returns `409 idempotency_conflict`.
 
+### `POST /v1/emails/:id/cancel`
+
+Cancels a still-`scheduled` email: `200` with `{ "id", "status": "canceled" }`
+and an `email.canceled` event. Any other status returns
+`409 email_not_cancellable`; an unknown or cross-project id returns
+`404 not_found`. Requires the `send` scope.
+
 ### `GET /v1/emails/:id`
 
 `{ "id", "status", "last_event", "created_at", "sent_at", ... }`

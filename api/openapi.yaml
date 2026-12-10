@@ -206,6 +206,34 @@ paths:
               schema: { $ref: "#/components/schemas/Email" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/emails/{id}/cancel:
+    post:
+      tags: [emails]
+      operationId: cancelEmail
+      summary: Cancel a scheduled email
+      description: >-
+        Only an email still in `scheduled` status can be canceled; it moves to
+        `canceled` and an `email.canceled` event is recorded. Emails in any
+        other status (including `queued` or `sent`) return
+        `409 email_not_cancellable`. Unknown ids, and ids from another
+        project, return `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Canceled.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendEmailResponse" }
+        "409":
+          description: The email is not scheduled (`email_not_cancellable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/events:
     get:
       tags: [events]
@@ -1044,6 +1072,7 @@ components:
         - email.complained
         - email.failed
         - email.suppressed
+        - email.canceled
         - inbound.received
         - inbound.stored
         - inbound.duplicate
