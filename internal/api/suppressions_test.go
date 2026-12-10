@@ -1,0 +1,199 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"sort"
+	"testing"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+func TestSuppressionValidationNormalizationAndProjectScope(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"address": "Customer <Blocked@Example.COM>", "reason": "  mistyped address  ",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create address suppression: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID      string `json:"id"`
+		Type    string `json:"type"`
+		Address string `json:"address"`
+		Reason  string `json:"reason"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatalf("create response json: %v", err)
+	}
+	if created.ID == "" || created.Type != "manual" || created.Address != "blocked@example.com" || created.Reason != "mistyped address" {
+		t.Fatalf("normalized suppression %+v", created)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"address": "BLOCKED@example.com", "reason": "duplicate",
+	}, nil)
+	var duplicateBody errorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &duplicateBody); err != nil {
+		t.Fatalf("duplicate response json: %v", err)
+	}
+	if rec.Code != http.StatusConflict || duplicateBody.Error.Code != "suppression_exists" {
+		t.Fatalf("duplicate suppression: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "bounce", "domain": "MAIL.Example.NET", "reason": "remote 550",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create domain suppression: %d %s", rec.Code, rec.Body)
+	}
+	var domain struct {
+		Type   string `json:"type"`
+		Domain string `json:"domain"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &domain); err != nil || domain.Type != "bounce" || domain.Domain != "mail.example.net" {
+		t.Fatalf("domain suppression response %q", rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?type=manual", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list manual suppressions: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Data []struct {
+			Address *string `json:"address"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil || len(list.Data) != 1 || list.Data[0].Address == nil || *list.Data[0].Address != "blocked@example.com" {
+		t.Fatalf("manual list %q", rec.Body)
+	}
+	rec, body := do(t, r, "GET", "/v1/suppressions?type=bogus", map[string]string{"Authorization": "Bearer " + key})
+	if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_request" {
+		t.Fatalf("invalid type filter: %d %s", rec.Code, rec.Body)
+	}
+
+	for _, tc := range []map[string]any{
+		{"address": "a@example.com", "domain": "example.com", "reason": "both targets"},
+		{"reason": "no target"},
+		{"address": "not an address", "reason": "bad address"},
+		{"domain": "bad_domain.example", "reason": "bad domain"},
+		{"domain": "-bad.example", "reason": "bad domain"},
+		{"domain": "bad..example", "reason": "bad domain"},
+		{"domain": "https://example.com", "reason": "bad domain"},
+		{"domain": "example.com", "reason": "   "},
+		{"domain": "example.com", "reason": "bad type", "type": "soft"},
+	} {
+		rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, tc, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("invalid suppression %+v: %d %s", tc, rec.Code, rec.Body)
+		}
+	}
+
+	_, _, otherKey, err := d.Store.CreateProject(context.Background(), "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions", otherKey, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("other project list: %d %s", rec.Code, rec.Body)
+	}
+	var isolated struct {
+		Data []any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &isolated); err != nil || len(isolated.Data) != 0 {
+		t.Fatalf("suppressions leaked across projects: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSendDropsOnlySuppressedRecipientsAndRecordsThem(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	for _, suppression := range []map[string]any{
+		{"address": "blocked@example.com", "reason": "manual block"},
+		{"domain": "blocked.test", "reason": "domain block"},
+	} {
+		rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, suppression, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create suppression %+v: %d %s", suppression, rec.Code, rec.Body)
+		}
+	}
+
+	rec := jsonRequest(t, r, "POST", "/v1/emails", key, map[string]any{
+		"from": "Sender <sender@example.com>", "subject": "Partially suppressed", "text": "body",
+		"to":  []string{"good@example.com", "blocked@example.com"},
+		"cc":  []string{"copy@blocked.test"},
+		"bcc": []string{"hidden@example.com"},
+	}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("partially suppressed send: %d %s", rec.Code, rec.Body)
+	}
+	var accepted struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &accepted); err != nil || accepted.ID == "" || accepted.Status != "queued" {
+		t.Fatalf("send response %q", rec.Body)
+	}
+
+	rows, err := d.DB.Query(context.Background(), `SELECT kind, address, status FROM email_recipients WHERE email_id = $1 ORDER BY kind, address`, accepted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var recipients []string
+	for rows.Next() {
+		var kind, address, status string
+		if err := rows.Scan(&kind, &address, &status); err != nil {
+			t.Fatal(err)
+		}
+		recipients = append(recipients, kind+":"+address+":"+status)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"bcc:hidden@example.com:queued", "to:good@example.com:queued"}
+	if len(recipients) != len(want) {
+		t.Fatalf("stored recipients %v, want %v", recipients, want)
+	}
+	for i := range want {
+		if recipients[i] != want[i] {
+			t.Fatalf("stored recipients %v, want %v", recipients, want)
+		}
+	}
+
+	eventRows, err := d.DB.Query(context.Background(), `
+		SELECT data->>'recipient', data->>'reason' FROM events
+		WHERE subject_id = $1 AND type = 'email.suppressed'`, accepted.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eventRows.Close()
+	var suppressed []string
+	for eventRows.Next() {
+		var address, reason string
+		if err := eventRows.Scan(&address, &reason); err != nil {
+			t.Fatal(err)
+		}
+		suppressed = append(suppressed, address+" ("+reason+")")
+	}
+	if err := eventRows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	sort.Strings(suppressed)
+	wantSuppressed := []string{"blocked@example.com (manual block)", "copy@blocked.test (domain block)"}
+	if len(suppressed) != len(wantSuppressed) {
+		t.Fatalf("suppression events %v, want %v", suppressed, wantSuppressed)
+	}
+	for i := range wantSuppressed {
+		if suppressed[i] != wantSuppressed[i] {
+			t.Fatalf("suppression events %v, want %v", suppressed, wantSuppressed)
+		}
+	}
+}
