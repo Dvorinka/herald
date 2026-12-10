@@ -340,7 +340,7 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 **Exit criteria**
 - [ ] Invico sends all outbound mail through herald for 14 days with no lost or duplicated message
 - [ ] Invico's inbound (`in.invico.org`) flows CF Worker → herald with byte-identical raw retrieval
-- [ ] `go vet`, `go test -race` green in CI against real Postgres; goose up/down clean
+- [x] `go vet`, `go test -race` green in CI against real Postgres; goose up/down clean
 - [ ] `docker compose up` to first sent email in under 10 minutes following the README
 
 ### v0.2 — Operator experience
