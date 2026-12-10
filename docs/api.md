@@ -41,7 +41,9 @@ At least one of `html` or `text` must be non-empty. Empty `html`, `text` or
 `reply_to` values are treated as omitted. Custom headers may supplement but never
 replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
 `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`,
-`Content-Transfer-Encoding`, `DKIM-Signature`).
+`Content-Transfer-Encoding`, `DKIM-Signature`). `List-Unsubscribe` and
+`List-Unsubscribe-Post` are caller-controlled custom headers and are passed
+through to the provider.
 
 `Idempotency-Key` is unique per project for 24 hours. Comparison uses the
 canonical effective payload rather than raw JSON bytes: recipient order,

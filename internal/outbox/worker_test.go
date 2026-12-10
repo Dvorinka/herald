@@ -139,6 +139,7 @@ func TestSendThroughRealSMTPListener(t *testing.T) {
 	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
 		ProjectID: projectID, Sender: "Sender <sender@example.com>", Subject: "Sink test",
 		Text: &text, To: []string{"to@example.com"}, BCC: []string{"hidden@example.com"},
+		Headers: map[string]string{"List-Unsubscribe": "<https://example.com/unsubscribe>"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -155,7 +156,7 @@ func TestSendThroughRealSMTPListener(t *testing.T) {
 	}
 	select {
 	case raw := <-sink.raw:
-		if !strings.Contains(raw, "Subject: Sink test") || !strings.Contains(raw, "To: to@example.com") {
+		if !strings.Contains(raw, "Subject: Sink test") || !strings.Contains(raw, "To: to@example.com") || !strings.Contains(raw, "List-Unsubscribe: <https://example.com/unsubscribe>") {
 			t.Fatalf("raw message missing headers:\n%s", raw)
 		}
 		if strings.Contains(raw, "hidden@example.com") {
