@@ -1,0 +1,118 @@
+package store_test
+
+import (
+	"context"
+	"crypto/sha256"
+	"errors"
+	"testing"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+func TestRetentionSweepNullsExpiredBodiesKeepsMetadata(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 0-day windows: everything already stored is older than the window.
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: -1}); !errors.Is(err, store.ErrInvalidRetention) {
+		t.Fatalf("negative retention err = %v", err)
+	}
+
+	raw := []byte("Subject: hi\r\n\r\nbody")
+	sha := sha256.Sum256(raw)
+	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Age the inbound row so the 90d default would also catch it; 0d already does.
+
+	html := "<p>hi</p>"
+	email, _, err := s.CreateEmail(ctx, store.CreateEmailInput{ProjectID: p.ID, Sender: "a@x.test", Subject: "hi", HTML: &html, To: []string{"b@x.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Queued emails are in-flight: sweep must skip them, then mark sent-terminal aged.
+	if _, err := pool.Exec(ctx, `UPDATE emails SET status='sent', created_at = now() - interval '31 days' WHERE id=$1`, email.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE inbound_messages SET received_at = now() - interval '91 days' WHERE id=$1`, in.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := s.SweepRetentionOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InboundNulled != 1 || res.OutboundNulled != 1 {
+		t.Fatalf("sweep = %+v, want 1/1", res)
+	}
+
+	if _, err := s.GetInboundRaw(ctx, p.ID, in.ID); !errors.Is(err, store.ErrRawExpired) {
+		t.Fatalf("raw after sweep err = %v, want ErrRawExpired", err)
+	}
+	m, err := s.GetInbound(ctx, p.ID, in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ID != in.ID {
+		t.Fatalf("metadata lost: %+v", m)
+	}
+
+	got, err := s.GetEmail(ctx, p.ID, email.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HTML != nil || got.Text != nil {
+		t.Fatalf("bodies kept: %+v", got)
+	}
+	if got.Subject != "hi" || got.Sender != "a@x.test" {
+		t.Fatalf("metadata lost: %+v", got)
+	}
+
+	// Second sweep counts nothing new.
+	res, err = s.SweepRetentionOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InboundNulled != 0 || res.OutboundNulled != 0 {
+		t.Fatalf("second sweep = %+v, want 0/0", res)
+	}
+}
+
+func TestRetentionSweepSkipsInFlight(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 90, OutboundDays: 0}); err != nil {
+		t.Fatal(err)
+	}
+	html := "<p>hi</p>"
+	email, _, err := s.CreateEmail(ctx, store.CreateEmailInput{ProjectID: p.ID, Sender: "a@x.test", Subject: "hi", HTML: &html, To: []string{"b@x.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SweepRetentionOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetEmail(ctx, p.ID, email.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.HTML == nil {
+		t.Fatal("queued email body was nulled")
+	}
+}

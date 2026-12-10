@@ -184,6 +184,10 @@ func (h *handlers) getInboundRaw(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
 		return
 	}
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "get inbound raw", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
@@ -204,6 +208,10 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		return
 	}
 	raw, err := h.store.GetInboundRaw(c.Request.Context(), projectID, messageID)
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper and cannot be reprocessed.")
+		return
+	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
 		return

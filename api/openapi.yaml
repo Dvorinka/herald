@@ -308,6 +308,11 @@ paths:
           content:
             message/rfc822:
               schema: { type: string }
+        "410":
+          description: Raw body removed by the retention sweeper (`raw_expired`); metadata is kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound/{id}/reprocess:
@@ -668,6 +673,47 @@ paths:
         "204": { description: Revoked }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/retention:
+    get:
+      tags: [settings]
+      operationId: getRetentionSettings
+      summary: This project's retention windows
+      description: >-
+        Requires the `admin` scope. Defaults are 90 days for raw inbound and
+        30 days for outbound bodies; a nightly sweeper nulls bodies older
+        than these windows and keeps metadata and events. `0` expires bodies
+        on the next sweep.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateRetentionSettings
+      summary: Change this project's retention windows
+      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     apiKey:
@@ -710,6 +756,17 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
 
   schemas:
+    RetentionSettings:
+      type: object
+      required: [inbound_days, outbound_days]
+      properties:
+        inbound_days: { type: integer, minimum: 0, maximum: 36500, description: Days to keep raw inbound MIME before the sweeper nulls it }
+        outbound_days: { type: integer, minimum: 0, maximum: 36500, description: Days to keep outbound html/text bodies before the sweeper nulls them }
+    RetentionSettingsUpdate:
+      type: object
+      properties:
+        inbound_days: { type: integer, minimum: 0, maximum: 36500 }
+        outbound_days: { type: integer, minimum: 0, maximum: 36500 }
     Error:
       type: object
       required: [error]

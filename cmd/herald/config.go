@@ -17,6 +17,8 @@ type config struct {
 	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
+	retentionInboundDays    int        // HERALD_RETENTION_INBOUND_DAYS, default 90 (new projects)
+	retentionOutboundDays   int        // HERALD_RETENTION_OUTBOUND_DAYS, default 30 (new projects)
 
 	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp
 	sesRegion    string // HERALD_SES_REGION
@@ -51,6 +53,19 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
 		}
 		c.inboundMaxBytes = n
+	}
+	c.retentionInboundDays, c.retentionOutboundDays = 90, 30
+	for _, e := range []struct {
+		name string
+		dst  *int
+	}{{"HERALD_RETENTION_INBOUND_DAYS", &c.retentionInboundDays}, {"HERALD_RETENTION_OUTBOUND_DAYS", &c.retentionOutboundDays}} {
+		if v := getenv(e.name); v != "" {
+			n, err := strconv.Atoi(v)
+			if err != nil || n < 0 || n > 36500 {
+				return config{}, fmt.Errorf("%s %q is not a day count between 0 and 36500", e.name, v)
+			}
+			*e.dst = n
+		}
 	}
 	if c.addr == "" {
 		c.addr = ":8080"
