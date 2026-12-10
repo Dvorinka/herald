@@ -337,7 +337,7 @@ func TestPermanentRecipientRejectionCreatesBounceSuppression(t *testing.T) {
 	).Scan(&typ, &address, &reason, &notes); err != nil {
 		t.Fatal(err)
 	}
-	if typ != "bounce" || address != "bad@example.com" || !strings.Contains(reason, "Hard bounce") || !strings.Contains(notes, "5.1.1") {
+	if typ != "bounce" || address != "bad@example.com" || !strings.Contains(reason, "Hard bounce") || notes != "smtp 550 5.1.1 permanent recipient rejection" {
 		t.Fatalf("suppression type=%q address=%q reason=%q notes=%q", typ, address, reason, notes)
 	}
 
