@@ -203,6 +203,34 @@ export function useVerifyDomain() {
   });
 }
 
+export function useApiKeys() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "api-keys"],
+    queryFn: () => unwrap(api.GET("/v1/api-keys", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateApiKey() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateApiKeyRequest"]) =>
+      unwrap(api.POST("/v1/api-keys", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "api-keys"] }),
+  });
+}
+
+export function useRevokeApiKey() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/api-keys/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "api-keys"] }),
+  });
+}
+
 export function useWebhookEndpoints() {
   const p = useProject();
   return useQuery({

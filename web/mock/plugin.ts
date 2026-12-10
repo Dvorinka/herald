@@ -156,6 +156,20 @@ function canonicalSend(body: S["SendEmailRequest"]): string {
 }
 
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
+const apiKeySecret = () => `hk_live_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
+
+function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid API key JSON.");
+  const name = field(v, "name");
+  const scopes = field(v, "scopes");
+  if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  const valid = ["send", "read", "inbound", "admin"];
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
+    throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
+  }
+  // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"] };
+}
 
 function validEventFilter(v: string) {
   if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
@@ -347,6 +361,30 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
+  ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = apiKeyFields(await readJson(req));
+    const secret = apiKeySecret();
+    const key: S["ApiKey"] = {
+      id: newId("key_"),
+      name: body.name,
+      prefix: secret.slice(0, 12),
+      scopes: body.scopes,
+      created_at: iso(Date.now()),
+      last_used_at: null,
+      revoked_at: null,
+    };
+    s.apiKeys.unshift(key);
+    return [201, { ...key, key: secret }];
+  }],
+  ["DELETE", /^\/v1\/api-keys\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const key = s.apiKeys.find((k) => k.id === id && k.revoked_at == null);
+    if (!key) throw new HttpError(404, "not_found", `No active API key with id ${id}.`);
+    key.revoked_at = iso(Date.now());
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {

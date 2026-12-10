@@ -42,6 +42,7 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
@@ -489,6 +490,48 @@ export function addDomain(store: ProjectStore, name: string, region?: string) {
   return d;
 }
 
+// ---------- API keys ----------
+function seedApiKeys(store: ProjectStore) {
+  store.apiKeys.push(
+    {
+      id: "key_7Qp2Lm9Xw4Ra",
+      name: "Production sender",
+      prefix: "hk_live_7Qm2",
+      scopes: ["send"],
+      created_at: iso(T0 - 90 * DAY),
+      last_used_at: iso(T0 - 4 * MIN),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Inbound pusher",
+      prefix: "hk_live_Mx41",
+      scopes: ["inbound"],
+      created_at: iso(T0 - 60 * DAY),
+      last_used_at: iso(T0 - 2 * HOUR),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Legacy export reader",
+      prefix: "hk_live_Zx8q",
+      scopes: ["read"],
+      created_at: iso(T0 - 200 * DAY),
+      last_used_at: iso(T0 - 96 * DAY),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Old worker",
+      prefix: "hk_live_Qa52",
+      scopes: ["send", "read"],
+      created_at: iso(T0 - 180 * DAY),
+      last_used_at: iso(T0 - 40 * DAY),
+      revoked_at: iso(T0 - 30 * DAY),
+    },
+  );
+}
+
 // ---------- Webhooks ----------
 function seedWebhooks(store: ProjectStore) {
   const failingSince = T0 - 2 * HOUR - 14 * MIN;
@@ -602,6 +645,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    apiKeys: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
@@ -617,6 +661,7 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
   seedWebhooks(s);
+  seedApiKeys(s);
   return s;
 }
 
