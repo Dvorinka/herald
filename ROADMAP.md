@@ -320,8 +320,8 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 - [x] `POST /v1/webhook-endpoints/:id/test`, delivery log per endpoint
 
 **Domains and keys**
-- [ ] Domains: SPF include, DKIM (provider-managed for SES, generated key for SMTP), DMARC suggestion
-- [ ] `GET /v1/domains/:id/records`, `POST /v1/domains/:id/verify` (live DNS check)
+- [x] Domains: SPF include, DKIM (provider-managed for SES, generated key for SMTP), DMARC suggestion
+- [x] `GET /v1/domains/:id/records`, `POST /v1/domains/:id/verify` (live DNS check)
 - [x] API keys `hk_…`: hashed, shown once, scopes `send` · `read` · `inbound` · `admin`
 
 **Exit criteria**

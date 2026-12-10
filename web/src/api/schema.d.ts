@@ -227,7 +227,10 @@ export interface paths {
         /** Domains with their verification state */
         get: operations["listDomains"];
         put?: never;
-        /** Add a sending domain */
+        /**
+         * Add a sending domain
+         * @description `provider` and `region` describe the instance's single v0.1 outbound provider. A request naming another provider is a 422 `provider_mismatch`; per-domain providers arrive in v0.2. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
+         */
         post: operations["createDomain"];
         delete?: never;
         options?: never;
@@ -244,7 +247,7 @@ export interface paths {
         };
         /**
          * The DNS records to publish, with what herald last found
-         * @description v0.1 returns the values; `state` and `found` are proposed.
+         * @description Returns the DNS records herald can know locally. SES domain identity verification and Easy DKIM records are produced by the AWS control plane; herald cannot know their tokens through the SES SMTP interface, so `instructions` carries those setup steps instead. `state` and `found` are proposed.
          */
         get: operations["listDomainRecords"];
         put?: never;
@@ -759,6 +762,13 @@ export interface components {
         };
         CreateDomainRequest: {
             name: string;
+            /**
+             * @description Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+             * @enum {string}
+             */
+            provider?: "ses" | "smtp";
+            /** @description The provider region, when the provider has one (for SES, the AWS region). */
+            region?: string;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -776,6 +786,8 @@ export interface components {
         DomainRecords: {
             domain: components["schemas"]["Domain"];
             records: components["schemas"]["DnsRecord"][];
+            /** @description Human setup steps for provider-managed records herald cannot know locally. Empty when every required record is listed in `records`. */
+            instructions: string[];
         };
         WebhookEndpoint: {
             /** @example we_01JE70 */

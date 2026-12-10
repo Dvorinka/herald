@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, checkDns, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
+import { addDomain, addEmail, attempt, checkDns, domainInstructions, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -232,13 +232,22 @@ const routes: Route[] = [
     if (!/^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(name)) {
       throw new HttpError(422, "invalid_domain", "That is not a domain name. Use something like mail.example.com.");
     }
+    const rawProvider = isObj(body) ? field(body, "provider") : undefined;
+    const requestedProvider = typeof rawProvider === "string" ? rawProvider.trim().toLowerCase() : rawProvider;
+    if (requestedProvider !== undefined) {
+      if (requestedProvider !== "ses" && requestedProvider !== "smtp") throw new HttpError(400, "invalid_provider", "provider must be ses or smtp.");
+      if (requestedProvider !== "ses") throw new HttpError(422, "provider_mismatch", "This mock instance sends through ses; per-domain providers arrive in v0.2.");
+    }
+    const rawRegion = isObj(body) ? field(body, "region") : undefined;
+    const region = typeof rawRegion === "string" ? rawRegion.trim().toLowerCase() : "";
+    if (rawRegion !== undefined && (region === "" || region.length > 64)) throw new HttpError(400, "invalid_region", "region must be a non-empty value of at most 64 characters.");
     if (s.domains.some((d) => d.name === name)) throw new HttpError(409, "domain_exists", `${name} is already in this project.`);
-    return [201, addDomain(s, name)];
+    return [201, addDomain(s, name, region || undefined)];
   }],
   ["GET", /^\/v1\/domains\/([\w-]+)\/records$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const d = find(s.domains, id, "domain");
-    return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [] }];
+    return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [], instructions: domainInstructions(d) }];
   }],
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);

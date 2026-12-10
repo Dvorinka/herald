@@ -344,6 +344,11 @@ paths:
       tags: [domains]
       operationId: createDomain
       summary: Add a sending domain
+      description: >-
+        `provider` and `region` describe the instance's single v0.1 outbound
+        provider. A request naming another provider is a 422
+        `provider_mismatch`; per-domain providers arrive in v0.2. SES domains
+        use provider-managed DKIM, so herald stores no DKIM key for them.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -366,7 +371,12 @@ paths:
       operationId: listDomainRecords
       summary: The DNS records to publish, with what herald last found
       x-herald-since: v0.1
-      description: v0.1 returns the values; `state` and `found` are proposed.
+      description: >-
+        Returns the DNS records herald can know locally. SES domain identity
+        verification and Easy DKIM records are produced by the AWS control
+        plane; herald cannot know their tokens through the SES SMTP interface,
+        so `instructions` carries those setup steps instead. `state` and
+        `found` are proposed.
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -1111,6 +1121,14 @@ components:
           type: string
           maxLength: 253
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+        provider:
+          type: string
+          enum: [ses, smtp]
+          description: Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+        region:
+          type: string
+          maxLength: 64
+          description: The provider region, when the provider has one (for SES, the AWS region).
 
     DnsRecord:
       type: object
@@ -1128,10 +1146,14 @@ components:
 
     DomainRecords:
       type: object
-      required: [domain, records]
+      required: [domain, records, instructions]
       properties:
         domain: { $ref: "#/components/schemas/Domain" }
         records: { type: array, items: { $ref: "#/components/schemas/DnsRecord" } }
+        instructions:
+          type: array
+          items: { type: string }
+          description: Human setup steps for provider-managed records herald cannot know locally. Empty when every required record is listed in `records`.
 
     WebhookEndpoint:
       type: object

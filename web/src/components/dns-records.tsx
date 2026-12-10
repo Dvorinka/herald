@@ -52,6 +52,19 @@ export function DnsRecords({ records }: { records: Rec[] }) {
   );
 }
 
+/** Provider-owned setup steps herald cannot express as exact DNS records. */
+export function ProviderInstructions({ instructions }: { instructions: string[] }) {
+  if (instructions.length === 0) return null;
+  return (
+    <section className="provider-setup" aria-label="Provider setup" data-testid="provider-instructions">
+      <h2>Finish setup in your provider</h2>
+      <ol>
+        {instructions.map((step) => <li key={step}>{step}</li>)}
+      </ol>
+    </section>
+  );
+}
+
 /** Check now, copy as a zone file, and the live line that says when herald last looked. */
 export function DnsActions({ id, records, checkedAt, every, size }: { id: string; records: Rec[]; checkedAt: string | null | undefined; every: number | null; size?: "sm" }) {
   const verify = useVerifyDomain();

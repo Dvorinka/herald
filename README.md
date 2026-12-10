@@ -36,7 +36,7 @@ Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), 
 - **Receive** — raw RFC822 in, from whatever you point at herald: a push to `POST /v1/inbound` from a Cloudflare Email Worker, SES or a script, or herald's own MX on port 25. Stored before it is acknowledged, so it never bounces because herald was briefly down
 - **Suppress** — bounce/complaint list enforced before every send, not after
 - **Notify** — signed outbound webhooks (`email.*`, `inbound.*`) using the Standard Webhooks signature scheme
-- **Verify** — domains with exact SPF/DKIM/DMARC records to publish
+- **Verify** — domains with the DNS records herald can know exactly, plus provider-managed setup instructions when SES owns DKIM
 
 ## Your route, your choice
 
@@ -67,7 +67,7 @@ Each screen leads with one picture of its state and keeps the raw data a click a
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/inbound-raw-dark.webp"><img src="docs/web/screens/inbound-raw-light.webp" alt="Raw view of an inbound message with highlighted header lines"></picture><br><b>Inbound, raw</b>. Byte for byte, checked against the SHA-256 stored when it arrived.</td>
-    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/domains-dark.webp"><img src="docs/web/screens/domains-light.webp" alt="Domain verification with SPF, DKIM and DMARC records to publish"></picture><br><b>Domains</b>. The DNS records to publish, checked live until every one is found.</td>
+    <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/domains-dark.webp"><img src="docs/web/screens/domains-light.webp" alt="Domain verification with DNS records and provider setup instructions"></picture><br><b>Domains</b>. The DNS records to publish, checked live until every one is found.</td>
   </tr>
   <tr>
     <td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/web/screens/webhooks-dark.webp"><img src="docs/web/screens/webhooks-light.webp" alt="A failing webhook endpoint with a countdown before it is switched off"></picture><br><b>Webhooks</b>. A failing endpoint gets a countdown; herald keeps retrying meanwhile.</td>
