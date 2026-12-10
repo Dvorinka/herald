@@ -1,0 +1,29 @@
+# Dev-only first-send stack. Use with the base file and the `dev` profile:
+#   docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile dev up --build
+# Mailpit is a real local SMTP acceptor for the v0.1 first-send proof, not
+# production delivery.
+services:
+  mailpit:
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    profiles: ["dev"]
+    ports:
+      - "127.0.0.1:${HERALD_MAILPIT_UI_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    environment:
+      HERALD_OUTBOUND_PROVIDER: smtp
+      HERALD_SMTP_HOST: mailpit
+      HERALD_SMTP_PORT: "1025"
+      HERALD_SMTP_SECURITY: none
+      HERALD_SMTP_USERNAME: ""
+      HERALD_SMTP_PASSWORD: ""
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy

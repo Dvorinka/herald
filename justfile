@@ -12,6 +12,10 @@ db:
 dev:
     go run ./cmd/herald serve
 
+# Prove the Compose first-send path against the local Mailpit sink.
+first-send:
+    go run ./scripts/first-send
+
 # Apply pending migrations.
 migrate:
     go run ./cmd/herald migrate up
@@ -34,7 +38,7 @@ test:
 
 # gofmt and go vet.
 lint:
-    @test -z "$(gofmt -l cmd internal migrations)" || (gofmt -l cmd internal migrations; echo "run gofmt -w on the files above"; exit 1)
+    @test -z "$(gofmt -l cmd internal migrations scripts)" || (gofmt -l cmd internal migrations scripts; echo "run gofmt -w on the files above"; exit 1)
     go vet ./...
 
 # The backend gate, same as CI: format, vet, build, tests (migrations up/down included).
