@@ -10,6 +10,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -22,20 +23,24 @@ import (
 )
 
 type Deps struct {
-	Log             *slog.Logger
-	DB              *pgxpool.Pool
-	Store           *store.Store
-	SecretKey       secret.Key
-	InboundMaxBytes int64
-	WebhookGuard    *netguard.Guard
+	Log              *slog.Logger
+	DB               *pgxpool.Pool
+	Store            *store.Store
+	SecretKey        secret.Key
+	InboundMaxBytes  int64
+	WebhookGuard     *netguard.Guard
+	OutboundProvider string
+	LookupTXT        func(context.Context, string) ([]string, error)
 }
 
 type handlers struct {
-	log             *slog.Logger
-	store           *store.Store
-	secretKey       secret.Key
-	inboundMaxBytes int64
-	webhookGuard    *netguard.Guard
+	log              *slog.Logger
+	store            *store.Store
+	secretKey        secret.Key
+	inboundMaxBytes  int64
+	webhookGuard     *netguard.Guard
+	outboundProvider string
+	lookupTXT        func(context.Context, string) ([]string, error)
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -64,7 +69,11 @@ func New(d Deps) *gin.Engine {
 	if webhookGuard == nil {
 		webhookGuard = netguard.NewDefault()
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard}
+	lookupTXT := d.LookupTXT
+	if lookupTXT == nil {
+		lookupTXT = lookupTXTs
+	}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerInboundRoutes(v1)

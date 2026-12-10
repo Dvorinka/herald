@@ -160,6 +160,16 @@ key. SES costs about $0.10 per 1,000 emails, which makes it the cheapest
 reliable default. Delivery feedback arrives over SNS (v0.2). The SES v2 HTTP
 API follows when per-message configuration sets are needed (ROADMAP §11).
 
+Because herald uses the SMTP interface, it does not call the AWS control plane
+and cannot know an Easy DKIM identity's tokens or signing hosted zone.
+The domain records endpoint therefore gives SES setup instructions instead of
+inventing those values. SES signs accepted mail with Easy DKIM; herald does
+not add a second DKIM signature. With the default SES MAIL FROM domain, SPF
+authentication is handled by SES. Herald nevertheless treats its
+`include:amazonses.com` sender-policy record as the local ownership and
+provider baseline it can check. The optional custom
+MAIL FROM MX/SPF records remain AWS console/control-plane setup in v0.1.
+
 ### `smtp`: any relay (v0.1)
 
 Any server that accepts authenticated SMTP with STARTTLS or implicit TLS.
@@ -169,7 +179,9 @@ mailbox provider's SMTP, or your own Postfix, Stalwart or KumoMTA.
 
 - **A local MTA** is how you deliver directly before `direct` exists. Run
   Postfix or Stalwart next to herald and point an `smtp` provider at it, with
-  herald signing DKIM. v0.2 ships a Compose profile and a guide for this.
+  herald signing DKIM. For these domains herald generates an RSA key, stores
+  the private key encrypted, advertises the public TXT record, and signs before
+  handoff. v0.2 ships a Compose profile and a guide for this.
 - **Feedback:** bounces come back as DSNs to a VERP return path on
   `bounces.<your domain>`, which reaches herald through any inbound source
   (v0.2). A provider's own event webhook can be added when its HTTP adapter
