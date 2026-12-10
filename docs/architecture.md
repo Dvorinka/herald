@@ -97,7 +97,7 @@ herald MX on :25 (v0.2) ──────────────────�
 provider webhook, IMAP poller (v0.4) ─────────────┤
                                                   v
                                     persist raw MIME FIRST
-                                    (DB bytea in v0.1, object storage later)
+                                    (Postgres bytea by default, or S3-compatible object storage)
                                                   |
                                                   v
                   acknowledge: 202 · SMTP 250 · IMAP flag, only now

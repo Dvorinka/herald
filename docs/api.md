@@ -111,6 +111,25 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
 
+### Body storage (operator setting, no API change)
+
+Raw inbound bodies and outbound attachment bytes live either in Postgres
+`bytea` (the default) or in an S3-compatible object store — AWS S3, Cloudflare
+R2 or MinIO — selected with `HERALD_STORAGE=s3`, `HERALD_S3_BUCKET` and
+credentials (`HERALD_S3_ACCESS_KEY_ID` / `HERALD_S3_SECRET_ACCESS_KEY`, falling
+back to `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). Set
+`HERALD_S3_ENDPOINT` for R2/MinIO/custom endpoints (path-style addressing),
+`HERALD_S3_REGION` and `HERALD_S3_PREFIX` as needed; see `.env.example`.
+
+With object storage on, new bodies are written to the store before their row
+commits (the durability rule above is unchanged) and Postgres keeps only the
+object key and hash. Reads verify the hash / size before returning bytes, and
+`GET /v1/inbound/:id/raw` is byte-identical either way. Existing `bytea` rows
+move over with `herald storage-migrate` (add `dry-run` to only count); each
+row is verified, copied, then pointed at its object, so the tool is safe to
+rerun and both storage modes can read a half-migrated database. A process
+without object storage configured answers `503` for object-backed bodies.
+
 ### `GET /v1/inbound?limit=&cursor=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
