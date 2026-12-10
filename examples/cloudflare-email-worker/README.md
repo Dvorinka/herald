@@ -81,3 +81,10 @@ HTTP server and checks byte identity and write ordering:
 cd examples/cloudflare-email-worker
 npm test
 ```
+
+The backend test suite additionally runs `TestCloudflareWorkerToHeraldEndToEnd`.
+It boots the real `herald serve` process against a scratch Postgres database,
+uses this exact Worker module to write the backup and push the message twice,
+verifies the JSON retry contract, and reads `GET /v1/inbound/:id/raw` back byte
+for byte. That is the repeatable local proof of the reference-pusher path; it is
+not evidence that any particular production domain is already routed to herald.

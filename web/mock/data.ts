@@ -42,7 +42,7 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
-  idempotency: Map<string, S["SendEmailResponse"]>;
+  idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
@@ -204,8 +204,10 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["E
   const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject, body.tags ?? {});
   e.from = body.from;
   e.to = body.to;
-  if (body.html !== undefined) e.html = body.html;
+  e.html = body.html ?? null;
   e.text = body.text ?? null;
+  e.reply_to = body.reply_to ?? null;
+  e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
   store.emails.unshift(e);
   store.extraRecipients.set(e.id, { cc: body.cc ?? [], bcc: body.bcc ?? [] });
   store.outcomes.set(e.id, { at: now });
@@ -412,22 +414,29 @@ function recordsFor(name: string, receiving: boolean): S["DnsRecord"][] {
   if (receiving) {
     return [{ purpose: "Inbound mail", type: "MX", host: name, value: "10 inbound-smtp.eu-west-1.amazonaws.com", required: true, state: "found", found: null }];
   }
-  const tok = (k: number) => createHash("sha1").update(name + k).digest("hex").slice(0, 5);
   return [
-    { purpose: "Bounce return path", type: "MX", host: `bounce.${name}`, value: "10 feedback-smtp.eu-west-1.amazonses.com", required: true, state: "found", found: null },
-    { purpose: "SPF", type: "TXT", host: `bounce.${name}`, value: "v=spf1 include:amazonses.com ~all", required: true, state: "found", found: null },
-    ...[1, 2, 3].map((k): S["DnsRecord"] => ({ purpose: `DKIM key ${k}`, type: "CNAME", host: `${tok(k)}._domainkey.${name}`, value: `${tok(k)}.dkim.amazonses.com`, required: true, state: "found", found: null })),
-    { purpose: "DMARC", type: "TXT", host: `_dmarc.${name.split(".").slice(-2).join(".")}`, value: "v=DMARC1; p=none; rua=mailto:dmarc@in.acme.test", required: false, state: "found", found: null },
+    { purpose: "SPF sender policy", type: "TXT", host: name, value: "v=spf1 include:amazonses.com ~all", required: true, state: "found", found: null },
+    { purpose: "DMARC policy", type: "TXT", host: `_dmarc.${name}`, value: `v=DMARC1; p=quarantine; rua=mailto:postmaster@${name}`, required: false, state: "found", found: null },
   ];
 }
 
-function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string }) {
+/** The SES control plane owns the records herald cannot derive over SMTP. */
+export function domainInstructions(d: S["Domain"]): string[] {
+  if (d.provider !== "ses" || !d.sending) return [];
+  const region = d.region ? ` in the ${d.region} region` : "";
+  return [
+    `Create or open the ${d.name} domain identity in Amazon SES${region} with Easy DKIM, then publish the three CNAME records SES shows. herald cannot know their tokens or hosted zone because it uses the SES SMTP interface and does not call the AWS control plane.`,
+    "SES verifies the domain when it detects those CNAME records and signs accepted mail itself; herald does not add a DKIM signature for SES.",
+  ];
+}
+
+function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string }) {
   const recs = recordsFor(name, opts.receiving ?? false);
   for (const i of opts.missing ?? []) {
     const r = recs[i];
     if (r) r.state = "missing";
   }
-  const dmarc = recs.find((r) => r.purpose === "DMARC");
+  const dmarc = recs.find((r) => r.purpose === "DMARC policy");
   if (dmarc && opts.dmarcFound) {
     dmarc.state = "mismatch";
     dmarc.found = opts.dmarcFound;
@@ -439,7 +448,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     sending: !opts.receiving,
     receiving: opts.receiving ?? false,
     provider: "ses",
-    region: "eu-west-1",
+    region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
     checked_at: iso(T0 - 40_000),
@@ -470,11 +479,11 @@ export function checkDns(store: ProjectStore, d: S["Domain"]) {
   }
   d.checked_at = iso(Date.now());
   recount(d, recs);
-  return { domain: d, records: recs };
+  return { domain: d, records: recs, instructions: domainInstructions(d) };
 }
 
-export function addDomain(store: ProjectStore, name: string) {
-  const d = makeDomain(store, name, Date.now(), { missing: [0, 1, 2, 3, 4, 5] });
+export function addDomain(store: ProjectStore, name: string, region?: string) {
+  const d = makeDomain(store, name, Date.now(), { missing: [0, 1], region });
   store.dnsClock.set(d.id, Date.now());
   checkDns(store, d);
   return d;
@@ -604,7 +613,7 @@ function seedAcme(): ProjectStore {
   seedEmails(s);
   seedInbound(s);
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
-  makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [4], dmarcFound: "v=DMARC1; p=none" });
+  makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
   seedWebhooks(s);
