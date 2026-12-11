@@ -314,6 +314,7 @@ const routes: Route[] = [
     const m = reprocess(s, find(s.inbound, id, "inbound message"));
     return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
+  ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
     const s = storeFor(req);
     for (const d of s.domains) if (s.dnsClock.has(d.id)) checkDns(s, d);
