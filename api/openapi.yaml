@@ -850,8 +850,15 @@ paths:
     patch:
       tags: [projects]
       operationId: updateProject
-      summary: Rename a project
-      description: Requires the `admin` scope.
+      summary: Update a project
+      description: >-
+        Requires the `admin` scope. Renames the project and/or sets its
+        default provider: `default_provider_id` names a provider row in
+        this project (resolution step 3 in ROADMAP §4.3, after the sending
+        domain's own selection and before the instance env provider), and
+        explicit `null` clears it back to the instance provider. An id
+        that names no provider in this project is `400 invalid_provider_id`.
+        At least one of `name` or `default_provider_id` must be present.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/ProjectSlug"
@@ -1253,6 +1260,7 @@ components:
         id: { type: string }
         slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
         name: { type: string }
+        default_provider_id: { type: [string, "null"], description: The project's default provider row, or null when sends fall back to the instance provider }
         created_at: { type: string, format: date-time }
 
     ProjectList:
@@ -1281,9 +1289,11 @@ components:
 
     UpdateProjectRequest:
       type: object
-      required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        default_provider_id:
+          type: [string, "null"]
+          description: Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged.
 
     EventType:
       type: string

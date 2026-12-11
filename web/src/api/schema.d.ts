@@ -554,8 +554,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename a project
-         * @description Requires the `admin` scope.
+         * Update a project
+         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. At least one of `name` or `default_provider_id` must be present.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -797,6 +797,8 @@ export interface components {
             id: string;
             slug: string;
             name: string;
+            /** @description The project's default provider row */
+            default_provider_id?: string | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -814,7 +816,9 @@ export interface components {
             api_key: components["schemas"]["CreateApiKeyResponse"];
         };
         UpdateProjectRequest: {
-            name: string;
+            name?: string;
+            /** @description Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged. */
+            default_provider_id?: string | null;
         };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
