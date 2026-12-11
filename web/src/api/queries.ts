@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 
 import { useProject } from "@/lib/project";
 
-import { api, scoped, unwrap, type Schemas } from "./client";
+import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
 
 // Lists refresh on their own; there is no SSE stream yet (ui.md section 7).
 // ponytail: polling at 15 s, upgrade to GET /v1/events/stream when it exists.
@@ -162,6 +162,16 @@ export function useReprocessInbound() {
   });
 }
 
+/** Admin scope only; callers must handle the 403 (the setup checklist does). */
+export function useApiKeys() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "api-keys"],
+    queryFn: () => unwrap(api.GET("/v1/api-keys", { params: { header: scoped(p) } })),
+    refetchInterval: LIVE,
+  });
+}
+
 export function useDomains() {
   const p = useProject();
   return useQuery({
@@ -198,6 +208,26 @@ export function useVerifyDomain() {
       unwrap(api.POST("/v1/domains/{id}/verify", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (data, id) => {
       qc.setQueryData([p, "domain-records", id], data);
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+    },
+  });
+}
+
+export function useDeleteDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    // A 204 has no body for unwrap to return, so read the error shape directly.
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/domains/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: (_data, id) => {
+      qc.removeQueries({ queryKey: [p, "domain-records", id] });
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
     },
   });
@@ -270,6 +300,52 @@ export function useAuditEvents(type: string) {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     placeholderData: keepPreviousData,
+  });
+}
+
+export function useCreateWebhook() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateWebhookEndpointRequest"]) =>
+      unwrap(api.POST("/v1/webhook-endpoints", { params: { header: scoped(p) }, body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
+  });
+}
+
+export function useUpdateWebhook() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (arg: { id: string; body: Schemas["UpdateWebhookEndpointRequest"] }) =>
+      unwrap(api.PATCH("/v1/webhook-endpoints/{id}", { params: { header: scoped(p), path: { id: arg.id } }, body: arg.body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
+  });
+}
+
+export function useDeleteWebhook() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/webhook-endpoints/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
+  });
+}
+
+export function useRotateWebhookSecret() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/webhook-endpoints/{id}/rotate-secret", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
   });
 }
 
