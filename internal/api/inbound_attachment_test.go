@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -43,6 +44,8 @@ func TestInboundAttachmentDownload(t *testing.T) {
 		t.Fatalf("inbound detail: %d %s", detailRec.Code, detailRec.Body)
 	}
 	var detail struct {
+		Text  string `json:"text"`
+		HTML  string `json:"html"`
 		Parts []struct {
 			Path        string  `json:"path"`
 			ContentType string  `json:"content_type"`
@@ -64,6 +67,12 @@ func TestInboundAttachmentDownload(t *testing.T) {
 	}
 	if !attFound {
 		t.Fatalf("detail parts missing the attachment: %s", detailRec.Body)
+	}
+	if !strings.Contains(detail.Text, "hello body") {
+		t.Fatalf("detail text body: %q", detail.Text)
+	}
+	if detail.HTML != "" {
+		t.Fatalf("detail html body should be empty: %q", detail.HTML)
 	}
 
 	// The attachment downloads transfer-decoded, byte for byte.

@@ -40,7 +40,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
-func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
+func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string) gin.H {
 	out := inboundSummary(m)
 	headers := []gin.H{}
 	for _, h := range m.Headers {
@@ -63,6 +63,8 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
 	out["parts"] = inboundPartsJSON(parts)
+	out["text"] = text
+	out["html"] = html
 	out["headers"] = headers
 	out["route"] = nil
 	out["raw_retention_days"] = m.RawRetentionDays
@@ -201,12 +203,14 @@ func (h *handlers) getInbound(c *gin.Context) {
 		return
 	}
 	var parts []inbound.Part
+	text, html := "", ""
 	if m.RawPresent {
 		if raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id")); err == nil {
 			parts = inbound.Parts(raw)
+			text, html = inbound.Bodies(raw)
 		}
 	}
-	c.JSON(http.StatusOK, inboundDetail(m, parts))
+	c.JSON(http.StatusOK, inboundDetail(m, parts, text, html))
 }
 
 // getInboundAttachment serves one attachment part of the stored message,

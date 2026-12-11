@@ -1362,6 +1362,10 @@ export interface components {
                 dmarc: components["schemas"]["AuthResult"];
             };
             parts: components["schemas"]["MimePart"][];
+            /** @description First text/plain leaf body, transfer-decoded, derived from the stored raw message at read time. Empty when the message has no such part, the part is over 2 MiB, or the sweeper has nulled the raw body (`raw_present` false). */
+            text: string;
+            /** @description First text/html leaf body, transfer-decoded, derived from the stored raw message at read time. Empty under the same conditions as `text`. */
+            html: string;
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;

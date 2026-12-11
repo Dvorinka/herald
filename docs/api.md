@@ -226,7 +226,10 @@ Returns the stored RFC822 verbatim (`message/rfc822`).
 `GET /v1/inbound/:id` carries the message's MIME tree in `parts` (path,
 content type, decoded size, depth, filename), walked from the stored raw
 message at read time; when the sweeper has nulled the raw body the list is
-empty and `raw_present` is false.
+empty and `raw_present` is false. The same read derives the first
+`text/plain` and first `text/html` leaf bodies (transfer-decoded) into
+`text` and `html`; each is empty when the message has no such part, the part
+exceeds 2 MiB, or the raw body was swept.
 `GET /v1/inbound/:id/attachments/:part` returns one attachment part — a
 part carrying a filename, addressed by its tree path (e.g. `2`, `1.2`) —
 transfer-decoded, with the part's content type and a `Content-Disposition`

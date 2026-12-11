@@ -2246,7 +2246,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present]
+          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present, text, html]
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
@@ -2262,6 +2262,19 @@ components:
                 dkim: { $ref: "#/components/schemas/AuthResult" }
                 dmarc: { $ref: "#/components/schemas/AuthResult" }
             parts: { type: array, items: { $ref: "#/components/schemas/MimePart" } }
+            text:
+              type: string
+              description: >-
+                First text/plain leaf body, transfer-decoded, derived from
+                the stored raw message at read time. Empty when the message
+                has no such part, the part is over 2 MiB, or the sweeper has
+                nulled the raw body (`raw_present` false).
+            html:
+              type: string
+              description: >-
+                First text/html leaf body, transfer-decoded, derived from
+                the stored raw message at read time. Empty under the same
+                conditions as `text`.
             headers: { type: array, items: { $ref: "#/components/schemas/Header" } }
             route: { type: [string, "null"], description: The route that took the message, if any }
             raw_retention_days:

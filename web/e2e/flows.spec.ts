@@ -43,6 +43,13 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
   expect((await download).suggestedFilename()).toBe("in_5Tg8wQ2nHk3c.eml");
 });
 
+test("the parsed tab shows the decoded text and HTML bodies", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.getByTestId("inbound-preview")).toBeVisible();
+  await page.getByRole("button", { name: "Plain text" }).click();
+  await expect(page.getByTestId("inbound-text")).toContainText("charged twice");
+});
+
 test("reprocessing malformed bytes says it still fails", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await page.getByTestId("reprocess").click();

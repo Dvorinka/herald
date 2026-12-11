@@ -47,6 +47,38 @@ func Parts(raw []byte) []Part {
 	return out
 }
 
+// maxBodyBytes bounds one parsed body carried on the detail read; a part
+// larger than this is omitted (the raw message stays downloadable).
+const maxBodyBytes = 2 << 20
+
+// Bodies returns the first text/plain and first text/html leaf bodies,
+// transfer-decoded. Empty when the message has no such part (or it is over
+// maxBodyBytes).
+func Bodies(raw []byte) (text, html string) {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return "", ""
+	}
+	var out []Part
+	walkPart(&out, textproto.MIMEHeader(msg.Header), msg.Body, "", 0, "*")
+	for _, p := range out {
+		if p.Body == nil || len(p.Body) > maxBodyBytes {
+			continue
+		}
+		switch p.ContentType {
+		case "text/plain":
+			if text == "" {
+				text = string(p.Body)
+			}
+		case "text/html":
+			if html == "" {
+				html = string(p.Body)
+			}
+		}
+	}
+	return text, html
+}
+
 // PartBody returns the transfer-decoded bytes of the attachment part at
 // path. ok is false when no part carries that path or the part has no
 // filename — only attachments are downloadable.
@@ -101,6 +133,9 @@ func walkPart(out *[]Part, hdr textproto.MIMEHeader, body io.Reader, path string
 	data, derr := decodeBody(hdr, body)
 	(*out)[idx].SizeBytes = int64(len(data))
 	if collect != "" && path == collect {
+		(*out)[idx].Body = data
+	}
+	if collect == "*" && (*out)[idx].Filename == nil && (ct == "text/plain" || ct == "text/html") {
 		(*out)[idx].Body = data
 	}
 	if derr != nil {
