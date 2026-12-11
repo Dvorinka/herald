@@ -323,7 +323,7 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bo
 			}
 			continue
 		}
-		vars := flattenProperties(t.properties)
+		vars := FlattenProperties(t.properties)
 		vars["email"] = t.email
 		headers := map[string]string{"X-Herald-Broadcast-ID": b.ID}
 		if opts.PublicURL != "" && len(opts.TokenKey) > 0 {
@@ -395,9 +395,9 @@ func (s *Store) completeBroadcastTx(ctx context.Context, tx pgx.Tx, b Broadcast)
 	return true, nil
 }
 
-// flattenProperties renders contact properties as template variables:
+// FlattenProperties renders contact properties as template variables:
 // scalars verbatim in their natural text form, anything else as JSON.
-func flattenProperties(raw json.RawMessage) map[string]string {
+func FlattenProperties(raw json.RawMessage) map[string]string {
 	out := map[string]string{}
 	if len(raw) == 0 {
 		return out
