@@ -1447,6 +1447,54 @@ paths:
               schema: { $ref: "#/components/schemas/SendEmailResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/projects/{slug}/rate-limits:
+    get:
+      tags: [projects]
+      operationId: getProjectRateLimits
+      summary: One project's rate-limit overrides
+      description: >-
+        Requires the `admin` scope. Returns the project's stored overrides:
+        `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE`
+        or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that
+        bucket for the project; a positive value replaces the instance default.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRateLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
+    put:
+      tags: [projects]
+      operationId: setProjectRateLimits
+      summary: Replace a project's rate-limit overrides
+      description: >-
+        Requires the `admin` scope. Full replace: an absent or `null` field
+        clears that override back to the instance default, `0` disables that
+        bucket for the project, and a positive value sets it. Takes effect on
+        the next request; tokens already spent stay spent.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectRateLimitsUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRateLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
 
 components:
   securitySchemes:
@@ -1484,6 +1532,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z0-9-]{1,63}$" }
     Limit:
       name: limit
       in: query
@@ -2690,4 +2743,27 @@ components:
           description: Base64 attachments. Each decodes to at most 5 MiB; the decoded total is at most 10 MiB.
           items: { $ref: "#/components/schemas/SendAttachment" }
         version: { type: integer, minimum: 1 }
+
+    ProjectRateLimits:
+      type: object
+      required: [slug, key_per_minute, project_per_minute]
+      properties:
+        slug: { type: string }
+        key_per_minute:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Stored per-key override in requests per minute: null = instance default, 0 = bucket disabled for this project."
+        project_per_minute:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Stored per-project override in requests per minute: null = instance default, 0 = bucket disabled for this project."
+
+    ProjectRateLimitsUpdate:
+      type: object
+      description: >-
+        Full replace of a project's overrides. An absent or null field clears
+        that override back to the instance default.
+      properties:
+        key_per_minute: { type: [integer, "null"], minimum: 0 }
+        project_per_minute: { type: [integer, "null"], minimum: 0 }
 

@@ -42,6 +42,22 @@ limited.
 An empty bucket returns `429` with code `rate_limited` and a `Retry-After`
 header (whole seconds until a token is available). A rejected request
 consumes nothing from either bucket.
+
+A project may override either size without an instance restart. Both calls
+require the `admin` scope; an unknown slug is `404 not_found`:
+
+- `GET /v1/projects/{slug}/rate-limits` — the project's stored overrides.
+  Each field is `null` when no override is stored (the instance default
+  applies), `0` when that bucket is disabled for the project, or the
+  positive per-minute size that replaces the instance default.
+- `PUT /v1/projects/{slug}/rate-limits` — full replace of both overrides.
+  Send `key_per_minute` and/or `project_per_minute` as a non-negative
+  integer, or `null` (or omit the field) to clear that override back to the
+  instance default. A negative value is `400 invalid_request`.
+
+Overrides take effect on the next request; tokens already spent stay spent,
+and a bucket that was empty under the old size simply refills at the new
+rate. Dashboard sessions are not rate limited and never spend tokens.
 ## Dashboard sessions (proposed v0.2)
 
 The draft session contract in `api/openapi.yaml` has three operations:

@@ -896,6 +896,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{slug}/rate-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project's rate-limit overrides
+         * @description Requires the `admin` scope. Returns the project's stored overrides: `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE` or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that bucket for the project; a positive value replaces the instance default.
+         */
+        get: operations["getProjectRateLimits"];
+        /**
+         * Replace a project's rate-limit overrides
+         * @description Requires the `admin` scope. Full replace: an absent or `null` field clears that override back to the instance default, `0` disables that bucket for the project, and a positive value sets it. Takes effect on the next request; tokens already spent stay spent.
+         */
+        put: operations["setProjectRateLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1734,6 +1758,18 @@ export interface components {
             attachments?: components["schemas"]["SendAttachment"][];
             version?: number;
         };
+        ProjectRateLimits: {
+            slug: string;
+            /** @description Stored per-key override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            key_per_minute: number | null;
+            /** @description Stored per-project override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            project_per_minute: number | null;
+        };
+        /** @description Full replace of a project's overrides. An absent or null field clears that override back to the instance default. */
+        ProjectRateLimitsUpdate: {
+            key_per_minute?: number | null;
+            project_per_minute?: number | null;
+        };
     };
     responses: {
         /** @description Error. Any authenticated operation may also return 429 with code `rate_limited` and a `Retry-After` header (seconds) when the API key's or project's token bucket is empty; see docs/api.md. */
@@ -1761,6 +1797,7 @@ export interface components {
         /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
         CSRF: string;
         Id: string;
+        Slug: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
         Cursor: string;
@@ -3442,6 +3479,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRateLimitsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
                 };
             };
             default: components["responses"]["Error"];
