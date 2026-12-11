@@ -114,6 +114,21 @@ oldest first for that subject; without it they return newest first. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
 
+## Stats
+
+### `GET /v1/stats?range=24h|7d|30d`
+
+Project-scoped sending outcomes aggregated from the immutable event log for the
+dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
+hour; `7d` and `30d` return UTC daily buckets ending with the current day. Each
+count is distinct email subjects with that event in the bucket: `sent` counts
+`email.sent`, while `delivered`, `bounced`, `complained`, `failed` and
+`suppressed` count their matching outcome events. Repeated recipient-level
+suppression events on one email therefore count once. `received` counts logical
+`inbound.received` events in the whole range; exact and shifted duplicates do
+not fire a second one. The response also carries the dashboard alert thresholds
+(`bounce_rate: 0.02`, `complaint_rate: 0.001`).
+
 ## Suppressions
 
 - `GET /v1/suppressions?type=bounce|complaint|manual`

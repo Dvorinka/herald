@@ -76,6 +76,7 @@ func New(d Deps) *gin.Engine {
 	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
+	h.registerStatsRoutes(v1)
 	h.registerInboundRoutes(v1)
 	h.registerSuppressionRoutes(v1)
 	h.registerWebhookRoutes(v1)
