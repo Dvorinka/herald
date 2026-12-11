@@ -191,7 +191,12 @@ test("create a project, rename it, then delete it", async ({ page }) => {
   await row.getByRole("button", { name: "Save name" }).click();
   await expect(page.getByText("Project renamed")).toBeVisible();
   await row.getByTestId("delete-project").click();
-  await row.getByTestId("confirm-delete").click();
+  // ui.md 2.7: deleting a project requires typing its (renamed) name.
+  await expect(page.getByTestId("delete-project-dialog")).toBeVisible();
+  await expect(page.getByTestId("delete-project-submit")).toBeDisabled();
+  await page.getByTestId("delete-project-confirm").fill("Temp Company");
+  await expect(page.getByTestId("delete-project-submit")).toBeEnabled();
+  await page.getByTestId("delete-project-submit").click();
   await expect(page.getByTestId("projects-list")).not.toContainText(slug);
 });
 
