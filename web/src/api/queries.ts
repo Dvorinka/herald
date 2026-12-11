@@ -1,11 +1,14 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useProject } from "@/lib/project";
 
 import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
 
-// Lists refresh on their own; there is no SSE stream yet (ui.md section 7).
-// ponytail: polling at 15 s, upgrade to GET /v1/events/stream when it exists.
+// Lists poll at 15 s as a fallback; the Emails and Inbound lists also tail
+// GET /v1/events/stream (see useLiveArrivals) so new rows surface at once,
+// held behind the arrivals bar instead of moving the list.
+// The Event log screen tails the same stream instead of polling (see useEventLog).
 const LIVE = 15_000;
 
 export function useMe() {
@@ -30,7 +33,7 @@ export function useStats(range: Schemas["StatsRange"]) {
   });
 }
 
-export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined }) {
+export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined; mode?: Schemas["Mode"] | undefined }) {
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "emails", filter],
@@ -39,7 +42,7 @@ export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined;
         api.GET("/v1/emails", {
           params: {
             header: scoped(p),
-            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined },
+            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined, mode: filter.mode },
           },
         }),
       ),
@@ -68,7 +71,7 @@ export function useEmail(id: string, follow = false) {
     queryKey: [p, "email", id],
     enabled: id !== "",
     queryFn: () => unwrap(api.GET("/v1/emails/{id}", { params: { header: scoped(p), path: { id } } })),
-    refetchInterval: (q) => (follow && !["delivered", "bounced", "complained", "failed", "suppressed", "canceled"].includes(q.state.data?.status ?? "") ? 1500 : false),
+    refetchInterval: (q) => (follow && !["delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test"].includes(q.state.data?.status ?? "") ? 1500 : false),
   });
 }
 
@@ -78,6 +81,22 @@ export function useEvents(subjectId: string) {
     queryKey: [p, "events", subjectId],
     queryFn: () =>
       unwrap(api.GET("/v1/events", { params: { header: scoped(p), query: { subject_id: subjectId, limit: 100 } } })),
+  });
+}
+
+/** The webhook deliveries one event caused, across endpoints (event inspector). */
+export function useEventDeliveries(eventId: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "event-deliveries", eventId],
+    enabled: eventId !== "",
+    queryFn: () =>
+      unwrap(
+        api.GET("/v1/events/{id}/deliveries", {
+          params: { header: scoped(p), path: { id: eventId }, query: { limit: 200 } },
+        }),
+      ),
+    refetchInterval: LIVE,
   });
 }
 
@@ -92,6 +111,16 @@ export function useSendEmail() {
           body,
         }),
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
+  });
+}
+
+/** Clear the sandbox: hard-delete this project's test-mode emails. */
+export function useClearSandbox() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/emails/clear-sandbox", { params: { header: scoped(p) } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
   });
 }
@@ -162,13 +191,24 @@ export function useReprocessInbound() {
   });
 }
 
+export function useBulkReprocessInbound() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (status: Schemas["InboundStatus"]) =>
+      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "inbound"] }),
+  });
+}
+
+
 /** Palette live search: five newest matches for a free-text term, one page each. */
-export function useEmailMatches(q: string) {
+export function useEmailMatches(q: string, mode?: Schemas["Mode"]) {
   const p = useProject();
   return useQuery({
-    queryKey: [p, "emails", "matches", q],
+    queryKey: [p, "emails", "matches", q, mode],
     enabled: q.length >= 2,
-    queryFn: () => unwrap(api.GET("/v1/emails", { params: { header: scoped(p), query: { limit: 5, q } } })),
+    queryFn: () => unwrap(api.GET("/v1/emails", { params: { header: scoped(p), query: { limit: 5, q, mode } } })),
   });
 }
 
@@ -243,6 +283,106 @@ export function useVerifyDomain() {
     onSuccess: (data, id) => {
       qc.setQueryData([p, "domain-records", id], data);
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
+    },
+  });
+}
+
+export function useProviders() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "providers"],
+    queryFn: () => unwrap(api.GET("/v1/providers", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateProviderRequest"]) =>
+      unwrap(api.POST("/v1/providers", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useUpdateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateProviderRequest"] }) =>
+      unwrap(api.PATCH("/v1/providers/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useDeleteProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/providers/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useInboundSources() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound-sources"],
+    queryFn: () => unwrap(api.GET("/v1/inbound-sources", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateInboundSourceRequest"]) =>
+      unwrap(api.POST("/v1/inbound-sources", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useUpdateInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateInboundSourceRequest"] }) =>
+      unwrap(api.PATCH("/v1/inbound-sources/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useDeleteInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/inbound-sources/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useRotateInboundSourceToken() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/inbound-sources/{id}/rotate-token", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useUpdateDomainProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, providerId }: { id: string; providerId: string | null }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id } }, body: { provider_id: providerId } })),
+    onSuccess: (_d, { id }) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", id] });
+      void qc.invalidateQueries({ queryKey: [p, "providers"] });
     },
   });
 }
@@ -525,6 +665,159 @@ export function useAuditEvents(type: string) {
   });
 }
 
+export type EventStreamState = "connecting" | "live" | "reconnecting" | "off";
+
+/** Subscribe to GET /v1/events/stream: fetch (not EventSource, which cannot send the Herald-Project header) reads SSE frames, each valid frame goes to `onEvent`, and a dropped stream reconnects with `after` set to the last frame id. The callback is read through a ref, so callers need not memoize it. */
+export function useEventStream(type: string, subjectId: string, enabled: boolean, onEvent: (ev: Schemas["Event"]) => void): EventStreamState {
+  const p = useProject();
+  const [streamState, setStreamState] = useState<EventStreamState>("off");
+  const onEventRef = useRef(onEvent);
+  useEffect(() => {
+    onEventRef.current = onEvent;
+  }, [onEvent]);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let current: AbortController | null = null;
+    let lastId = "";
+    let attempt = 0;
+    const run = async () => {
+      for (;;) {
+        if (cancelled) return;
+        const ctrl = new AbortController();
+        current = ctrl;
+        try {
+          setStreamState(attempt === 0 ? "connecting" : "reconnecting");
+          const qs = new URLSearchParams({
+            ...(type ? { type } : {}),
+            ...(subjectId ? { subject_id: subjectId } : {}),
+            ...(lastId ? { after: lastId } : {}),
+          });
+          const res = await fetch(`/v1/events/stream?${qs.toString()}`, { headers: scoped(p), credentials: "include", signal: ctrl.signal });
+          if (!res.ok || !res.body) throw new Error(`event stream: ${res.status}`);
+          attempt = 0;
+          setStreamState("live");
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let cut = buf.indexOf("\n\n");
+            while (cut >= 0) {
+              const frame = buf.slice(0, cut);
+              buf = buf.slice(cut + 2);
+              for (const line of frame.split("\n")) {
+                if (!line.startsWith("data:")) continue;
+                try {
+                  // SAFETY: the stream contract puts the event row JSON on the data line; the id is checked to be a string before the row is trusted as a resume cursor.
+                  const ev = JSON.parse(line.slice(5).trim()) as Schemas["Event"];
+                  if (typeof ev.id === "string") {
+                    lastId = ev.id;
+                    onEventRef.current(ev);
+                  }
+                } catch {
+                  // A malformed frame must not kill the tail.
+                  continue;
+                }
+              }
+              cut = buf.indexOf("\n\n");
+            }
+          }
+          throw new Error("event stream ended");
+        } catch {
+          if (cancelled) return;
+          setStreamState("reconnecting");
+          const wait = Math.min(1000 * 2 ** attempt, 15_000);
+          attempt += 1;
+          await new Promise((r) => setTimeout(r, wait));
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      current?.abort();
+    };
+  }, [p, type, subjectId, enabled]);
+  return enabled ? streamState : "off";
+}
+
+/** The Event log screen: the same event list, optionally one subject (oldest first). While `live` is on it tails the stream instead of polling: each frame invalidates the list so the server applies the same filters. */
+export function useEventLog(type: string, subjectId: string, live: boolean) {
+  const p = useProject();
+  const qc = useQueryClient();
+  const streamState = useEventStream(
+    type,
+    subjectId,
+    live,
+    useCallback(
+      () => {
+        void qc.invalidateQueries({ queryKey: [p, "event-log", type, subjectId] });
+      },
+      [p, qc, type, subjectId],
+    ),
+  );
+  const query = useInfiniteQuery({
+    queryKey: [p, "event-log", type, subjectId],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+  return { query, streamState };
+}
+
+/** Live arrivals for a list screen: tails the stream for the list's event
+ *  family and invalidates its queries per frame. The list's own arrivals
+ *  logic holds the new rows behind its bar, and its 15 s poll stays as the
+ *  fallback while the stream reconnects (ui.md section 2.10). */
+export function useLiveArrivals(kind: "emails" | "inbound"): EventStreamState {
+  const p = useProject();
+  const qc = useQueryClient();
+  const type = kind === "emails" ? "email.*" : "inbound.*";
+  return useEventStream(
+    type,
+    "",
+    true,
+    useCallback(
+      () => {
+        void qc.invalidateQueries({ queryKey: [p, kind] });
+      },
+      [p, qc, kind],
+    ),
+  );
+}
+
+/** Live detail timeline (ui.md section 2.10): tails the stream for one
+ *  subject — the server filters by subject_id, the callback rechecks — and
+ *  invalidates that subject's detail and timeline queries per frame, so the
+ *  journey, notice and timeline move while the page stays open. */
+export function useLiveDetail(subjectId: string, kind: "email" | "inbound"): EventStreamState {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useEventStream(
+    "",
+    subjectId,
+    subjectId !== "",
+    useCallback(
+      (ev: Schemas["Event"]) => {
+        if (ev.subject_id !== subjectId) return;
+        void qc.invalidateQueries({ queryKey: [p, kind === "email" ? "email" : "inbound-item", subjectId] });
+        void qc.invalidateQueries({ queryKey: [p, "events", subjectId] });
+      },
+      [p, qc, kind, subjectId],
+    ),
+  );
+}
+
 export function useProjects() {
   const p = useProject();
   return useQuery({
@@ -623,6 +916,34 @@ export function useRotateWebhookSecret() {
   });
 }
 
+/** One delivery by id, for deep links (`?d=`) that fall outside the loaded list. No retry: an unknown id is a dead link, not a transient failure. */
+export function useWebhookDelivery(id: string, enabled: boolean) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "delivery", id],
+    enabled: enabled && id !== "",
+    retry: false,
+    queryFn: () =>
+      unwrap(api.GET("/v1/webhook-deliveries/{id}", { params: { header: scoped(p), path: { id } } })),
+    refetchInterval: LIVE,
+  });
+}
+
+/** Bulk replay by filter ({after, before, status}); `dry_run` previews the match count only. */
+export function useBulkReplayDeliveries() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; body: Schemas["BulkWebhookReplayRequest"] }) =>
+      unwrap(api.POST("/v1/webhook-endpoints/{id}/replay", { params: { header: scoped(p), path: { id: v.id } }, body: v.body })),
+    onSuccess: (_r, v) => {
+      if (v.body.dry_run) return;
+      void qc.invalidateQueries({ queryKey: [p, "deliveries", v.id] });
+      void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
+    },
+  });
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();
@@ -631,6 +952,7 @@ export function useReplayDelivery() {
       unwrap(api.POST("/v1/webhook-deliveries/{id}/replay", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (d) => {
       void qc.invalidateQueries({ queryKey: [p, "deliveries", d.endpoint_id] });
+      void qc.invalidateQueries({ queryKey: [p, "delivery", d.id] });
       void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
     },
   });

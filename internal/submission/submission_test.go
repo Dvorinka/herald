@@ -77,7 +77,7 @@ func start(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, sendKey, err := st.CreateAPIKey(ctx, proj.ID, "app", []apikey.Scope{apikey.Send})
+	_, sendKey, err := st.CreateAPIKey(ctx, proj.ID, "app", []apikey.Scope{apikey.Send}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

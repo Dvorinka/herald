@@ -20,7 +20,7 @@ func rateLimitSetup(t *testing.T, envKey, envProject int) (*Deps, http.Handler, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, sendKey, err := d.Store.CreateAPIKey(context.Background(), p.ID, "sender", []apikey.Scope{apikey.Send, apikey.Read})
+	_, sendKey, err := d.Store.CreateAPIKey(context.Background(), p.ID, "sender", []apikey.Scope{apikey.Send, apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestProjectRateLimitNullClearsOverride(t *testing.T) {
 	if rec, _, _ := doJSON(t, h, http.MethodPut, "/v1/projects/acme/rate-limits", `{}`, bearer(adminKey)); rec.Code != http.StatusOK {
 		t.Fatalf("put clear: %d %s", rec.Code, rec.Body)
 	}
-	_, freshKey, err := d.Store.CreateAPIKey(context.Background(), projectID, "fresh", []apikey.Scope{apikey.Send, apikey.Read})
+	_, freshKey, err := d.Store.CreateAPIKey(context.Background(), projectID, "fresh", []apikey.Scope{apikey.Send, apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

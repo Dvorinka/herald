@@ -1,0 +1,465 @@
+package api
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+const ctxInboundSource = "herald.inbound_source"
+
+type inboundSourceCredentialsRequest struct {
+	Password      *string `json:"password"`
+	APIKey        *string `json:"api_key"`
+	SigningSecret *string `json:"signing_secret"`
+}
+
+type createInboundSourceRequest struct {
+	Name        string                           `json:"name"`
+	Type        string                           `json:"type"`
+	DomainID    *string                          `json:"domain_id"`
+	Enabled     *bool                            `json:"enabled"`
+	Host        *string                          `json:"host"`
+	Port        *int                             `json:"port"`
+	Username    *string                          `json:"username"`
+	Credentials *inboundSourceCredentialsRequest `json:"credentials"`
+}
+
+type updateInboundSourceRequest struct {
+	Name        *string                          `json:"name"`
+	Type        *string                          `json:"type"`
+	DomainID    *string                          `json:"domain_id"`
+	Enabled     *bool                            `json:"enabled"`
+	Host        *string                          `json:"host"`
+	Port        *int                             `json:"port"`
+	Username    *string                          `json:"username"`
+	Credentials *inboundSourceCredentialsRequest `json:"credentials"`
+}
+
+// srcField trims an optional string field and enforces a character cap.
+func srcField(s *string, maxRunes int) (*string, bool) {
+	if s == nil {
+		return nil, true
+	}
+	v := strings.TrimSpace(*s)
+	if utf8.RuneCountInString(v) > maxRunes {
+		return nil, false
+	}
+	return &v, true
+}
+
+// srcSecret copies a credential value without trimming: secrets are stored
+// byte-for-byte as sent.
+func srcSecret(s *string, maxRunes int) (*string, bool) {
+	if s == nil {
+		return nil, true
+	}
+	if utf8.RuneCountInString(*s) > maxRunes {
+		return nil, false
+	}
+	v := *s
+	return &v, true
+}
+
+func validInboundSourceType(t string) bool {
+	switch t {
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP:
+		return true
+	}
+	return false
+}
+
+func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCredentials, bool) {
+	password, okPassword := srcSecret(r.Password, 512)
+	apiKey, okAPIKey := srcSecret(r.APIKey, 512)
+	signing, okSigning := srcSecret(r.SigningSecret, 512)
+	if !okPassword || !okAPIKey || !okSigning {
+		return store.InboundSourceCredentials{}, false
+	}
+	creds := store.InboundSourceCredentials{}
+	if password != nil {
+		creds.Password = *password
+	}
+	if apiKey != nil {
+		creds.APIKey = *apiKey
+	}
+	if signing != nil {
+		creds.SigningSecret = *signing
+	}
+	return creds, true
+}
+
+// inboundSourceJSON never includes credentials or token hashes: secrets
+// are write-only. credentials_set reports whether any secret is stored,
+// computed by decrypting the blob (a blob this instance cannot read
+// reports false rather than failing reads).
+func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
+	set := false
+	if plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted); err == nil {
+		if creds, err := store.UnmarshalInboundSourceCredentials(plain); err == nil {
+			set = creds.Password != "" || creds.APIKey != "" || creds.SigningSecret != ""
+		}
+	}
+	return gin.H{"id": src.ID, "name": src.Name, "type": src.Type, "domain_id": src.DomainID,
+		"enabled": src.Enabled, "host": src.Host, "port": src.Port, "username": src.Username,
+		"credentials_set": set, "token_prefix": src.TokenPrefix, "cursor": src.Cursor,
+		"last_used_at": src.LastUsedAt, "created_at": src.CreatedAt, "updated_at": src.UpdatedAt}
+}
+
+func (h *handlers) sealInboundCredentials(creds store.InboundSourceCredentials) ([]byte, error) {
+	plain, err := creds.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	return secret.Seal(h.secretKey, plain)
+}
+
+func (h *handlers) createInboundSource(c *gin.Context) {
+	var req createInboundSourceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound source JSON.")
+		return
+	}
+	invalid := func(msg string) {
+		fail(c, http.StatusBadRequest, "invalid_request", msg)
+	}
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	name, okName := srcField(&req.Name, 120)
+	typ := strings.ToLower(strings.TrimSpace(req.Type))
+	host, okHost := srcField(req.Host, 253)
+	username, okUsername := srcField(req.Username, 512)
+	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
+		invalid("name and a type of push, smtp, provider or imap are required.")
+		return
+	}
+	if !okHost || !okUsername {
+		invalid("host and username are too long.")
+		return
+	}
+	if host != nil && strings.ContainsAny(*host, " \t\r\n") {
+		invalid("host must be a hostname or IP without spaces.")
+		return
+	}
+	if typ == store.InboundSourceIMAP && (host == nil || *host == "") {
+		invalid("An imap source needs a host.")
+		return
+	}
+	if req.Port != nil && (*req.Port < 1 || *req.Port > 65535) {
+		invalid("port must be between 1 and 65535.")
+		return
+	}
+	domainID, err := h.inboundSourceDomain(c, projectID, req.DomainID)
+	if err != nil {
+		return
+	}
+	src := store.InboundSource{
+		ProjectID: projectID, DomainID: domainID, Name: *name, Type: typ, Enabled: true,
+		Host: host, Port: req.Port, Username: username,
+	}
+	if req.Enabled != nil {
+		src.Enabled = *req.Enabled
+	}
+	var token *string
+	if typ == store.InboundSourcePush {
+		if req.Credentials != nil {
+			invalid("A push source authenticates with its generated token; credentials do not apply.")
+			return
+		}
+		generated, prefix, hash := apikey.NewSourceToken()
+		token = &generated
+		src.TokenHash, src.TokenPrefix = hash, &prefix
+	} else if req.Credentials != nil {
+		creds, ok := req.Credentials.credentials()
+		if !ok {
+			invalid("Each credential must be at most 512 characters.")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	}
+	created, err := h.store.CreateInboundSource(ctx, src)
+	if errors.Is(err, store.ErrExists) {
+		fail(c, http.StatusConflict, "inbound_source_exists", "An inbound source with that name already exists in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "create inbound source", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the inbound source. Try again shortly.")
+		return
+	}
+	out := h.inboundSourceJSON(created)
+	out["token"] = token
+	c.JSON(http.StatusCreated, out)
+}
+
+// inboundSourceDomain resolves an optional domain_id: nil or blank binds
+// nothing, a name outside this project is a 400. It writes the failure
+// response itself and reports err != nil when it did.
+func (h *handlers) inboundSourceDomain(c *gin.Context, projectID string, domainID *string) (*string, error) {
+	if domainID == nil || strings.TrimSpace(*domainID) == "" {
+		return nil, nil
+	}
+	id := strings.TrimSpace(*domainID)
+	if _, err := h.store.GetDomain(c.Request.Context(), projectID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusBadRequest, "invalid_request", "domain_id must name a domain in this project.")
+		} else {
+			h.log.ErrorContext(c.Request.Context(), "read domain for inbound source", "error", err)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the domain. Try again shortly.")
+		}
+		return nil, err
+	}
+	return &id, nil
+}
+
+func (h *handlers) listInboundSources(c *gin.Context) {
+	sources, err := h.store.ListInboundSources(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "list inbound sources", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list inbound sources. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, src := range sources {
+		data = append(data, h.inboundSourceJSON(src))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+func (h *handlers) getInboundSource(c *gin.Context) {
+	src, err := h.store.GetInboundSource(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get inbound source", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound source. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, h.inboundSourceJSON(src))
+}
+
+func (h *handlers) updateInboundSource(c *gin.Context) {
+	var req updateInboundSourceRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound source JSON.")
+		return
+	}
+	invalid := func(msg string) {
+		fail(c, http.StatusBadRequest, "invalid_request", msg)
+	}
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	src, err := h.store.GetInboundSource(ctx, projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "get inbound source for update", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound source. Try again shortly.")
+		return
+	}
+	if req.Type != nil && strings.ToLower(strings.TrimSpace(*req.Type)) != src.Type {
+		invalid("An inbound source's type cannot be changed; create a new source instead.")
+		return
+	}
+	if req.Name != nil {
+		name, ok := srcField(req.Name, 120)
+		if !ok || name == nil || *name == "" {
+			invalid("name must be non-blank and at most 120 characters.")
+			return
+		}
+		src.Name = *name
+	}
+	if req.Enabled != nil {
+		src.Enabled = *req.Enabled
+	}
+	if req.Host != nil {
+		host, ok := srcField(req.Host, 253)
+		if !ok || strings.ContainsAny(*host, " \t\r\n") {
+			invalid("host must be a hostname or IP without spaces.")
+			return
+		}
+		if *host == "" {
+			host = nil
+		}
+		src.Host = host
+	}
+	if src.Type == store.InboundSourceIMAP && (src.Host == nil || *src.Host == "") {
+		invalid("An imap source needs a host.")
+		return
+	}
+	if req.Port != nil {
+		if *req.Port < 1 || *req.Port > 65535 {
+			invalid("port must be between 1 and 65535.")
+			return
+		}
+		src.Port = req.Port
+	}
+	if req.Username != nil {
+		username, ok := srcField(req.Username, 512)
+		if !ok {
+			invalid("username must be at most 512 characters.")
+			return
+		}
+		if *username == "" {
+			username = nil
+		}
+		src.Username = username
+	}
+	if req.DomainID != nil {
+		domainID, err := h.inboundSourceDomain(c, projectID, req.DomainID)
+		if err != nil {
+			return
+		}
+		src.DomainID = domainID
+	}
+	if req.Credentials != nil {
+		if src.Type == store.InboundSourcePush {
+			invalid("A push source authenticates with its generated token; credentials do not apply.")
+			return
+		}
+		creds, ok := req.Credentials.credentials()
+		if !ok {
+			invalid("Each credential must be at most 512 characters.")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	}
+	updated, err := h.store.UpdateInboundSource(ctx, projectID, src)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrExists) {
+		fail(c, http.StatusConflict, "inbound_source_exists", "An inbound source with that name already exists in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "update inbound source", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the inbound source. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, h.inboundSourceJSON(updated))
+}
+
+func (h *handlers) deleteInboundSource(c *gin.Context) {
+	err := h.store.DeleteInboundSource(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "delete inbound source", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the inbound source. Try again shortly.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) rotateInboundSourceToken(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	src, err := h.store.GetInboundSource(ctx, projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "get inbound source for token rotation", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound source. Try again shortly.")
+		return
+	}
+	if src.Type != store.InboundSourcePush {
+		fail(c, http.StatusBadRequest, "invalid_request", "Only a push source has a token to rotate.")
+		return
+	}
+	token, prefix, hash := apikey.NewSourceToken()
+	if err := h.store.RotateInboundSourceToken(ctx, projectID, src.ID, hash, prefix); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
+			return
+		}
+		h.log.ErrorContext(ctx, "rotate inbound source token", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not rotate the source token. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"token": token, "token_prefix": prefix})
+}
+
+// authenticateInboundSource resolves a push source's own token. It guards
+// only the push route, which lives outside the API-key group: the token
+// must belong to the source named in the path, and disabled sources answer
+// exactly like unknown tokens.
+func authenticateInboundSource(log *slog.Logger, st *store.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		if !ok || !apikey.PlausibleSourceToken(token) {
+			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
+			fail(c, http.StatusUnauthorized, "unauthorized", "Send the source token as `Authorization: Bearer ins_...`.")
+			return
+		}
+		src, err := st.GetInboundSourceByTokenHash(c.Request.Context(), apikey.Hash(token))
+		if errors.Is(err, store.ErrNotFound) || src.ID != c.Param("id") {
+			c.Header("WWW-Authenticate", `Bearer realm="herald", error="invalid_token"`)
+			fail(c, http.StatusUnauthorized, "unauthorized", "That source token is not valid for this source, or the source is disabled.")
+			return
+		}
+		if err != nil {
+			log.ErrorContext(c.Request.Context(), "authenticate inbound source", "error", err, "request_id", c.GetString(ctxRequestID))
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the source token. Try again shortly.")
+			return
+		}
+		c.Set(ctxInboundSource, src)
+		c.Next()
+	}
+}
+
+func inboundSourceOf(c *gin.Context) store.InboundSource {
+	v, _ := c.Get(ctxInboundSource)
+	src, _ := v.(store.InboundSource)
+	return src
+}
+
+// pushInboundSource is the push transport through one managed source: the
+// same accept path as POST /v1/inbound, with the source named in the
+// stored message and a last-used stamp on success.
+func (h *handlers) pushInboundSource(c *gin.Context) {
+	src := inboundSourceOf(c)
+	h.acceptInboundRaw(c, src.ProjectID, src.ID)
+	if c.Writer.Status() == http.StatusAccepted {
+		if err := h.store.TouchInboundSource(c.Request.Context(), src.ID); err != nil {
+			h.log.WarnContext(c.Request.Context(), "touch inbound source", "error", err, "source", src.ID)
+		}
+	}
+}
+
+func (h *handlers) registerInboundSourceRoutes(v1 *gin.RouterGroup, r *gin.Engine) {
+	v1.POST("/inbound-sources", need(apikey.Admin), h.createInboundSource)
+	v1.GET("/inbound-sources", need(apikey.Read), h.listInboundSources)
+	v1.GET("/inbound-sources/:id", need(apikey.Read), h.getInboundSource)
+	v1.PATCH("/inbound-sources/:id", need(apikey.Admin), h.updateInboundSource)
+	v1.DELETE("/inbound-sources/:id", need(apikey.Admin), h.deleteInboundSource)
+	v1.POST("/inbound-sources/:id/rotate-token", need(apikey.Admin), h.rotateInboundSourceToken)
+	r.POST("/v1/inbound-sources/:id/push", authenticateInboundSource(h.log, h.store), h.pushInboundSource)
+}

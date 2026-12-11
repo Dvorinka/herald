@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
+import type { EventStreamState } from "@/api/queries";
 import { ApiError } from "@/api/client";
 import { QuietTrumpet } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
@@ -122,6 +123,16 @@ export function Loading({ rows = 3 }: { rows?: number }) {
         <Skeleton key={i} className="h-14 w-full rounded-md bg-bg-hover" />
       ))}
     </div>
+  );
+}
+
+/** The SSE connection state for a live list (ui.md section 2.10): the list keeps working on its poll while the stream reconnects. */
+export function LiveIndicator({ state, testId }: { state: EventStreamState; testId: string }) {
+  const label = state === "live" ? "Live" : state === "connecting" ? "Connecting…" : state === "reconnecting" ? "Reconnecting…" : "Paused";
+  return (
+    <span className="live ms-auto" role="status" data-testid={testId} data-state={state}>
+      {label}
+    </span>
   );
 }
 
