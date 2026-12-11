@@ -62,6 +62,37 @@ func TestHealthAndReady(t *testing.T) {
 	}
 }
 
+func TestForwardedClientIPRequiresATrustedProxy(t *testing.T) {
+	probe := func(trusted []string, remoteAddr, forwarded string) string {
+		d := deps(nil)
+		d.TrustedProxies = trusted
+		r := New(d)
+		r.GET("/probe-ip", func(c *gin.Context) { c.String(http.StatusOK, c.ClientIP()) })
+		req := httptest.NewRequest("GET", "/probe-ip", nil)
+		req.RemoteAddr = remoteAddr
+		req.Header.Set("X-Forwarded-For", forwarded)
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("probe-ip: %d %s", rec.Code, rec.Body)
+		}
+		return rec.Body.String()
+	}
+
+	if got := probe(nil, "198.51.100.10:1234", "203.0.113.20"); got != "198.51.100.10" {
+		t.Fatalf("untrusted X-Forwarded-For changed client ip to %q", got)
+	}
+	if got := probe([]string{"10.0.0.1"}, "198.51.100.10:1234", "203.0.113.20"); got != "198.51.100.10" {
+		t.Fatalf("unlisted proxy was trusted, client ip %q", got)
+	}
+	if got := probe([]string{"198.51.100.10"}, "198.51.100.10:1234", "203.0.113.20"); got != "203.0.113.20" {
+		t.Fatalf("trusted proxy ip not honored, client ip %q", got)
+	}
+	if got := probe([]string{"198.51.100.0/24"}, "198.51.100.10:1234", "203.0.113.20"); got != "203.0.113.20" {
+		t.Fatalf("trusted proxy CIDR not honored, client ip %q", got)
+	}
+}
+
 func TestOpenAPIJSON(t *testing.T) {
 	r := New(deps(nil)) // public operational surface; never reaches the database
 	rec, _ := do(t, r, "GET", "/openapi.json", nil)
@@ -137,7 +168,7 @@ func TestAuth(t *testing.T) {
 
 	// A test-only route on the real middleware chain.
 	r := New(d)
-	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
+	v1 := r.Group("/v1", authenticate(d.Log, d.Store, store.RateLimit{}))
 	v1.GET("/probe/send", need(apikey.Send), func(c *gin.Context) { c.String(http.StatusOK, keyOf(c).ProjectSlug) })
 	v1.GET("/probe/read", need(apikey.Read), func(c *gin.Context) { c.String(http.StatusOK, keyOf(c).ProjectSlug) })
 

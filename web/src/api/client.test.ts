@@ -9,6 +9,10 @@ describe("unwrap", () => {
     await expect(unwrap(Promise.resolve({ data: { ok: true }, response: res(200) }))).resolves.toEqual({ ok: true });
   });
 
+  it("treats a successful 204 as empty rather than missing data", async () => {
+    await expect(unwrap(Promise.resolve({ response: res(204) }))).resolves.toBeUndefined();
+  });
+
   it("keeps the API's error code and request id", async () => {
     const error = { error: { code: "domain_exists", message: "mail.example.com is already in this project.", request_id: "req_1" } };
     const p = unwrap(Promise.resolve({ error, response: res(409) }));
