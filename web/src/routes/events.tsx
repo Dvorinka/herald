@@ -39,7 +39,7 @@ export default function EventLog() {
   }
   const [live, setLive] = useState(false);
   const [selected, setSelected] = useState<EventRow | null>(null);
-  const q = useEventLog(type, subject, live);
+  const { query: q, streamState } = useEventLog(type, subject, live);
   const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
 
   const setFilter = (k: string, v: string) => {
@@ -69,7 +69,7 @@ export default function EventLog() {
           <>
             <CurlButton path={`/v1/events?${query.toString()}`} />
             <Button variant={live ? "primary" : "secondary"} aria-pressed={live} data-testid="event-live" onClick={() => setLive((v) => !v)}>
-              <Radio />{live ? "Live tail on" : "Live tail"}
+              <Radio />{live ? (streamState === "live" ? "Live tail on" : streamState === "reconnecting" ? "Reconnecting…" : "Connecting…") : "Live tail"}
             </Button>
           </>
         }

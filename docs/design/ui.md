@@ -866,7 +866,6 @@ client.
 |---|---|---|
 | List filters beyond v0.1 | `GET /v1/emails?from=&domain=` (v0.1 already has `status`, `to`, `tag`, `q`, `after`, `before`; the same family is still needed for `/v1/inbound`) | Lists, palette, overview links |
 | Events of one subject | `GET /v1/events?subject_id=em_…` | Timelines |
-| Event stream (SSE) | `GET /v1/events/stream`; the Event log screen reads `GET /v1/events` | Event log live tail, live lists |
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
 | Cancel scheduled email | `POST /v1/emails/:id/cancel` | Email detail |
 | Inbound detail | `GET /v1/inbound/:id` (parsed metadata, MIME tree, auth results) | Inbound detail |
