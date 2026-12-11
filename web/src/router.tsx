@@ -12,6 +12,13 @@ const Inbound = lazy(() => import("@/routes/inbound"));
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Suppressions = lazy(() => import("@/routes/suppressions"));
+const Segments = lazy(() => import("@/routes/segments"));
+const SegmentContacts = lazy(() => import("@/routes/segment"));
+const Broadcasts = lazy(() => import("@/routes/broadcasts"));
+const BroadcastNew = lazy(() => import("@/routes/broadcast-new"));
+const BroadcastDetail = lazy(() => import("@/routes/broadcast"));
+const Triggers = lazy(() => import("@/routes/triggers"));
+const TriggerDetail = lazy(() => import("@/routes/trigger"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
 const Setup = lazy(() => import("@/routes/setup"));
 
@@ -65,6 +72,13 @@ export const router = createBrowserRouter([
           { path: "domains", element: <Domains /> },
           { path: "domains/:id", element: <Domains /> },
           { path: "suppressions", element: <Suppressions /> },
+          { path: "segments", element: <Segments /> },
+          { path: "segments/:id", element: <SegmentContacts /> },
+          { path: "broadcasts", element: <Broadcasts /> },
+          { path: "broadcasts/new", element: <BroadcastNew /> },
+          { path: "broadcasts/:id", element: <BroadcastDetail /> },
+          { path: "triggers", element: <Triggers /> },
+          { path: "triggers/:id", element: <TriggerDetail /> },
           { path: "webhooks", element: <Webhooks /> },
           { path: "webhooks/:id", element: <Webhooks /> },
           { path: "*", element: <NotFound /> },
