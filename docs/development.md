@@ -115,6 +115,21 @@ stored as SHA-256 only and shown once; scopes are `send`, `read`,
 `inbound` and `admin` (admin passes every check). `herald init` makes the
 first project and an admin key.
 
+**Operator CLI.** `herald config check` validates the env config (database
+URL, secret key, provider settings) and lists every problem without needing
+a database connection — run it before `herald serve` after editing `.env`.
+Against a running server, with `HERALD_API_URL` (default
+`http://localhost:8080`) and `HERALD_API_KEY` set:
+
+```bash
+herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
+herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
+```
+
+`send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
+oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
+`--once`).
+
 ## Dashboard (`web/`)
 
 React 19, Vite, strict TypeScript, Tailwind v4, shadcn/ui on Base UI, and
