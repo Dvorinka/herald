@@ -119,6 +119,10 @@ payloads carry the full event fields.
 - `GET /v1/suppressions?type=bounce|complaint|manual`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
+- `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
+  up to 1000 entries; returns `{ "created", "existing", "invalid": [{ "index", "code", "message" }] }`.
+  Entries already suppressed are counted as `existing` and left unchanged, invalid entries are
+  reported by index, and valid new entries are committed regardless, so an import can be retried safely
 - `DELETE /v1/suppressions/:id`
 
 Entries are project-scoped. Addresses are normalized to their lowercase mailbox.

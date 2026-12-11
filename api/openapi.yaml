@@ -366,6 +366,34 @@ paths:
               schema: { $ref: "#/components/schemas/Suppression" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/suppressions/import:
+    post:
+      tags: [suppressions]
+      operationId: importSuppressions
+      summary: Bulk-import suppressions
+      description: >-
+        Creates up to 1000 suppressions in one call, each validated and
+        normalized exactly like `POST /v1/suppressions`. Entries that are
+        already suppressed for this project are counted as `existing` and left
+        unchanged; invalid entries are reported in `invalid` by index. Valid
+        new entries are committed even when other entries are invalid or
+        already exist, so an import can be retried safely.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportSuppressionsRequest" }
+      responses:
+        "200":
+          description: Import processed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuppressionImportResult" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/suppressions/{id}:
     delete:
       tags: [suppressions]
@@ -963,6 +991,34 @@ components:
           description: Exact recipient domain to suppress. Subdomains are separate domains.
         reason: { type: string, minLength: 1 }
         notes: { type: string }
+
+    ImportSuppressionsRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/CreateSuppressionRequest" }
+
+    SuppressionImportResult:
+      type: object
+      required: [created, existing, invalid]
+      properties:
+        created: { type: integer, minimum: 0, description: Entries newly suppressed. }
+        existing: { type: integer, minimum: 0, description: Entries already suppressed for this project; unchanged. }
+        invalid:
+          type: array
+          items: { $ref: "#/components/schemas/SuppressionImportError" }
+
+    SuppressionImportError:
+      type: object
+      required: [index, code, message]
+      properties:
+        index: { type: integer, minimum: 0, description: Position of the entry in the request. }
+        code: { type: string, description: Stable validation error code. }
+        message: { type: string }
 
     CreateWebhookEndpointRequest:
       type: object
