@@ -1371,6 +1371,11 @@ export interface components {
             /** @example in_01JE6Y0B2K */
             id: string;
             status: components["schemas"]["InboundStatus"];
+            /**
+             * @description Transport that delivered this message, as stored at acceptance (`push` for `POST /v1/inbound`); carried on list and detail reads.
+             * @example push
+             */
+            source: string;
             /** @description The From header as received */
             from: string;
             /** @description Mailbox addresses parsed from the To header */

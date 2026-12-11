@@ -420,6 +420,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   const m: S["Inbound"] = {
     id,
     status: kind === "ok" ? "routed" : "failed",
+    source: "push",
     from,
     to: [to],
     cc: [],

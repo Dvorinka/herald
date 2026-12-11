@@ -35,7 +35,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 	if m.HeaderDate != nil {
 		date = m.HeaderDate.UTC()
 	}
-	return gin.H{"id": m.ID, "status": m.Status, "from": from, "to": m.To, "cc": m.Cc,
+	return gin.H{"id": m.ID, "status": m.Status, "source": m.Source, "from": from, "to": m.To, "cc": m.Cc,
 		"recipients": m.EnvelopeRecipients, "subject": subject, "date": date,
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }

@@ -224,6 +224,8 @@ Returns the stored RFC822 verbatim (`message/rfc822`).
 
 ### Inbound detail parts and attachment downloads
 
+Inbound list (`GET /v1/inbound`) and detail (`GET /v1/inbound/:id`) carry the stored `source` transport (`push` for `POST /v1/inbound`).
+
 `GET /v1/inbound/:id` carries `processed_at` (when the parser finished structuring the message; null until processed, and duplicates are never processed) and the message's MIME tree in `parts` (path,
 content type, decoded size, depth, filename), walked from the stored raw
 message at read time; when the sweeper has nulled the raw body the list is

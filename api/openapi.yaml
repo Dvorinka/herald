@@ -2294,10 +2294,16 @@ components:
 
     InboundSummary:
       type: object
-      required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at]
+      required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at, source]
       properties:
         id: { type: string, examples: [in_01JE6Y0B2K] }
         status: { $ref: "#/components/schemas/InboundStatus" }
+        source:
+          type: string
+          examples: [push]
+          description: >-
+            Transport that delivered this message, as stored at acceptance
+            (`push` for `POST /v1/inbound`); carried on list and detail reads.
         from: { type: string, description: The From header as received }
         to:
           type: array
