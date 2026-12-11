@@ -300,6 +300,8 @@ canvas.dither { display: block; color: var(--fg); }
 .raw { display: grid; grid-template-columns: auto 1fr; font-family: var(--font-mono); font-size: 12.5px; line-height: 21px; background: var(--bg-sunken); border-radius: var(--radius-xl); overflow: hidden; }
 .raw .ln { padding: var(--space-4) var(--space-3) var(--space-4) var(--space-4); color: var(--fg-faint); text-align: right; user-select: none; white-space: pre; font-variant-numeric: tabular-nums; }
 .raw .src { padding: var(--space-4) var(--space-5) var(--space-4) var(--space-3); white-space: pre; overflow: auto; color: var(--fg-muted); }
+.raw.wrap .src { white-space: pre-wrap; overflow-wrap: anywhere; }
+.raw-goto { width: 4.5rem; height: 2rem; padding: 0 var(--space-2); font-family: inherit; font-size: var(--text-sm); color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .raw .hk { color: var(--fg); font-weight: 500; }
 .raw .bd { color: var(--fg-subtle); }
 .raw .hl { background: color-mix(in oklab, var(--gules) 12%, transparent); color: var(--fg); display: inline-block; width: 100%; box-shadow: -3px 0 0 var(--gules); }
@@ -455,11 +457,12 @@ canvas.dither { display: block; color: var(--fg); }
 .hero-copy { position: relative; max-width: 58%; }
 .hero .live { color: var(--hero-muted); }
 .attn { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-5); }
-.attn a { display: grid; gap: var(--space-2); padding: var(--space-5) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-xl); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
+.attn a, .attn .step { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: var(--space-5) var(--space-6); border: 1px solid var(--border); border-radius: var(--radius-xl); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out); }
 .attn a:hover { border-color: var(--border-strong); background: var(--bg-sunken); }
-.attn a { position: relative; overflow: hidden; padding-left: calc(var(--space-6) + 6px); }
-.attn a::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; color: var(--hue); background: var(--pat), color-mix(in oklab, var(--hue) 22%, var(--bg)); }
-.attn a.t-argent::before { background: repeating-linear-gradient(0deg, var(--border-strong) 0 4px, transparent 4px 8px); }
+.attn a, .attn .step { position: relative; overflow: hidden; padding-left: calc(var(--space-6) + 6px); }
+.attn a::before, .attn .step::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 6px; color: var(--hue); background: var(--pat), color-mix(in oklab, var(--hue) 22%, var(--bg)); }
+.attn a.t-argent::before, .attn .step.t-argent::before { background: repeating-linear-gradient(0deg, var(--border-strong) 0 4px, transparent 4px 8px); }
+.attn.setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .attn .t { font-weight: 600; display: flex; align-items: center; gap: 10px; }
 .attn .d { color: var(--fg-muted); font-size: var(--text-sm); }
 .attn .go { color: var(--fg-subtle); font-size: var(--text-sm); display: inline-flex; align-items: center; gap: 4px; margin-top: var(--space-1); }
@@ -491,6 +494,7 @@ canvas.dither { display: block; color: var(--fg); }
   .hero .glyph { left: 20px; top: 26px; width: 84px; height: 84px; translate: none; }
   .hero-facts { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-5); margin-top: var(--space-6); }
   .attn { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .attn.setup { grid-template-columns: minmax(0, 1fr); }
   .plot-label { margin-left: 0; }
 }
 

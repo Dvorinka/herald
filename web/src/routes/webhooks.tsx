@@ -1,14 +1,15 @@
 import { Clock, KeyRound, RotateCw, Send, Trash2 } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookDelivery, useWebhookEndpoints } from "@/api/queries";
+import { useBulkReplayDeliveries, useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookDelivery, useWebhookEndpoints } from "@/api/queries";
 import { Swatch, TickStrip } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatCountdown, formatHour, formatPercent, formatTime } from "@/lib/format";
@@ -215,6 +216,101 @@ function Inspector({ d }: { d: Delivery }) {
 
 const EVENT_PRESETS = ["email.*", "inbound.*", "webhook.test"];
 
+const BULK_REPLAY_STATUSES = ["failed", "retrying", "delivered", "pending"] as const;
+
+const selectCls = "h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg transition-[border-color] duration-[120ms] outline-none focus-visible:border-fg disabled:cursor-not-allowed disabled:opacity-50";
+
+/** Bulk replay by filter: a dry-run preview counts the matches first (ui.md 3.7/4.4), then the replay resets the oldest 100 to pending. */
+function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: boolean; onOpenChange: (v: boolean) => void }) {
+  const preview = useBulkReplayDeliveries();
+  const replay = useBulkReplayDeliveries();
+  const [status, setStatus] = useState("failed");
+  const [since, setSince] = useState("");
+  const filterBody = (dryRun: boolean): Schemas["BulkWebhookReplayRequest"] => {
+    // SAFETY: the select below only offers these four statuses plus "" (any), so a non-empty value is a valid BulkWebhookReplayRequest status.
+    const st = BULK_REPLAY_STATUSES.find((s) => s === status);
+    return {
+      ...(st ? { status: st } : {}),
+      ...(since ? { after: new Date(since).toISOString() } : {}),
+      dry_run: dryRun,
+    };
+  };
+  const previewMutate = preview.mutate;
+  useEffect(() => {
+    if (!open) return;
+    // SAFETY: as in filterBody, the select only offers the four statuses plus "" (any).
+    const st = BULK_REPLAY_STATUSES.find((s) => s === status);
+    previewMutate({
+      id: ep.id,
+      body: {
+        ...(st ? { status: st } : {}),
+        ...(since ? { after: new Date(since).toISOString() } : {}),
+        dry_run: true,
+      },
+    });
+  }, [open, status, since, previewMutate, ep.id]);
+  const matched = preview.data?.matched ?? 0;
+  const run = () =>
+    replay.mutate(
+      { id: ep.id, body: filterBody(false) },
+      {
+        onSuccess: (r) => {
+          toast.success(`Replayed ${r.replayed} ${r.replayed === 1 ? "delivery" : "deliveries"}`, {
+            description: r.truncated ? `${r.matched} matched in all — run it again to drain the rest.` : undefined,
+          });
+          onOpenChange(false);
+        },
+        onError: (err) => toast.error("Not replayed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      },
+    );
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Replay deliveries</DialogTitle>
+          <DialogDescription>
+            Matching deliveries to this endpoint go back to pending and are sent again, oldest first, up to 100 at a time. Your app dedupes on webhook-id.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor="bulk-replay-status">Status</Label>
+            <select id="bulk-replay-status" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="bulk-replay-status">
+              <option value="failed">Failed</option>
+              <option value="retrying">Retrying</option>
+              <option value="delivered">Delivered</option>
+              <option value="pending">Pending</option>
+              <option value="">Any status</option>
+            </select>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="bulk-replay-since">Created since <span className="subtle">(optional)</span></Label>
+            <Input id="bulk-replay-since" type="datetime-local" value={since} onChange={(e) => setSince(e.target.value)} data-testid="bulk-replay-since" />
+          </div>
+          <p className="text-sm subtle" role="status" data-testid="bulk-replay-preview">
+            {preview.isPending
+              ? "Counting matching deliveries…"
+              : preview.isError
+                ? preview.error instanceof ApiError
+                  ? preview.error.message
+                  : "Could not count matching deliveries."
+                : matched === 0
+                  ? "No deliveries match."
+                  : `${matched} ${matched === 1 ? "delivery matches" : "deliveries match"}${preview.data?.truncated ? " — the oldest 100 replay now; run it again for the rest." : "."}`}
+          </p>
+        </div>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={run} disabled={replay.isPending || preview.isPending || matched === 0} data-testid="bulk-replay-confirm">
+            <RotateCw className={replay.isPending ? "animate-spin" : ""} />
+            {replay.isPending ? "Replaying" : "Replay deliveries"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** Create/edit form for a webhook endpoint. Event filters are preset globs, one per line of the catalog. */
 function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret?: string) => void }) {
   const create = useCreateWebhook();
@@ -291,6 +387,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<"all" | "failed">(ep.status === "failing" ? "failed" : "all");
   const [editing, setEditing] = useState(false);
+  const [bulkReplay, setBulkReplay] = useState(false);
   const [secret, setSecret] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const rotate = useRotateWebhookSecret();
@@ -354,6 +451,10 @@ function EndpointView({ ep }: { ep: Endpoint }) {
               <Send />
               {test.isPending ? "Sending" : "Send test event"}
             </Button>
+            <Button variant="secondary" onClick={() => setBulkReplay(true)} data-testid="replay-bulk">
+              <RotateCw />
+              Replay deliveries
+            </Button>
             <Button variant="secondary" onClick={() => setEditing((v) => !v)} aria-expanded={editing} data-testid="edit-endpoint">Edit</Button>
             <Button variant="secondary" onClick={rotateSecret} disabled={rotate.isPending} data-testid="rotate-secret">
               <KeyRound />
@@ -374,6 +475,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
         }
       />
       {secret && <SecretNotice secret={secret} />}
+      <BulkReplayDialog ep={ep} open={bulkReplay} onOpenChange={setBulkReplay} />
       {editing && <EndpointForm initial={ep} onDone={() => setEditing(false)} />}
       {ep.status === "failing" && <Countdown ep={ep} />}
       {deliveries.isError ? (

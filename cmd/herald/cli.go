@@ -74,7 +74,7 @@ func configCheck(getenv func(string) string, stdout io.Writer) error {
 	}
 	switch cfg.provider {
 	case "":
-		problems = append(problems, "HERALD_OUTBOUND_PROVIDER is not set; choose ses or smtp (see .env.example)")
+		// No instance default: domains select provider rows, or sends fail per-domain.
 	case "ses":
 		if cfg.sesRegion == "" {
 			problems = append(problems, "HERALD_SES_REGION is not set (required for the ses provider)")
@@ -186,6 +186,233 @@ func sendCLI(ctx context.Context, args []string, getenv func(string) string, std
 	}
 	if err := json.Unmarshal(body, &res); err != nil {
 		return fmt.Errorf("decode send response: %w", err)
+	}
+	fmt.Fprintf(stdout, "%s %s\n", res.ID, res.Status)
+	return nil
+}
+
+// keysCLI manages API keys over the admin-scoped API: list (no secrets),
+// create (the plaintext key is printed once, to stdout, for the operator
+// running the command), and revoke by id.
+func keysCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if len(args) == 0 {
+		return errors.New("usage: herald keys list | herald keys create --name N --scopes send,read | herald keys revoke <id>")
+	}
+	c, err := newAPIClient(getenv)
+	if err != nil {
+		return err
+	}
+	if hc != nil {
+		c.hc = hc
+	}
+	do := func(method, path string, body []byte) ([]byte, int, error) {
+		var rdr io.Reader
+		if body != nil {
+			rdr = bytes.NewReader(body)
+		}
+		req, err := http.NewRequestWithContext(ctx, method, c.base+path, rdr)
+		if err != nil {
+			return nil, 0, err
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		return c.do(req)
+	}
+	switch args[0] {
+	case "list":
+		body, status, err := do(http.MethodGet, "/v1/api-keys", nil)
+		if err != nil {
+			return err
+		}
+		if status != http.StatusOK {
+			return failBody(body)
+		}
+		var list struct {
+			Data []struct {
+				ID        string   `json:"id"`
+				Name      string   `json:"name"`
+				Prefix    string   `json:"prefix"`
+				Scopes    []string `json:"scopes"`
+				CreatedAt string   `json:"created_at"`
+				RevokedAt string   `json:"revoked_at"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &list); err != nil {
+			return fmt.Errorf("decode api keys: %w", err)
+		}
+		for _, k := range list.Data {
+			line := fmt.Sprintf("%s %s %s scopes=%s created=%s", k.ID, k.Prefix, k.Name, strings.Join(k.Scopes, ","), k.CreatedAt)
+			if k.RevokedAt != "" {
+				line += " revoked=" + k.RevokedAt
+			}
+			fmt.Fprintln(stdout, line)
+		}
+		return nil
+	case "create":
+		f, err := parseFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		if f["name"] == "" || f["scopes"] == "" {
+			return errors.New("keys create needs --name and --scopes (usage: herald keys create --name N --scopes send,read)")
+		}
+		var scopes []string
+		for _, s := range strings.Split(f["scopes"], ",") {
+			if s = strings.TrimSpace(s); s != "" {
+				scopes = append(scopes, s)
+			}
+		}
+		raw, _ := json.Marshal(map[string]any{"name": f["name"], "scopes": scopes})
+		body, status, err := do(http.MethodPost, "/v1/api-keys", raw)
+		if err != nil {
+			return err
+		}
+		if status != http.StatusCreated {
+			return failBody(body)
+		}
+		var res struct {
+			ID     string `json:"id"`
+			Prefix string `json:"prefix"`
+			Key    string `json:"key"`
+		}
+		if err := json.Unmarshal(body, &res); err != nil {
+			return fmt.Errorf("decode create key response: %w", err)
+		}
+		if res.Key == "" {
+			return errors.New("create key response carried no key; refusing to print a partial result")
+		}
+		fmt.Fprintf(stdout, "%s %s\n%s\n", res.ID, res.Prefix, res.Key)
+		return nil
+	case "revoke":
+		if len(args) != 2 || args[1] == "" {
+			return errors.New("usage: herald keys revoke <id>")
+		}
+		body, status, err := do(http.MethodDelete, "/v1/api-keys/"+url.PathEscape(args[1]), nil)
+		if err != nil {
+			return err
+		}
+		if status != http.StatusNoContent {
+			return failBody(body)
+		}
+		fmt.Fprintf(stdout, "revoked %s\n", args[1])
+		return nil
+	default:
+		return fmt.Errorf("unknown keys command %q; use list, create or revoke", args[0])
+	}
+}
+
+// webhooksCLI replays deliveries to one endpoint in bulk via
+// POST /v1/webhook-endpoints/{id}/replay. Status and the created_at window
+// are optional filters the server validates; --dry-run previews the match
+// count (200) without replaying, a real replay answers 202.
+func webhooksCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	const useReplay = "usage: herald webhooks replay <endpoint-id> [--status failed|delivered|retrying|pending] [--after <RFC3339>] [--before <RFC3339>] [--dry-run]"
+	if len(args) == 0 || args[0] != "replay" {
+		if len(args) > 0 {
+			return fmt.Errorf("unknown webhooks command %q\n%s", args[0], useReplay)
+		}
+		return errors.New(useReplay)
+	}
+	if len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {
+		return errors.New(useReplay)
+	}
+	endpoint := args[1]
+	payload := map[string]any{}
+	for i := 2; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.TrimPrefix(a, "--"), "", false
+		if n, v, found := strings.Cut(name, "="); found {
+			name, val, hasVal = n, v, true
+		}
+		switch name {
+		case "dry-run":
+			if hasVal {
+				return fmt.Errorf("--dry-run takes no value\n%s", useReplay)
+			}
+			payload["dry_run"] = true
+		case "status", "after", "before":
+			if !hasVal {
+				if i+1 >= len(args) {
+					return fmt.Errorf("--%s needs a value\n%s", name, useReplay)
+				}
+				i++
+				val = args[i]
+			}
+			if val == "" {
+				return fmt.Errorf("--%s needs a value\n%s", name, useReplay)
+			}
+			payload[name] = val
+		default:
+			return fmt.Errorf("unknown flag %q\n%s", a, useReplay)
+		}
+	}
+	raw, _ := json.Marshal(payload)
+	c, err := newAPIClient(getenv)
+	if err != nil {
+		return err
+	}
+	if hc != nil {
+		c.hc = hc
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/webhook-endpoints/"+url.PathEscape(endpoint)+"/replay", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	body, status, err := c.do(req)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusAccepted && status != http.StatusOK {
+		return failBody(body)
+	}
+	var res struct {
+		Matched   int  `json:"matched"`
+		Replayed  int  `json:"replayed"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return fmt.Errorf("decode bulk replay response: %w", err)
+	}
+	line := fmt.Sprintf("matched=%d replayed=%d truncated=%t", res.Matched, res.Replayed, res.Truncated)
+	if payload["dry_run"] == true {
+		line += " (dry run)"
+	}
+	fmt.Fprintln(stdout, line)
+	return nil
+}
+
+// replayCLI re-queues one webhook delivery via
+// POST /v1/webhook-deliveries/{id}/replay and prints the new delivery id.
+func replayCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	if len(args) != 1 || args[0] == "" {
+		return errors.New("usage: herald replay <delivery-id>")
+	}
+	c, err := newAPIClient(getenv)
+	if err != nil {
+		return err
+	}
+	if hc != nil {
+		c.hc = hc
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/webhook-deliveries/"+url.PathEscape(args[0])+"/replay", nil)
+	if err != nil {
+		return err
+	}
+	body, status, err := c.do(req)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusAccepted {
+		return failBody(body)
+	}
+	var res struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return fmt.Errorf("decode replay response: %w", err)
 	}
 	fmt.Fprintf(stdout, "%s %s\n", res.ID, res.Status)
 	return nil

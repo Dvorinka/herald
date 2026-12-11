@@ -135,6 +135,14 @@ func (s *Store) DeleteProvider(ctx context.Context, projectID, providerID string
 	if err != nil {
 		return fmt.Errorf("count domains using provider: %w", err)
 	}
+	if inUse == 0 {
+		// A provider serving as its project's default is in use too; the
+		// FK RESTRICT backs this check against a concurrent set.
+		err = s.db.QueryRow(ctx, `SELECT count(*) FROM projects WHERE id = $1 AND default_provider_id = $2`, projectID, providerID).Scan(&inUse)
+		if err != nil {
+			return fmt.Errorf("count project default using provider: %w", err)
+		}
+	}
 	if inUse > 0 {
 		return ErrProviderInUse
 	}

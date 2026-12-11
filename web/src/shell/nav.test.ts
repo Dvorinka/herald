@@ -9,6 +9,7 @@ describe("routeForId", () => {
     expect(routeForId("we_3Kp8wQ2nHk3c")).toBe("webhooks/we_3Kp8wQ2nHk3c");
     expect(routeForId("dom_3Kp8wQ2nHk3c")).toBe("domains/dom_3Kp8wQ2nHk3c");
     expect(routeForId("pv_3SmtpRelay9Qw")).toBe("providers/pv_3SmtpRelay9Qw");
+    expect(routeForId("tp_3Kp8wQ2nHk3c")).toBe("templates/tp_3Kp8wQ2nHk3c");
     expect(routeForId("ev_3Kp8wQ2nHk3c")).toBe("events?sel=ev_3Kp8wQ2nHk3c");
     expect(routeForId("wd_3Kp8wQ2nHk3c")).toBe("webhooks?d=wd_3Kp8wQ2nHk3c");
   });

@@ -116,6 +116,10 @@ func TestSendValidationCatchesInvalidContractInput(t *testing.T) {
 		{"controlled header", func(p map[string]any) { p["headers"] = map[string]string{"From": "evil@example.com"} }, "invalid_header"},
 		{"malformed header name", func(p map[string]any) { p["headers"] = map[string]string{"Bad Header": "x"} }, "invalid_header"},
 		{"header newline", func(p map[string]any) { p["headers"] = map[string]string{"X-Test": "one\ntwo"} }, "invalid_header"},
+		{"malformed list-unsubscribe", func(p map[string]any) { p["headers"] = map[string]string{"List-Unsubscribe": "https://example.com/u"} }, "invalid_header"},
+		{"bad list-unsubscribe-post", func(p map[string]any) {
+			p["headers"] = map[string]string{"List-Unsubscribe-Post": "List-Unsubscribe=Two"}
+		}, "invalid_header"},
 		{"subject newline", func(p map[string]any) { p["subject"] = "one\ntwo" }, "invalid_subject"},
 	}
 	for _, tc := range cases {
