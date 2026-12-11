@@ -41,6 +41,8 @@ export function emailJourney(e: Email, events: Ev[]): JourneyStep[] {
       return [accepted, end("sup", "Suppressed", "suppressed", "argent", "not sent"), pend("sent", "Sent"), pend("del", "Delivered")];
     case "canceled":
       return [accepted, end("can", "Canceled", "canceled", "argent"), pend("sent", "Sent"), pend("del", "Delivered")];
+    case "test":
+      return [accepted, end("tst", "Test mode", "test", "azure", "never handed to a provider"), pend("sent", "Sent"), pend("del", "Delivered")];
     case "failed":
       return [accepted, checked, end("fail", "Failed", "failed", "gules", time("email.failed")), pend("del", "Delivered")];
     case "delayed":
@@ -96,6 +98,13 @@ function Diagnosis({ e, events }: { e: Email; events: Ev[] }) {
     return (
       <Notice tincture="argent" status="suppressed" title="herald did not send this">
         {to} is on the suppression list, so herald stopped before the provider. Sending to it again would hurt your reputation.
+      </Notice>
+    );
+  }
+  if (e.status === "test") {
+    return (
+      <Notice tincture="azure" status="test" title="herald did not send this">
+        This email was accepted with a test-mode key. herald recorded it here in the sandbox and never handed it to a provider.
       </Notice>
     );
   }
