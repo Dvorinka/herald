@@ -75,7 +75,10 @@ creation instead of login.
 Successful bootstrap and login responses return the `GET /v1/me` shape and set
 two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
 (`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
-read it). Both are `Secure` when herald is served over HTTPS. A
+read it). Both are `Secure` when herald is served over HTTPS; because herald's
+own listener is plain HTTP behind a TLS-terminating proxy, operators declare
+that deployment with `HERALD_SECURE_COOKIES=true` rather than herald trusting
+forwarded-proto headers implicitly. A
 mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
 token bound to that session. Passwords are stored only as Argon2id hashes. The
@@ -135,6 +138,20 @@ object. A user who has never set preferences reads the defaults (`system`,
 `comfortable`, empty). The dashboard applies the server theme and time zone
 on load and saves theme changes back here; `localStorage` remains only the
 pre-paint cache.
+
+`GET /v1/me/preferences` and `PUT /v1/me/preferences` (v0.2) store the
+signed-in user's personal dashboard preferences - a closed key set:
+`theme` (`system` | `light` | `dark`), `density` (`comfortable` |
+`compact`) and `timezone` (an IANA name such as `Europe/Prague`, or empty
+for the browser's zone). They are session-cookie operations only (API keys
+get `401`), `PUT` also needs the CSRF header, and `PUT` merges the fields
+it is given - omitted fields keep their values - then returns the full
+object. A user who has never set preferences reads the defaults (`system`,
+`comfortable`, empty). The dashboard applies the server theme, density and
+time zone on load and saves theme and density changes back here; `density`
+swaps the list row token (`compact` rows are 44 px against the 56 px default,
+phones always comfortable) via a `data-density` attribute on the document.
+`localStorage` remains only the pre-paint cache.
 
 ## Outbound
 

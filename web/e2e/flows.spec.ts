@@ -13,6 +13,21 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
+test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+  const comfortable = await page.locator(".table tbody tr").first().boundingBox();
+  await page.getByTestId("density-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+  const compact = await page.locator(".table tbody tr").first().boundingBox();
+  expect(comfortable?.height).toBe(56);
+  expect(compact?.height).toBe(44);
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+  await page.getByTestId("density-toggle").click();
+  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+});
+
 test("create an API key, store it once, then revoke it", async ({ page }) => {
   const name = `E2E sender ${Date.now().toString(36)}`;
   await page.goto(`${P}/api-keys`);

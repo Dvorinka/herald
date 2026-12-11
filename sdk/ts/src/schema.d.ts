@@ -1173,6 +1173,22 @@ export interface components {
             };
             projects: components["schemas"]["Project"][];
         };
+        Preferences: {
+            /** @enum {string} */
+            theme: "system" | "light" | "dark";
+            /** @enum {string} */
+            density: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone: string;
+        };
+        PreferencesUpdate: {
+            /** @enum {string} */
+            theme?: "system" | "light" | "dark";
+            /** @enum {string} */
+            density?: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone?: string;
+        };
         Project: {
             id: string;
             slug: string;
@@ -2056,22 +2072,6 @@ export interface components {
         ProjectRateLimitsUpdate: {
             key_per_minute?: number | null;
             project_per_minute?: number | null;
-        };
-        Preferences: {
-            /** @enum {string} */
-            theme: "system" | "light" | "dark";
-            /** @enum {string} */
-            density: "comfortable" | "compact";
-            /** @description IANA time zone name, or empty for the browser's zone */
-            timezone: string;
-        };
-        PreferencesUpdate: {
-            /** @enum {string} */
-            theme?: "system" | "light" | "dark";
-            /** @enum {string} */
-            density?: "comfortable" | "compact";
-            /** @description IANA time zone name, or empty for the browser's zone */
-            timezone?: string;
         };
     };
     responses: {

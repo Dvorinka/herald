@@ -20,6 +20,11 @@ type config struct {
 	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
+	mxAddr                  string     // HERALD_SMTP_MX_ADDR; empty disables the MX listener
+	mxDomain                string     // HERALD_SMTP_MX_DOMAIN, default localhost
+	mxTLSCertFile           string     // HERALD_SMTP_MX_TLS_CERT_FILE
+	mxTLSKeyFile            string     // HERALD_SMTP_MX_TLS_KEY_FILE
+	secureCookies           bool       // HERALD_SECURE_COOKIES, for HTTPS terminated at a reverse proxy
 	trustedProxies          []string   // HERALD_TRUSTED_PROXIES, comma-separated reverse-proxy IPs/CIDRs
 
 	rateLimitKeyPerMinute     int // HERALD_RATE_LIMIT_KEY_PER_MINUTE, default 600, 0 disables
@@ -81,6 +86,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 		submissionDomain: getenv("HERALD_SUBMISSION_DOMAIN"), submissionCertFile: getenv("HERALD_SUBMISSION_TLS_CERT_FILE"),
 		submissionKeyFile: getenv("HERALD_SUBMISSION_TLS_KEY_FILE"),
 		sesTopicARN:       strings.TrimSpace(getenv("HERALD_SES_SNS_TOPIC_ARN")),
+		mxAddr:            getenv("HERALD_SMTP_MX_ADDR"), mxDomain: getenv("HERALD_SMTP_MX_DOMAIN"),
+		mxTLSCertFile: getenv("HERALD_SMTP_MX_TLS_CERT_FILE"), mxTLSKeyFile: getenv("HERALD_SMTP_MX_TLS_KEY_FILE"),
+	}
+	if c.mxDomain == "" {
+		c.mxDomain = "localhost"
+	}
+	if (c.mxTLSCertFile == "") != (c.mxTLSKeyFile == "") {
+		return config{}, errors.New("HERALD_SMTP_MX_TLS_CERT_FILE and HERALD_SMTP_MX_TLS_KEY_FILE must be set together")
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)
@@ -120,6 +133,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	c.trustedProxies = trustedProxies
 	if c.addr == "" {
 		c.addr = ":8080"
+	}
+	if v := getenv("HERALD_SECURE_COOKIES"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return config{}, fmt.Errorf("HERALD_SECURE_COOKIES %q is not a boolean", v)
+		}
+		c.secureCookies = b
 	}
 	if c.databaseURL == "" {
 		return c, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
