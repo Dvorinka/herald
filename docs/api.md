@@ -350,6 +350,25 @@ contacts with an explicit subscription row in that state (an unsubscribe conditi
 never matches contacts that simply have no row). Unknown keys or operators answer
 `400 invalid_request`. Segment/topic writes need `admin`; reads and previews need `read`.
 
+- `GET /v1/broadcasts`, `POST /v1/broadcasts`, `GET /v1/broadcasts/:id` — a broadcast is
+  `{ "name", "template_id", "from", "segment_id"?, "topic_id"?, "scheduled_at"? }`
+  (at least one audience required). The `from` domain must be a verified, sending-enabled
+  domain in the project, or creation answers `422 domain_not_verified`. Reads carry live
+  stats: recipients reached, suppressed, failed-to-render, and queued/sent/delivered/
+  bounced/complained counts derived from the fan-out ledger and email statuses
+- `POST /v1/broadcasts/:id/start|pause|resume|cancel` — `409 broadcast_state_conflict`
+  when the action does not fit the current status. Pausing or canceling stops fan-out
+  between batches; emails already queued still send
+
+Broadcasts fan out in batches through the same send path as `POST /v1/emails`: suppressed
+contacts are recorded without an email, each send renders the template's current version
+with the contact's properties (plus `email`) as variables, and a contact missing a
+variable is recorded as a failed send instead of blocking the batch. Broadcast emails
+carry the tag `broadcast` set to the broadcast id and the `X-Herald-Broadcast-ID` header.
+Fan-out runs in small batches on a one-second loop, so transactional sends are never
+queued behind a whole broadcast. `broadcast.started` fires when fan-out begins (manual
+start or the scheduled time) and `broadcast.completed` when the audience is exhausted.
+
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`

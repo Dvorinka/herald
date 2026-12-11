@@ -434,10 +434,10 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 - [ ] One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) on every marketing send
 
 **Broadcasts**
-- [ ] Broadcast = template + segment + topic + schedule
-- [ ] Throttled fan-out (per-provider send rate), pause / resume / cancel
-- [ ] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked
-- [ ] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes
+- [x] Broadcast = template + segment + topic + schedule
+- [x] Throttled fan-out (per-provider send rate), pause / resume / cancel
+- [ ] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked — sent/delivered/bounced/complained/suppressed shipped; unsubscribed and tracking counts land with the preference center/tracking
+- [ ] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes — verified-domain block shipped; spike warning pending
 
 **Triggered sends** (simple, not a workflow engine)
 - [ ] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…

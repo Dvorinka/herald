@@ -31,6 +31,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/broadcast"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
@@ -189,6 +190,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
+	go broadcast.New(b.store, log).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain and webhook
