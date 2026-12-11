@@ -33,8 +33,15 @@ export function useStats(range: Schemas["StatsRange"]) {
 export function useEmails(filter: {
   status?: Schemas["EmailStatus"] | undefined;
   q?: string | undefined;
+  tag?: string | undefined;
+  to?: string | undefined;
   from?: string | undefined;
   domain?: string | undefined;
+  provider?: string | undefined;
+  subject?: string | undefined;
+  id?: string | undefined;
+  after?: string | undefined;
+  before?: string | undefined;
 }) {
   const p = useProject();
   return useInfiniteQuery({
@@ -49,8 +56,15 @@ export function useEmails(filter: {
               cursor: pageParam,
               status: filter.status,
               q: filter.q || undefined,
+              tag: filter.tag || undefined,
+              to: filter.to || undefined,
               from: filter.from || undefined,
               domain: filter.domain || undefined,
+              provider: filter.provider || undefined,
+              subject: filter.subject || undefined,
+              id: filter.id || undefined,
+              after: filter.after || undefined,
+              before: filter.before || undefined,
             },
           },
         }),
@@ -112,6 +126,10 @@ export function useInboundList(filter: {
   status?: Schemas["InboundStatus"] | undefined;
   from?: string | undefined;
   to?: string | undefined;
+  subject?: string | undefined;
+  after?: string | undefined;
+  before?: string | undefined;
+  q?: string | undefined;
 }) {
   const p = useProject();
   return useInfiniteQuery({
@@ -127,6 +145,10 @@ export function useInboundList(filter: {
               status: filter.status,
               from: filter.from || undefined,
               to: filter.to || undefined,
+              subject: filter.subject || undefined,
+              after: filter.after || undefined,
+              before: filter.before || undefined,
+              q: filter.q || undefined,
             },
           },
         }),

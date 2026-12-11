@@ -1,4 +1,4 @@
-import { ArrowUp, Search, Send } from "lucide-react";
+import { ArrowUp, Send } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
@@ -8,8 +8,10 @@ import { useEmailPulse, useEmails, useStats } from "@/api/queries";
 import { TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark, Pennant } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { formatHour, formatNumber, formatRelative } from "@/lib/format";
+import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import type { Tincture } from "@/lib/status";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -64,17 +66,34 @@ export default function Emails() {
   const q = params.get("q") ?? "";
   const from = params.get("from") ?? "";
   const domain = params.get("domain") ?? "";
-  const [draft, setDraft] = useState(q);
-  const [fromDraft, setFromDraft] = useState(from);
-  const [domainDraft, setDomainDraft] = useState(domain);
+  const tokenParam = (key: string) => params.get(key) ?? "";
+  const tag = tokenParam("tag");
+  const to = tokenParam("to");
+  const provider = tokenParam("provider");
+  const subject = tokenParam("subject");
+  const id = tokenParam("id");
+  const after = tokenParam("after");
+  const before = tokenParam("before");
   const search = useRef<HTMLInputElement>(null);
-  const emails = useEmails({ status, q, from: from || undefined, domain: domain || undefined });
+  const emails = useEmails({
+    status,
+    q,
+    tag: tag || undefined,
+    to: to || undefined,
+    from: from || undefined,
+    domain: domain || undefined,
+    provider: provider || undefined,
+    subject: subject || undefined,
+    id: id || undefined,
+    after: after || undefined,
+    before: before || undefined,
+  });
   const now = useNow(60_000);
   const rows = useMemo(() => emails.data?.pages.flatMap((p) => p.data) ?? [], [emails.data]);
 
   // New arrivals wait behind a button so rows never move under the cursor.
   // Both reset when the filter changes (adjusted during render, not in an effect).
-  const filterKey = `${status ?? ""}|${q}|${from}|${domain}`;
+  const filterKey = `${status ?? ""}|${q}|${from}|${domain}|${tag}|${to}|${provider}|${subject}|${id}|${after}|${before}`;
   const [seen, setSeen] = useState(filterKey);
   const [since, setSince] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
@@ -115,9 +134,18 @@ export default function Emails() {
     limit: "50",
     ...(status ? { status } : {}),
     ...(q ? { q } : {}),
+    ...(tag ? { tag } : {}),
+    ...(to ? { to } : {}),
     ...(from ? { from } : {}),
     ...(domain ? { domain } : {}),
+    ...(provider ? { provider } : {}),
+    ...(subject ? { subject } : {}),
+    ...(id ? { id } : {}),
+    ...(after ? { after } : {}),
+    ...(before ? { before } : {}),
   });
+  const activeTokens = paramsToTokens(params, EMAIL_QUERY_KEYS);
+  const hasFilters = activeTokens.length > 0 || q !== "";
 
   return (
     <>
@@ -133,65 +161,15 @@ export default function Emails() {
       />
       <Pulse />
       <div className="filterbar">
-        <form
-          className="input search"
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter("q", draft.trim());
-          }}
-        >
-          <Search size={18} className="text-fg-subtle" />
-          <input
-            ref={search}
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => draft.trim() !== q && setFilter("q", draft.trim())}
-            placeholder="Search by id, address, subject or tag"
-            aria-label="Search emails"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
-            data-testid="email-search"
-          />
-          <Kbd>/</Kbd>
-        </form>
-        <form
-          className="input"
-          style={{ width: 250 }}
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter("from", fromDraft.trim());
-          }}
-        >
-          <input
-            value={fromDraft}
-            onChange={(e) => setFromDraft(e.target.value)}
-            onBlur={() => fromDraft.trim() !== from && setFilter("from", fromDraft.trim())}
-            placeholder="From billing@mail.acme.test"
-            aria-label="From address"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
-            data-testid="email-from"
-          />
-        </form>
-        <form
-          className="input"
-          style={{ width: 230 }}
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter("domain", domainDraft.trim());
-          }}
-        >
-          <input
-            value={domainDraft}
-            onChange={(e) => setDomainDraft(e.target.value)}
-            onBlur={() => domainDraft.trim() !== domain && setFilter("domain", domainDraft.trim())}
-            placeholder="Sender domain mail.acme.test"
-            aria-label="Sender domain"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
-            data-testid="email-domain"
-          />
-        </form>
+        <QueryInput
+          key={q}
+          keys={EMAIL_QUERY_KEYS}
+          placeholder="Search, or filter like status:bounced domain:mail.acme.test"
+          ariaLabel="Search emails"
+          testId="email-search"
+          shortcut
+          inputRef={search}
+        />
         <div className="facets basis-full" role="group" aria-label="Status">
           {FACETS.map((f) => (
             <button key={f.label} type="button" className="chip" aria-pressed={(status ?? "") === f.value} onClick={() => setFilter("status", f.value)}>
@@ -216,9 +194,9 @@ export default function Emails() {
       ) : !emails.data ? (
         <Loading rows={6} />
       ) : shown.length === 0 ? (
-        status || q || from || domain ? (
+        hasFilters ? (
           <Empty title="No emails match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</Button>}>
-            Nothing {status ? `with status ${status}` : ""} {q ? `matching “${q}”` : ""} {from ? `from “${from}”` : ""} {domain ? `at domain “${domain}”` : ""}. herald keeps every email it sent, so widen the filter to see more.
+            Nothing {status ? `with status ${status}` : ""} {q ? `matching “${q}”` : ""} {from ? `from “${from}”` : ""} {domain ? `at domain “${domain}”` : ""} {activeTokens.filter((t) => !["status", "from", "domain"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. herald keeps every email it sent, so widen the filter to see more.
           </Empty>
         ) : (
           <Empty title="No emails yet" action={<Button onClick={openSendTest}><Send />Send test email</Button>}>

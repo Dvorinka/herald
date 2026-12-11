@@ -7,6 +7,7 @@ import { useMe } from "@/api/queries";
 import { Blazon, Kbd } from "@/components/brand/marks";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { useProject } from "@/lib/project";
+import { EMAIL_QUERY_KEYS, parseQuery, tokensToParams } from "@/lib/query-syntax";
 import { useTheme } from "@/lib/theme";
 
 import { ALL_NAV, routeForId } from "./nav";
@@ -44,7 +45,17 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
             )}
             {q.trim().length > 1 && !idRoute && (
               <Command.Group heading="Search" className="palette-group-wrap">
-                <Command.Item value={`search emails ${q}`} onSelect={() => go(`/p/${project}/emails?q=${encodeURIComponent(q.trim())}`)} className="palette-item">
+                <Command.Item
+                  value={`search emails ${q}`}
+                  onSelect={() => {
+                    // Same query syntax as the list filter: tokens become params, the rest is q.
+                    const parsed = parseQuery(q.trim(), EMAIL_QUERY_KEYS);
+                    const next = tokensToParams(parsed.tokens);
+                    if (parsed.text) next.set("q", parsed.text);
+                    go(`/p/${project}/emails?${next.toString()}`);
+                  }}
+                  className="palette-item"
+                >
                   <Search size={18} /> <span className="trunc">Emails matching “{q.trim()}”</span><span className="s">Recipient, subject, tag</span>
                 </Command.Item>
               </Command.Group>

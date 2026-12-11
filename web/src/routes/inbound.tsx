@@ -1,12 +1,14 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
 import { useInboundList } from "@/api/queries";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatHour, formatRelative } from "@/lib/format";
+import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
 
@@ -31,9 +33,19 @@ export default function Inbound() {
   const status = isStatus(statusParam) ? statusParam : undefined;
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
-  const [fromDraft, setFromDraft] = useState(from);
-  const [toDraft, setToDraft] = useState(to);
-  const list = useInboundList({ status, from: from || undefined, to: to || undefined });
+  const subject = params.get("subject") ?? "";
+  const after = params.get("after") ?? "";
+  const before = params.get("before") ?? "";
+  const q = params.get("q") ?? "";
+  const list = useInboundList({
+    status,
+    from: from || undefined,
+    to: to || undefined,
+    subject: subject || undefined,
+    after: after || undefined,
+    before: before || undefined,
+    q: q || undefined,
+  });
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
@@ -49,7 +61,14 @@ export default function Inbound() {
     ...(status ? { status } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
+    ...(subject ? { subject } : {}),
+    ...(after ? { after } : {}),
+    ...(before ? { before } : {}),
+    ...(q ? { q } : {}),
   });
+  const activeTokens = paramsToTokens(params, INBOUND_QUERY_KEYS);
+  const hasFilters = activeTokens.length > 0 || q !== "";
+  const onlyFailed = status === "failed" && !from && !to && !subject && !after && !before && !q;
 
   return (
     <>
@@ -59,44 +78,13 @@ export default function Inbound() {
         actions={<CurlButton path={`/v1/inbound?${query.toString()}`} />}
       />
       <div className="filterbar">
-        <form
-          className="input"
-          style={{ width: 260 }}
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter("from", fromDraft.trim());
-          }}
-        >
-          <input
-            value={fromDraft}
-            onChange={(e) => setFromDraft(e.target.value)}
-            onBlur={() => fromDraft.trim() !== from && setFilter("from", fromDraft.trim())}
-            placeholder="From morgan.diaz@example.net"
-            aria-label="From address"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
-            data-testid="inbound-from"
-          />
-        </form>
-        <form
-          className="input"
-          style={{ width: 240 }}
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            setFilter("to", toDraft.trim());
-          }}
-        >
-          <input
-            value={toDraft}
-            onChange={(e) => setToDraft(e.target.value)}
-            onBlur={() => toDraft.trim() !== to && setFilter("to", toDraft.trim())}
-            placeholder="To billing@in.acme.test"
-            aria-label="To address"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
-            data-testid="inbound-to"
-          />
-        </form>
+        <QueryInput
+          key={q}
+          keys={INBOUND_QUERY_KEYS}
+          placeholder="Search, or filter like from:morgan.diaz@example.net subject:invoice"
+          ariaLabel="Search inbound messages"
+          testId="inbound-search"
+        />
         <div className="facets" role="group" aria-label="Status">
           {FACETS.map((f) => (
             <button
@@ -119,11 +107,11 @@ export default function Inbound() {
       ) : !list.data ? (
         <Loading rows={6} />
       ) : rows.length === 0 ? (
-        status || from || to ? (
-          <Empty title={status === "failed" && !from && !to ? "Nothing failed" : `No ${status ?? "matching"} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
-            {status === "failed" && !from && !to
+        hasFilters ? (
+          <Empty title={onlyFailed ? "Nothing failed" : `No ${status ?? "matching"} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
+            {onlyFailed
               ? "Every message herald received was parsed and routed."
-              : `Nothing ${status ? `with status ${status}` : ""} ${from ? `from “${from}”` : ""} ${to ? `to “${to}”` : ""}. Widen the filter to see every message herald received.`}
+              : `Nothing ${status ? `with status ${status}` : ""} ${from ? `from “${from}”` : ""} ${to ? `to “${to}”` : ""} ${q ? `matching “${q}”` : ""} ${activeTokens.filter((t) => !["status", "from", "to"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. Widen the filter to see every message herald received.`}
           </Empty>
         ) : (
           <Empty title="No inbound mail yet">
