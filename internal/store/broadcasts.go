@@ -35,14 +35,17 @@ type Broadcast struct {
 }
 
 type BroadcastStats struct {
-	Recipients int
-	Suppressed int
-	Failed     int
-	Pending    int
-	Sent       int
-	Delivered  int
-	Bounced    int
-	Complained int
+	Recipients   int
+	Suppressed   int
+	Failed       int
+	Pending      int
+	Sent         int
+	Delivered    int
+	Bounced      int
+	Complained   int
+	Unsubscribed int
+	Opened       int
+	Clicked      int
 }
 
 const broadcastColumns = `id, project_id, name, template_id, from_address, segment_id, topic_id, status, scheduled_at, created_at, updated_at`
@@ -88,6 +91,27 @@ func (s *Store) broadcastStats(ctx context.Context, q interface {
 		FROM broadcast_sends bs LEFT JOIN emails e ON e.id = bs.email_id
 		WHERE bs.broadcast_id = $1`, broadcastID,
 	).Scan(&st.Recipients, &st.Suppressed, &st.Failed, &st.Pending, &st.Sent, &st.Delivered, &st.Bounced, &st.Complained)
+	if err != nil {
+		return BroadcastStats{}, fmt.Errorf("broadcast stats: %w", err)
+	}
+	// Engagement counts join the ledger to the immutable event log.
+	// Opens/clicks count human events only (bot-flagged hits excluded);
+	// unsubscribed counts distinct recipients now holding any explicit
+	// unsubscribed row.
+	err = q.QueryRow(ctx, `
+		SELECT
+			(SELECT count(DISTINCT bs.contact_id) FROM broadcast_sends bs
+				WHERE bs.broadcast_id = $1 AND EXISTS (
+					SELECT 1 FROM subscriptions s
+					WHERE s.contact_id = bs.contact_id AND s.status = 'unsubscribed')),
+			(SELECT count(*) FROM events ev JOIN broadcast_sends bs ON bs.email_id = ev.subject_id
+				WHERE bs.broadcast_id = $1 AND ev.type = 'email.opened'
+					AND coalesce(ev.data->>'bot', 'false') <> 'true'),
+			(SELECT count(*) FROM events ev JOIN broadcast_sends bs ON bs.email_id = ev.subject_id
+				WHERE bs.broadcast_id = $1 AND ev.type = 'email.clicked'
+					AND coalesce(ev.data->>'bot', 'false') <> 'true')`,
+		broadcastID,
+	).Scan(&st.Unsubscribed, &st.Opened, &st.Clicked)
 	if err != nil {
 		return BroadcastStats{}, fmt.Errorf("broadcast stats: %w", err)
 	}

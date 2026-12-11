@@ -357,8 +357,9 @@ bot-flagged opens/clicks never count. Unknown keys or operators answer
   `{ "name", "template_id", "from", "segment_id"?, "topic_id"?, "scheduled_at"? }`
   (at least one audience required). The `from` domain must be a verified, sending-enabled
   domain in the project, or creation answers `422 domain_not_verified`. Reads carry live
-  stats: recipients reached, suppressed, failed-to-render, and queued/sent/delivered/
-  bounced/complained counts derived from the fan-out ledger and email statuses
+  stats: recipients reached, suppressed, failed-to-render, queued/sent/delivered/
+  bounced/complained counts from the ledger and email statuses, recipients now holding
+  an unsubscribed row, and human (non-bot) opened/clicked event counts
 - `POST /v1/broadcasts/:id/start|pause|resume|cancel` — `409 broadcast_state_conflict`
   when the action does not fit the current status. Pausing or canceling stops fan-out
   between batches; emails already queued still send
