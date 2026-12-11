@@ -47,6 +47,8 @@ export interface ProjectStore {
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
   retention: S["RetentionSettings"];
+  record: S["ProjectRecord"];
+  providers: S["Provider"][];
 }
 
 export const me: S["Me"] = {
@@ -610,6 +612,8 @@ function emptyStore(project: S["Project"]): ProjectStore {
     extraRecipients: new Map(),
     outcomes: new Map(),
     retention: { inbound_days: 90, outbound_days: 30 },
+    record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, created_at: iso(T0 - 30 * DAY) },
+    providers: [],
   };
 }
 
@@ -622,6 +626,11 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
   seedWebhooks(s);
+  // Seeded last, so the provider ids do not shift the deterministic ids above.
+  const ses: S["Provider"] = { id: newId("pv_"), name: "Amazon SES", type: "ses", region: "eu-west-1", credentials_set: true, created_at: iso(T0 - 90 * DAY), updated_at: iso(T0 - 90 * DAY) };
+  const mta: S["Provider"] = { id: newId("pv_"), name: "Local MTA", type: "smtp", host: "mailpit", port: 1025, security: "none", credentials_set: false, created_at: iso(T0 - 60 * DAY), updated_at: iso(T0 - 60 * DAY) };
+  s.providers = [ses, mta];
+  s.record.default_provider_id = ses.id;
   return s;
 }
 

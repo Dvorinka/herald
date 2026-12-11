@@ -117,10 +117,12 @@ row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
 
 The dashboard Settings screen is built on these reads plus project info from
-`GET /v1/me` and the retention windows above: the Project tab is read-only,
-the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
-(`admin` scope), and the Audit tab pages `GET /v1/events` newest first with
-the `type` filter.
+`GET /v1/me` and the retention windows above: the Project tab shows the
+`/v1/me` info and edits the project default provider (`GET /v1/providers`
+plus `GET`/`PATCH /v1/projects/:slug`, `admin` scope; non-admin roles see a
+note instead of the form), the Retention tab reads and patches
+`GET`/`PATCH /v1/settings/retention` (`admin` scope), and the Audit tab pages
+`GET /v1/events` newest first with the `type` filter.
 
 ## Suppressions
 

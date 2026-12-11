@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
-import { retentionBody, retentionInvalid } from "./settings";
+import { defaultProviderBody, retentionBody, retentionInvalid } from "./settings";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import { fuseDays, slots } from "./webhooks";
@@ -88,5 +88,18 @@ describe("retentionBody", () => {
     expect(retentionBody(cur, "", "30")).toBeNull();
     expect(retentionInvalid("90", "30")).toBe(false);
     expect(retentionInvalid("abc", "30")).toBe(true);
+  });
+});
+
+describe("defaultProviderBody", () => {
+  it("maps the select choice onto the PATCH fields", () => {
+    expect(defaultProviderBody(null, "pv_1")).toEqual({ default_provider_id: "pv_1" });
+    expect(defaultProviderBody("pv_1", "")).toEqual({ default_provider_id: null });
+    expect(defaultProviderBody(undefined, "pv_2")).toEqual({ default_provider_id: "pv_2" });
+  });
+  it("is null when the choice matches the saved default", () => {
+    expect(defaultProviderBody(null, "")).toBeNull();
+    expect(defaultProviderBody(undefined, "")).toBeNull();
+    expect(defaultProviderBody("pv_1", "pv_1")).toBeNull();
   });
 });

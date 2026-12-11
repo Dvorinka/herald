@@ -78,7 +78,7 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
 
-test("settings: project info is read-only and the audit log filters by type", async ({ page }) => {
+test("settings: project info shows and the audit log filters by type", async ({ page }) => {
   await page.goto(`${P}/settings`);
   await expect(page.getByTestId("project-info")).toContainText("Acme Billing");
   await expect(page.getByTestId("project-info")).toContainText("prj_1");
@@ -110,4 +110,23 @@ test("settings: retention saves against the API and sticks", async ({ page }) =>
   await page.reload();
   await expect(page.getByTestId("retention-outbound")).toHaveValue("45");
   await expect(inbound).toHaveValue("90");
+});
+
+test("settings: project default provider saves against the API and sticks", async ({ page }) => {
+  await page.goto(`${P}/settings`);
+  const select = page.getByTestId("default-provider");
+  await expect(select).toBeVisible();
+  await expect(select.locator("option:checked")).toContainText("Amazon SES");
+  const save = page.getByTestId("default-provider-save");
+  await expect(save).toBeDisabled();
+  await select.selectOption({ label: "Local MTA (SMTP)" });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("default-provider").locator("option:checked")).toContainText("Local MTA");
+  // Restore the seeded default so other tests see the same project.
+  await page.getByTestId("default-provider").selectOption({ label: "Amazon SES (SES)" });
+  await page.getByTestId("default-provider-save").click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
 });
