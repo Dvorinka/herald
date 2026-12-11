@@ -56,6 +56,8 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 	}
 	out["message_id"] = messageID
 	out["in_reply_to"] = inReplyTo
+	out["reference_ids"] = m.ReferenceIDs
+	out["replied_email_id"] = m.RepliedEmailID
 	var duplicateOf any
 	if m.DuplicateOf != nil {
 		duplicateOf = *m.DuplicateOf

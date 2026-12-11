@@ -144,6 +144,7 @@ func emailJSON(e store.Email) gin.H {
 	for _, k := range keys {
 		headers = append(headers, gin.H{"name": k, "value": e.Headers[k]})
 	}
+	out["message_id"] = e.MessageID
 	out["reply_to"] = e.ReplyTo
 	out["scheduled_at"] = e.ScheduledAt
 	out["sent_at"] = e.SentAt
@@ -598,10 +599,34 @@ func (h *handlers) cancelEmail(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
 }
 
+func (h *handlers) getEmailReplies(c *gin.Context) {
+	projectID, emailID := keyOf(c).ProjectID, c.Param("id")
+	if _, err := h.store.GetEmail(c.Request.Context(), projectID, emailID); errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	} else if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read email for replies", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the email. Try again shortly.")
+		return
+	}
+	msgs, err := h.store.ListInboundReplies(c.Request.Context(), projectID, emailID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "list email replies", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list replies. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, m := range msgs {
+		data = append(data, inboundSummary(m))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
 func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/emails", need(apikey.Send), h.sendEmail)
 	v1.GET("/emails", need(apikey.Read), h.listEmails)
 	v1.GET("/emails/:id", need(apikey.Read), h.getEmail)
+	v1.GET("/emails/:id/replies", need(apikey.Read), h.getEmailReplies)
 	v1.POST("/emails/:id/cancel", need(apikey.Send), h.cancelEmail)
 	v1.POST("/emails/batch", need(apikey.Send), h.sendEmailsBatch)
 }

@@ -5,11 +5,11 @@ import (
 	"encoding/base64"
 	"fmt"
 	"mime"
-	netmail "net/mail"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -121,13 +121,14 @@ func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
 	}
 	fmt.Fprintf(&buf, "Subject: %s\r\n", encodeHeader(e.Subject))
 	fmt.Fprintf(&buf, "Date: %s\r\n", time.Now().UTC().Format(time.RFC1123Z))
-	messageDomain := "herald.local"
-	if a, err := netmail.ParseAddress(e.Sender); err == nil {
-		if at := strings.LastIndex(a.Address, "@"); at >= 0 && at+1 < len(a.Address) {
-			messageDomain = strings.ToLower(a.Address[at+1:])
-		}
+	wireMessageID := e.MessageID
+	if wireMessageID == "" {
+		wireMessageID = messageid.New(e.ID, e.Sender)
 	}
-	fmt.Fprintf(&buf, "Message-ID: <%s@%s>\r\n", e.ID, messageDomain)
+	if !cleanHeader(wireMessageID) {
+		return nil, fmt.Errorf("message id contains a newline")
+	}
+	fmt.Fprintf(&buf, "Message-ID: %s\r\n", wireMessageID)
 	if e.ReplyTo != nil && *e.ReplyTo != "" {
 		fmt.Fprintf(&buf, "Reply-To: %s\r\n", encodeHeader(*e.ReplyTo))
 	}

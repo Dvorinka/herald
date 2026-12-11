@@ -462,8 +462,9 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Actions: webhook (with parsed JSON), forward (re-send via provider with SRS-safe envelope), store-only, drop
 - [ ] Full parse on request: text/html bodies, attachments listed and downloadable individually, inline images
 - [ ] `include: ["raw" | "parsed" | "attachments"]` on inbound webhooks
-- [ ] Threading: link replies to the outbound email they answer; conversation view in UI
-- [ ] Reply detection event `email.replied` on the original outbound message
+- [x] Threading: link replies to the outbound email they answer and expose them through the API
+- [ ] Conversation view in UI
+- [x] Reply detection event `email.replied` on the original outbound message
 - [ ] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself
 - [ ] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
 - [ ] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete
