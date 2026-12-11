@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strconv"
 	"strings"
 )
@@ -17,6 +18,7 @@ type config struct {
 	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
+	trustedProxies          []string   // HERALD_TRUSTED_PROXIES, comma-separated reverse-proxy IPs/CIDRs
 
 	rateLimitKeyPerMinute     int // HERALD_RATE_LIMIT_KEY_PER_MINUTE, default 600, 0 disables
 	rateLimitProjectPerMinute int // HERALD_RATE_LIMIT_PROJECT_PER_MINUTE, default 3000, 0 disables
@@ -33,6 +35,31 @@ type config struct {
 
 	sesTopicARN         string // HERALD_SES_SNS_TOPIC_ARN: the one SNS topic /feedback/ses accepts
 	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
+}
+
+// parseTrustedProxies validates the reverse proxies whose forwarded-client
+// headers herald may trust. Empty means trust none: a directly exposed
+// instance must never let callers spoof their IP with X-Forwarded-For.
+func parseTrustedProxies(raw string) ([]string, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var out []string
+	for _, item := range strings.Split(raw, ",") {
+		item = strings.TrimSpace(item)
+		if item == "" {
+			return nil, errors.New("HERALD_TRUSTED_PROXIES contains an empty item")
+		}
+		if strings.Contains(item, "/") {
+			if _, _, err := net.ParseCIDR(item); err != nil {
+				return nil, fmt.Errorf("HERALD_TRUSTED_PROXIES item %q is not an IP or CIDR", item)
+			}
+		} else if net.ParseIP(item) == nil {
+			return nil, fmt.Errorf("HERALD_TRUSTED_PROXIES item %q is not an IP or CIDR", item)
+		}
+		out = append(out, item)
+	}
+	return out, nil
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -75,6 +102,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 		c.rateLimitProjectPerMinute = n
 	}
+	trustedProxies, err := parseTrustedProxies(getenv("HERALD_TRUSTED_PROXIES"))
+	if err != nil {
+		return c, err
+	}
+	c.trustedProxies = trustedProxies
 	if c.addr == "" {
 		c.addr = ":8080"
 	}

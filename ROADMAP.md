@@ -375,10 +375,10 @@ test, 14-day Invico run on the tagged release).
 - [ ] Importer: pull domains and audience list from a Resend account via its API
 
 **Delivery feedback**
-- [ ] SES feedback ingestion (SNS HTTPS subscription, signature-verified) → delivered/bounced/complained
-- [ ] DSN parsing for SMTP providers: bounce mailbox inbound route → bounce events
-- [ ] Bounce classification (hard / soft / block / unknown) with reason codes
-- [ ] Automatic suppression from provider feedback: complaints, soft-bounce
+- [x] SES feedback ingestion (SNS HTTPS subscription, signature-verified) → delivered/bounced/complained
+- [x] DSN parsing for SMTP providers: bounce mailbox inbound route → bounce events
+- [x] Bounce classification (hard / soft / block / unknown) with reason codes
+- [x] Automatic suppression from provider feedback: complaints, soft-bounce
       thresholds and asynchronous hard bounces per §4.7
 
 **Content**
@@ -398,7 +398,7 @@ test, 14-day Invico run on the tagged release).
 
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
-- [ ] Generated TypeScript SDK (`@herald/sdk`) and Go client package
+- [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
