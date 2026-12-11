@@ -306,6 +306,59 @@ func (s *Store) ListWebhookDeliveries(ctx context.Context, projectID, endpointID
 	return out, next, nil
 }
 
+// ListWebhookDeliveriesByEvent pages every delivery one event fanned out
+// to, across endpoints, newest first. An event this project does not know
+// is ErrNotFound, so a foreign event id is not an empty page.
+func (s *Store) ListWebhookDeliveriesByEvent(ctx context.Context, projectID, eventID, cursor string, limit int) ([]WebhookDelivery, string, error) {
+	var known bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`, projectID, eventID).Scan(&known); err != nil {
+		return nil, "", err
+	}
+	if !known {
+		return nil, "", ErrNotFound
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args := []any{projectID, eventID}
+	where := "project_id = $1 AND event_id = $2"
+	if cursor != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM webhook_deliveries WHERE project_id = $1 AND event_id = $2 AND id = $3)`, projectID, eventID, cursor).Scan(&exists); err != nil {
+			return nil, "", err
+		}
+		if !exists {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, cursor)
+		where += fmt.Sprintf(" AND id < $%d", len(args))
+	}
+	args = append(args, limit+1)
+	rows, err := s.db.Query(ctx, `SELECT `+deliveryColumns+` FROM webhook_deliveries WHERE `+where+`
+		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("list webhook deliveries by event: %w", err)
+	}
+	defer rows.Close()
+	var out []WebhookDelivery
+	for rows.Next() {
+		d, err := scanDelivery(rows)
+		if err != nil {
+			return nil, "", fmt.Errorf("scan webhook delivery: %w", err)
+		}
+		out = append(out, d)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		next = out[limit-1].ID
+		out = out[:limit]
+	}
+	return out, next, nil
+}
+
 func (s *Store) loadActivePreviousWebhookSecrets(ctx context.Context, endpointID string) ([]RotatedWebhookSecret, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT secret_encrypted, expires_at FROM webhook_endpoint_previous_secrets
