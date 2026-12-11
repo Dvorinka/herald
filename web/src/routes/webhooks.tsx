@@ -4,7 +4,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookEndpoints } from "@/api/queries";
+import { useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookDelivery, useWebhookEndpoints } from "@/api/queries";
 import { Swatch, TickStrip } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
@@ -309,7 +309,15 @@ function EndpointView({ ep }: { ep: Endpoint }) {
     });
   const list = deliveries.data?.data ?? [];
   const rows = filter === "failed" ? list.filter((d) => d.status !== "delivered") : list;
-  const selected = list.find((d) => d.id === params.get("d")) ?? rows[0];
+  // Deep links (?d=, e.g. from the Event log inspector) can point past the
+  // newest-200 list loaded above; fetch that one delivery by id instead of
+  // silently selecting the first row. A still-loading, 404, or
+  // other-endpoint result falls back to the first row, as before.
+  const exact = useWebhookDelivery(
+    params.get("d") ?? "",
+    deliveries.data !== undefined && !list.some((d) => d.id === params.get("d")),
+  );
+  const selected = list.find((d) => d.id === params.get("d")) ?? (exact.data?.endpoint_id === ep.id ? exact.data : undefined) ?? rows[0];
   const s = statusOf(ep.status);
   const sendTest = () =>
     test.mutate(ep.id, {

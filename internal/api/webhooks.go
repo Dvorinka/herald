@@ -314,6 +314,19 @@ func (h *handlers) listWebhookDeliveries(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
 }
 
+func (h *handlers) getWebhookDelivery(c *gin.Context) {
+	d, err := h.store.GetWebhookDelivery(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook delivery with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the webhook delivery. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, deliveryJSON(d))
+}
+
 func (h *handlers) replayWebhookDelivery(c *gin.Context) {
 	d, err := h.store.ReplayWebhookDelivery(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -336,5 +349,6 @@ func (h *handlers) registerWebhookRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/webhook-endpoints/:id/rotate-secret", need(apikey.Admin), h.rotateWebhookEndpointSecret)
 	v1.POST("/webhook-endpoints/:id/test", need(apikey.Admin), h.testWebhookEndpoint)
 	v1.GET("/webhook-endpoints/:id/deliveries", need(apikey.Read), h.listWebhookDeliveries)
+	v1.GET("/webhook-deliveries/:id", need(apikey.Read), h.getWebhookDelivery)
 	v1.POST("/webhook-deliveries/:id/replay", need(apikey.Admin), h.replayWebhookDelivery)
 }

@@ -425,6 +425,19 @@ export function useRotateWebhookSecret() {
   });
 }
 
+/** One delivery by id, for deep links (`?d=`) that fall outside the loaded list. No retry: an unknown id is a dead link, not a transient failure. */
+export function useWebhookDelivery(id: string, enabled: boolean) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "delivery", id],
+    enabled: enabled && id !== "",
+    retry: false,
+    queryFn: () =>
+      unwrap(api.GET("/v1/webhook-deliveries/{id}", { params: { header: scoped(p), path: { id } } })),
+    refetchInterval: LIVE,
+  });
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();
@@ -433,6 +446,7 @@ export function useReplayDelivery() {
       unwrap(api.POST("/v1/webhook-deliveries/{id}/replay", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (d) => {
       void qc.invalidateQueries({ queryKey: [p, "deliveries", d.endpoint_id] });
+      void qc.invalidateQueries({ queryKey: [p, "delivery", d.id] });
       void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
     },
   });

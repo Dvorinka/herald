@@ -428,6 +428,7 @@ const routes: Route[] = [
     find(s.endpoints, id, "webhook endpoint");
     return [200, page(s.deliveries.filter((d) => d.endpoint_id === id), url)];
   }],
+  ["GET", /^\/v1\/webhook-deliveries\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).deliveries, id, "delivery")]],
   ["POST", /^\/v1\/webhook-deliveries\/([\w-]+)\/replay$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, attempt(s, find(s.deliveries, id, "delivery"))];

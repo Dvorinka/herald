@@ -168,6 +168,41 @@ test("event log inspector links to the deliveries an event caused", async ({ pag
   await expect(inspector).toContainText("email.bounced");
 });
 
+test("webhooks screen fetches a delivery outside the loaded list by id", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  await table.locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const link = page.getByTestId("event-deliveries").getByRole("link").first();
+  const href = await link.getAttribute("href");
+  // SAFETY: the inspector link is /p/<project>/webhooks/<endpoint>?d=<delivery>; only its two ids are read.
+  const m = /\/webhooks\/([\w-]+)\?d=([\w-]+)$/.exec(href ?? "");
+  expect(m, href ?? "missing inspector link").not.toBeNull();
+  const endpointId = m?.[1] ?? "";
+  const deliveryId = m?.[2] ?? "";
+  // Simulate the delivery sitting beyond the screen's newest-200 list: the
+  // list response drops it, so only the by-id fetch can select it.
+  await page.route(`**/v1/webhook-endpoints/${endpointId}/deliveries*`, async (route) => {
+    const res = await route.fetch();
+    // SAFETY: the mock list answers {data, next_cursor}; only the ids are read to drop the pinned row.
+    const body = (await res.json()) as { data: { id: string }[]; next_cursor: string | null };
+    await route.fulfill({
+      json: { data: body.data.filter((d) => d.id !== deliveryId), next_cursor: body.next_cursor },
+    });
+  });
+  const fetched = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().includes(`/v1/webhook-deliveries/${deliveryId}`),
+  );
+  await link.click();
+  await fetched;
+  const inspector = page.getByTestId("inspector");
+  await expect(inspector).toBeVisible();
+  await expect(inspector).toContainText("email.bounced");
+  // The pinned delivery was delivered on its first attempt; the fallback
+  // first row (a retrying billing delivery) never says this.
+  await expect(inspector).toContainText("Delivered on attempt 1");
+});
+
 test("settings: retention saves against the API and sticks", async ({ page }) => {
   const NW = "/p/northwind/settings?tab=retention";
   await page.goto(NW);
