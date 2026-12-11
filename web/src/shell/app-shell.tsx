@@ -1,4 +1,4 @@
-import { Menu, Moon, Search, Sun } from "lucide-react";
+import { Menu, Moon, Rows3, Search, Sun } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
 
@@ -7,8 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { setDisplayTimeZone } from "@/lib/format";
 import { ProjectContext } from "@/lib/project";
-import { useTheme } from "@/lib/theme";
+import { hydratePreferences, useDensity, useTheme } from "@/lib/theme";
 
 import { ALL_NAV } from "./nav";
 import { ShellContext } from "./shell-context";
@@ -64,6 +65,12 @@ export function AppShell() {
   const [sendTest, setSendTest] = useState(false);
   const [menu, setMenu] = useState(false);
   const { toggle, resolved } = useTheme();
+  const { density, toggle: toggleDensity } = useDensity();
+
+  // Apply the signed-in user's server preferences (theme, density, time zone) once.
+  useEffect(() => {
+    void hydratePreferences().then(setDisplayTimeZone);
+  }, []);
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -131,6 +138,9 @@ export function AppShell() {
               <div className="topbar-actions">
                 <Button variant="ghost" size="icon" aria-label="Search or jump to" onClick={() => setPalette(true)}>
                   <Search />
+                </Button>
+                <Button variant="ghost" size="icon" aria-label={density === "compact" ? "Switch to comfortable density" : "Switch to compact density"} onClick={toggleDensity} data-testid="density-toggle">
+                  <Rows3 />
                 </Button>
                 <Button variant="ghost" size="icon" aria-label={resolved === "dark" ? "Switch to light theme" : "Switch to dark theme"} onClick={toggle} data-testid="theme-toggle">
                   {resolved === "dark" ? <Sun /> : <Moon />}

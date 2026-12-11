@@ -30,7 +30,7 @@ func TestRetentionSweepNullsExpiredBodiesKeepsMetadata(t *testing.T) {
 
 	raw := []byte("Subject: hi\r\n\r\nbody")
 	sha := sha256.Sum256(raw)
-	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil)
+	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,6 +86,68 @@ func TestRetentionSweepNullsExpiredBodiesKeepsMetadata(t *testing.T) {
 	}
 	if res.InboundNulled != 0 || res.OutboundNulled != 0 {
 		t.Fatalf("second sweep = %+v, want 0/0", res)
+	}
+}
+
+func TestRetentionSweepDeletesInboundObjects(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	blobs := newMemBlobs()
+	s := store.New(pool, store.WithBlobStore(blobs))
+	projectID := blobProject(t, s)
+	if _, err := s.SetRetention(ctx, projectID, store.Retention{InboundDays: 0, OutboundDays: 0}); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := []byte("Subject: stored\r\n\r\nbody")
+	sha := sha256.Sum256(raw)
+	obj, _, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if obj.BlobKey == nil || len(blobs.objects) != 1 {
+		t.Fatalf("inbound not object-backed: key=%v objects=%d", obj.BlobKey, len(blobs.objects))
+	}
+	key := *obj.BlobKey
+
+	// A bytea-backed row in the same project expires in the same sweep.
+	raw2 := []byte("Subject: bytea\r\n\r\nbody")
+	sha2 := sha256.Sum256(raw2)
+	pg, _, err := store.New(pool).StoreInboundRaw(ctx, projectID, "push", []string{"in@x.test"}, raw2, sha2[:], sha2[:], nil, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := s.SweepRetentionOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InboundNulled != 2 {
+		t.Fatalf("inbound nulled = %d, want 2 (object + bytea)", res.InboundNulled)
+	}
+	if _, ok := blobs.objects[key]; ok {
+		t.Fatalf("object %q survived the sweep", key)
+	}
+	for _, id := range []string{obj.ID, pg.ID} {
+		if _, err := s.GetInboundRaw(ctx, projectID, id); !errors.Is(err, store.ErrRawExpired) {
+			t.Fatalf("raw after sweep err = %v, want ErrRawExpired", err)
+		}
+	}
+	var rawCol []byte
+	var blobCol *string
+	if err := pool.QueryRow(ctx, `SELECT raw, blob_key FROM inbound_messages WHERE id=$1`, obj.ID).Scan(&rawCol, &blobCol); err != nil {
+		t.Fatal(err)
+	}
+	if rawCol != nil || blobCol != nil {
+		t.Fatalf("row after sweep: raw=%q blob_key=%v, want both NULL", rawCol, blobCol)
+	}
+
+	res, err = s.SweepRetentionOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.InboundNulled != 0 {
+		t.Fatalf("second sweep nulled = %d, want 0", res.InboundNulled)
 	}
 }
 

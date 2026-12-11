@@ -3,17 +3,65 @@ import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEventLog } from "@/api/queries";
-import { Kbd } from "@/components/brand/marks";
+import { useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
+import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";
 import { useListKeys } from "@/lib/keyboard";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 import { routeForId } from "@/shell/nav";
 
 type EventRow = Schemas["Event"];
+type Delivery = Schemas["WebhookDelivery"];
+
+/** ui.md 3.19: the deliveries this event caused, each linking to its inspector. */
+function EventDeliveries({ eventId, onOpen }: { eventId: string; onOpen: () => void }) {
+  const project = useProject();
+  const deliveries = useEventDeliveries(eventId);
+  const endpoints = useWebhookEndpoints();
+  const label = (d: Delivery) => {
+    const ep = endpoints.data?.data.find((e) => e.id === d.endpoint_id);
+    return ep?.description || ep?.url || d.endpoint_id;
+  };
+  return (
+    <section aria-label="Webhook deliveries" data-testid="event-deliveries">
+      <h3 className="mb-2 text-sm font-semibold">Webhook deliveries</h3>
+      {deliveries.isError ? (
+        <p className="subtle text-sm">
+          Could not load deliveries. <button type="button" className="link" onClick={() => void deliveries.refetch()}>Retry</button>
+        </p>
+      ) : !deliveries.data ? (
+        <p className="subtle text-sm">Loading deliveries…</p>
+      ) : deliveries.data.data.length === 0 ? (
+        <p className="subtle text-sm">No webhook deliveries. No endpoint matched this event.</p>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {deliveries.data.data.map((d) => {
+            const last = d.attempts.at(-1);
+            return (
+              <li key={d.id}>
+                <Link
+                  className="link flex items-center gap-2 text-sm"
+                  to={`/p/${project}/webhooks/${d.endpoint_id}?d=${d.id}`}
+                  onClick={onOpen}
+                >
+                  <Mark status={d.status} label="" />
+                  <span className="min-w-0 break-all">{label(d)}</span>
+                  <span className="subtle shrink-0">
+                    {statusOf(d.status).label} · {last?.status_code ?? "-"} · {formatRelative(d.created_at)}
+                  </span>
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
 
 const TYPES: { value: string; label: string }[] = [
   { value: "", label: "All" },
@@ -192,6 +240,7 @@ export default function EventLog() {
               <pre className="max-h-[50vh] overflow-auto rounded-md bg-bg-hover p-3 font-mono text-xs whitespace-pre-wrap break-all" data-testid="event-json">
                 {JSON.stringify(selected, null, 2)}
               </pre>
+              <EventDeliveries eventId={selected.id} onOpen={() => setSelected(null)} />
               <DialogFooter showCloseButton className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0" />
             </>
           )}

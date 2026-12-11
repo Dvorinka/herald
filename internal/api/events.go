@@ -140,7 +140,31 @@ func (h *handlers) streamEvents(c *gin.Context) {
 	}
 }
 
+// listEventDeliveries is ui.md 3.19: the deliveries one event caused,
+// across every endpoint it fanned out to.
+func (h *handlers) listEventDeliveries(c *gin.Context) {
+	ds, next, err := h.store.ListWebhookDeliveriesByEvent(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no event with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list webhook deliveries. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, d := range ds {
+		data = append(data, deliveryJSON(d))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
 func (h *handlers) registerEventRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/events", need(apikey.Read), h.listEvents)
 	v1.GET("/events/stream", need(apikey.Read), h.streamEvents)
+	v1.GET("/events/:id/deliveries", need(apikey.Read), h.listEventDeliveries)
 }

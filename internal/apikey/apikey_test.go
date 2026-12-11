@@ -23,6 +23,26 @@ func TestNew(t *testing.T) {
 	}
 }
 
+func TestNewSourceToken(t *testing.T) {
+	token, prefix, hash := NewSourceToken()
+	if !regexp.MustCompile(`^ins_[a-z2-7]{52}$`).MatchString(token) {
+		t.Fatalf("token %q has the wrong shape", token)
+	}
+	if prefix != token[:8] {
+		t.Fatalf("prefix %q, want the first 8 characters of the token", prefix)
+	}
+	if !bytes.Equal(hash, Hash(token)) || len(hash) != 32 {
+		t.Fatalf("hash is not the SHA-256 of the token")
+	}
+	if Plausible(token) || !PlausibleSourceToken(token) {
+		t.Fatal("a source token must not pass as an API key")
+	}
+	other, _, _ := NewSourceToken()
+	if other == token {
+		t.Fatal("two source tokens collided")
+	}
+}
+
 func TestPlausible(t *testing.T) {
 	for token, want := range map[string]bool{
 		"hk_live_abc":                     true,
