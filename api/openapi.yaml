@@ -2305,7 +2305,12 @@ components:
               properties:
                 code: { type: string }
                 message: { type: string }
-                part: { type: [string, "null"] }
+                part:
+                  type: [string, "null"]
+                  description: >-
+                    The MIME part path (from `parts`) of the first part that
+                    failed to decode, derived at read time; null when no part
+                    carries an error or the raw MIME is gone.
 
     InboundList:
       type: object

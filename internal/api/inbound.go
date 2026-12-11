@@ -70,7 +70,14 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 	out["raw_retention_days"] = m.RawRetentionDays
 	out["raw_present"] = m.RawPresent
 	if m.ParseError != nil {
-		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": nil}
+		var part any
+		for _, p := range parts {
+			if p.Error != nil {
+				part = p.Path
+				break
+			}
+		}
+		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": part}
 	} else {
 		out["error"] = nil
 	}

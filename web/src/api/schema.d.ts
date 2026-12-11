@@ -1378,6 +1378,7 @@ export interface components {
             error?: {
                 code: string;
                 message: string;
+                /** @description The MIME part path (from `parts`) of the first part that failed to decode, derived at read time; null when no part carries an error or the raw MIME is gone. */
                 part?: string | null;
             } | null;
         };

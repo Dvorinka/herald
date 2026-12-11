@@ -233,7 +233,11 @@ exceeds 2 MiB, or the raw body was swept. The same read derives `auth`
 (spf/dkim/dmarc) from the stored message's `Authentication-Results`
 header(s) — first verdict per method, `none` when absent or outside the
 `pass|fail|softfail` vocabulary — and reports `none` across the board once
-the raw body was swept.
+the raw body was swept. When the message failed to parse, `error`
+(`{ code: "parse_failed", message, part }`) names the first part in the
+tree that failed to decode in `part`, derived at read time from the same
+walk; `part` is null when no part carries an error or the raw body was
+swept.
 `GET /v1/inbound/:id/attachments/:part` returns one attachment part — a
 part carrying a filename, addressed by its tree path (e.g. `2`, `1.2`) —
 transfer-decoded, with the part's content type and a `Content-Disposition`
