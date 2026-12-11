@@ -59,7 +59,10 @@ client ──HTTPS──> api (Gin) ──> Postgres (goose migrations, pgx/v5)
 
 Later transports are more goroutines in the same binary, not more services:
 an SMTP listener for the MX and for submission (v0.2), an IMAP poller (v0.4),
-and the `direct` delivery queue (v0.5).
+and the `direct` delivery queue (v0.5). The loops can also run as their own
+process — `herald worker` with `herald serve --no-worker` — for operators who
+want the API and the workers scaled or restarted independently; claims use
+`FOR UPDATE SKIP LOCKED`, so the split needs no extra coordination.
 
 Logging: `slog` JSON. Config: env vars (`.envrc`/direnv locally, compose in
 dev). Migrations: goose, embedded.
