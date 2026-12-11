@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { useProject } from "@/lib/project";
 
-import { api, scoped, unwrap, type Schemas } from "./client";
+import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
 
 // Lists poll at 15 s; the Event log screen tails GET /v1/events/stream
 // instead (see useEventLog).
@@ -377,6 +377,52 @@ export function useEventLog(type: string, subjectId: string, live: boolean) {
     };
   }, [p, qc, type, subjectId, live]);
   return { query, streamState };
+}
+
+export function useCreateWebhook() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateWebhookEndpointRequest"]) =>
+      unwrap(api.POST("/v1/webhook-endpoints", { params: { header: scoped(p) }, body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
+  });
+}
+
+export function useUpdateWebhook() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (arg: { id: string; body: Schemas["UpdateWebhookEndpointRequest"] }) =>
+      unwrap(api.PATCH("/v1/webhook-endpoints/{id}", { params: { header: scoped(p), path: { id: arg.id } }, body: arg.body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
+  });
+}
+
+export function useDeleteWebhook() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/webhook-endpoints/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
+  });
+}
+
+export function useRotateWebhookSecret() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/webhook-endpoints/{id}/rotate-secret", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "webhooks"] }),
+  });
 }
 
 export function useReplayDelivery() {
