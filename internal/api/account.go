@@ -29,6 +29,8 @@ func (h *handlers) listMySessions(c *gin.Context) {
 			"last_seen_at": sess.LastSeenAt,
 			"expires_at":   sess.ExpiresAt,
 			"current":      sess.ID == currentID,
+			"ip_address":   sess.IPAddress,
+			"user_agent":   sess.UserAgent,
 		})
 	}
 	c.JSON(http.StatusOK, gin.H{"sessions": out})

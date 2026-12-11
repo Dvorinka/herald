@@ -29,6 +29,11 @@ type Session struct {
 	ExpiresAt  time.Time
 	LastSeenAt *time.Time
 	RevokedAt  *time.Time
+	// IPAddress and UserAgent are the sign-in provenance recorded at
+	// creation; nil for rows that predate provenance or signed in
+	// without a parseable peer / agent header.
+	IPAddress *string
+	UserAgent *string
 }
 
 type Membership struct {
@@ -143,12 +148,18 @@ func (s *Store) UserByID(ctx context.Context, userID string) (User, error) {
 
 // CreateSession stores only the token hashes and returns the row; both
 // tokens go to cookies and are never persisted.
-func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash, csrfHash []byte, expiresAt time.Time) (Session, error) {
+func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash, csrfHash []byte, expiresAt time.Time, ipAddress, userAgent string) (Session, error) {
 	sess := Session{ID: id.New("ses"), UserID: userID, TokenHash: tokenHash, CSRFHash: csrfHash, ExpiresAt: expiresAt}
+	if ipAddress != "" {
+		sess.IPAddress = &ipAddress
+	}
+	if userAgent != "" {
+		sess.UserAgent = &userAgent
+	}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO sessions (id, user_id, token_hash, csrf_hash, expires_at)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING created_at`, sess.ID, sess.UserID, sess.TokenHash, sess.CSRFHash, sess.ExpiresAt,
+		INSERT INTO sessions (id, user_id, token_hash, csrf_hash, expires_at, ip_address, user_agent)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at`, sess.ID, sess.UserID, sess.TokenHash, sess.CSRFHash, sess.ExpiresAt, sess.IPAddress, sess.UserAgent,
 	).Scan(&sess.CreatedAt)
 	if err != nil {
 		return Session{}, fmt.Errorf("create session: %w", err)
@@ -199,7 +210,7 @@ func (s *Store) RevokeSession(ctx context.Context, sessionID string) error {
 // Expired and revoked rows stay as audit history but are not listed.
 func (s *Store) ListSessionsForUser(ctx context.Context, userID string) ([]Session, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, user_id, token_hash, csrf_hash, created_at, expires_at, last_seen_at, revoked_at
+		SELECT id, user_id, token_hash, csrf_hash, created_at, expires_at, last_seen_at, revoked_at, ip_address, user_agent
 		FROM sessions
 		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
 		ORDER BY created_at DESC`, userID)
@@ -210,7 +221,7 @@ func (s *Store) ListSessionsForUser(ctx context.Context, userID string) ([]Sessi
 	sessions := []Session{}
 	for rows.Next() {
 		var sess Session
-		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt); err != nil {
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt, &sess.IPAddress, &sess.UserAgent); err != nil {
 			return nil, fmt.Errorf("scan session: %w", err)
 		}
 		sessions = append(sessions, sess)

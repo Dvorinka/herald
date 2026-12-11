@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -208,6 +209,26 @@ func meJSON(u store.User, projects []store.Membership, totpEnabled bool) gin.H {
 	}
 }
 
+// peerIP is the TCP peer this sign-in arrived from. RemoteAddr is the
+// address herald accepted the connection from; forwarded headers are
+// never trusted for this fact, so behind a proxy it names the proxy.
+func peerIP(c *gin.Context) string {
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err != nil || net.ParseIP(host) == nil {
+		return ""
+	}
+	return host
+}
+
+// sessionUserAgent is the capped User-Agent recorded with a new session.
+func sessionUserAgent(c *gin.Context) string {
+	ua := strings.TrimSpace(c.GetHeader("User-Agent"))
+	if r := []rune(ua); len(r) > 512 {
+		ua = string(r[:512])
+	}
+	return ua
+}
+
 // openSession creates a session row and sets its cookies. The tokens are
 // returned to the caller only so tests can assert on them; handlers never log them.
 func (h *handlers) openSession(c *gin.Context, userID string) (store.Session, string, error) {
@@ -219,7 +240,7 @@ func (h *handlers) openSession(c *gin.Context, userID string) (store.Session, st
 	if err != nil {
 		return store.Session{}, "", err
 	}
-	sess, err := h.store.CreateSession(c.Request.Context(), userID, tokenHash, csrfHash, time.Now().Add(sessionTTL))
+	sess, err := h.store.CreateSession(c.Request.Context(), userID, tokenHash, csrfHash, time.Now().Add(sessionTTL), peerIP(c), sessionUserAgent(c))
 	if err != nil {
 		return store.Session{}, "", err
 	}

@@ -79,7 +79,12 @@ The signed-in user's own password and sessions are managed the same way
 (session + CSRF; API keys are never accepted):
 
 - `GET /v1/me/sessions` — the user's live sessions, newest first, with the
-  requesting session marked `current`. Tokens are never returned.
+  requesting session marked `current`. Each row also carries `ip_address`
+  and `user_agent` recorded when that session signed in: the IP is the TCP
+  peer herald accepted the sign-in from (a proxy's address when herald sits
+  behind one; forwarded headers are never trusted for it), and the agent is
+  the `User-Agent` header truncated to 512 characters. Both are `null` for
+  sessions created before provenance was recorded. Tokens are never returned.
 - `DELETE /v1/me/sessions/{sessionId}` — revokes one of the user's sessions
   (`404 not_found` for an unknown or other user's id). Revoking the current
   session also clears both cookies, like logout. `204` on success.

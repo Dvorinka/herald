@@ -3,8 +3,10 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Dvorinka/herald/internal/testdb"
 )
@@ -19,6 +21,68 @@ func sessionIDs(t *testing.T, body map[string]any) []string {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// TestSessionProvenance: a session records the TCP peer and User-Agent of
+// the sign-in that created it. An unparseable peer and a missing header
+// record nulls, and a long agent header is truncated to the contract cap.
+func TestSessionProvenance(t *testing.T) {
+	r := New(deps(testdb.New(t)))
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	_ = boot
+
+	loginRaw := func(remoteAddr, ua string) string {
+		req := httptest.NewRequest("POST", "/v1/auth/login", strings.NewReader(testLoginBody))
+		req.Header.Set("Content-Type", "application/json")
+		if ua != "" {
+			req.Header.Set("User-Agent", ua)
+		}
+		req.RemoteAddr = remoteAddr
+		rec := httptest.NewRecorder()
+		r.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("login from %q: %d %s", remoteAddr, rec.Code, rec.Body)
+		}
+		return sessionCookie(t, rec)
+	}
+	withIP := loginRaw("198.51.100.7:443", "SessionProbe/1.0")
+	bare := loginRaw("bogus", "")
+	longAgent := loginRaw("[2001:db8::7]:443", strings.Repeat("u", 600))
+
+	currentRow := func(cookie string) map[string]any {
+		t.Helper()
+		rec, listed, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie, "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("list sessions: %d %s", rec.Code, rec.Body)
+		}
+		for _, item := range listed["sessions"].([]any) {
+			row := item.(map[string]any)
+			if row["current"] == true {
+				return row
+			}
+		}
+		t.Fatalf("no current session in %v", listed)
+		return nil
+	}
+
+	row := currentRow(withIP)
+	if row["ip_address"] != "198.51.100.7" || row["user_agent"] != "SessionProbe/1.0" {
+		t.Fatalf("provenance row = ip %v ua %v, want 198.51.100.7 / SessionProbe/1.0", row["ip_address"], row["user_agent"])
+	}
+	row = currentRow(bare)
+	for _, key := range []string{"ip_address", "user_agent"} {
+		v, ok := row[key]
+		if !ok || v != nil {
+			t.Fatalf("bare %s = %v (present %v), want explicit null", key, v, ok)
+		}
+	}
+	row = currentRow(longAgent)
+	if row["ip_address"] != "2001:db8::7" {
+		t.Fatalf("ipv6 provenance ip = %v, want 2001:db8::7", row["ip_address"])
+	}
+	if ua, _ := row["user_agent"].(string); utf8.RuneCountInString(ua) != 512 {
+		t.Fatalf("long user agent stored as %d runes, want 512", utf8.RuneCountInString(ua))
+	}
 }
 
 func TestAccountSessionsAndPassword(t *testing.T) {
