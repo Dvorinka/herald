@@ -32,6 +32,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
@@ -53,9 +54,9 @@ const usage = `usage:
   herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
+  herald storage-migrate [dry-run] move bytea bodies (inbound raw, attachments) to the S3 store
   herald import resend <slug> [--dry-run]
                                   import domains from a Resend account (RESEND_API_KEY)
-  herald version                  print the binary version
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
   herald events tail [--subject ID] [--once]         follow the event log
@@ -125,6 +126,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
 		return initProject(ctx, args[1:], pool, stdout)
+	case "storage-migrate":
+		return storageMigrate(ctx, cfg, args[1:], pool, stdout)
 	case "import":
 		return importResend(ctx, args[1:], cfg, store.New(pool), stdout)
 	default:
@@ -147,6 +150,46 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 	default:
 		return nil, fmt.Errorf("HERALD_OUTBOUND_PROVIDER %q: use ses or smtp", cfg.provider)
 	}
+}
+
+// blobStore builds the object store from env: nil in the default postgres
+// mode, where bodies stay in bytea columns.
+func blobStore(cfg config) (blobstore.Store, error) {
+	if cfg.storage != "s3" {
+		return nil, nil
+	}
+	return blobstore.NewS3(blobstore.Config{
+		Endpoint: cfg.s3Endpoint, Region: cfg.s3Region, Bucket: cfg.s3Bucket,
+		AccessKey: cfg.s3AccessKey, SecretKey: cfg.s3SecretKey, Prefix: cfg.s3Prefix,
+	})
+}
+
+func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	dryRun := false
+	for _, a := range args {
+		if a == "dry-run" {
+			dryRun = true
+		} else {
+			return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
+		}
+	}
+	blobs, err := blobStore(cfg)
+	if err != nil {
+		return err
+	}
+	if blobs == nil {
+		return errors.New("HERALD_STORAGE=s3 (with bucket and credentials) is required to migrate bodies to object storage")
+	}
+	res, err := store.New(pool).MigrateBlobs(ctx, blobs, dryRun)
+	if err != nil {
+		return err
+	}
+	verb := "migrated"
+	if dryRun {
+		verb = "would migrate"
+	}
+	fmt.Fprintf(stdout, "%s %d inbound raw bodies and %d attachment bodies to object storage (%d skipped)\n", verb, res.Inbound, res.Attachments, res.Skipped)
+	return nil
 }
 
 // serveFlags parses `herald serve` arguments. The only flag is --no-worker:
@@ -192,7 +235,11 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	return background{store: store.New(pool), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain}, nil
+	blobs, err := blobStore(cfg)
+	if err != nil {
+		return background{}, err
+	}
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain}, nil
 }
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
@@ -265,7 +312,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

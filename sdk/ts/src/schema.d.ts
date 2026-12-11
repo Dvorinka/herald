@@ -281,7 +281,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -827,7 +827,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -1412,11 +1412,32 @@ export interface components {
             bcc?: string[];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
+            attachments?: components["schemas"]["SendAttachment"][];
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
             /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
             template_version?: number;
             variables?: components["schemas"]["TemplateVariables"];
+        };
+        SendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes. Exactly one of `content` or `url` must be sent
+             */
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent */
+            url?: string;
+        };
+        AttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         SendEmailResponse: {
             id: string;
@@ -1903,12 +1924,31 @@ export interface components {
              * @description ISO 8601 instant; maps to herald's `scheduled_at`.
              */
             scheduled_at?: string;
-            /** @description Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice. */
-            attachments?: Record<string, never>[];
+            /** @description Resend attachment shapes. Each item sends exactly one of `content` (base64 bytes, stored as-is) or `path` (an http/https URL herald fetches once at acceptance and then stores; the origin is SSRF-guarded exactly like herald's own `url` attachments). At most 10 attachments, 5 MiB each and 10 MiB combined after decoding or fetching. */
+            attachments?: components["schemas"]["ResendAttachment"][];
             /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
             tags?: components["schemas"]["ResendTag"][];
             /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
             topic_id?: string;
+        };
+        ResendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+             */
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them. */
+            path?: string;
+        };
+        ResendAttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         ResendSendEmailResponse: {
             id: string;
@@ -1942,6 +1982,8 @@ export interface components {
             last_event: components["schemas"]["ResendLastEvent"];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Attachment metadata only; bytes are never returned here. */
+            attachments?: components["schemas"]["ResendAttachmentInfo"][];
             tags?: components["schemas"]["ResendTag"][];
         };
         ResendListEmailsItem: {
@@ -2112,23 +2154,6 @@ export interface components {
             id: string;
             /** @enum {boolean} */
             deleted: true;
-        };
-        SendAttachment: {
-            /** @description Display name only; path separators are rejected */
-            filename: string;
-            /** @description MIME type */
-            content_type?: string;
-            /**
-             * Format: byte
-             * @description Base64-encoded file bytes
-             */
-            content: string;
-        };
-        AttachmentInfo: {
-            filename: string;
-            content_type: string;
-            /** Format: int64 */
-            size_bytes: number;
         };
         /** @description Flat string values for `{{variable}}` placeholders. Names match `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in the subject and text body both forms insert the raw value. There are no loops, conditionals or nested lookups. */
         TemplateVariables: {

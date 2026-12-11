@@ -54,6 +54,16 @@ func TestLoadConfig(t *testing.T) {
 	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_LOG_LEVEL": "loud"})); err == nil {
 		t.Fatal("bad HERALD_LOG_LEVEL accepted")
 	}
+	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_STORAGE": "s3", "HERALD_S3_BUCKET": "b", "AWS_ACCESS_KEY_ID": "ak", "AWS_SECRET_ACCESS_KEY": "sk"}))
+	if err != nil || c.storage != "s3" || c.s3Bucket != "b" || c.s3AccessKey != "ak" {
+		t.Fatalf("s3 storage config: %+v, %v", c, err)
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_STORAGE": "s3"})); err == nil {
+		t.Fatal("s3 storage without bucket accepted")
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_STORAGE": "carrier-pigeon"})); err == nil {
+		t.Fatal("unknown storage backend accepted")
+	}
 	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_SMTP_MX_ADDR": ":2525"}))
 	if err != nil || c.mxAddr != ":2525" || c.mxDomain != "localhost" {
 		t.Fatalf("mx defaults: %+v, %v", c, err)
