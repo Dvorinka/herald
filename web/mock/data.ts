@@ -630,7 +630,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Production sender",
       prefix: "hk_live_7Qm2",
       mode: "live",
-      prefix: "hk_live_7Qm2", mode: "live",
+      
       scopes: ["send"],
       created_at: iso(T0 - 90 * DAY),
       last_used_at: iso(T0 - 4 * MIN),
@@ -641,7 +641,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Inbound pusher",
       prefix: "hk_live_Mx41",
       mode: "live",
-      prefix: "hk_live_Mx41", mode: "live",
+      
       scopes: ["inbound"],
       created_at: iso(T0 - 60 * DAY),
       last_used_at: iso(T0 - 2 * HOUR),
@@ -652,7 +652,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Legacy export reader",
       prefix: "hk_live_Zx8q",
       mode: "live",
-      prefix: "hk_live_Zx8q", mode: "live",
+      
       scopes: ["read"],
       created_at: iso(T0 - 200 * DAY),
       last_used_at: iso(T0 - 96 * DAY),
@@ -663,7 +663,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Old worker",
       prefix: "hk_live_Qa52",
       mode: "live",
-      prefix: "hk_live_Qa52", mode: "live",
+      
       scopes: ["send", "read"],
       created_at: iso(T0 - 180 * DAY),
       last_used_at: iso(T0 - 40 * DAY),
