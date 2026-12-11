@@ -405,6 +405,12 @@ was missed, oldest first; an id unknown to the project answers
 `400 invalid_cursor` before the stream starts. `type` (including
 `prefix.*`) and `subject_id` filter exactly like the paged list.
 
+### `GET /v1/events/:id/deliveries`
+
+The webhook deliveries one event caused, across every endpoint it fanned out
+to, newest first and cursor-paginated like the per-endpoint delivery log.
+An event id unknown to the project returns `404`.
+
 The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,
 the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
