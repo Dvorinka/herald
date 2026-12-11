@@ -40,7 +40,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
-func inboundDetail(m store.InboundMessage) gin.H {
+func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 	out := inboundSummary(m)
 	headers := []gin.H{}
 	for _, h := range m.Headers {
@@ -61,8 +61,14 @@ func inboundDetail(m store.InboundMessage) gin.H {
 	}
 	out["duplicate_of"] = duplicateOf
 	out["sha256"] = hex.EncodeToString(m.SHA256)
+	out["source"] = m.Source
 	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
-	out["parts"] = []gin.H{}
+	partList := []gin.H{}
+	for _, p := range parts {
+		partList = append(partList, gin.H{"path": p.Path, "content_type": p.ContentType, "charset": p.Charset,
+			"filename": p.Filename, "size_bytes": p.SizeBytes, "depth": p.Depth, "error": p.Error})
+	}
+	out["parts"] = partList
 	out["headers"] = headers
 	out["route"] = nil
 	if m.ParseError != nil {
@@ -180,7 +186,16 @@ func (h *handlers) getInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, inboundDetail(m))
+	// The MIME tree is derived from the stored raw bytes on every read, so
+	// it can never drift from them. A missing raw body (retention removed
+	// it) yields an empty tree rather than an error.
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		h.log.ErrorContext(c.Request.Context(), "get inbound raw for parts", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw)))
 }
 
 func (h *handlers) getInboundRaw(c *gin.Context) {

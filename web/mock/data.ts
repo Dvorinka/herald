@@ -345,11 +345,11 @@ function inboundEvents(m: S["Inbound"]): S["Event"][] {
 function makeInbound(store: ProjectStore, id: string, at: number, from: string, to: string, subject: string, kind: "ok" | "broken" | "route") {
   const raw = rawMessage({ from, to, subject, date: at, id, broken: kind === "broken" });
   const parts: S["MimePart"][] = [
-    { path: "", content_type: "multipart/mixed", size_bytes: raw.length, depth: 0, filename: null, error: null },
-    { path: "1", content_type: "multipart/alternative", size_bytes: 612, depth: 1, filename: null, error: null },
-    { path: "1.1", content_type: "text/plain", size_bytes: 92, depth: 2, filename: null, error: null },
-    { path: "1.2", content_type: "text/html", size_bytes: 148, depth: 2, filename: null, error: kind === "broken" ? "Invalid base64 at byte 1,184" : null },
-    { path: "2", content_type: "application/pdf", size_bytes: 148_210, depth: 1, filename: "INV-2026-0139.pdf", error: null },
+    { path: "", content_type: "multipart/mixed", size_bytes: raw.length, depth: 0, filename: null, charset: null, error: null },
+    { path: "1", content_type: "multipart/alternative", size_bytes: 612, depth: 1, filename: null, charset: null, error: null },
+    { path: "1.1", content_type: "text/plain", size_bytes: 92, depth: 2, filename: null, charset: "utf-8", error: null },
+    { path: "1.2", content_type: "text/html", size_bytes: 148, depth: 2, filename: null, charset: "utf-8", error: kind === "broken" ? "Invalid base64" : null },
+    { path: "2", content_type: "application/pdf", size_bytes: 148_210, depth: 1, filename: "INV-2026-0139.pdf", charset: null, error: null },
   ];
   const headers = raw.split("\r\n\r\n")[0]?.replace(/\r\n\t/g, " ").split("\r\n").map((l) => {
     const i = l.indexOf(":");
@@ -369,6 +369,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
+    source: "push",
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
     parts,
     headers,
