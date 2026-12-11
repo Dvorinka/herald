@@ -131,7 +131,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	go webhook.NewDispatcher(st, log, key, webhookGuard).Run(ctx)
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: webhookGuard, OutboundProvider: provider.Name()}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: webhookGuard, OutboundProvider: provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
