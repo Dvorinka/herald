@@ -40,6 +40,8 @@ type config struct {
 	smtpPass     string // HERALD_SMTP_PASSWORD
 	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
 
+	resendAPIKey        string // RESEND_API_KEY, only for `herald import resend`
+	resendBaseURL       string // HERALD_RESEND_BASE_URL, default https://api.resend.com
 	submissionAddr      string // HERALD_SUBMISSION_ADDR, e.g. ":587" (STARTTLS); empty disables
 	submissionTLSAddr   string // HERALD_SUBMISSION_TLS_ADDR, e.g. ":465" (implicit TLS); empty disables
 	submissionDomain    string // HERALD_SUBMISSION_DOMAIN, greeting/EHLO name
@@ -82,6 +84,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
+		resendAPIKey: getenv("RESEND_API_KEY"), resendBaseURL: getenv("HERALD_RESEND_BASE_URL"),
 		submissionAddr: getenv("HERALD_SUBMISSION_ADDR"), submissionTLSAddr: getenv("HERALD_SUBMISSION_TLS_ADDR"),
 		submissionDomain: getenv("HERALD_SUBMISSION_DOMAIN"), submissionCertFile: getenv("HERALD_SUBMISSION_TLS_CERT_FILE"),
 		submissionKeyFile: getenv("HERALD_SUBMISSION_TLS_KEY_FILE"),
@@ -94,6 +97,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if (c.mxTLSCertFile == "") != (c.mxTLSKeyFile == "") {
 		return config{}, errors.New("HERALD_SMTP_MX_TLS_CERT_FILE and HERALD_SMTP_MX_TLS_KEY_FILE must be set together")
+	}
+	if c.resendBaseURL == "" {
+		c.resendBaseURL = "https://api.resend.com"
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)
