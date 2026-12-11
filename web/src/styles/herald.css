@@ -215,6 +215,7 @@ svg.mark { color: var(--hue, var(--argent)); }
 
 .filterbar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-5); }
 .filterbar .search { flex: 1 1 360px; max-width: 560px; }
+.query-chips { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .query-token { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: var(--radius-sm); background: var(--bg-selected); font-family: var(--font-mono); font-size: 12px; color: var(--fg); }
 .query-token i { font-style: normal; color: var(--fg-subtle); }
 .query-token button { display: inline-flex; margin-left: 6px; color: var(--fg-subtle); cursor: pointer; }

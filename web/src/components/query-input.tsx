@@ -71,7 +71,7 @@ export function QueryInput({
         {shortcut && <Kbd>/</Kbd>}
       </form>
       {chips.length > 0 && (
-        <div className="facets basis-full" aria-label="Active filters">
+        <div className="query-chips basis-full" aria-label="Active filters">
           {chips.map((token) => (
             <span key={token.key} className="query-token" data-testid="query-chip">
               <i>{token.key}</i>:{token.value}
