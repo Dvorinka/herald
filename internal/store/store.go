@@ -7,6 +7,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Dvorinka/herald/internal/blobstore"
 )
 
 var (
@@ -14,15 +16,41 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrExists means a unique value is already taken.
 	ErrExists = errors.New("already exists")
+	// ErrInUse means a row cannot be removed while other rows still need it.
+	ErrInUse = errors.New("in use")
 	// ErrInvalidCursor means a pagination cursor does not belong to this project or list.
 	ErrInvalidCursor = errors.New("invalid cursor")
 	// ErrIdempotencyConflict means an idempotency key was reused with a different body.
 	ErrIdempotencyConflict = errors.New("idempotency conflict")
+	// ErrBlobUnavailable means a row points at object storage but this process
+	// has no blob store configured to read or write it.
+	ErrBlobUnavailable = errors.New("object storage not configured")
+	// ErrNotCancellable means the email is not in a cancellable (scheduled) state.
+	ErrNotCancellable = errors.New("email is not scheduled")
 )
 
-type Store struct{ db *pgxpool.Pool }
+type Store struct {
+	db    *pgxpool.Pool
+	blobs blobstore.Store // nil: bodies stay in Postgres bytea columns
+}
 
-func New(db *pgxpool.Pool) *Store { return &Store{db: db} }
+// Option configures a Store.
+type Option func(*Store)
+
+// WithBlobStore puts raw bodies in object storage instead of bytea columns.
+// Rows written in the other mode stay readable either way (see GetInboundRaw
+// and emailAttachments), so the bytea migration can run incrementally.
+func WithBlobStore(blobs blobstore.Store) Option {
+	return func(s *Store) { s.blobs = blobs }
+}
+
+func New(db *pgxpool.Pool, opts ...Option) *Store {
+	s := &Store{db: db}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
+}
 
 func isUniqueViolation(err error) bool {
 	var pg *pgconn.PgError
