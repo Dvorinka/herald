@@ -57,6 +57,7 @@ export interface ProjectStore {
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
   retention: S["RetentionSettings"];
+  rateLimits: S["ProjectRateLimits"];
 }
 
 export const me: S["Me"] = {
@@ -1078,6 +1079,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     extraRecipients: new Map(),
     outcomes: new Map(),
     retention: { inbound_days: 90, outbound_days: 30 },
+    rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
   };
 }
 
@@ -1096,6 +1098,7 @@ function seedAcme(): ProjectStore {
     { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
   );
   seedWebhooks(s);
+  s.rateLimits = { slug: s.project.slug, key_per_minute: 120, project_per_minute: null };
   s.apiKeys.push(
     { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", mode: "live", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
     { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", mode: "live", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },

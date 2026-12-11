@@ -712,6 +712,24 @@ export function useUpdateRetentionSettings() {
   });
 }
 
+/** The project's stored rate-limit overrides (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
+export function useProjectRateLimits(slug: string) {
+  return useQuery({
+    queryKey: ["project-rate-limits", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}/rate-limits", { params: { path: { slug } } })),
+    retry: false,
+  });
+}
+
+export function useSetProjectRateLimits(slug: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["ProjectRateLimitsUpdate"]) =>
+      unwrap(api.PUT("/v1/projects/{slug}/rate-limits", { params: { path: { slug } }, body })),
+    onSuccess: (data) => qc.setQueryData(["project-rate-limits", slug], data),
+  });
+}
+
 /** The project-wide audit stream (Settings), newest first; `type` is an exact type or a `prefix.*` filter. */
 export function useAuditEvents(type: string) {
   const p = useProject();

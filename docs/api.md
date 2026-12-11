@@ -570,8 +570,11 @@ An event id unknown to the project returns `404`.
 The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,
 the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
-(`admin` scope), and the Audit tab pages `GET /v1/events` newest first with
-the `type` filter.
+(`admin` scope), the Rate limits tab reads and replaces the per-project
+overrides with `GET`/`PUT /v1/projects/{slug}/rate-limits` (`admin` scope;
+an empty field is the instance default, `0` disables that bucket, and
+non-admin roles see a note instead of the form), and the Audit tab pages
+`GET /v1/events` newest first with the `type` filter.
 
 ## Instance
 
