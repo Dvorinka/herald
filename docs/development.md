@@ -75,6 +75,7 @@ migrations/         goose SQL, embedded, timestamped, append-only
 examples/           reference inbound pushers (Cloudflare Worker, SES Lambda)
 scripts/first-send/ credential-free Compose first-send smoke (`just first-send`)
 web/                the dashboard; web/site/ is the landing page
+web/webui.go        embeds web/dist in the binary, served at / by internal/api
 web/mock/           dev /v1 mock (inside web/)
 assets/             logo, hero and other brand images
 docs/               this file, architecture, api, design
@@ -111,7 +112,10 @@ response carries `X-Request-Id`, and the access log line for the request has
 the same id; logs never include headers or bodies.
 
 **Auth.** `/v1` routes accept `Authorization: Bearer hk_...` or the
-`herald_session` cookie from the dashboard. Keys are stored as SHA-256 only
+`herald_session` cookie from the dashboard. Forwarded-client headers are
+ignored unless the direct peer is in `HERALD_TRUSTED_PROXIES` (comma-separated
+reverse-proxy IPs or CIDRs); that keeps login-attempt IP throttling from being
+spoofed on directly exposed instances. Keys are stored as SHA-256 only
 and shown once; scopes are `send`, `read`, `inbound` and `admin` (admin
 passes every check). `herald init` makes the first project and an admin key.
 Dashboard users sign in with `POST /v1/auth/bootstrap` (first account only)
@@ -140,6 +144,25 @@ herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
 oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
 `--once`).
 
+**Operator CLI.** `herald config check` validates the env config (database
+URL, secret key, provider settings) and lists every problem without needing
+a database connection — run it before `herald serve` after editing `.env`.
+Against a running server, with `HERALD_API_URL` (default
+`http://localhost:8080`) and `HERALD_API_KEY` set:
+
+```bash
+herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
+herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
+herald keys list
+herald keys create --name ci --scopes send,read   # prints the key once; store it now
+herald keys revoke <id>
+herald replay <webhook-delivery-id>
+```
+
+`send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
+oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
+`--once`).
+
 ## Dashboard (`web/`)
 
 React 19, Vite, strict TypeScript, Tailwind v4, shadcn/ui on Base UI, and
@@ -156,16 +179,28 @@ just web-dev                                   # http://localhost:5173, /v1 answ
 HERALD_API_URL=http://localhost:8080 just web-dev   # proxy /v1 to a running herald (once it serves what a screen needs)
 just web-generate                              # after editing api/openapi.yaml
 just web-check                                 # lint, types, unit, build, e2e - same as CI
+just web-build                                 # dashboard into web/dist, embedded by the next go build
 ```
+
+**Served by the binary.** `web/webui.go` embeds `web/dist` (`all:dist`), and
+the API's catch-all serves it at `/` with SPA fallback (see
+[api.md](api.md#dashboard)); `/v1`, `/healthz` and `/readyz` are unaffected.
+A fresh checkout carries only `web/dist/.gitkeep`, so `go build ./...` and
+`just check` compile without Node; such a binary answers `/` with a notice
+page. The Dockerfile builds the dashboard in its Node stage, so images
+always serve the real app. `just dev` therefore shows that notice — use
+`just web-dev` for dashboard work.
 
 **The mock.** `web/mock/` is a Vite plugin that answers `/v1` from seeded,
 obviously fictional data (`example.com`, `acme.test`) so the dashboard runs
 without the Go server. It behaves like the API: projects scoped by the
 `Herald-Project` header, cursor pagination, `Idempotency-Key` on sends, DNS
 records that appear over a few seconds, a webhook endpoint that keeps failing.
-It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
-production bundle never contains it. Web-only switches live in the same
-`.env`: `HERALD_API_URL`, `HERALD_MOCK` and `SITE_BASE` (see `.env.example`).
+It mirrors credential lifecycle too: API keys can be created, shown once,
+listed and revoked in memory. It exists only in `vite dev` and in `vite preview`
+with `HERALD_MOCK=1`; the production bundle never contains it. Web-only
+switches live in the same `.env`: `HERALD_API_URL`, `HERALD_MOCK` and
+`SITE_BASE` (see `.env.example`).
 
 **Tests.** `pnpm test` runs vitest on the pure logic (formatting, MIME part
 numbering, zone files, journeys, the dither field). `pnpm e2e` builds, serves

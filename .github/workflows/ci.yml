@@ -8,6 +8,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'migrations/**'
+      - 'sdk/go/**'
       - 'api/openapi.yaml'
       - 'Dockerfile'
       - 'docker-compose*.yml'
@@ -48,14 +49,21 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - name: no merge-conflict markers
+        run: "! git grep -nE '^(<<<<<<<|>>>>>>>) '"
       - name: gofmt
-        run: test -z "$(gofmt -l cmd internal migrations)" || (gofmt -l cmd internal migrations && exit 1)
+        run: test -z "$(gofmt -l cmd internal migrations web)" || (gofmt -l cmd internal migrations web && exit 1)
       - name: vet
         run: go vet ./...
       - name: build
         run: go build ./...
       - name: test
         run: go test ./... -race -count=1
+      - name: Go SDK test
+        working-directory: sdk/go
+        run: |
+          go vet ./...
+          go test ./...
 
   image:
     runs-on: ubuntu-latest

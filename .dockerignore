@@ -1,3 +1,16 @@
+# The build needs the Go sources and web/ (dashboard build); artifacts and
+# local installs stay out. web/dist/.gitkeep keeps `go build` compiling from
+# a bare checkout (see web/webui.go); the image builds real assets instead.
+.git
+.cache/
+tmp/
+coverage.out
+**/node_modules/
+web/dist/*
+!web/dist/.gitkeep
+web/dist-site/
+web/test-results/
+web/playwright-report/
 # Only what the Go build needs.
 *
 !go.mod
@@ -6,4 +19,6 @@
 !cmd/
 !internal/
 !migrations/
+!web/
+!web/webui.go
 **/*_test.go

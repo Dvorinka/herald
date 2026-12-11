@@ -179,12 +179,301 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /v1/members:
+    get:
+      tags: [session]
+      operationId: listMembers
+      summary: List the members of the caller's project
+      description: >-
+        Lists every user with a membership in the project the session is
+        scoped to (the `Herald-Project` header, or the user's only
+        membership), with their role. Any member role may read the list.
+        These are dashboard-session calls: an API key is rejected even with
+        the admin scope, because membership is a property of people, not of
+        machine credentials.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not a signed-in member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/members/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string }
+        description: The member's user id (`usr_...`).
+    patch:
+      tags: [session]
+      operationId: updateMemberRole
+      summary: Change a member's role
+      description: >-
+        Changes the role of a project member. Admins and owners may do this;
+        granting the `owner` role, or changing an owner's role, is reserved
+        to owners. A member cannot change their own role
+        (`400 cannot_change_own_role`), and the last owner cannot be demoted
+        (`409 last_owner`).
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMemberRoleRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "400":
+          description: Unknown role (`invalid_request`), or the caller tried to change their own role (`cannot_change_own_role`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller lacks the admin or owner role this change needs (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such member in this project (`member_not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The change would leave the project without an owner (`last_owner`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [session]
+      operationId: removeMember
+      summary: Remove a member from the project
+      description: >-
+        Removes a member's access to the project; their account and other
+        memberships are untouched. Admins and owners may remove members;
+        removing an owner is reserved to owners. A member cannot remove
+        themselves (`400 cannot_remove_self` here; use another member to
+        remove you), and the last owner cannot be removed
+        (`409 last_owner`).
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "204": { description: Member removed }
+        "400":
+          description: The caller tried to remove themselves (`cannot_remove_self`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller lacks the admin or owner role this removal needs (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such member in this project (`member_not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The removal would leave the project without an owner (`last_owner`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/invites:
+    get:
+      tags: [session]
+      operationId: listInvites
+      summary: List pending invites for the caller's project
+      description: >-
+        Lists invites that can still be accepted: not accepted, not revoked
+        and not expired. Tokens are never returned here. Admins and owners
+        only.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not an admin or owner member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [session]
+      operationId: createInvite
+      summary: Invite a person to the caller's project by email
+      description: >-
+        Creates a pending invite for the given email and role and returns
+        the invite token once — only its SHA-256 hash is stored, so the
+        token cannot be recovered later; deliver it to the invitee outside
+        this API (a future mail transport will send it). Invites expire
+        after 7 days. Granting the `owner` role is reserved to owners.
+        Re-inviting an email that is already a member is
+        `409 already_member`; a still-valid pending invite for the same
+        email is `409 invite_exists` (revoke it first, or let it expire).
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInviteRequest" }
+      responses:
+        "201":
+          description: Invite created; the `token` field is shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invite" }
+        "400":
+          description: Invalid email or role (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not an admin or owner member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The email is already a member (`already_member`) or already has a pending invite (`invite_exists`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/invites/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [session]
+      operationId: revokeInvite
+      summary: Revoke a pending invite
+      description: >-
+        Revokes a pending invite so its token no longer accepts. Unknown,
+        already accepted, already revoked or expired invites are all
+        `404 invite_not_found`. Admins and owners only.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "204": { description: Invite revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not an admin or owner member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No pending invite with this id in this project (`invite_not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/invites/accept:
+    post:
+      tags: [session]
+      operationId: acceptInvite
+      summary: Accept an invite with its token
+      description: >-
+        Accepts a pending invite. The token is the credential: unknown,
+        accepted, revoked and expired tokens all answer the same
+        `400 invalid_invite`, so the response is not an oracle. When the
+        invite email has no account yet, `name` and `password` create one
+        (password rules match bootstrap) and the caller is signed in with
+        the usual session cookies (`201`). When the invite email already
+        has an account, the caller must instead be signed in as that same
+        user — a valid session plus CSRF joins the existing account to the
+        project (`200`); without that session the answer is
+        `409 email_taken`, telling the invitee to sign in first. A session
+        for a different email is `403 invite_email_mismatch`.
+      x-herald-since: v0.2
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptInviteRequest" }
+      responses:
+        "200":
+          description: Existing account joined the project; the `Me` shape
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "201":
+          description: Account created, membership granted and session started; the `Me` shape
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400":
+          description: The token is not a pending, unexpired invite (`invalid_invite`), or the new-account fields are missing or invalid (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The signed-in user is not the invitee (`invite_email_mismatch`), or the CSRF token does not match this session (`invalid_csrf`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: An account with the invite email already exists; sign in as that account and accept again (`email_taken`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many invite-accept attempts from this client; wait and retry
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/instance/health:
     get:
       tags: [session]
       operationId: getInstanceHealth
       summary: Workers, queue depth and version of this herald instance
-      x-herald-since: proposed
+      description: |
+        `workers` and `version` describe this process: how many of the
+        background loops it started (outbox drain, webhook dispatcher) are
+        running out of how many, and the binary version. `queue_depth` and
+        `oldest_job_seconds` are scoped to the caller's project and count
+        only due work — queued or due-scheduled emails plus pending or
+        retrying webhook deliveries whose attempt time has arrived;
+        `oldest_job_seconds` is the age of the oldest due job, or 0 when
+        nothing is due. `status` follows the workers: `healthy` when all
+        are running, `degraded` when some are, `down` when none are.
+      x-herald-since: v0.2
       responses:
         "200":
           description: OK
@@ -254,7 +543,7 @@ paths:
                 format: date
         - name: q
           in: query
-          description: Matches recipient, sender, subject or tag value.
+          description: Matches recipient, sender, subject, tag value, herald id or provider message id.
           schema: { type: string, maxLength: 200 }
       responses:
         "200":
@@ -445,6 +734,10 @@ paths:
           in: query
           description: Proposed filter.
           schema: { $ref: "#/components/schemas/InboundStatus" }
+        - name: q
+          in: query
+          description: Matches sender, any To or Cc address, envelope recipient, subject, herald id or the RFC 5322 Message-ID.
+          schema: { type: string, maxLength: 200 }
       responses:
         "200":
           description: OK
@@ -542,6 +835,10 @@ paths:
         - name: type
           in: query
           schema: { $ref: "#/components/schemas/SuppressionType" }
+        - name: q
+          in: query
+          description: Matches the suppressed address, domain or reason.
+          schema: { type: string, maxLength: 200 }
       responses:
         "200":
           description: OK
@@ -1439,6 +1736,54 @@ paths:
               schema: { $ref: "#/components/schemas/SendEmailResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/projects/{slug}/rate-limits:
+    get:
+      tags: [projects]
+      operationId: getProjectRateLimits
+      summary: One project's rate-limit overrides
+      description: >-
+        Requires the `admin` scope. Returns the project's stored overrides:
+        `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE`
+        or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that
+        bucket for the project; a positive value replaces the instance default.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRateLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
+    put:
+      tags: [projects]
+      operationId: setProjectRateLimits
+      summary: Replace a project's rate-limit overrides
+      description: >-
+        Requires the `admin` scope. Full replace: an absent or `null` field
+        clears that override back to the instance default, `0` disables that
+        bucket for the project, and a positive value sets it. Takes effect on
+        the next request; tokens already spent stay spent.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectRateLimitsUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRateLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
 
 components:
   securitySchemes:
@@ -1476,6 +1821,11 @@ components:
       in: path
       required: true
       schema: { type: string }
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z0-9-]{1,63}$" }
     Limit:
       name: limit
       in: query
@@ -1503,7 +1853,10 @@ components:
 
   responses:
     Error:
-      description: Error
+      description: >-
+        Error. Any authenticated operation may also return 429 with code
+        `rate_limited` and a `Retry-After` header (seconds) when the API
+        key's or project's token bucket is empty; see docs/api.md.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1522,7 +1875,7 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string, examples: [not_found] }
+            code: { type: string, examples: [not_found, rate_limited] }
             message: { type: string }
             request_id: { type: string }
 
@@ -1605,6 +1958,72 @@ components:
         name: { type: string }
         role: { type: string, enum: [owner, admin, developer, viewer] }
         domains: { type: integer, minimum: 0 }
+
+    Member:
+      type: object
+      required: [id, name, email, role, created_at]
+      properties:
+        id: { type: string, description: "User id (`usr_...`)" }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+        created_at: { type: string, format: date-time }
+
+    MemberList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Member" } }
+
+    Invite:
+      type: object
+      required: [id, email, role, expires_at, created_at]
+      properties:
+        id: { type: string, description: "Invite id (`inv_...`)" }
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        token:
+          type: string
+          writeOnly: true
+          description: The invite token. Returned only by invite creation, shown once; only its SHA-256 hash is stored.
+
+    InviteList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Invite" } }
+
+    CreateInviteRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+
+    UpdateMemberRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+
+    AcceptInviteRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+        name:
+          type: string
+          maxLength: 120
+          description: Required when the invite email has no account yet; ignored when accepting as a signed-in user.
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 1024
+          writeOnly: true
+          description: Required when the invite email has no account yet; ignored when accepting as a signed-in user.
 
     InstanceHealth:
       type: object
@@ -1698,6 +2117,10 @@ components:
             template_id: { type: [string, "null"], description: Template this email was rendered from, if any. Kept even if the template is later deleted." }
             template_version: { type: [integer, "null"], description: Resolved template version used for this email, if any." }
             variables: { $ref: "#/components/schemas/TemplateVariables" }
+            attachments:
+              type: array
+              description: Attachment metadata (content is never returned).
+              items: { $ref: "#/components/schemas/AttachmentInfo" }
             bounce:
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
@@ -2061,6 +2484,7 @@ components:
         size_bytes: { type: integer }
         depth: { type: integer, minimum: 0 }
         filename: { type: [string, "null"] }
+        charset: { type: [string, "null"], description: The charset parameter of the part's Content-Type, when present }
         error: { type: [string, "null"], description: Why this part failed to parse }
 
     Inbound:
@@ -2075,6 +2499,28 @@ components:
               type: [string, "null"]
               description: The canonical inbound message when this row is a stored shifted duplicate copy
             sha256: { type: string, description: Of the stored raw message }
+            source: { type: string, description: "The inbound source that accepted the message (push for the HTTPS push transport)", examples: [push] }
+            pusher_api_key_id:
+              type: [string, "null"]
+              description: >-
+                Id of the API key that pushed this message, or null when the
+                push carried no API-key identity (a dashboard session, a
+                transport without a key, or a row stored before this field
+                existed). A byte-identical retry returns the existing row, so
+                the first pusher stands.
+            pusher_api_key_name:
+              type: [string, "null"]
+              description: >-
+                Display name of that API key, resolved at read time. Keys
+                are revoked, never deleted, so the name stays available
+                after revocation. Null whenever pusher_api_key_id is null.
+            pusher_ip:
+              type: [string, "null"]
+              description: >-
+                IP address of the TCP peer that pushed this message, as seen
+                by herald. Null for non-HTTP transports and rows stored
+                before this field existed. Behind a proxy this is the
+                proxy's address, not the original client's.
             auth:
               type: object
               required: [spf, dkim, dmarc]
@@ -2537,6 +2983,21 @@ components:
         object: { type: string, enum: [api_key] }
         id: { type: string }
         deleted: { type: boolean, enum: [true] }
+    SendAttachment:
+      type: object
+      required: [filename, content]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type: { type: string, maxLength: 255, description: MIME type, defaults to application/octet-stream }
+        content: { type: string, format: byte, description: Base64-encoded file bytes }
+    AttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+
     TemplateVariables:
       type: object
       description: >-
@@ -2654,5 +3115,33 @@ components:
         headers: { $ref: "#/components/schemas/Headers" }
         tags: { $ref: "#/components/schemas/Tags" }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
+        attachments:
+          type: array
+          maxItems: 10
+          description: Base64 attachments. Each decodes to at most 5 MiB; the decoded total is at most 10 MiB.
+          items: { $ref: "#/components/schemas/SendAttachment" }
         version: { type: integer, minimum: 1 }
+
+    ProjectRateLimits:
+      type: object
+      required: [slug, key_per_minute, project_per_minute]
+      properties:
+        slug: { type: string }
+        key_per_minute:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Stored per-key override in requests per minute: null = instance default, 0 = bucket disabled for this project."
+        project_per_minute:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Stored per-project override in requests per minute: null = instance default, 0 = bucket disabled for this project."
+
+    ProjectRateLimitsUpdate:
+      type: object
+      description: >-
+        Full replace of a project's overrides. An absent or null field clears
+        that override back to the instance default.
+      properties:
+        key_per_minute: { type: [integer, "null"], minimum: 0 }
+        project_per_minute: { type: [integer, "null"], minimum: 0 }
 
