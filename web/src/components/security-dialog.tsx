@@ -221,9 +221,14 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
               <ul className="grid gap-2" data-testid="sessions-list">
                 {listed.map((s) => (
                   <li key={s.id} className="flex items-center justify-between gap-3" data-testid="session-row">
-                    <div className="grid">
+                    <div className="grid min-w-0">
                       <span className="text-sm font-medium">{s.current ? "This device" : "Signed-in session"}</span>
                       <span className="text-xs text-fg-muted tabular">Signed in {formatDateTime(s.created_at)}{s.last_seen_at ? ` · last seen ${formatDateTime(s.last_seen_at)}` : ""}</span>
+                      {(s.ip_address || s.user_agent) && (
+                        <span className="text-xs text-fg-muted tabular truncate" title={[s.ip_address, s.user_agent].filter(Boolean).join(" · ")} data-testid="session-provenance">
+                          {s.ip_address ?? "Unknown address"}{s.user_agent ? ` · ${s.user_agent}` : ""}
+                        </span>
+                      )}
                     </div>
                     {!s.current && (
                       <Button variant="secondary" disabled={revokeSession.isPending} onClick={() => void revokeOne(s.id)} data-testid="revoke-session">

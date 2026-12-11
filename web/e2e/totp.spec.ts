@@ -33,6 +33,9 @@ test("security dialog: revoke another session and change the password", async ({
   await page.getByTestId("security-open").click();
   await expect(page.getByTestId("security-dialog")).toBeVisible();
   await expect(page.getByTestId("session-row")).toHaveCount(2);
+  await expect(page.getByTestId("session-provenance")).toHaveCount(1);
+  await expect(page.getByTestId("session-provenance")).toContainText("203.0.113.7");
+  await expect(page.getByTestId("session-provenance")).toContainText("Mock browser");
   await expect(page.getByTestId("revoke-others")).toBeVisible();
   await page.getByTestId("revoke-session").first().click();
   await expect(page.getByTestId("session-row")).toHaveCount(1);
