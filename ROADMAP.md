@@ -380,7 +380,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 - [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [ ] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [ ] Rate limits per API key and per project (token bucket in Postgres)
-- [x] Retention settings + nightly sweeper per §4.8
+- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too)
 
 **Developer experience**
 - [ ] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
