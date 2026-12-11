@@ -26,6 +26,8 @@ test("density toggle swaps the row height and persists across a reload", async (
   await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
   await page.getByTestId("density-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+});
+
 test("create an API key, store it once, then revoke it", async ({ page }) => {
   const name = `E2E sender ${Date.now().toString(36)}`;
   await page.goto(`${P}/api-keys`);
