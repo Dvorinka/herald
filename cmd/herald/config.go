@@ -42,7 +42,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
-			return config{}, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
+			return c, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
 		}
 		c.smtpPort = n
 	}
@@ -50,7 +50,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if limit := getenv("HERALD_INBOUND_MAX_BYTES"); limit != "" {
 		n, err := strconv.ParseInt(limit, 10, 64)
 		if err != nil || n < 1 || n > (1<<31)-1 {
-			return config{}, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
+			return c, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
 		}
 		c.inboundMaxBytes = n
 	}
@@ -71,11 +71,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		c.addr = ":8080"
 	}
 	if c.databaseURL == "" {
-		return config{}, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
+		return c, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
 	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {
-			return config{}, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
+			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
 		}
 	}
 	return c, nil
