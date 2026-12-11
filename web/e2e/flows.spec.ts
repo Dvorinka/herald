@@ -368,6 +368,22 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await expect(table.locator("tbody tr").first()).toContainText("in_5Tg8wQ2nHk3c");
 });
 
+test("event log inspector links to the deliveries an event caused", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  await table.locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const deliveries = page.getByTestId("event-deliveries");
+  await expect(deliveries).toBeVisible();
+  await expect(deliveries).toContainText("Billing app");
+  const link = deliveries.getByRole("link").first();
+  await expect(link).toHaveAttribute("href", /\/webhooks\/we_4kP9sLm2Qx7v\?d=wd_/);
+  await link.click();
+  const inspector = page.getByTestId("inspector");
+  await expect(inspector).toBeVisible();
+  await expect(inspector).toContainText("email.bounced");
+});
+
 test("settings: retention saves against the API and sticks", async ({ page }) => {
   const NW = "/p/northwind/settings?tab=retention";
   await page.goto(NW);

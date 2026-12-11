@@ -642,6 +642,24 @@ function seedWebhooks(store: ProjectStore) {
       });
     }
   }
+  // One delivery tied to a real seeded event (the pinned email's bounce),
+  // so the Event log inspector can link an event to its deliveries.
+  const bounced = (store.events.get("em_2xK9fQ7mRw4k") ?? []).find((e) => e.type === "email.bounced");
+  if (bounced) {
+    store.deliveries.push({
+      id: newId("wd_"),
+      endpoint_id: billing.id,
+      event_id: bounced.id,
+      event_type: bounced.type,
+      status: "delivered",
+      attempts: [{ n: 1, at: iso(new Date(bounced.created_at).getTime() + 60_000), status_code: 200, duration_ms: 120, error: null }],
+      max_attempts: 8,
+      next_attempt_at: null,
+      created_at: bounced.created_at,
+      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
+      response_body: '{"ok":true}',
+    });
+  }
   store.deliveries.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
