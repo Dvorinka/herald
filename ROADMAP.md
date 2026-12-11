@@ -643,6 +643,7 @@ append-only once merged.
 | `webhook_endpoints` | URL, filter, secret(s), state | v0.1 |
 | `webhook_deliveries` | Attempts, response, next retry | v0.1 |
 | `users`, `sessions`, `memberships` | Dashboard auth and roles | v0.2 |
+| `project_invites` | Pending invites: email, role, hashed token, expiry | v0.2 |
 | `templates`, `template_versions` | Stored content | v0.2 |
 | `attachments` | Object-store pointers for in/out attachments | v0.2 |
 | `contacts`, `contact_properties` | Audience | v0.3 |
@@ -691,6 +692,11 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `domain.degraded` | A previously verified domain later loses required DNS records | v0.5 |
 | `webhook.test` | Manual test fire | v0.1 |
 | `webhook.endpoint_disabled` | Auto-disabled after failures | v0.1 |
+| `member.invited` | Invite created for a project member | v0.2 |
+| `member.joined` | Invite accepted; membership granted | v0.2 |
+| `member.invite_revoked` | Pending invite revoked | v0.2 |
+| `member.role_changed` | Member role changed | v0.2 |
+| `member.removed` | Member removed from a project | v0.2 |
 
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.

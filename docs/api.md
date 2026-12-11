@@ -64,8 +64,49 @@ mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
 token bound to that session. Passwords are stored only as Argon2id hashes. The
 login request already reserves `totp_code` for accounts with TOTP enabled;
-TOTP enrollment and invite-management operations are separate proposed v0.2
-slices.
+TOTP enrollment is a separate proposed v0.2 slice. Invite management is
+implemented, next.
+
+### Members and invites (v0.2)
+
+Project membership is managed from a signed-in dashboard session only —
+an API key is rejected with `403 forbidden` even when it carries the
+admin scope. The project comes from the `Herald-Project` header (or the
+user's only membership), like every other session call, and mutating
+calls need the CSRF pair. Listing members is open to any member role;
+everything else needs admin or owner, and granting or changing the
+`owner` role is reserved to owners.
+
+- `GET /v1/members` — members with id, name, email, role, `created_at`.
+- `PATCH /v1/members/{userId}` `{role}` — change a role. You cannot
+  change your own role (`400 cannot_change_own_role`); the last owner
+  cannot be demoted (`409 last_owner`).
+- `DELETE /v1/members/{userId}` — remove the membership (the account and
+  its other projects are untouched). You cannot remove yourself
+  (`400 cannot_remove_self`); the last owner cannot be removed.
+- `POST /v1/invites` `{email, role}` — create a pending invite that
+  expires after 7 days. The response carries the invite `token` once:
+  only its SHA-256 hash is stored, so deliver it to the invitee outside
+  this API. An email that is already a member answers
+  `409 already_member`; a still-valid pending invite for the same email
+  answers `409 invite_exists` (revoke it, or wait for it to expire —
+  creating over an expired invite replaces it).
+- `GET /v1/invites` — pending invites only; tokens are never returned.
+- `DELETE /v1/invites/{id}` — revoke a pending invite (`204`), so its
+  token stops working.
+- `POST /v1/invites/accept` `{token, name?, password?}` — settle an
+  invite. Unknown, accepted, revoked and expired tokens all answer the
+  same `400 invalid_invite`. When the invite email has no account yet,
+  `name` and `password` (the bootstrap rules) create one and the caller
+  is signed in (`201`). When the account already exists, accept it
+  signed in as that same user with CSRF (`200`); without that session
+  the answer is `409 email_taken`, and a session for a different email
+  is `403 invite_email_mismatch`.
+
+Every change records an audit event in the project event log, in the
+same transaction as the change: `member.invited`, `member.joined`,
+`member.invite_revoked`, `member.role_changed`, `member.removed` —
+email and role only, never a token.
 
 ## Outbound
 
