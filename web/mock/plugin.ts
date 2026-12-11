@@ -241,7 +241,8 @@ function applyTemplate(s: ProjectStore, body: S["SendEmailRequest"]) {
 }
 
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
-const apiKeySecret = () => `hk_live_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
+const apiKeySecret = (mode: S["Mode"] = "live") =>
+  `hk_${mode}_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
 
 function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid API key JSON.");
@@ -252,10 +253,10 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
     throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
   }
-  const modeRaw = field(v, "mode");
-  const mode: S["Mode"] = modeRaw === "test" ? "test" : "live";
+  const mode = field(v, "mode");
+  if (mode !== undefined && mode !== "live" && mode !== "test") throw new HttpError(400, "invalid_request", "mode must be live or test.");
   // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
-  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode };
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode: (mode as S["Mode"] | undefined) ?? "live" };
 }
 
 function validEventFilter(v: string) {
@@ -690,6 +691,20 @@ const routes: Route[] = [
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
+  ["POST", /^\/v1\/emails\/clear-sandbox$/, (_m, req) => {
+    const s = storeFor(req);
+    const cleared = new Set(s.emails.filter((e) => e.mode === "test").map((e) => e.id));
+    s.emails = s.emails.filter((e) => e.mode !== "test");
+    for (const id of cleared) {
+      s.extraRecipients.delete(id);
+      s.outcomes.delete(id);
+    }
+    for (const [key, prior] of s.idempotency) {
+      if (cleared.has(prior.response.id)) s.idempotency.delete(key);
+    }
+    // Event rows stay: the audit log is kept, like the real store.
+    return [200, { deleted: cleared.size }];
+  }],
   ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const e = settle(s, find(s.emails, id, "email"));
@@ -1084,7 +1099,7 @@ const routes: Route[] = [
   ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
     const s = storeFor(req);
     const body = apiKeyFields(await readJson(req));
-    const secret = body.mode === "test" ? `hk_test_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}` : apiKeySecret();
+    const secret = apiKeySecret(body.mode);
     const key: S["ApiKey"] = {
       id: newId("key_"),
       name: body.name,

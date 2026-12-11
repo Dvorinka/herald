@@ -347,7 +347,7 @@ canvas.dither { display: block; color: var(--fg); }
   .topbar { padding: 0 var(--space-2); }
   .topbar .menu-btn { display: inline-flex; }
   .topbar .crumbs .hide-sm, .topbar .crumbs .sep { display: none; }
-  .topbar-actions .seg, .topbar-actions .hide-sm { display: none; }
+  .topbar-actions .hide-sm { display: none; }
   .main-inner { padding: var(--space-6) var(--gutter) var(--space-12); }
   .page-head { flex-wrap: wrap; align-items: flex-start; margin-bottom: var(--space-6); }
   .page-head h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }

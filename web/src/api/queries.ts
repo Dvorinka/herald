@@ -33,7 +33,7 @@ export function useStats(range: Schemas["StatsRange"]) {
   });
 }
 
-export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined }) {
+export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined; mode?: Schemas["Mode"] | undefined }) {
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "emails", filter],
@@ -42,7 +42,7 @@ export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined;
         api.GET("/v1/emails", {
           params: {
             header: scoped(p),
-            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined },
+            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined, mode: filter.mode },
           },
         }),
       ),
@@ -111,6 +111,16 @@ export function useSendEmail() {
           body,
         }),
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
+  });
+}
+
+/** Clear the sandbox: hard-delete this project's test-mode emails. */
+export function useClearSandbox() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/emails/clear-sandbox", { params: { header: scoped(p) } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
   });
 }
@@ -193,12 +203,12 @@ export function useBulkReprocessInbound() {
 
 
 /** Palette live search: five newest matches for a free-text term, one page each. */
-export function useEmailMatches(q: string) {
+export function useEmailMatches(q: string, mode?: Schemas["Mode"]) {
   const p = useProject();
   return useQuery({
-    queryKey: [p, "emails", "matches", q],
+    queryKey: [p, "emails", "matches", q, mode],
     enabled: q.length >= 2,
-    queryFn: () => unwrap(api.GET("/v1/emails", { params: { header: scoped(p), query: { limit: 5, q } } })),
+    queryFn: () => unwrap(api.GET("/v1/emails", { params: { header: scoped(p), query: { limit: 5, q, mode } } })),
   });
 }
 

@@ -327,6 +327,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/emails/clear-sandbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete every test-mode email in the project (clear the sandbox)
+         * @description Hard-deletes the emails accepted with test-mode keys (`mode=test`, including fully suppressed test sends) and their recipients and idempotency records in this project; live email is untouched. Rows in the event log (such as `email.test`) are deliberately kept: events are the immutable audit log, and webhook deliveries already fanned out from them stay as delivered. Because an email's idempotency record goes with it, the same `Idempotency-Key` can be reused after a clear and creates a fresh sandbox email. Clearing an empty sandbox deletes nothing and answers `deleted: 0`. Requires the `admin` scope of a live key; a test-mode key answers `403 test_mode_forbidden`.
+         */
+        post: operations["clearSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails/{id}/cancel": {
         parameters: {
             query?: never;
@@ -1678,6 +1698,10 @@ export interface components {
             id: string;
             status: components["schemas"]["EmailStatus"];
             mode: components["schemas"]["Mode"];
+        };
+        ClearSandboxResponse: {
+            /** @description Test-mode emails deleted from this project */
+            deleted: number;
         };
         BatchEmailItem: components["schemas"]["SendEmailRequest"] & {
             /** @description Per-item equivalent of the `Idempotency-Key` header on single sends. Unique per project for 24 hours; the same effective payload returns the original email, a changed payload rejects only this item with `idempotency_conflict`. */
@@ -3406,6 +3430,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Email"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearSandboxResponse"];
                 };
             };
             default: components["responses"]["Error"];

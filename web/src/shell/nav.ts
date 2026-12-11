@@ -1,4 +1,4 @@
-import { FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
+import { FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -19,6 +19,8 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
       { key: "emails", label: "Emails", path: "emails", icon: Send, hotkey: "e" },
       { key: "inbound", label: "Inbound", path: "inbound", icon: Inbox, hotkey: "i" },
       { key: "templates", label: "Templates", path: "templates", icon: LayoutTemplate, hotkey: "t" },
+      // Test mode only (ui.md sections 1.1, 3.18); sidebar and palette hide it in Live.
+      { key: "sandbox", label: "Sandbox", path: "sandbox", icon: FlaskConical, hotkey: "" },
     ],
   },
   {
