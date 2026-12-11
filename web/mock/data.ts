@@ -215,6 +215,20 @@ function seedEmails(store: ProjectStore) {
   store.emails.push(pinned);
   // Pinned scheduled email: the cancel action on its detail page.
   store.emails.push(makeEmail("em_2xK9fQ7mRw4l", "scheduled", T0 - 5 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0143 is ready", { invoice: "INV-2026-0143", customer: "cus_8812" }));
+  // Sandbox fixtures: test-mode sends, recorded but never delivered (ui.md section 3.18).
+  const sandbox: [string, number, string, string, S["Tags"]][] = [
+    ["em_7TstBoxA1b2C", T0 - 26 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0151 is ready", { invoice: "INV-2026-0151" }],
+    ["em_8TstBoxD3e4F", T0 - 3 * HOUR, "morgan.diaz@example.net", "Welcome to Acme Billing", { kind: "welcome" }],
+    ["em_9TstBoxG5h6I", T0 - DAY - 2 * HOUR, "alex.kim@example.org", "Reset your password", { kind: "auth" }],
+  ];
+  for (const [id, at, to, subject, tags] of sandbox) {
+    const e = makeEmail(id, "test", at, to, subject, tags);
+    e.mode = "test";
+    e.sent_at = null;
+    e.provider = null;
+    e.provider_message_id = null;
+    store.emails.push(e);
+  }
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());
@@ -696,7 +710,9 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: "key_7Qp2Lm9Xw4Ra",
       name: "Production sender",
-      prefix: "hk_live_7Qm2", mode: "live",
+      prefix: "hk_live_7Qm2",
+      mode: "live",
+      
       scopes: ["send"],
       created_at: iso(T0 - 90 * DAY),
       last_used_at: iso(T0 - 4 * MIN),
@@ -705,7 +721,9 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Inbound pusher",
-      prefix: "hk_live_Mx41", mode: "live",
+      prefix: "hk_live_Mx41",
+      mode: "live",
+      
       scopes: ["inbound"],
       created_at: iso(T0 - 60 * DAY),
       last_used_at: iso(T0 - 2 * HOUR),
@@ -714,7 +732,9 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Legacy export reader",
-      prefix: "hk_live_Zx8q", mode: "live",
+      prefix: "hk_live_Zx8q",
+      mode: "live",
+      
       scopes: ["read"],
       created_at: iso(T0 - 200 * DAY),
       last_used_at: iso(T0 - 96 * DAY),
@@ -723,7 +743,9 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Old worker",
-      prefix: "hk_live_Qa52", mode: "live",
+      prefix: "hk_live_Qa52",
+      mode: "live",
+      
       scopes: ["send", "read"],
       created_at: iso(T0 - 180 * DAY),
       last_used_at: iso(T0 - 40 * DAY),

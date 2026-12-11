@@ -5,6 +5,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["overview", `${P}/overview`, "attn-card"],
   ["emails", `${P}/emails`, "emails-table"],
   ["email", `${P}/emails/em_2xK9fQ7mRw4k`, "timeline"],
+  ["sandbox", `${P}/sandbox?mode=test`, "sandbox-list"],
   ["inbound", `${P}/inbound`, "inbound-table"],
   ["inbound message", `${P}/inbound/in_5Tg8wQ2nHk3c`, "notice"],
   ["domains", `${P}/domains`, "verify"],
