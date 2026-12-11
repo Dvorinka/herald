@@ -60,7 +60,7 @@ export interface ProjectStore {
 }
 
 export const me: S["Me"] = {
-  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com" },
+  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com", totp_enabled: false },
   projects: [],
 };
 

@@ -59,10 +59,12 @@ require the `admin` scope; an unknown slug is `404 not_found`:
 Overrides take effect on the next request; tokens already spent stay spent,
 and a bucket that was empty under the old size simply refills at the new
 rate. Dashboard sessions are not rate limited and never spend tokens.
-## Dashboard sessions (proposed v0.2)
 
-The draft session contract in `api/openapi.yaml` has three operations:
-`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
+## Dashboard sessions (v0.2)
+
+The session contract in `api/openapi.yaml` has three operations:
+`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`,
+plus the TOTP enrollment, password and session operations described below.
 Bootstrap is the only user-creating call that can run without a session, and
 only while the instance has no users. A fresh instance with no projects needs no
 credential. When a v0.1 deployment already has a project, the call must carry
@@ -82,10 +84,7 @@ that deployment with `HERALD_SECURE_COOKIES=true` rather than herald trusting
 forwarded-proto headers implicitly. A
 mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
-token bound to that session. Passwords are stored only as Argon2id hashes. The
-login request already reserves `totp_code` for accounts with TOTP enabled;
-TOTP enrollment is a separate proposed v0.2 slice. Invite management is
-implemented, next.
+token bound to that session. Passwords are stored only as Argon2id hashes.
 
 ### Members and invites (v0.2)
 
@@ -153,6 +152,48 @@ time zone on load and saves theme and density changes back here; `density`
 swaps the list row token (`compact` rows are 44 px against the 56 px default,
 phones always comfortable) via a `data-density` attribute on the document.
 `localStorage` remains only the pre-paint cache.
+
+Optional authenticator-app TOTP is per user, managed from the signed-in
+session (mutating calls need the CSRF header like logout):
+
+- `POST /v1/me/totp` — starts enrollment: returns a base32 `secret` and its
+  `otpauth_url` once and stores the secret sealed (pending) with
+  `HERALD_SECRET_KEY`. `409 totp_enabled` when already on.
+- `POST /v1/me/totp/confirm` — `{ "code" }` from the authenticator app.
+  A wrong code is `400 invalid_totp_code` and enrollment stays pending;
+  success enables TOTP and returns eight `recovery_codes` shown once
+  (herald stores only their SHA-256 hashes).
+- `POST /v1/me/totp/recovery-codes` — `{ "code" }` replaces the recovery
+  codes and returns new ones; old codes stop working.
+- `DELETE /v1/me/totp` — `{ "code" }` turns TOTP off and clears the secret
+  and every recovery code. `204` on success.
+
+Codes are RFC 6238 (SHA-1, 30-second steps, six digits, one step of skew);
+a matched time-step code is consumed, so it cannot be replayed inside its
+window. `GET /v1/me` reports `user.totp_enabled`. When TOTP is on, login
+requires `totp_code` — a current authenticator code or one unused recovery
+code — and a missing or wrong code returns the same
+`401 invalid_credentials` as a wrong password.
+
+The signed-in user's own password and sessions are managed the same way
+(session + CSRF; API keys are never accepted):
+
+- `GET /v1/me/sessions` — the user's live sessions, newest first, with the
+  requesting session marked `current`. Each row also carries `ip_address`
+  and `user_agent` recorded when that session signed in: the IP is the TCP
+  peer herald accepted the sign-in from (a proxy's address when herald sits
+  behind one; forwarded headers are never trusted for it), and the agent is
+  the `User-Agent` header truncated to 512 characters. Both are `null` for
+  sessions created before provenance was recorded. Tokens are never returned.
+- `DELETE /v1/me/sessions/{sessionId}` — revokes one of the user's sessions
+  (`404 not_found` for an unknown or other user's id). Revoking the current
+  session also clears both cookies, like logout. `204` on success.
+- `POST /v1/me/sessions/revoke-others` — revokes every live session except
+  the current one and answers `{ "revoked": n }`.
+- `PUT /v1/me/password` — `{ "current_password", "new_password" }`; a wrong
+  current password is `401 invalid_current_password`, a new password outside
+  12–1024 characters is `400 invalid_request`. On success every other
+  session is revoked, so other devices must sign in again. `204`.
 
 ## Outbound
 
