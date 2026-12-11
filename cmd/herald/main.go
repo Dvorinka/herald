@@ -24,6 +24,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/api"
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
@@ -37,7 +38,8 @@ import (
 const usage = `usage:
   herald serve                    run the API
   herald migrate up|down|status   manage the database schema
-  herald init <slug> [name]       create the first project and print its API key once`
+  herald init <slug> [name]       create the first project and print its API key once
+  herald storage-migrate [dry-run] move bytea bodies (inbound raw, attachments) to the S3 store`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -71,6 +73,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
 		return initProject(ctx, args[1:], pool, stdout, cfg)
+	case "storage-migrate":
+		return storageMigrate(ctx, cfg, args[1:], pool, stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
@@ -91,6 +95,46 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 	}
 }
 
+// blobStore builds the object store from env: nil in the default postgres
+// mode, where bodies stay in bytea columns.
+func blobStore(cfg config) (blobstore.Store, error) {
+	if cfg.storage != "s3" {
+		return nil, nil
+	}
+	return blobstore.NewS3(blobstore.Config{
+		Endpoint: cfg.s3Endpoint, Region: cfg.s3Region, Bucket: cfg.s3Bucket,
+		AccessKey: cfg.s3AccessKey, SecretKey: cfg.s3SecretKey, Prefix: cfg.s3Prefix,
+	})
+}
+
+func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	dryRun := false
+	for _, a := range args {
+		if a == "dry-run" {
+			dryRun = true
+		} else {
+			return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
+		}
+	}
+	blobs, err := blobStore(cfg)
+	if err != nil {
+		return err
+	}
+	if blobs == nil {
+		return errors.New("HERALD_STORAGE=s3 (with bucket and credentials) is required to migrate bodies to object storage")
+	}
+	res, err := store.New(pool).MigrateBlobs(ctx, blobs, dryRun)
+	if err != nil {
+		return err
+	}
+	verb := "migrated"
+	if dryRun {
+		verb = "would migrate"
+	}
+	fmt.Fprintf(stdout, "%s %d inbound raw bodies and %d attachment bodies to object storage (%d skipped)\n", verb, res.Inbound, res.Attachments, res.Skipped)
+	return nil
+}
+
 func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
 	if pending, err := migrations.Pending(ctx, pool); err == nil && pending {
 		log.Warn("database needs migrating; /readyz stays 503 until `herald migrate up` runs")
@@ -107,7 +151,11 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	if err != nil {
 		return err
 	}
-	st := store.New(pool)
+	blobs, err := blobStore(cfg)
+	if err != nil {
+		return err
+	}
+	st := store.New(pool, store.WithBlobStore(blobs))
 	go outbox.NewWorker(st, provider, log, key).Run(ctx)
 	go webhook.NewDispatcher(st, log, key, webhookGuard).Run(ctx)
 	go retention.New(st, log).Run(ctx)

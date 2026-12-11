@@ -574,6 +574,8 @@ export interface components {
             headers?: components["schemas"]["Header"][];
             html?: string | null;
             text?: string | null;
+            /** @description Attachment metadata (content is never returned). */
+            attachments?: components["schemas"]["AttachmentInfo"][];
             bounce?: components["schemas"]["Bounce"] | null;
         };
         Bounce: {
@@ -606,6 +608,25 @@ export interface components {
             bcc?: string[];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Base64 attachments. Each decodes to at most 5 MiB; the decoded total is at most 10 MiB. */
+            attachments?: components["schemas"]["SendAttachment"][];
+        };
+        SendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes
+             */
+            content: string;
+        };
+        AttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         SendEmailResponse: {
             id: string;

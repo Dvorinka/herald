@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"net/mail"
 	"sort"
@@ -29,6 +31,58 @@ type sendEmailRequest struct {
 	Headers     map[string]string `json:"headers"`
 	Tags        map[string]string `json:"tags"`
 	ScheduledAt *time.Time        `json:"scheduled_at"`
+	Attachments []sendAttachment  `json:"attachments"`
+}
+
+type sendAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Content     string `json:"content"`
+}
+
+const (
+	maxAttachments      = 10
+	maxAttachmentBytes  = 5 << 20
+	maxAttachmentsTotal = 10 << 20
+)
+
+func decodeAttachments(in []sendAttachment) ([]store.Attachment, string, string) {
+	if len(in) > maxAttachments {
+		return nil, "too_many_attachments", "At most 10 attachments per email."
+	}
+	var out []store.Attachment
+	total := 0
+	for _, a := range in {
+		fn := strings.TrimSpace(a.Filename)
+		if fn == "" || len(fn) > 255 || strings.ContainsAny(fn, "/\\\r\n") || strings.ContainsRune(fn, '\x00') {
+			return nil, "invalid_attachment", "Attachment filename must be a bare name of at most 255 characters."
+		}
+		for _, r := range fn {
+			if r < 32 || r > 126 {
+				return nil, "invalid_attachment", "Attachment filename must be printable ASCII."
+			}
+		}
+		ct := strings.TrimSpace(a.ContentType)
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		if _, _, err := mime.ParseMediaType(ct); err != nil {
+			return nil, "invalid_attachment", "Attachment content_type must be a valid MIME type."
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.Content))
+		if err != nil {
+			return nil, "invalid_attachment", "Attachment content must be base64."
+		}
+		if len(data) > maxAttachmentBytes {
+			return nil, "attachment_too_large", "Each attachment may decode to at most 5 MiB."
+		}
+		total += len(data)
+		if total > maxAttachmentsTotal {
+			return nil, "attachment_too_large", "Attachments together may decode to at most 10 MiB."
+		}
+		out = append(out, store.Attachment{Filename: fn, ContentType: ct, Content: data})
+	}
+	return out, "", ""
 }
 
 func parseAddressList(values []string) ([]string, error) {
@@ -93,6 +147,11 @@ func emailJSON(e store.Email) gin.H {
 	out["html"] = e.HTML
 	out["text"] = e.Text
 	out["bounce"] = nil
+	atts := []gin.H{}
+	for _, a := range e.Attachments {
+		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
+	}
+	out["attachments"] = atts
 	return out
 }
 
@@ -142,6 +201,11 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	}
 	if req.BCC, err = parseAddressList(req.BCC); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_recipient", err.Error())
+		return
+	}
+	attachments, badCode, badMsg := decodeAttachments(req.Attachments)
+	if badCode != "" {
+		fail(c, http.StatusBadRequest, badCode, badMsg)
 		return
 	}
 	if req.HTML != nil && *req.HTML == "" {
@@ -203,7 +267,7 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	e, duplicate, err := h.store.CreateEmail(c.Request.Context(), store.CreateEmailInput{
 		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
-		ScheduledAt: req.ScheduledAt, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
+		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")

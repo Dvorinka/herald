@@ -25,9 +25,20 @@ dashboard's TypeScript client is generated from it, never written by hand.
   "reply_to": "faktury@invico.org",
   "headers": { "In-Reply-To": "<...>" },
   "tags": { "invoice": "INV-2026-014" },
-  "scheduled_at": null
+  "scheduled_at": null,
+  "attachments": [
+    { "filename": "invoice.pdf", "content_type": "application/pdf", "content": "<base64>" }
+  ]
 }
 ```
+
+Attachments: at most 10 per email, each decoding from base64 to at most
+5 MiB and 10 MiB in total (`content_type` defaults to
+`application/octet-stream`). `filename` must be a bare printable-ASCII name
+(no path separators). Bytes are stored with the email row and sent as MIME
+parts through the configured provider. `GET /v1/emails/:id` returns
+attachment metadata (`filename`, `content_type`, `size_bytes`) only, never
+the content. URL-fetched attachments are not supported.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 
@@ -99,6 +110,25 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
+
+### Body storage (operator setting, no API change)
+
+Raw inbound bodies and outbound attachment bytes live either in Postgres
+`bytea` (the default) or in an S3-compatible object store — AWS S3, Cloudflare
+R2 or MinIO — selected with `HERALD_STORAGE=s3`, `HERALD_S3_BUCKET` and
+credentials (`HERALD_S3_ACCESS_KEY_ID` / `HERALD_S3_SECRET_ACCESS_KEY`, falling
+back to `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). Set
+`HERALD_S3_ENDPOINT` for R2/MinIO/custom endpoints (path-style addressing),
+`HERALD_S3_REGION` and `HERALD_S3_PREFIX` as needed; see `.env.example`.
+
+With object storage on, new bodies are written to the store before their row
+commits (the durability rule above is unchanged) and Postgres keeps only the
+object key and hash. Reads verify the hash / size before returning bytes, and
+`GET /v1/inbound/:id/raw` is byte-identical either way. Existing `bytea` rows
+move over with `herald storage-migrate` (add `dry-run` to only count); each
+row is verified, copied, then pointed at its object, so the tool is safe to
+rerun and both storage modes can read a half-migrated database. A process
+without object storage configured answers `503` for object-backed bodies.
 
 ### `GET /v1/inbound?limit=&cursor=`
 
