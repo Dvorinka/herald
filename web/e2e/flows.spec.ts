@@ -145,6 +145,7 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(table.locator("tbody tr").first()).toContainText("inbound.");
   await expect(table.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
 
   const live = page.getByTestId("event-live");
   await expect(live).toHaveAttribute("aria-pressed", "false");
@@ -162,6 +163,14 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByTestId("event-subject").press("Enter");
   await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);
   await expect(table.locator("tbody tr").first()).toContainText("in_5Tg8wQ2nHk3c");
+
+  await page.getByTestId("event-subject").fill("em_2xK9fQ7mRw4k");
+  await page.getByTestId("event-subject").press("Enter");
+  await expect(page).toHaveURL(/subject=em_2xK9fQ7mRw4k/);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("by API key Billing app");
+  await table.locator("tbody tr").first().getByRole("button", { name: "Inspect" }).click();
+  await expect(page.getByTestId("event-json")).toContainText("Billing app");
 });
 
 test("settings: retention saves against the API and sticks", async ({ page }) => {
