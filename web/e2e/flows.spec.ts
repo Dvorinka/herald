@@ -93,6 +93,27 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
 });
 
+test("delete a domain behind its typed confirmation", async ({ page }) => {
+  const name = `delete-${Date.now().toString(36)}.example.com`;
+  await page.goto(`${P}/setup`);
+  await page.getByTestId("domain-input").fill(name);
+  await page.getByTestId("add-domain").click();
+  await expect(page.getByTestId("dns-records")).toBeVisible();
+
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").filter({ hasText: name }).click();
+  await page.getByTestId("delete-domain").click();
+  await expect(page.getByTestId("delete-domain-dialog")).toBeVisible();
+  await expect(page.getByTestId("delete-domain-submit")).toBeDisabled();
+  await page.getByTestId("delete-domain-confirm").fill("not the name");
+  await expect(page.getByTestId("delete-domain-submit")).toBeDisabled();
+  await page.getByTestId("delete-domain-confirm").fill(name);
+  await expect(page.getByTestId("delete-domain-submit")).toBeEnabled();
+  await page.getByTestId("delete-domain-submit").click();
+  await expect(page.getByText("Domain deleted")).toBeVisible();
+  await expect(page.getByTestId("domain-chip").filter({ hasText: name })).toHaveCount(0);
+});
+
 test("an invalid domain is refused before the API call", async ({ page }) => {
   await page.goto(`${P}/setup`);
   await page.getByTestId("domain-input").fill("https://example.com/path");

@@ -65,6 +65,12 @@ function find<T extends { id: string }>(items: T[], id: string, what: string): T
   return x;
 }
 
+/** The domain part of a stored sender, display name and all. */
+function senderDomain(from: string): string {
+  const at = from.lastIndexOf("@");
+  return at < 0 ? "" : from.slice(at + 1).replace(/>\s*$/, "").trim().toLowerCase();
+}
+
 function createdBound(url: URL, name: "after" | "before"): number | null {
   const raw = url.searchParams.get(name);
   if (raw === null) return null;
@@ -360,6 +366,20 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["DELETE", /^\/v1\/domains\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    const inFlight = s.emails.some(
+      (e) => (e.status === "scheduled" || e.status === "queued" || e.status === "sending") && senderDomain(e.from) === d.name,
+    );
+    if (inFlight) {
+      throw new HttpError(409, "domain_in_use", `Mail from ${d.name} is still scheduled, queued or sending. Wait for it to finish or cancel it, then delete the domain.`);
+    }
+    s.domains = s.domains.filter((x) => x.id !== id);
+    s.records.delete(id);
+    s.dnsClock.delete(id);
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {

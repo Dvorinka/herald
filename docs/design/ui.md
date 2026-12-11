@@ -484,7 +484,9 @@ domains, *Add domain*) instead of a master list, then the selected domain:
 domain* (typed confirmation).
 
 **API.** `GET/POST /v1/domains`, `GET /v1/domains/:id/records`, `POST
-/v1/domains/:id/verify`; per-record found values, `PATCH` and `DELETE` (gaps).
+/v1/domains/:id/verify`, `DELETE /v1/domains/:id` (typed confirmation; refused
+with `domain_in_use` while mail from the domain is still in flight); per-record
+found values and `PATCH` (gaps).
 
 **States.** A pending domain still sends in Test mode, and the page says so.
 
@@ -871,7 +873,7 @@ client.
 | Replay | `POST /v1/webhook-deliveries/:id/replay`, `POST /v1/webhook-endpoints/:id/replay` with `{after, before, status}` | Webhooks |
 | Rotate secret | `POST /v1/webhook-endpoints/:id/rotate-secret` | Webhooks |
 | DNS check results | `GET /v1/domains/:id/records` returning `found` values and per-record state | Domains, onboarding |
-| Domain edit and delete | `PATCH/DELETE /v1/domains/:id` | Domains |
+| Domain edit | `PATCH /v1/domains/:id` (delete shipped in v0.2 as `DELETE /v1/domains/:id`) | Domains |
 | Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` | Suppressions |
 | Grouped/filtered stats | `group_by=&domain=&tag=` on `GET /v1/stats` (the basic range endpoint exists) | Overview, analytics |
 | Search | `GET /v1/search?q=` across resources, with id-prefix detection | Palette |

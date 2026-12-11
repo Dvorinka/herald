@@ -14,6 +14,8 @@ var (
 	ErrNotFound = errors.New("not found")
 	// ErrExists means a unique value is already taken.
 	ErrExists = errors.New("already exists")
+	// ErrInUse means a row cannot be removed while other rows still need it.
+	ErrInUse = errors.New("in use")
 	// ErrInvalidCursor means a pagination cursor does not belong to this project or list.
 	ErrInvalidCursor = errors.New("invalid cursor")
 	// ErrIdempotencyConflict means an idempotency key was reused with a different body.
