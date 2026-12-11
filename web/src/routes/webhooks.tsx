@@ -6,10 +6,11 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useDeliveries, useReplayDelivery, useTestWebhook, useWebhookEndpoints } from "@/api/queries";
 import { Swatch, TickStrip } from "@/components/brand/devices";
-import { Mark } from "@/components/brand/marks";
+import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { formatCountdown, formatHour, formatPercent, formatTime } from "@/lib/format";
+import { useListKeys } from "@/lib/keyboard";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
 import { statusOf, type Tincture } from "@/lib/status";
@@ -220,6 +221,21 @@ function EndpointView({ ep }: { ep: Endpoint }) {
   const rows = filter === "failed" ? list.filter((d) => d.status !== "delivered") : list;
   const selected = list.find((d) => d.id === params.get("d")) ?? rows[0];
   const s = statusOf(ep.status);
+  const shownDeliveries = rows.slice(0, 50);
+  const selIdx = Math.max(0, shownDeliveries.findIndex((d) => d.id === selected?.id));
+
+  // J/K move the inspector selection (?d=); R refreshes the delivery log.
+  // Replay stays a button click: a stray R must not redeliver mail.
+  useListKeys({
+    sel: selIdx,
+    count: shownDeliveries.length,
+    onSel: (next) => {
+      const row = shownDeliveries[next];
+      if (row) setParams({ d: row.id }, { replace: true });
+    },
+    onRefresh: () => void deliveries.refetch(),
+    copyId: selected?.id,
+  });
   const sendTest = () =>
     test.mutate(ep.id, {
       onSuccess: (d) => {
@@ -304,7 +320,14 @@ function EndpointView({ ep }: { ep: Endpoint }) {
                   </tbody>
                 </table>
               )}
-              {rows.length > 50 && <div className="list-foot">Showing the latest 50 of {rows.length}.</div>}
+              <div className="list-foot">
+                <span>{rows.length > 50 ? `Showing the latest 50 of ${rows.length}.` : `${rows.length} shown`}</span>
+                <span className="keys hide-sm">
+                  <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
+                  <span><Kbd>R</Kbd> Refresh</span>
+                  <span><Kbd>?</Kbd> Shortcuts</span>
+                </span>
+              </div>
             </div>
             {selected && <Inspector key={selected.id} d={selected} />}
           </section>

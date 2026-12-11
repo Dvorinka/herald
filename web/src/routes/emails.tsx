@@ -1,6 +1,6 @@
 import { ArrowUp, Search, Send } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
@@ -10,6 +10,7 @@ import { Kbd, Mark, Pennant } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { splitArrivals } from "@/lib/arrivals";
+import { useListKeys } from "@/lib/keyboard";
 import { formatHour, formatNumber, formatRelative } from "@/lib/format";
 import type { Tincture } from "@/lib/status";
 import { useNow } from "@/lib/now";
@@ -85,27 +86,38 @@ export default function Emails() {
   const { fresh: freshRows, shown } = splitArrivals(rows, (r) => r.created_at, since);
   const fresh = freshRows.length;
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input, textarea, select, [role='dialog'], [role='listbox'], [role='menu']"))) return;
-      if (e.key === "/") {
-        e.preventDefault();
-        search.current?.focus();
-      } else if (e.key === "j") setSel((i) => Math.min(shown.length - 1, i + 1));
-      else if (e.key === "k") setSel((i) => Math.max(0, i - 1));
-      else if (e.key === "Enter" && shown[sel] && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) {
-        void navigate(`/p/${project}/emails/${shown[sel].id}`);
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [shown, sel, navigate, project]);
+  // Esc from a detail lands back here with its row selected (?sel=, ui.md 1.5).
+  const focusId = params.get("sel");
+  const [focusSeen, setFocusSeen] = useState<string | null>(null);
+  if (focusId && focusId !== focusSeen && shown.length > 0) {
+    const i = shown.findIndex((r) => r.id === focusId);
+    if (i >= 0 || !emails.isPlaceholderData) {
+      if (i >= 0) setSel(i);
+      setFocusSeen(focusId);
+    }
+  }
+
+  useListKeys({
+    sel,
+    count: shown.length,
+    onSel: setSel,
+    onOpen: () => {
+      const row = shown[sel];
+      if (row) void navigate(`/p/${project}/emails/${row.id}`);
+    },
+    onRefresh: () => {
+      if (fresh > 0) setSince(rows[0]?.created_at ?? null);
+      else void emails.refetch();
+    },
+    searchRef: search,
+    copyId: shown[sel]?.id,
+  });
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
     if (v) next.set(k, v);
     else next.delete(k);
+    next.delete("sel");
     setParams(next, { replace: true });
   };
 
@@ -246,6 +258,8 @@ export default function Emails() {
             <span className="keys hide-sm">
               <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
               <span><Kbd>Enter</Kbd> Open</span>
+              <span><Kbd>R</Kbd> Refresh</span>
+              <span><Kbd>?</Kbd> Shortcuts</span>
             </span>
           </div>
         </div>

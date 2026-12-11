@@ -1,11 +1,11 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { inboundRawQuery, useEvents, useInbound, useInboundList, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
@@ -13,6 +13,7 @@ import { CurlButton, ErrorState, Loading, PageHead, Tabs } from "@/components/co
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { useDetailKeys } from "@/lib/keyboard";
 import { mimeLines } from "@/lib/mime";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
@@ -165,8 +166,25 @@ function Diagnosis({ m }: { m: Msg }) {
 export default function InboundMessage() {
   const { id = "" } = useParams();
   const project = useProject();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const msg = useInbound(id);
+  const listQ = useInboundList(undefined);
+  const neighborIds = useMemo(() => listQ.data?.pages.flatMap((p) => p.data.map((x) => x.id)) ?? [], [listQ.data]);
+  // [/] walks the unfiltered newest-first list, fetching pages past the
+  // loaded window until this message (or its neighbour) is found.
+  useDetailKeys({
+    id,
+    ids: neighborIds,
+    hasNextPage: listQ.hasNextPage ?? false,
+    fetchNextPage: async () => {
+      const res = await listQ.fetchNextPage();
+      const pages = res.data?.pages ?? [];
+      return { ids: pages.flatMap((p) => p.data.map((x) => x.id)), hasNextPage: pages.at(-1)?.next_cursor != null };
+    },
+    onBack: () => void navigate(`/p/${project}/inbound?sel=${id}`),
+    navigateTo: (next) => void navigate(`/p/${project}/inbound/${next}`),
+  });
   const events = useEvents(id);
   const play = useFirstTime(`journey-${id}`);
   const [tab, setTab] = useState<"parsed" | "raw" | "attachments" | "events">("parsed");

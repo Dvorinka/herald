@@ -2,7 +2,9 @@ import { Menu, Moon, Search, Sun } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
 
+import { Kbd } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ProjectContext } from "@/lib/project";
@@ -43,9 +45,22 @@ function isTyping(t: EventTarget | null) {
   return t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
 
+const SHORTCUTS: { keys: string[]; action: string }[] = [
+  { keys: ["Ctrl", "K"], action: "Command palette (Ctrl K / Cmd K)" },
+  { keys: ["/"], action: "Focus the list filter field, where the list has one" },
+  { keys: ["J", "K"], action: "Next / previous row in a list" },
+  { keys: ["Enter"], action: "Open the selected row" },
+  { keys: ["R"], action: "Refresh a list; on Emails and Inbound it inserts held arrivals" },
+  { keys: ["[", "]"], action: "Previous / next item on a detail page" },
+  { keys: ["Esc"], action: "Back to the list from a detail page, row still selected" },
+  { keys: ["C", "I"], action: "Copy the id of the current item" },
+  { keys: ["?"], action: "This sheet" },
+];
+
 export function AppShell() {
   const { project = "" } = useParams();
   const [palette, setPalette] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const [sendTest, setSendTest] = useState(false);
   const [menu, setMenu] = useState(false);
   const { toggle, resolved } = useTheme();
@@ -62,6 +77,12 @@ export function AppShell() {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (e.target instanceof HTMLElement && e.target.closest("[role='dialog']")) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcuts((o) => !o);
+        return;
+      }
       if (e.key === "g") {
         g = Date.now();
         return;
@@ -133,6 +154,31 @@ export function AppShell() {
             </div>
           </SheetContent>
         </Sheet>
+        <Dialog open={shortcuts} onOpenChange={setShortcuts}>
+          <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
+            <div data-testid="shortcuts-sheet">
+              <DialogHeader>
+                <DialogTitle className="text-lg font-semibold">Keyboard shortcuts</DialogTitle>
+                <DialogDescription>Single-letter shortcuts are off while typing in a field.</DialogDescription>
+              </DialogHeader>
+              <dl className="mt-4 grid gap-2.5 text-sm">
+                {SHORTCUTS.map((s) => (
+                  <div key={s.action} className="flex items-baseline justify-between gap-4">
+                    <dt className="min-w-0">{s.action}</dt>
+                    <dd className="flex shrink-0 gap-1">
+                      {s.keys.map((k) => <Kbd key={k}>{k}</Kbd>)}
+                    </dd>
+                  </div>
+                ))}
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="min-w-0">Go to a screen: {ALL_NAV.map((n) => `${n.hotkey.toUpperCase()} ${n.label}`).join(" · ")}</dt>
+                  <dd className="flex shrink-0 gap-1"><Kbd>G</Kbd><Kbd>then a letter</Kbd></dd>
+                </div>
+              </dl>
+              <DialogFooter showCloseButton className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0" />
+            </div>
+          </DialogContent>
+        </Dialog>
         <Suspense fallback={null}>
           {mounted.palette && <Palette open={palette} onOpenChange={setPalette} onSendTest={() => setSendTest(true)} />}
           {mounted.sendTest && <SendTestDialog open={sendTest} onOpenChange={setSendTest} />}
