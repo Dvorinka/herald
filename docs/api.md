@@ -108,6 +108,11 @@ same transaction as the change: `member.invited`, `member.joined`,
 `member.invite_revoked`, `member.role_changed`, `member.removed` —
 email and role only, never a token.
 
+The dashboard Settings screen has a Members tab over these calls:
+the member list with per-row role selects and remove, the invite form
+(which shows the token once), and the pending invites with revoke.
+Non-admin members see the list and a note that invites are admin-only.
+
 ## Outbound
 
 ### `POST /v1/emails`

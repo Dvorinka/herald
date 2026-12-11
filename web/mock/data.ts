@@ -48,6 +48,8 @@ export interface ProjectStore {
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
   retention: S["RetentionSettings"];
+  members: S["Member"][];
+  invites: S["Invite"][];
 }
 
 export const me: S["Me"] = {
@@ -617,8 +619,18 @@ function emptyStore(project: S["Project"]): ProjectStore {
     extraRecipients: new Map(),
     outcomes: new Map(),
     retention: { inbound_days: 90, outbound_days: 30 },
+    members: [],
+    invites: [],
   };
 }
+
+const member = (name: string, email: string, role: S["Member"]["role"], joinedDaysAgo: number): S["Member"] => ({
+  id: newId("usr_"),
+  name,
+  email,
+  role,
+  created_at: iso(T0 - joinedDaysAgo * DAY),
+});
 
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 });
@@ -633,11 +645,29 @@ function seedAcme(): ProjectStore {
     { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
     { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
   );
+  s.members = [
+    { ...member("Sam Ortiz", "sam.ortiz@example.com", "owner", 200), id: me.user.id },
+    member("Priya Nair", "priya.nair@example.com", "admin", 180),
+    member("Tom Becker", "tom.becker@example.net", "developer", 90),
+    member("Ana Ruiz", "ana.ruiz@example.org", "viewer", 12),
+  ];
+  s.invites = [
+    { id: newId("inv_"), email: "jordan.lee@example.com", role: "developer", expires_at: iso(T0 + 5 * DAY), created_at: iso(T0 - 2 * DAY) },
+  ];
+  return s;
+}
+
+function seedNorthwind(): ProjectStore {
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 });
+  s.members = [
+    member("Marta Kowal", "marta.kowal@example.com", "owner", 150),
+    { ...member("Sam Ortiz", "sam.ortiz@example.com", "developer", 140), id: me.user.id },
+  ];
   return s;
 }
 
 export const stores = new Map<string, ProjectStore>();
-for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 })]) {
+for (const s of [seedAcme(), seedNorthwind()]) {
   stores.set(s.project.slug, s);
   me.projects.push(s.project);
 }
