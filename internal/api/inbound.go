@@ -147,6 +147,10 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
+	filter := store.InboundFilter{
+		Status: c.Query("status"), Subject: c.Query("subject"), Q: c.Query("q"),
+		Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
 	from, ok := queryMailbox(c, "from")
 	if !ok {
 		return
@@ -155,7 +159,24 @@ func (h *handlers) listInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), from, to, c.Query("cursor"), pageLimit(c))
+	filter.From, filter.To = from, to
+	for _, param := range []string{"after", "before"} {
+		raw, present := c.GetQuery(param)
+		if !present {
+			continue
+		}
+		bound, err := parseCreatedBound(raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_filter", param+" must be an RFC 3339 timestamp or YYYY-MM-DD.")
+			return
+		}
+		if param == "after" {
+			filter.After = &bound
+		} else {
+			filter.Before = &bound
+		}
+	}
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, filter)
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

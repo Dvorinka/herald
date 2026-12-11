@@ -273,6 +273,10 @@ const routes: Route[] = [
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
     const fromFilter = mailboxFilter(url, "from");
     const domain = domainFilter(url);
+    const provider = url.searchParams.get("provider");
+    if (provider !== null && (provider.trim() === "" || /\s/.test(provider) || provider.length > 100)) throw new HttpError(400, "invalid_filter", "provider must be one provider name like ses.");
+    const subjectQ = (url.searchParams.get("subject") ?? "").toLowerCase();
+    const idFilter = url.searchParams.get("id");
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
     const list = s.emails
@@ -282,6 +286,9 @@ const routes: Route[] = [
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
       .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
       .filter((e) => !domain || domainOf(e.from) === domain)
+      .filter((e) => !provider || (e.provider ?? "").toLowerCase() === provider.toLowerCase())
+      .filter((e) => !subjectQ || e.subject.toLowerCase().includes(subjectQ))
+      .filter((e) => !idFilter || e.id === idFilter)
       .filter((e) => {
         const created = new Date(e.created_at).getTime();
         return (after === null || created >= after) && (before === null || created < before);
@@ -329,10 +336,20 @@ const routes: Route[] = [
     const status = url.searchParams.get("status");
     const fromFilter = mailboxFilter(url, "from");
     const toFilter = mailboxFilter(url, "to");
+    const subjectQ = (url.searchParams.get("subject") ?? "").toLowerCase();
+    const iq = (url.searchParams.get("q") ?? "").toLowerCase();
+    const after = createdBound(url, "after");
+    const before = createdBound(url, "before");
     const list = s.inbound
       .filter((m) => !status || m.status === status)
       .filter((m) => !fromFilter || mailboxOf(m.from) === fromFilter)
       .filter((m) => !toFilter || [...m.to, ...m.recipients].some((address) => address.toLowerCase() === toFilter))
+      .filter((m) => !subjectQ || m.subject.toLowerCase().includes(subjectQ))
+      .filter((m) => {
+        const received = new Date(m.received_at).getTime();
+        return (after === null || received >= after) && (before === null || received < before);
+      })
+      .filter((m) => !iq || [m.from, m.subject, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(iq)))
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],

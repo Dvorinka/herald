@@ -307,25 +307,57 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, from, to, cursor string, limit int) ([]InboundMessage, string, error) {
+// InboundFilter carries the exact inbound-list filters plus the free-text q.
+type InboundFilter struct {
+	Status  string
+	From    string
+	To      string
+	Subject string
+	Q       string
+	After   *time.Time
+	Before  *time.Time
+	Cursor  string
+	Limit   int
+}
+
+func (s *Store) ListInbound(ctx context.Context, projectID string, filter InboundFilter) ([]InboundMessage, string, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
-	if status != "" {
-		args = append(args, status)
+	if filter.Status != "" {
+		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
-	if from != "" {
-		args = append(args, from)
+	if filter.From != "" {
+		args = append(args, filter.From)
 		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)) = lower($%d::text)", len(args))
 	}
-	if to != "" {
-		args = append(args, to)
+	if filter.To != "" {
+		args = append(args, filter.To)
 		n := len(args)
 		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
 	}
+	if filter.Subject != "" {
+		args = append(args, "%"+filter.Subject+"%")
+		where += fmt.Sprintf(" AND subject ILIKE $%d", len(args))
+	}
+	if filter.After != nil {
+		args = append(args, *filter.After)
+		where += fmt.Sprintf(" AND received_at >= $%d", len(args))
+	}
+	if filter.Before != nil {
+		args = append(args, *filter.Before)
+		where += fmt.Sprintf(" AND received_at < $%d", len(args))
+	}
+	if filter.Q != "" {
+		args = append(args, "%"+filter.Q+"%")
+		n := len(args)
+		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE a ILIKE $%d) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE a ILIKE $%d))`, n, n, n, n)
+	}
+	cursor := filter.Cursor
 	if cursor != "" {
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {

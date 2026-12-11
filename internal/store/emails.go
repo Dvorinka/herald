@@ -329,6 +329,9 @@ type EmailFilter struct {
 	To       string
 	From     string
 	Domain   string
+	Provider string
+	Subject  string
+	ID       string
 	After    *time.Time
 	Before   *time.Time
 	Cursor   string
@@ -371,6 +374,18 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	if filter.Domain != "" {
 		args = append(args, filter.Domain)
 		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", senderMailbox, len(args))
+	}
+	if filter.Provider != "" {
+		args = append(args, filter.Provider)
+		where += fmt.Sprintf(" AND lower(provider) = lower($%d::text)", len(args))
+	}
+	if filter.Subject != "" {
+		args = append(args, "%"+filter.Subject+"%")
+		where += fmt.Sprintf(" AND subject ILIKE $%d", len(args))
+	}
+	if filter.ID != "" {
+		args = append(args, filter.ID)
+		where += fmt.Sprintf(" AND id = $%d", len(args))
 	}
 	if filter.After != nil {
 		args = append(args, *filter.After)
