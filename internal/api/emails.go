@@ -284,6 +284,20 @@ func sendingKeyID(c *gin.Context) string {
 	return keyOf(c).ID
 }
 
+// actorUserID is the dashboard user behind this request, or "" for an
+// API-key request. Together with sendingKeyID it snapshots the actor
+// onto acceptance and cancel events at insert time.
+func actorUserID(c *gin.Context) string {
+	if sessionOf(c).ID == "" {
+		return ""
+	}
+	return sessionOf(c).UserID
+}
+
+func actorOf(c *gin.Context) store.EventActor {
+	return store.EventActor{APIKeyID: sendingKeyID(c), UserID: actorUserID(c)}
+}
+
 // queueEmail is the one send path: POST /v1/emails and template test-sends
 // both land here. With TemplateID set, the template supplies the subject
 // (unless the request overrides it) and the bodies, rendered with Variables;
@@ -365,7 +379,7 @@ func (h *handlers) queueEmail(c *gin.Context, req *sendEmailRequest) {
 		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
-		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, APIKeyID: sendingKeyID(c),
+		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
@@ -461,7 +475,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		inputs = append(inputs, store.CreateEmailInput{
 			ProjectID: projectID, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
-			ScheduledAt: item.ScheduledAt, Attachments: func() []store.Attachment { a, _, _ := decodeAttachments(item.Attachments); return a }(), IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:], APIKeyID: sendingKeyID(c),
+			ScheduledAt: item.ScheduledAt, Attachments: func() []store.Attachment { a, _, _ := decodeAttachments(item.Attachments); return a }(), IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:], APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
 		})
 	}
 	if len(inputs) > 0 {
@@ -611,7 +625,7 @@ func nullable(s string) any {
 }
 
 func (h *handlers) cancelEmail(c *gin.Context) {
-	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
 		return
