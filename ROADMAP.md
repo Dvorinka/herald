@@ -397,7 +397,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 **Packaging**
 - [ ] Multi-arch container image (amd64, arm64) on GHCR, signed
 - [ ] Single static binary releases via GoReleaser
-- [ ] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd
+- [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
 
 **Exit criteria**
 - [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI
