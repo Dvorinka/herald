@@ -1,5 +1,4 @@
-import { FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
-import { FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
+import { FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
