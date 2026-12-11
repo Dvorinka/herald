@@ -116,3 +116,63 @@ func TestRetentionSweepSkipsInFlight(t *testing.T) {
 		t.Fatal("queued email body was nulled")
 	}
 }
+
+func TestRetentionFactsOnDetailReads(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := []byte("Subject: hi\r\n\r\nbody")
+	sha := sha256.Sum256(raw)
+	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "hi"
+	email, _, err := s.CreateEmail(ctx, store.CreateEmailInput{ProjectID: p.ID, Sender: "a@x.test", Subject: "hi", Text: &text, To: []string{"b@x.test"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	m, err := s.GetInbound(ctx, p.ID, in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.RawRetentionDays != 90 || !m.RawPresent {
+		t.Errorf("inbound facts: days=%d present=%v, want 90/true", m.RawRetentionDays, m.RawPresent)
+	}
+	got, err := s.GetEmail(ctx, p.ID, email.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BodyRetentionDays != 30 || !got.BodyPresent {
+		t.Errorf("email facts: days=%d present=%v, want 30/true", got.BodyRetentionDays, got.BodyPresent)
+	}
+
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE emails SET status='sent' WHERE id=$1`, email.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SweepRetentionOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	m, err = s.GetInbound(ctx, p.ID, in.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.RawRetentionDays != 0 || m.RawPresent {
+		t.Errorf("inbound facts after sweep: days=%d present=%v, want 0/false", m.RawRetentionDays, m.RawPresent)
+	}
+	got, err = s.GetEmail(ctx, p.ID, email.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BodyRetentionDays != 0 || got.BodyPresent {
+		t.Errorf("email facts after sweep: days=%d present=%v, want 0/false", got.BodyRetentionDays, got.BodyPresent)
+	}
+}

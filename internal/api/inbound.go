@@ -65,6 +65,8 @@ func inboundDetail(m store.InboundMessage) gin.H {
 	out["parts"] = []gin.H{}
 	out["headers"] = headers
 	out["route"] = nil
+	out["raw_retention_days"] = m.RawRetentionDays
+	out["raw_present"] = m.RawPresent
 	if m.ParseError != nil {
 		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": nil}
 	} else {
