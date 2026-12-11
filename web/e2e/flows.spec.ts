@@ -227,4 +227,6 @@ test("detail asides show retention windows, and a swept body says so in the prev
   await expect(page.locator("aside")).toContainText("Removed");
   await page.getByTestId("tab-preview").click();
   await expect(page.getByTestId("body-expired-notice")).toContainText("Content removed after 30 days by the retention policy. Metadata and events are kept.");
+  await expect(page.getByTestId("send-again")).toBeDisabled();
+  await expect(page.getByTestId("send-again-swept-note")).toBeVisible();
 });
