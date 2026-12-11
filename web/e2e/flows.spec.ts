@@ -121,11 +121,21 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
 
-test("settings: project info is read-only and the audit log filters by type", async ({ page }) => {
+test("settings: project info is read-only, retention and audit mirror their API calls, and the audit log filters by type with actors", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-write", "clipboard-read"]);
   await page.goto(`${P}/settings`);
   await expect(page.getByTestId("project-info")).toContainText("Acme Billing");
   await expect(page.getByTestId("project-info")).toContainText("prj_1");
   await expect(page.getByTestId("project-info")).toContainText("owner");
+  const curl = page.getByRole("button", { name: "Copy as cURL" });
+  await expect(curl).toHaveCount(0);
+  await page.getByRole("tab", { name: "Retention" }).click();
+  await expect(curl).toHaveCount(1);
+  const inbound = page.getByTestId("retention-inbound");
+  await inbound.fill(String(Number(await inbound.inputValue()) + 1));
+  await expect(curl).toHaveCount(2);
+  await curl.last().click();
+  await expect(page.getByText("PATCH /v1/settings/retention", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByTestId("audit-table");
   await expect(audit).toBeVisible();
@@ -133,6 +143,11 @@ test("settings: project info is read-only and the audit log filters by type", as
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
   await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
+  await curl.click();
+  await expect(page.getByText("GET /v1/events?limit=50&type=inbound.*", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await expect(audit.getByText("by API key Billing app").first()).toBeVisible();
   await page.getByRole("button", { name: "Domains", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("domain.");
 });

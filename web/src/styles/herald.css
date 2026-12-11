@@ -373,6 +373,8 @@ canvas.dither { display: block; color: var(--fg); }
   .table-stack tbody tr[aria-selected="true"] td:first-child { box-shadow: none; }
   .event-log td[data-label="Summary"], .event-log td[data-label="Actor"] { grid-column: 1 / -1; }
   .event-log td[data-label="Event"], .event-log td[data-label="Subject"], .event-log td[data-label="Summary"] { white-space: normal; overflow: visible; }
+  .audit-log td[data-label="Detail"], .audit-log td[data-label="Actor"] { grid-column: 1 / -1; }
+  .audit-log td[data-label="Event"], .audit-log td[data-label="Subject"], .audit-log td[data-label="Detail"] { white-space: normal; overflow: visible; }
   .ev { grid-template-columns: 24px minmax(0, 1fr); }
   .ev .when { grid-column: 2; text-align: left; order: -1; }
   .filterbar .search { flex-basis: 100%; max-width: none; }

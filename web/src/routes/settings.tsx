@@ -4,7 +4,8 @@ import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useAuditEvents, useMe, useRetentionSettings, useUpdateRetentionSettings } from "@/api/queries";
-import { Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { actorLabel } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -107,6 +108,7 @@ function RetentionForm({ cur }: { cur: Retention }) {
         <Button type="submit" data-testid="retention-save" disabled={body === null || save.isPending}>
           {save.isPending ? "Saving…" : "Save retention"}
         </Button>
+        {body !== null && <CurlButton method="PATCH" path="/v1/settings/retention" body={body} />}
       </div>
     </form>
   );
@@ -130,6 +132,7 @@ function AuditTab() {
     <div>
       <div className="actions">
         <Seg value={type} options={AUDIT_FILTERS} onChange={setType} label="Filter audit events by type" />
+        <CurlButton path={`/v1/events?limit=50${type ? `&type=${encodeURIComponent(type)}` : ""}`} />
       </div>
       {q.isError ? (
         <ErrorState error={q.error} retry={() => void q.refetch()} />
@@ -141,9 +144,9 @@ function AuditTab() {
         </Empty>
       ) : (
         <>
-          <table className="table table-stack" aria-label="Audit log" data-testid="audit-table">
+          <table className="table table-stack audit-log" aria-label="Audit log" data-testid="audit-table">
             <thead>
-              <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Detail</th></tr>
+              <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Detail</th><th scope="col">Actor</th></tr>
             </thead>
             <tbody>
               {events.map((e) => {
@@ -151,11 +154,12 @@ function AuditTab() {
                 return (
                   <tr key={e.id}>
                     <td data-label="When" className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
-                    <td data-label="Event" className="mono">{e.type}</td>
-                    <td data-label="Subject" className="mono">
+                    <td data-label="Event" className="mono break-all">{e.type}</td>
+                    <td data-label="Subject" className="mono break-all">
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>
                     <td data-label="Detail">{e.detail ?? ""}</td>
+                    <td data-label="Actor">{actorLabel(e) ?? "—"}</td>
                   </tr>
                 );
               })}
@@ -187,6 +191,7 @@ export default function Settings() {
           : tab === "audit"
             ? "Every event in this project, newest first."
             : "This project, as the API sees it."}
+        actions={tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
       />
       <Tabs
         label="Settings sections"
