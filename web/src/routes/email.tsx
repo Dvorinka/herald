@@ -348,6 +348,7 @@ export default function EmailDetail() {
             {e.provider && (<><dt>Provider</dt><dd>{e.provider.toUpperCase()}</dd></>)}
             {e.api_key_id && (<><dt>API key</dt><dd>{e.api_key_name ? <span className="trunc">{e.api_key_name}</span> : <span className="mono trunc">{e.api_key_id}</span>}<CopyButton value={e.api_key_id} label="Copy API key id" /></dd></>)}
             {e.provider_message_id && (<><dt>Provider id</dt><dd><span className="mono trunc">{e.provider_message_id}</span><CopyButton value={e.provider_message_id} label="Copy provider id" /></dd></>)}
+            {e.last_error && (<><dt>Last error</dt><dd><span className="block trunc" title={e.last_error}>{e.last_error}</span></dd></>)}
             {e.reply_to && (<><dt>Reply to</dt><dd className="trunc">{e.reply_to}</dd></>)}
             {Object.keys(e.tags).length > 0 && (
               <>

@@ -163,6 +163,12 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
         : null,
     recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
     attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    last_error:
+      status === "failed"
+        ? "MessageRejected: Email address is not verified."
+        : status === "delayed"
+          ? "451 4.7.1 Greylisted, please try again later"
+          : null,
     idempotency_key: null,
     size_bytes: html.length + text.length,
     api_key_id: "key_7Hq2mPx4K9",
