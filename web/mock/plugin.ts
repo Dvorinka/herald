@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, checkDns, domainInstructions, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
+import { addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -71,6 +71,12 @@ function find<T extends { id: string }>(items: T[], id: string, what: string): T
   return x;
 }
 
+/** The domain part of a stored sender, display name and all. */
+function senderDomain(from: string): string {
+  const at = from.lastIndexOf("@");
+  return at < 0 ? "" : from.slice(at + 1).replace(/>\s*$/, "").trim().toLowerCase();
+}
+
 function createdBound(url: URL, name: "after" | "before"): number | null {
   const raw = url.searchParams.get(name);
   if (raw === null) return null;
@@ -102,9 +108,38 @@ function stringMap(v: unknown): Record<string, string> | undefined {
   return out;
 }
 
+/** Template variables: at most 100 string values with valid names, like the server. */
+function variablesMap(v: unknown): S["TemplateVariables"] {
+  if (v === undefined || v === null) return {};
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_variables", "variables must be an object of strings.");
+  const entries = Object.entries(v);
+  if (entries.length > 100) throw new HttpError(400, "invalid_variables", "variables may have at most 100 entries.");
+  const out: Record<string, string> = {};
+  for (const [name, value] of entries) {
+    if (typeof value !== "string" || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || [...name].length > 64) {
+      throw new HttpError(400, "invalid_variables", "Variable names must match [A-Za-z_][A-Za-z0-9_]* and be at most 64 characters.");
+    }
+    out[name] = value;
+  }
+  return out;
+}
+
 function parseSend(v: unknown): S["SendEmailRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
-  const [from, to, cc, bcc, subject, html, text, replyTo, headers, tags, scheduledAt] = ["from", "to", "cc", "bcc", "subject", "html", "text", "reply_to", "headers", "tags", "scheduled_at"].map((k) => field(v, k));
+  const [from, to, cc, bcc, subject, html, text, replyTo, headers, tags, scheduledAt, templateId, templateVersionRaw, variablesRaw] = ["from", "to", "cc", "bcc", "subject", "html", "text", "reply_to", "headers", "tags", "scheduled_at", "template_id", "template_version", "variables"].map((k) => field(v, k));
+  if (templateId !== undefined && templateId !== null && typeof templateId !== "string") throw new HttpError(400, "invalid_request", "template_id must be a string.");
+  const tid = typeof templateId === "string" ? templateId.trim() : "";
+  const hasTemplate = tid !== "";
+  if (hasTemplate && ((typeof html === "string" && html !== "") || (typeof text === "string" && text !== ""))) {
+    throw new HttpError(400, "invalid_request", "template_id provides html and text; omit them.");
+  }
+  if (templateVersionRaw !== undefined && templateVersionRaw !== null && (typeof templateVersionRaw !== "number" || !Number.isInteger(templateVersionRaw) || templateVersionRaw < 0)) {
+    throw new HttpError(400, "invalid_request", "template_version must be a positive version number.");
+  }
+  const variables = variablesMap(variablesRaw);
+  if (!hasTemplate && (Object.keys(variables).length > 0 || (typeof templateVersionRaw === "number" && templateVersionRaw !== 0))) {
+    throw new HttpError(400, "invalid_request", "variables and template_version require template_id.");
+  }
   if (typeof from !== "string" || from.trim() === "" || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(from.replace(/^.*<([^<>]+)>$/, "$1").trim())) throw new HttpError(400, "invalid_sender", "`from` must be a valid email address.");
   const addressList = (value: unknown, required = false): string[] | undefined => {
     if (value === undefined || value === null) return undefined;
@@ -118,10 +153,12 @@ function parseSend(v: unknown): S["SendEmailRequest"] {
   const ccList = addressList(cc);
   const bccList = addressList(bcc);
   const tagValues = stringMap(tags);
-  if (typeof subject !== "string" || subject.trim() === "" || subject.length > 998) throw new HttpError(400, "invalid_request", "`subject` is required and must be at most 998 characters.");
-  if (subject.includes("\n") || subject.includes("\r")) throw new HttpError(400, "invalid_subject", "subject must not contain newlines.");
+  if (!hasTemplate && (typeof subject !== "string" || subject.trim() === "" || subject.length > 998)) throw new HttpError(400, "invalid_request", "`subject` is required and must be at most 998 characters.");
+  if (subject !== undefined && subject !== null && typeof subject !== "string") throw new HttpError(400, "invalid_request", "`subject` must be a string.");
+  if (typeof subject === "string" && subject.length > 998) throw new HttpError(400, "invalid_request", "`subject` must be at most 998 characters.");
+  if (typeof subject === "string" && (subject.includes("\n") || subject.includes("\r"))) throw new HttpError(400, "invalid_subject", "subject must not contain newlines.");
   if ((html !== undefined && html !== null && typeof html !== "string") || (text !== undefined && text !== null && typeof text !== "string")) throw new HttpError(400, "invalid_request", "`html` and `text` must be strings.");
-  if ((typeof html !== "string" || html === "") && (typeof text !== "string" || text === "")) throw new HttpError(400, "invalid_request", "Send html, text, or both.");
+  if (!hasTemplate && (typeof html !== "string" || html === "") && (typeof text !== "string" || text === "")) throw new HttpError(400, "invalid_request", "Send html, text, or both.");
   const customHeaders = stringMap(headers);
   for (const [name, value] of Object.entries(customHeaders ?? {})) {
     if (!/^(?:[!-9]|[;-~])+$/.test(name) || controlledHeaders.has(name.toLowerCase()) || value.includes("\n") || value.includes("\r")) {
@@ -133,9 +170,13 @@ function parseSend(v: unknown): S["SendEmailRequest"] {
   return {
     from: from.trim(),
     to: toList,
-    subject,
+    // With a template the subject comes from the template unless overridden here.
+    ...(typeof subject === "string" && subject.trim() !== "" ? { subject } : {}),
     ...(typeof html === "string" && html !== "" ? { html } : {}),
     ...(typeof text === "string" && text !== "" ? { text } : {}),
+    ...(hasTemplate ? { template_id: tid } : {}),
+    ...(hasTemplate && typeof templateVersionRaw === "number" && templateVersionRaw > 0 ? { template_version: templateVersionRaw } : {}),
+    ...(hasTemplate && Object.keys(variables).length > 0 ? { variables } : {}),
     ...(typeof replyTo === "string" && replyTo !== "" ? { reply_to: replyTo } : {}),
     ...(customHeaders ? { headers: customHeaders } : {}),
     ...(tagValues ? { tags: tagValues } : {}),
@@ -158,10 +199,57 @@ function canonicalSend(body: S["SendEmailRequest"]): string {
     headers: Object.fromEntries(Object.entries(body.headers ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
     tags: Object.fromEntries(Object.entries(body.tags ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
     scheduled_at: body.scheduled_at,
+    template_id: body.template_id,
+    template_version: body.template_version,
+    variables: Object.fromEntries(Object.entries(body.variables ?? {}).toSorted(([a], [b]) => a.localeCompare(b))),
   });
 }
 
+/** Render a template version for a send/preview/test-send, with the server's errors. */
+function renderForSend(s: ProjectStore, id: string, version: number, vars: Record<string, string>, subjectOverride?: string) {
+  const t = find(s.templates, id, "template");
+  const v = templateVersion(t, version);
+  if (!v) throw new HttpError(404, "not_found", "There is no such version of that template in this project.");
+  let rendered: ReturnType<typeof renderTemplateParts>;
+  try {
+    rendered = renderTemplateParts(
+      { subject: subjectOverride?.trim() ? subjectOverride : v.subject, html: v.html, text: v.text },
+      vars,
+    );
+  } catch (e) {
+    if (e instanceof MissingVariables) throw new HttpError(400, "missing_variables", `Send values for: ${e.names.join(", ")}.`);
+    throw e;
+  }
+  return { ...rendered, version: v.version };
+}
+
+/** Fill a send body from its template: rendered subject/bodies and the resolved version. */
+function applyTemplate(s: ProjectStore, body: S["SendEmailRequest"]) {
+  const r = renderForSend(s, body.template_id ?? "", body.template_version ?? 0, body.variables ?? {}, body.subject);
+  if (r.subject.includes("\n") || r.subject.includes("\r") || [...r.subject].length > 998) {
+    throw new HttpError(400, "invalid_subject", "The rendered subject must be one line of at most 998 characters.");
+  }
+  body.subject = r.subject;
+  if (r.html !== null) body.html = r.html;
+  if (r.text !== null) body.text = r.text;
+  body.template_version = r.version;
+}
+
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
+const apiKeySecret = () => `hk_live_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
+
+function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid API key JSON.");
+  const name = field(v, "name");
+  const scopes = field(v, "scopes");
+  if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  const valid = ["send", "read", "inbound", "admin"];
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
+    throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
+  }
+  // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"] };
+}
 
 function validEventFilter(v: string) {
   if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
@@ -232,10 +320,117 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
+const runes = (s: string) => [...s].length;
+const MIB = 1024 * 1024;
+
+function templateSubject(v: unknown, msg: string): string {
+  if (typeof v !== "string" || v.trim() === "" || runes(v) > 998 || v.includes("\n") || v.includes("\r")) {
+    throw new HttpError(400, "invalid_request", msg);
+  }
+  return v;
+}
+
+function templatePart(v: unknown, presentMsg: string): string | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string") throw new HttpError(400, "invalid_json", presentMsg);
+  if (Buffer.byteLength(v) > MIB) throw new HttpError(400, "invalid_request", "html and text may each be at most 1 MiB.");
+  return v;
+}
+
+/** A template body after create/update validation: null parts are absent. */
+interface TemplateParts {
+  subject: string;
+  html: string | null;
+  text: string | null;
+}
+
+function createTemplateParts(body: unknown): TemplateParts & { name: string } {
+  if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid template JSON.");
+  const name = field(body, "name");
+  if (typeof name !== "string" || runes(name) < 1 || runes(name) > 120) throw new HttpError(400, "invalid_request", "name must be 1 to 120 characters.");
+  const subject = templateSubject(field(body, "subject"), "subject is required, one line, at most 998 characters.");
+  const html = templatePart(field(body, "html"), "The request body is not valid template JSON.");
+  const text = templatePart(field(body, "text"), "The request body is not valid template JSON.");
+  if (!html && !text) throw new HttpError(400, "invalid_template", "Send html, text, or both.");
+  if (malformedTemplate([subject, html, text])) throw new HttpError(400, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.");
+  return { name, subject, html: html || null, text: text || null };
+}
+
+/** Merge a PATCH body over the current version; omitted fields inherit, "" clears a part. */
+function updateTemplateParts(body: unknown, cur: TemplateVersionRecord): TemplateParts {
+  if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid template JSON.");
+  const has = (k: string) => field(body, k) !== undefined;
+  if (!has("subject") && !has("html") && !has("text")) throw new HttpError(400, "invalid_request", "Send at least one of subject, html or text.");
+  const subject = has("subject") ? templateSubject(field(body, "subject"), "subject must be one line, at most 998 characters, and not empty.") : cur.subject;
+  const htmlRaw = templatePart(field(body, "html"), "The request body is not valid template JSON.");
+  const textRaw = templatePart(field(body, "text"), "The request body is not valid template JSON.");
+  const next: TemplateParts = {
+    subject,
+    html: has("html") ? (htmlRaw || null) : cur.html,
+    text: has("text") ? (textRaw || null) : cur.text,
+  };
+  if (malformedTemplate([next.subject, next.html, next.text])) throw new HttpError(400, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.");
+  if (next.subject.trim() === "" || (!next.html && !next.text)) {
+    throw new HttpError(400, "invalid_template", "The update would leave the template without a subject or any body. Send html, text, or both.");
+  }
+  return next;
+}
+
+function newVersion(parts: TemplateParts, version: number): TemplateVersionRecord {
+  return {
+    version,
+    subject: parts.subject,
+    html: parts.html,
+    text: parts.text,
+    variables: templateVariables([parts.subject, parts.html, parts.text]),
+    created_at: iso(Date.now()),
+  };
+}
+
+function versionNumber(body: unknown): number {
+  const v = isObj(body) ? field(body, "version") : undefined;
+  if (v === undefined || v === null) return 0;
+  if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new HttpError(400, "invalid_request", "version must be a positive version number.");
+  return v;
+}
+
+/** Mirrors GET/PUT /v1/me/preferences: closed key set, partial merge. */
+const myPreferences: S["Preferences"] = { theme: "system", density: "comfortable", timezone: "" };
+
+function preferencesUpdate(body: unknown): S["Preferences"] {
+  if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
+  const theme = field(body, "theme");
+  const density = field(body, "density");
+  const timezone = field(body, "timezone");
+  if (theme !== undefined && theme !== "system" && theme !== "light" && theme !== "dark") {
+    throw new HttpError(400, "invalid_request", "theme must be system, light or dark.");
+  }
+  if (density !== undefined && density !== "comfortable" && density !== "compact") {
+    throw new HttpError(400, "invalid_request", "density must be comfortable or compact.");
+  }
+  if (timezone !== undefined) {
+    if (typeof timezone !== "string") throw new HttpError(400, "invalid_request", "timezone must be an IANA name such as Europe/Prague, or empty.");
+    if (timezone !== "") {
+      try {
+        const probe = new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+        void probe;
+      } catch {
+        throw new HttpError(400, "invalid_request", "timezone must be an IANA name such as Europe/Prague, or empty.");
+      }
+    }
+    myPreferences.timezone = timezone;
+  }
+  if (theme === "system" || theme === "light" || theme === "dark") myPreferences.theme = theme;
+  if (density === "comfortable" || density === "compact") myPreferences.density = density;
+  return myPreferences;
+}
+
 type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
 
 const routes: Route[] = [
   ["GET", /^\/v1\/me$/, () => [200, me]],
+  ["GET", /^\/v1\/me\/preferences$/, () => [200, myPreferences]],
+  ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req))]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
@@ -266,7 +461,7 @@ const routes: Route[] = [
       .filter((e) => {
         if (!q) return true;
         const extra = s.extraRecipients.get(e.id);
-        return [e.from, e.subject, ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
+        return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
@@ -285,10 +480,23 @@ const routes: Route[] = [
       return [200, { id: prior.response.id, status } satisfies S["SendEmailResponse"]];
     }
     if (prior && typeof key === "string") s.idempotency.delete(key);
+    if (body.template_id) applyTemplate(s, body);
     const e = addEmail(s, body);
     const out: S["SendEmailResponse"] = { id: e.id, status: e.status };
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
+  }],
+  ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const e = settle(s, find(s.emails, id, "email"));
+    if (e.status !== "scheduled") throw new HttpError(409, "email_not_cancellable", "Only a scheduled email can be canceled.");
+    e.status = "canceled";
+    const now = new Date().toISOString();
+    const evs = s.events.get(e.id) ?? [];
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
+    s.events.set(e.id, evs);
+    e.last_event_at = now;
+    return [200, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
   }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -333,10 +541,21 @@ const routes: Route[] = [
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const list = s.inbound
       .filter((m) => !status || m.status === status)
+      .filter((m) => !q || [m.id, m.from, m.subject, m.message_id, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(q)))
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
+  }],
+  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const type = url.searchParams.get("type");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const data = s.suppressions
+      .filter((x) => !type || x.type === type)
+      .filter((x) => !q || [x.address ?? "", x.domain ?? "", x.reason].some((v) => v.toLowerCase().includes(q)));
+    return [200, { data }];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
@@ -344,11 +563,25 @@ const routes: Route[] = [
     find(s.inbound, id, "inbound message");
     return [200, s.raw.get(id) ?? "", "message/rfc822"];
   }],
+  ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const rawStatus = isObj(body) ? field(body, "status") : undefined;
+    const status = typeof rawStatus === "string" && rawStatus !== "" ? rawStatus : "failed";
+    if (!["received", "parsed", "duplicate", "routed", "failed"].includes(status)) {
+      throw new HttpError(400, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.");
+    }
+    // SAFETY: status was checked against the InboundStatus enum values above.
+    const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
+    const summaries = results.map((m) => ({ id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
+    return [202, { matched, reprocessed: summaries.length, results: summaries }];
+  }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const m = reprocess(s, find(s.inbound, id, "inbound message"));
     return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
+  ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
     const s = storeFor(req);
     for (const d of s.domains) if (s.dnsClock.has(d.id)) checkDns(s, d);
@@ -382,6 +615,98 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["GET", /^\/v1\/templates$/, (_m, req) => [200, { data: storeFor(req).templates.map(templateSummary) }]],
+  ["POST", /^\/v1\/templates$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parts = createTemplateParts(await readJson(req));
+    if (s.templates.some((t) => t.name === parts.name)) throw new HttpError(409, "template_exists", "A template with that name already exists in this project.");
+    const t: TemplateRecord = { id: newId("tp_"), name: parts.name, created_at: iso(Date.now()), versions: [newVersion(parts, 1)] };
+    s.templates.unshift(t);
+    return [201, templateOut(t)];
+  }],
+  ["GET", /^\/v1\/templates\/([\w-]+)$/, ([, id = ""], req) => [200, templateOut(find(storeFor(req).templates, id, "template"))]],
+  ["PATCH", /^\/v1\/templates\/([\w-]+)$/, async ([, id = ""], req) => {
+    const t = find(storeFor(req).templates, id, "template");
+    const cur = templateVersion(t, 0);
+    if (!cur) throw new HttpError(404, "not_found", "There is no template with that id in this project.");
+    t.versions.unshift(newVersion(updateTemplateParts(await readJson(req), cur), cur.version + 1));
+    return [200, templateOut(t)];
+  }],
+  ["DELETE", /^\/v1\/templates\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.templates, id, "template");
+    s.templates = s.templates.filter((t) => t.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/templates\/([\w-]+)\/versions$/, ([, id = ""], req) => {
+    const t = find(storeFor(req).templates, id, "template");
+    return [200, { data: t.versions.map((v) => ({ version: v.version, subject: v.subject, html: v.html, text: v.text, variables: v.variables, created_at: v.created_at })) }];
+  }],
+  ["POST", /^\/v1\/templates\/([\w-]+)\/preview$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const vars = variablesMap(isObj(body) ? field(body, "variables") : undefined);
+    const r = renderForSend(s, id, versionNumber(body), vars);
+    return [200, { subject: r.subject, html: r.html, text: r.text, variables: r.variables }];
+  }],
+  ["POST", /^\/v1\/templates\/([\w-]+)\/test-send$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid test-send JSON.");
+    const candidate = {
+      template_id: id,
+      template_version: versionNumber(body),
+      from: field(body, "from"),
+      to: field(body, "to"),
+      cc: field(body, "cc"),
+      bcc: field(body, "bcc"),
+      reply_to: field(body, "reply_to"),
+      headers: field(body, "headers"),
+      tags: field(body, "tags"),
+      variables: field(body, "variables"),
+    };
+    const parsed = parseSend(candidate);
+    applyTemplate(s, parsed);
+    const e = addEmail(s, parsed);
+    return [202, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+  }],
+  ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = apiKeyFields(await readJson(req));
+    const secret = apiKeySecret();
+    const key: S["ApiKey"] = {
+      id: newId("key_"),
+      name: body.name,
+      prefix: secret.slice(0, 12),
+      scopes: body.scopes,
+      created_at: iso(Date.now()),
+      last_used_at: null,
+      revoked_at: null,
+    };
+    s.apiKeys.unshift(key);
+    return [201, { ...key, key: secret }];
+  }],
+  ["DELETE", /^\/v1\/api-keys\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const key = s.apiKeys.find((k) => k.id === id && k.revoked_at == null);
+    if (!key) throw new HttpError(404, "not_found", `No active API key with id ${id}.`);
+    key.revoked_at = iso(Date.now());
+    return [204, "", "text/plain"];
+  }],
+  ["DELETE", /^\/v1\/domains\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    const inFlight = s.emails.some(
+      (e) => (e.status === "scheduled" || e.status === "queued" || e.status === "sending") && senderDomain(e.from) === d.name,
+    );
+    if (inFlight) {
+      throw new HttpError(409, "domain_in_use", `Mail from ${d.name} is still scheduled, queued or sending. Wait for it to finish or cancel it, then delete the domain.`);
+    }
+    s.domains = s.domains.filter((x) => x.id !== id);
+    s.records.delete(id);
+    s.dnsClock.delete(id);
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
@@ -456,6 +781,59 @@ const routes: Route[] = [
   ["POST", /^\/v1\/webhook-deliveries\/([\w-]+)\/replay$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, attempt(s, find(s.deliveries, id, "delivery"))];
+  }],
+  ["GET", /^\/v1\/projects$/, () => [200, { data: [...stores.values()].map(projectRecord) }]],
+  ["POST", /^\/v1\/projects$/, async (_m, req) => {
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const slug = field(body, "slug");
+    const name = field(body, "name");
+    const scopes = field(body, "scopes");
+    const validScopes = Array.isArray(scopes) && scopes.length > 0 && scopes.every((x) => ["send", "read", "inbound", "admin"].includes(String(x)));
+    if (scopes !== undefined && !validScopes) throw new HttpError(400, "invalid_request", "scopes must contain at least one valid scope.");
+    if (typeof slug !== "string" || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) || typeof name !== "string" || name.trim() === "" || [...name].length > 120) {
+      throw new HttpError(400, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.");
+    }
+    if (stores.has(slug)) throw new HttpError(409, "already_exists", "A project with that slug already exists.");
+    const s = addProject(slug, name.trim());
+    const plain = `hk_live_${newId("")}`;
+    const apiKey: S["CreateApiKeyResponse"] = {
+      id: newId("key_"),
+      name: "First key",
+      prefix: plain.slice(0, 12),
+      // SAFETY: validScopes checked every entry is a scope enum string.
+      scopes: validScopes ? (scopes as S["CreateApiKeyResponse"]["scopes"]) : ["admin"],
+      created_at: s.created_at,
+      last_used_at: null,
+      revoked_at: null,
+      key: plain,
+    };
+    return [201, { project: projectRecord(s), api_key: apiKey }];
+  }],
+  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""]) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, projectRecord(s)];
+  }],
+  ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const name = field(body, "name");
+    if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name is required.");
+    s.project.name = name.trim();
+    const mine = me.projects.find((p) => p.slug === slug);
+    if (mine) mine.name = s.project.name;
+    return [200, projectRecord(s)];
+  }],
+  ["DELETE", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], req) => {
+    const current = storeFor(req).project.slug;
+    if (slug === current) throw new HttpError(400, "cannot_delete_current_project", "Use a key from another project to delete this one.");
+    if (stores.size <= 1) throw new HttpError(400, "cannot_delete_last_project", "The instance's last project cannot be deleted.");
+    if (!stores.has(slug)) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    removeProject(slug);
+    return [204, "", "text/plain"];
   }],
 ];
 
