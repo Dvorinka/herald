@@ -824,6 +824,43 @@ paths:
               schema: { type: string }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound-sources:
+    get:
+      tags: [inbound sources]
+      operationId: listInboundSources
+      summary: Inbound sources in this project, without their secrets
+      description: Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inbound sources]
+      operationId: createInboundSource
+      summary: Create an inbound source
+      description: Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInboundSourceRequest" }
+      responses:
+        "201":
+          description: Created; a push source's `token` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateInboundSourceResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/events/{id}/deliveries:
     get:
       tags: [events]
@@ -845,6 +882,101 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}:
+    get:
+      tags: [inbound sources]
+      operationId: getInboundSource
+      summary: One inbound source, without its secrets
+      description: Requires the `read` scope. Unknown and foreign-project ids are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSource" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [inbound sources]
+      operationId: updateInboundSource
+      summary: Update an inbound source
+      description: Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets; sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInboundSourceRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSource" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inbound sources]
+      operationId: deleteInboundSource
+      summary: Delete an inbound source
+      description: Requires the `admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/rotate-token:
+    post:
+      tags: [inbound sources]
+      operationId: rotateInboundSourceToken
+      summary: Replace a push source's token
+      description: Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceTokenResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/push:
+    post:
+      tags: [inbound sources]
+      operationId: pushToInboundSource
+      summary: Push a raw message through one push source
+      description: Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
+      x-herald-since: v0.2
+      security:
+        - inboundSourceToken: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          message/rfc822:
+            schema: { type: string }
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptInboundRequest" }
+      responses:
+        "202":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound:
@@ -2810,6 +2942,83 @@ components:
     SuppressionType:
       type: string
       enum: [bounce, complaint, manual]
+
+    InboundSourceType:
+      type: string
+      enum: [push, smtp, provider, imap]
+
+    InboundSourceCredentials:
+      type: object
+      description: Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned.
+      properties:
+        password: { type: string, maxLength: 512 }
+        api_key: { type: string, maxLength: 512 }
+        signing_secret: { type: string, maxLength: 512 }
+
+    InboundSource:
+      type: object
+      required: [id, name, type, enabled, credentials_set, cursor, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: ["string", "null"] }
+        enabled: { type: boolean }
+        host: { type: ["string", "null"] }
+        port: { type: ["integer", "null"] }
+        username: { type: ["string", "null"] }
+        credentials_set: { type: boolean }
+        token_prefix: { type: ["string", "null"], description: Display prefix of a push source's token; the token itself is never returned after creation or rotation }
+        cursor: { type: string, description: The transport's resume position, owned by the transport }
+        last_used_at: { type: ["string", "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    InboundSourceList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundSource" } }
+
+    CreateInboundSourceRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: string }
+        enabled: { type: boolean }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512 }
+        credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    CreateInboundSourceResponse:
+      allOf:
+        - $ref: "#/components/schemas/InboundSource"
+        - type: object
+          required: [token]
+          properties:
+            token: { type: ["string", "null"], description: A push source's token, shown once; null for other source types }
+
+    UpdateInboundSourceRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: string, description: Empty string unbinds the source from its domain }
+        enabled: { type: boolean }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512 }
+        credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    InboundSourceTokenResponse:
+      type: object
+      required: [token, token_prefix]
+      properties:
+        token: { type: string, description: Shown once }
+        token_prefix: { type: string }
 
     Suppression:
       type: object
