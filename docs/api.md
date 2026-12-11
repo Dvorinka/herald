@@ -11,6 +11,23 @@ The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
 `/openapi.json`. It also carries the endpoints the dashboard needs beyond v0.1;
 each operation says which with `x-herald-since: v0.1` or `proposed`. The
 dashboard's TypeScript client is generated from it, never written by hand.
+Like `/healthz` and `/readyz`, the dashboard itself is not an operation in
+the spec (see below).
+
+## Dashboard
+
+The same binary serves the dashboard at `/` from the assets embedded at
+build time (`web/dist`, via `web/webui.go`); the Docker image builds them
+in. Extensionless `GET` paths (`/`, `/p/<project>/emails`, ...) answer
+`index.html` so the SPA router owns deep links, hashed files under
+`/assets/` are cached as immutable, and everything else is untouched:
+`/v1/*`, `/resend/*`, `/healthz` and `/readyz` keep their JSON behaviour,
+unknown API paths and missing asset files answer `404 not_found` in the
+error shape above, and only `GET`/`HEAD` are served.
+
+A binary built from a tree where the dashboard was never built
+(`just web-build`, or the Docker build) serves a short notice page at `/`
+instead of the app; the API under `/v1` works either way.
 
 ## Dashboard sessions (proposed v0.2)
 

@@ -365,7 +365,7 @@ test, 14-day Invico run on the tagged release).
 **Dashboard (first version — see §6)**
 - [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA
 - [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
-- [ ] React app embedded in the Go binary, served at `/`
+- [x] React app embedded in the Go binary, served at `/`
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
 
 **Resend compatibility**

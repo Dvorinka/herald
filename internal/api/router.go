@@ -8,6 +8,7 @@ package api
 
 import (
 	"context"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -21,17 +22,21 @@ import (
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/migrations"
+	"github.com/Dvorinka/herald/web"
 )
 
 type Deps struct {
-	Log                 *slog.Logger
-	DB                  *pgxpool.Pool
-	Store               *store.Store
-	SecretKey           secret.Key
-	InboundMaxBytes     int64
-	WebhookGuard        *netguard.Guard
-	OutboundProvider    string
-	LookupTXT           func(context.Context, string) ([]string, error)
+	Log              *slog.Logger
+	DB               *pgxpool.Pool
+	Store            *store.Store
+	SecretKey        secret.Key
+	InboundMaxBytes  int64
+	WebhookGuard     *netguard.Guard
+	OutboundProvider string
+	LookupTXT        func(context.Context, string) ([]string, error)
+	// WebFS is the dashboard asset tree (its index.html at the root);
+	// nil embeds web/dist from the production build (web/webui.go).
+	WebFS               fs.FS
 	SESTopicARN         string
 	SoftBounceThreshold int
 	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
@@ -60,7 +65,15 @@ func New(d Deps) *gin.Engine {
 	r := gin.New()
 	r.HandleMethodNotAllowed = true
 	r.Use(requestID(), accessLog(d.Log), recovery(d.Log))
-	r.NoRoute(func(c *gin.Context) { fail(c, http.StatusNotFound, "not_found", "There is no such route.") })
+	webFS := d.WebFS
+	if webFS == nil {
+		sub, err := fs.Sub(webui.FS, "dist")
+		if err != nil {
+			panic(err) // web/dist is embedded; Sub only fails on a bad pattern
+		}
+		webFS = sub
+	}
+	r.NoRoute(dashboardHandler(webFS))
 	r.NoMethod(func(c *gin.Context) {
 		fail(c, http.StatusMethodNotAllowed, "method_not_allowed", "This route does not take "+c.Request.Method+".")
 	})
