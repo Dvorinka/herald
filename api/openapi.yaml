@@ -431,6 +431,36 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EventList" }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [events]
+      operationId: ingestEvent
+      summary: Report an application event for a contact
+      description: >-
+        Records an app event (`user.signed_up`, `invoice.overdue`, …) on a
+        contact's timeline and evaluates enabled triggers. Identify the
+        contact by `contact_id` or by `email_address` (created on first
+        sight, with `properties` merged in). Matching triggers queue their
+        template send immediately, or after `delay_seconds` when set, and
+        are counted in `triggered`. Event names are dotted lowercase
+        identifiers and may not use herald's reserved system prefixes
+        (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`,
+        `domain.`).
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IngestEventRequest" }
+      responses:
+        "202":
+          description: Event recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestEventResult" }
+        default: { $ref: "#/components/responses/Error" }
+
 
   /v1/inbound:
     get:
@@ -1221,6 +1251,115 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/triggers:
+    get:
+      tags: [contacts]
+      operationId: listTriggers
+      summary: List event triggers
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TriggerList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createTrigger
+      summary: Create an event trigger
+      description: >-
+        When an ingested event's name matches and every `filter` entry
+        equals the event's property, the template is sent to that contact
+        (after `delay_seconds`). With `topic_id` set, only contacts
+        explicitly subscribed to the topic receive it. Trigger names are
+        unique per project (`409 trigger_exists`).
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTriggerRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trigger" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/triggers/{id}:
+    get:
+      tags: [contacts]
+      operationId: getTrigger
+      summary: One trigger
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trigger" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateTrigger
+      summary: Update a trigger
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTriggerRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trigger" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [contacts]
+      operationId: deleteTrigger
+      summary: Delete a trigger
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/triggers/{id}/firings:
+    get:
+      tags: [contacts]
+      operationId: listTriggerFirings
+      summary: Emails a trigger has sent
+      description: Newest first, cursor-paged like the email list.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailList" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains:
@@ -2882,6 +3021,79 @@ components:
           type: string
           format: date-time
           description: Optional future start. Omit for a draft that waits for the start call.
+
+    IngestEventRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 100
+          description: Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected.
+        contact_id: { type: string, description: Known contact. Give exactly one of contact_id/email_address. }
+        email_address: { type: string, format: email, description: Contact address; the contact is created on first sight. }
+        properties:
+          type: object
+          description: Event properties; merged into the contact when identifying by email_address, and matched against trigger filters. }
+
+    IngestEventResult:
+      type: object
+      required: [id, contact_id, triggered]
+      properties:
+        id: { type: string, description: The stored event id. }
+        contact_id: { type: string }
+        triggered: { type: integer, minimum: 0, description: Trigger sends queued by this event. }
+
+    Trigger:
+      type: object
+      required: [id, name, event_name, template_id, from, delay_seconds, enabled, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        event_name: { type: string }
+        filter:
+          type: object
+          description: Event properties that must all equal these values for the trigger to fire (empty object matches every such event). }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        topic_id: { type: [string, "null"], description: When set, only contacts subscribed to this topic receive the send. }
+        delay_seconds: { type: integer, minimum: 0, maximum: 2592000 }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    TriggerList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Trigger" } }
+
+    CreateTriggerRequest:
+      type: object
+      required: [name, event_name, template_id, from]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        event_name: { type: string, minLength: 3, maxLength: 100 }
+        filter: { type: object, description: Optional event-property equality filter; omitted or empty matches all. }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        topic_id: { type: string }
+        delay_seconds: { type: integer, minimum: 0, maximum: 2592000, default: 0 }
+        enabled: { type: boolean, default: true }
+
+    UpdateTriggerRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        event_name: { type: string, minLength: 3, maxLength: 100 }
+        filter: { type: object }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        topic_id: { type: ["string", "null"], description: Set to null to send regardless of topic. }
+        delay_seconds: { type: integer, minimum: 0, maximum: 2592000 }
+        enabled: { type: boolean }
 
     CreateWebhookEndpointRequest:
       type: object

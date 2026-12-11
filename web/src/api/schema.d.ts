@@ -209,7 +209,11 @@ export interface paths {
         /** Events, optionally for one email, inbound message or delivery */
         get: operations["listEvents"];
         put?: never;
-        post?: never;
+        /**
+         * Report an application event for a contact
+         * @description Records an app event (`user.signed_up`, `invoice.overdue`, …) on a contact's timeline and evaluates enabled triggers. Identify the contact by `contact_id` or by `email_address` (created on first sight, with `properties` merged in). Matching triggers queue their template send immediately, or after `delay_seconds` when set, and are counted in `triggered`. Event names are dotted lowercase identifiers and may not use herald's reserved system prefixes (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`, `domain.`).
+         */
+        post: operations["ingestEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -721,6 +725,66 @@ export interface paths {
          * @description Fan-out stops; emails already queued still send.
          */
         post: operations["cancelBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List event triggers */
+        get: operations["listTriggers"];
+        put?: never;
+        /**
+         * Create an event trigger
+         * @description When an ingested event's name matches and every `filter` entry equals the event's property, the template is sent to that contact (after `delay_seconds`). With `topic_id` set, only contacts explicitly subscribed to the topic receive it. Trigger names are unique per project (`409 trigger_exists`).
+         */
+        post: operations["createTrigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/triggers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One trigger */
+        get: operations["getTrigger"];
+        put?: never;
+        post?: never;
+        /** Delete a trigger */
+        delete: operations["deleteTrigger"];
+        options?: never;
+        head?: never;
+        /** Update a trigger */
+        patch: operations["updateTrigger"];
+        trace?: never;
+    };
+    "/v1/triggers/{id}/firings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Emails a trigger has sent
+         * @description Newest first, cursor-paged like the email list.
+         */
+        get: operations["listTriggerFirings"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1772,6 +1836,73 @@ export interface components {
              * @description Optional future start. Omit for a draft that waits for the start call.
              */
             scheduled_at?: string;
+        };
+        IngestEventRequest: {
+            /** @description Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected. */
+            name: string;
+            /** @description Known contact. Give exactly one of contact_id/email_address. */
+            contact_id?: string;
+            /**
+             * Format: email
+             * @description Contact address; the contact is created on first sight.
+             */
+            email_address?: string;
+            /** @description Event properties; merged into the contact when identifying by email_address, and matched against trigger filters. } */
+            properties?: Record<string, never>;
+        };
+        IngestEventResult: {
+            /** @description The stored event id. */
+            id: string;
+            contact_id: string;
+            /** @description Trigger sends queued by this event. */
+            triggered: number;
+        };
+        Trigger: {
+            id: string;
+            name: string;
+            event_name: string;
+            /** @description Event properties that must all equal these values for the trigger to fire (empty object matches every such event). } */
+            filter?: Record<string, never>;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            /** @description When set */
+            topic_id?: string | null;
+            delay_seconds: number;
+            enabled: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TriggerList: {
+            data: components["schemas"]["Trigger"][];
+        };
+        CreateTriggerRequest: {
+            name: string;
+            event_name: string;
+            /** @description Optional event-property equality filter; omitted or empty matches all. */
+            filter?: Record<string, never>;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            topic_id?: string;
+            /** @default 0 */
+            delay_seconds: number;
+            /** @default true */
+            enabled: boolean;
+        };
+        UpdateTriggerRequest: {
+            name?: string;
+            event_name?: string;
+            filter?: Record<string, never>;
+            template_id?: string;
+            /** Format: email */
+            from?: string;
+            /** @description Set to null to send regardless of topic. */
+            topic_id?: string | null;
+            delay_seconds?: number;
+            enabled?: boolean;
         };
         CreateWebhookEndpointRequest: {
             /**
@@ -2826,6 +2957,34 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    ingestEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Event recorded */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestEventResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listInbound: {
         parameters: {
             query?: {
@@ -3872,6 +4031,168 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTriggers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTriggerFirings: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailList"];
                 };
             };
             default: components["responses"]["Error"];
