@@ -147,6 +147,15 @@ func New(d Deps) *gin.Engine {
 	// configured topic ARN are the credentials.
 	r.POST("/feedback/ses", h.sesFeedback)
 
+	// The Resend compatibility surface speaks Resend's request/response
+	// shapes over the same store paths. Same apiKey auth, same scopes —
+	// dashboard sessions are not accepted here.
+	resend := r.Group("/resend", authenticateWith(d.Log, d.Store, store.RateLimit{
+		KeyPerMinute:     d.RateLimitKeyPerMinute,
+		ProjectPerMinute: d.RateLimitProjectPerMinute,
+	}, resendFail, false))
+	h.registerResendRoutes(resend)
+
 	return r
 }
 
