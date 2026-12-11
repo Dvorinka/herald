@@ -71,7 +71,7 @@ func validEventFilter(v string) bool {
 	}
 	if parts[0] == "email" {
 		switch parts[1] {
-		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled":
+		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test":
 			return true
 		}
 	}
