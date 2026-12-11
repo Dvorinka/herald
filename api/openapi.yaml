@@ -598,6 +598,77 @@ paths:
               schema: { $ref: "#/components/schemas/InboundSummary" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound-addresses:
+    get:
+      tags: [inbound]
+      operationId: listInboundAddresses
+      summary: List inbound addresses, newest first
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddressList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inbound]
+      operationId: createInboundAddress
+      summary: Register an inbound address
+      description: >-
+        Registers one of three address forms on a receiving domain of this
+        project: a full email address (`invoices@example.com`), a plus-addressing
+        base (`invoices@example.com`, which also matches
+        `invoices+tag@example.com`), or a wildcard (`*@example.com`). The
+        address is normalized to lowercase. A domain that is not a receiving
+        domain in this project answers `400 invalid_request`; a duplicate
+        in the project answers `409 inbound_address_exists`.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInboundAddressRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddress" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-addresses/{id}:
+    get:
+      tags: [inbound]
+      operationId: getInboundAddress
+      summary: One inbound address
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddress" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inbound]
+      operationId: deleteInboundAddress
+      summary: Remove an inbound address
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/suppressions:
     get:
       tags: [suppressions]
@@ -3447,6 +3518,37 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+
+    InboundAddress:
+      type: object
+      required: [id, address, created_at]
+      properties:
+        id: { type: string, examples: [in_a_01JE6Y0B2K] }
+        address:
+          type: string
+          maxLength: 320
+          description: >-
+            Lowercase registered form: a full address, a plus-addressing
+            base, or a wildcard (`*@domain`).
+        created_at: { type: string, format: date-time }
+
+    InboundAddressList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundAddress" } }
+
+    CreateInboundAddressRequest:
+      type: object
+      required: [address]
+      properties:
+        address:
+          type: string
+          maxLength: 320
+          description: >-
+            Full email address, plus-addressing base, or wildcard
+            (`*@domain`). Display-name forms and bare domains are rejected.
+            The domain must be a receiving domain in this project.
 
     DomainStatus:
       type: string
