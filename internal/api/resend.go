@@ -1,0 +1,630 @@
+package api
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+// The /resend/* surface speaks Resend's public API shapes so an existing
+// Resend integration migrates by changing only the base URL and key. It is
+// a translation layer over the same store paths /v1 uses — never a second
+// implementation. Errors use Resend's {statusCode, name, message} envelope;
+// name carries herald's stable error code.
+
+func resendFail(c *gin.Context, status int, code, message string) {
+	c.AbortWithStatusJSON(status, gin.H{"statusCode": status, "name": code, "message": message})
+}
+
+// resendRecipients accepts Resend's string|string[] address fields.
+type resendRecipients []string
+
+func (r *resendRecipients) UnmarshalJSON(b []byte) error {
+	var single string
+	if err := json.Unmarshal(b, &single); err == nil {
+		*r = []string{single}
+		return nil
+	}
+	var many []string
+	if err := json.Unmarshal(b, &many); err != nil {
+		return err
+	}
+	*r = many
+	return nil
+}
+
+type resendTag struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+var (
+	resendTagName  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,256}$`)
+	resendTagValue = regexp.MustCompile(`^[A-Za-z0-9_-]{0,256}$`)
+	resendRegion   = map[string]bool{"us-east-1": true, "eu-west-1": true, "sa-east-1": true, "ap-northeast-1": true}
+)
+
+// resendAttachment is Resend's attachment shape: exactly one of content
+// (base64) or path (a URL to fetch once), mapped onto herald's send
+// attachment content/url pair in toHerald.
+type resendAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Content     string `json:"content"`
+	Path        string `json:"path"`
+}
+
+type resendSendEmailRequest struct {
+	From        string             `json:"from"`
+	To          resendRecipients   `json:"to"`
+	Subject     string             `json:"subject"`
+	BCC         resendRecipients   `json:"bcc"`
+	CC          resendRecipients   `json:"cc"`
+	ReplyTo     resendRecipients   `json:"reply_to"`
+	HTML        *string            `json:"html"`
+	Text        *string            `json:"text"`
+	Template    json.RawMessage    `json:"template"`
+	Headers     map[string]string  `json:"headers"`
+	ScheduledAt *time.Time         `json:"scheduled_at"`
+	Attachments []resendAttachment `json:"attachments"`
+	Tags        []resendTag        `json:"tags"`
+	TopicID     *string            `json:"topic_id"`
+}
+
+func unsupportedOption(msg string) *requestError {
+	return &requestError{status: http.StatusUnprocessableEntity, code: "unsupported_option", msg: msg}
+}
+
+// unsupported lists the Resend fields herald cannot honor in v0.2. They are
+// rejected, never silently dropped.
+func (r resendSendEmailRequest) unsupported() *requestError {
+	if len(r.Template) > 0 && string(r.Template) != "null" {
+		return unsupportedOption("template is not supported yet; send html or text.")
+	}
+	if r.TopicID != nil && *r.TopicID != "" {
+		return unsupportedOption("topic_id is not supported; herald has no topics.")
+	}
+	if len(r.ReplyTo) > 1 {
+		return unsupportedOption("reply_to takes a single address; herald stores one.")
+	}
+	return nil
+}
+
+// toHerald converts the Resend request into the canonical sendEmailRequest
+// the shared queue path validates and hashes.
+func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
+	if rerr := r.unsupported(); rerr != nil {
+		return sendEmailRequest{}, rerr
+	}
+	tags := map[string]string{}
+	for _, t := range r.Tags {
+		if !resendTagName.MatchString(t.Name) || !resendTagValue.MatchString(t.Value) {
+			return sendEmailRequest{}, badRequest("invalid_request", "tag names must match [A-Za-z0-9_-]{1,256} and values [A-Za-z0-9_-]{0,256}.")
+		}
+		tags[t.Name] = t.Value
+	}
+	var replyTo *string
+	if len(r.ReplyTo) == 1 && r.ReplyTo[0] != "" {
+		replyTo = &r.ReplyTo[0]
+	}
+	attachments := make([]sendAttachment, 0, len(r.Attachments))
+	for _, a := range r.Attachments {
+		if (strings.TrimSpace(a.Content) == "") == (strings.TrimSpace(a.Path) == "") {
+			return sendEmailRequest{}, badRequest("invalid_attachment", "Each attachment must send exactly one of content or path.")
+		}
+		attachments = append(attachments, sendAttachment{
+			Filename: a.Filename, ContentType: a.ContentType,
+			Content: a.Content, URL: a.Path,
+		})
+	}
+	return sendEmailRequest{
+		From: r.From, To: []string(r.To), Subject: r.Subject,
+		CC: []string(r.CC), BCC: []string(r.BCC),
+		HTML: r.HTML, Text: r.Text, ReplyTo: replyTo,
+		Headers: r.Headers, Tags: tags, ScheduledAt: r.ScheduledAt,
+		Attachments: attachments,
+	}, nil
+}
+
+// batchIdemKey derives a per-position idempotency key from the batch's
+// Idempotency-Key, so a retried batch dedupes message-by-message exactly
+// like a retried single send.
+func batchIdemKey(key string, i int) string {
+	sum := sha256.Sum256([]byte(key))
+	return fmt.Sprintf("batch:%x:%d", sum, i)
+}
+
+func (h *handlers) resendSendEmail(c *gin.Context) {
+	var req resendSendEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resendFail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON for an email.")
+		return
+	}
+	in, rerr := req.toHerald()
+	if rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
+		return
+	}
+	e, _, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, in, c.GetHeader("Idempotency-Key"))
+	if rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": e.ID})
+}
+
+func (h *handlers) resendSendBatch(c *gin.Context) {
+	var raw []json.RawMessage
+	if err := c.ShouldBindJSON(&raw); err != nil {
+		resendFail(c, http.StatusBadRequest, "invalid_json", "The request body is not a JSON array of emails.")
+		return
+	}
+	if len(raw) == 0 || len(raw) > 100 {
+		resendFail(c, http.StatusBadRequest, "invalid_request", "A batch takes between 1 and 100 messages.")
+		return
+	}
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	items := make([]sendEmailRequest, len(raw))
+	for i, msg := range raw {
+		var req resendSendEmailRequest
+		if err := json.Unmarshal(msg, &req); err != nil {
+			resendFail(c, http.StatusBadRequest, "invalid_json", fmt.Sprintf("Message %d is not valid JSON.", i+1))
+			return
+		}
+		in, rerr := req.toHerald()
+		if rerr != nil {
+			resendFail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
+		// Validate every message before queueing any, so a bad item rejects
+		// the whole batch instead of leaving a partial send behind.
+		if rerr := normalizeEmailRequest(&in); rerr != nil {
+			resendFail(c, rerr.status, rerr.code, fmt.Sprintf("Message %d: %s", i+1, rerr.msg))
+			return
+		}
+		items[i] = in
+	}
+	idemKey := c.GetHeader("Idempotency-Key")
+	data := make([]gin.H, 0, len(items))
+	for i, in := range items {
+		key := ""
+		if idemKey != "" {
+			key = batchIdemKey(idemKey, i)
+		}
+		e, _, rerr := h.queueEmail(ctx, projectID, keyOf(c).Mode, in, key)
+		if rerr != nil {
+			resendFail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
+		data = append(data, gin.H{"id": e.ID})
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+func resendLastEvent(status string) string {
+	switch status {
+	case "scheduled":
+		return "scheduled"
+	case "delayed":
+		return "delivery_delayed"
+	case "sent":
+		return "sent"
+	case "delivered":
+		return "delivered"
+	case "bounced":
+		return "bounced"
+	case "complained":
+		return "complained"
+	case "failed":
+		return "failed"
+	case "suppressed":
+		return "suppressed"
+	case "canceled":
+		return "canceled"
+	default: // queued, sending, anything new
+		return "queued"
+	}
+}
+
+func resendRecipientsOf(e store.Email, kind string) []string {
+	out := []string{}
+	for _, r := range e.Recipients {
+		if r.Kind == kind {
+			out = append(out, r.Address)
+		}
+	}
+	return out
+}
+
+func resendTags(tags map[string]string) []gin.H {
+	keys := make([]string, 0, len(tags))
+	for k := range tags {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]gin.H, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, gin.H{"name": k, "value": tags[k]})
+	}
+	return out
+}
+
+func resendEmailItem(e store.Email) gin.H {
+	return gin.H{
+		"id": e.ID, "message_id": nil, "to": resendRecipientsOf(e, "to"),
+		"from": e.Sender, "created_at": e.CreatedAt, "subject": e.Subject,
+		"bcc": resendRecipientsOf(e, "bcc"), "cc": resendRecipientsOf(e, "cc"),
+		"reply_to":     nil,
+		"last_event":   resendLastEvent(e.Status),
+		"scheduled_at": e.ScheduledAt,
+	}
+}
+
+func resendEmailJSON(e store.Email) gin.H {
+	out := resendEmailItem(e)
+	out["object"] = "email"
+	out["html"] = e.HTML
+	out["text"] = e.Text
+	if e.ReplyTo != nil && *e.ReplyTo != "" {
+		out["reply_to"] = []string{*e.ReplyTo}
+	}
+	out["tags"] = resendTags(e.Tags)
+	atts := make([]gin.H, 0, len(e.Attachments))
+	for _, a := range e.Attachments {
+		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
+	}
+	out["attachments"] = atts
+	return out
+}
+
+func (h *handlers) resendListEmails(c *gin.Context) {
+	if before := c.Query("before"); before != "" {
+		resendFail(c, http.StatusBadRequest, "unsupported_option", "before is not supported; herald pages forward only — pass the last item's id as after.")
+		return
+	}
+	limit := 20
+	if raw := c.Query("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			resendFail(c, http.StatusBadRequest, "invalid_request", "limit must be an integer between 1 and 100.")
+			return
+		}
+		limit = n
+	}
+	emails, next, err := h.store.ListEmails(c.Request.Context(), keyOf(c).ProjectID, store.EmailFilter{
+		Cursor: c.Query("after"), Limit: limit,
+	})
+	if errors.Is(err, store.ErrInvalidCursor) {
+		resendFail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend list emails", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not list emails. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, e := range emails {
+		data = append(data, resendEmailItem(e))
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "list", "has_more": next != "", "data": data})
+}
+
+func (h *handlers) resendGetEmail(c *gin.Context) {
+	e, err := h.store.GetEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("email_id"))
+	if errors.Is(err, store.ErrNotFound) {
+		resendFail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend get email", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the email. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, resendEmailJSON(e))
+}
+
+func resendDomainStatus(d store.Domain) string {
+	switch d.Status {
+	case "verified":
+		return "verified"
+	case "failing":
+		return "failed"
+	default:
+		if d.CheckedAt == nil {
+			return "not_started"
+		}
+		return "pending"
+	}
+}
+
+var resendRecordKind = map[string]string{
+	"SPF sender policy": "SPF",
+	"DKIM key 1":        "DKIM",
+	"DMARC policy":      "DMARC",
+}
+
+func resendRecordStatus(r gin.H) string {
+	if state, ok := r["state"].(string); ok {
+		switch state {
+		case "found":
+			return "verified"
+		case "mismatch":
+			return "failed"
+		case "missing":
+			return "pending"
+		}
+	}
+	return "not_started"
+}
+
+func resendDomainRecord(r gin.H) gin.H {
+	out := gin.H{
+		"record": resendRecordKind[r["purpose"].(string)],
+		"name":   r["host"], "type": r["type"], "ttl": "Auto",
+		"status": resendRecordStatus(r), "value": r["value"],
+	}
+	if p, ok := r["priority"]; ok {
+		out["priority"] = p
+	}
+	return out
+}
+
+func resendCapabilities() gin.H {
+	return gin.H{"sending": "enabled", "receiving": "disabled"}
+}
+
+func resendDomainJSON(d store.Domain, records []gin.H) gin.H {
+	out := gin.H{
+		"object": "domain", "id": d.ID, "name": d.Name,
+		"status": resendDomainStatus(d), "created_at": d.CreatedAt,
+		"region": d.Region, "capabilities": resendCapabilities(),
+		"open_tracking": false, "click_tracking": false, "tracking_subdomain": nil,
+	}
+	if records != nil {
+		rs := make([]gin.H, 0, len(records))
+		for _, r := range records {
+			rs = append(rs, resendDomainRecord(r))
+		}
+		out["records"] = rs
+	}
+	return out
+}
+
+func resendDomainListItem(d store.Domain) gin.H {
+	return gin.H{
+		"id": d.ID, "name": d.Name, "status": resendDomainStatus(d),
+		"created_at": d.CreatedAt, "region": d.Region,
+		"open_tracking": false, "click_tracking": false,
+		"capabilities": resendCapabilities(),
+	}
+}
+
+func (h *handlers) resendListDomains(c *gin.Context) {
+	ds, err := h.store.ListDomains(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend list domains", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not list domains. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, d := range ds {
+		data = append(data, resendDomainListItem(d))
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "list", "has_more": false, "data": data})
+}
+
+type resendCreateDomainRequest struct {
+	Name              string      `json:"name"`
+	Region            *string     `json:"region"`
+	CustomReturnPath  *string     `json:"custom_return_path"`
+	OpenTracking      *bool       `json:"open_tracking"`
+	ClickTracking     *bool       `json:"click_tracking"`
+	TLS               *string     `json:"tls"`
+	Capabilities      *resendCaps `json:"capabilities"`
+	TrackingSubdomain *string     `json:"tracking_subdomain"`
+}
+
+type resendCaps struct {
+	Sending   *string `json:"sending"`
+	Receiving *string `json:"receiving"`
+}
+
+func (r resendCreateDomainRequest) unsupported() *requestError {
+	if r.CustomReturnPath != nil && *r.CustomReturnPath != "" {
+		return unsupportedOption("custom_return_path is not supported; herald uses the provider default.")
+	}
+	if r.OpenTracking != nil && *r.OpenTracking {
+		return unsupportedOption("open_tracking is not supported; herald does not track opens in v0.2.")
+	}
+	if r.ClickTracking != nil && *r.ClickTracking {
+		return unsupportedOption("click_tracking is not supported; herald does not track clicks in v0.2.")
+	}
+	if r.TLS != nil && *r.TLS == "enforced" {
+		return unsupportedOption("tls enforced is not supported; herald uses opportunistic TLS.")
+	}
+	if r.TrackingSubdomain != nil && *r.TrackingSubdomain != "" {
+		return unsupportedOption("tracking_subdomain is not supported; herald does not track in v0.2.")
+	}
+	if r.Capabilities != nil {
+		c := r.Capabilities
+		if (c.Sending != nil && *c.Sending == "disabled") || (c.Receiving != nil && *c.Receiving == "enabled") {
+			return unsupportedOption("capabilities must keep sending enabled and receiving disabled in v0.2.")
+		}
+	}
+	return nil
+}
+
+func (h *handlers) resendCreateDomain(c *gin.Context) {
+	var req resendCreateDomainRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resendFail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid domain JSON.")
+		return
+	}
+	if rerr := req.unsupported(); rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
+		return
+	}
+	name := strings.ToLower(strings.TrimSpace(req.Name))
+	if !domainName.MatchString(name) {
+		resendFail(c, http.StatusBadRequest, "invalid_domain", "name must be a lowercase DNS domain such as example.com.")
+		return
+	}
+	var region *string
+	if req.Region != nil {
+		trimmed := strings.ToLower(strings.TrimSpace(*req.Region))
+		if !resendRegion[trimmed] {
+			resendFail(c, http.StatusBadRequest, "invalid_request", "region must be one of us-east-1, eu-west-1, sa-east-1, ap-northeast-1.")
+			return
+		}
+		region = &trimmed
+	}
+	d, rerr := h.insertDomain(c.Request.Context(), keyOf(c).ProjectID, name, h.outboundProvider, nil, region)
+	if rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
+		return
+	}
+	records := dnsRecords(d, h.outboundProvider)
+	c.JSON(http.StatusCreated, resendDomainJSON(d, records))
+}
+
+func (h *handlers) resendGetDomain(c *gin.Context) {
+	d, records, _, rerr := h.domainWithRecords(c.Request.Context(), keyOf(c).ProjectID, c.Param("domain_id"))
+	if rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
+		return
+	}
+	c.JSON(http.StatusOK, resendDomainJSON(d, records))
+}
+
+func (h *handlers) resendDeleteDomain(c *gin.Context) {
+	id := c.Param("domain_id")
+	if err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			resendFail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+			return
+		}
+		if errors.Is(err, store.ErrInUse) {
+			resendFail(c, http.StatusConflict, "domain_in_use", "Mail from this domain is still scheduled, queued or sending. Wait for it to finish or cancel it, then delete the domain.")
+			return
+		}
+		h.log.ErrorContext(c.Request.Context(), "resend delete domain", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the domain. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "domain", "id": id, "deleted": true})
+}
+
+func (h *handlers) resendVerifyDomain(c *gin.Context) {
+	d, records, _, rerr := h.checkAndMarkDomain(c.Request.Context(), keyOf(c).ProjectID, c.Param("domain_id"))
+	if rerr != nil {
+		resendFail(c, rerr.status, rerr.code, rerr.msg)
+		return
+	}
+	c.JSON(http.StatusOK, resendDomainJSON(d, records))
+}
+
+func resendAPIKeyJSON(k store.APIKey) gin.H {
+	return gin.H{"id": k.ID, "name": k.Name, "created_at": k.CreatedAt, "last_used_at": k.LastUsedAt}
+}
+
+func (h *handlers) resendListAPIKeys(c *gin.Context) {
+	keys, err := h.store.ListAPIKeys(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend list api keys", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not list API keys. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, k := range keys {
+		if k.RevokedAt == nil {
+			data = append(data, resendAPIKeyJSON(k))
+		}
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "list", "has_more": false, "data": data})
+}
+
+func (h *handlers) resendCreateAPIKey(c *gin.Context) {
+	var req struct {
+		Name       string  `json:"name"`
+		Permission *string `json:"permission"`
+		DomainID   *string `json:"domain_id"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resendFail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid API-key JSON.")
+		return
+	}
+	if req.DomainID != nil && *req.DomainID != "" {
+		resendFail(c, http.StatusUnprocessableEntity, "unsupported_option", "domain_id is not supported; herald keys are project-scoped.")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" || utf8.RuneCountInString(name) > 50 {
+		resendFail(c, http.StatusBadRequest, "invalid_request", "name is required and may be at most 50 characters.")
+		return
+	}
+	var scopes []apikey.Scope
+	switch {
+	case req.Permission == nil || *req.Permission == "" || *req.Permission == "full_access":
+		scopes = []apikey.Scope{apikey.Send, apikey.Read, apikey.Inbound, apikey.Admin}
+	case *req.Permission == "sending_access":
+		scopes = []apikey.Scope{apikey.Send}
+	default:
+		resendFail(c, http.StatusBadRequest, "invalid_request", "permission must be full_access or sending_access.")
+		return
+	}
+	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, name, scopes, apikey.Live)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend create api key", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the API key. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"object": "api_key", "id": k.ID, "token": plain})
+}
+
+func (h *handlers) resendDeleteAPIKey(c *gin.Context) {
+	id := c.Param("api_key_id")
+	if id == keyOf(c).ID {
+		resendFail(c, http.StatusBadRequest, "cannot_revoke_current_key", "Use another key to revoke the one making this request.")
+		return
+	}
+	if err := h.store.RevokeAPIKey(c.Request.Context(), keyOf(c).ProjectID, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			resendFail(c, http.StatusNotFound, "not_found", "There is no active API key with that id in this project.")
+			return
+		}
+		h.log.ErrorContext(c.Request.Context(), "resend revoke api key", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not revoke the API key. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "api_key", "id": id, "deleted": true})
+}
+
+func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
+	g.POST("/emails", needWith(apikey.Send, resendFail), h.resendSendEmail)
+	g.GET("/emails", needWith(apikey.Read, resendFail), h.resendListEmails)
+	g.POST("/emails/batch", needWith(apikey.Send, resendFail), h.resendSendBatch)
+	g.GET("/emails/:email_id", needWith(apikey.Read, resendFail), h.resendGetEmail)
+	g.GET("/domains", needWith(apikey.Read, resendFail), h.resendListDomains)
+	g.POST("/domains", needWith(apikey.Admin, resendFail), h.resendCreateDomain)
+	g.GET("/domains/:domain_id", needWith(apikey.Read, resendFail), h.resendGetDomain)
+	g.DELETE("/domains/:domain_id", needWith(apikey.Admin, resendFail), h.resendDeleteDomain)
+	g.POST("/domains/:domain_id/verify", needWith(apikey.Admin, resendFail), h.resendVerifyDomain)
+	g.GET("/api-keys", needWith(apikey.Admin, resendFail), h.resendListAPIKeys)
+	g.POST("/api-keys", needWith(apikey.Admin, resendFail), h.resendCreateAPIKey)
+	g.DELETE("/api-keys/:api_key_id", needWith(apikey.Admin, resendFail), h.resendDeleteAPIKey)
+}
