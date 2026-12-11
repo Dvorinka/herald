@@ -342,12 +342,15 @@ webhook fan-out that implies) in the same transaction as the change.
   evaluates an unsaved definition (the live count a filter builder shows)
 - `GET /v1/segments/:id/contacts` — cursor-paged contacts matching the segment now
 
-A segment definition is `{ "email_contains"?, "properties"?, "topic"? }` and every
+A segment definition is `{ "email_contains"?, "properties"?, "topic"?, "event"? }` and every
 present condition must hold: `email_contains` is a case-insensitive address substring;
 `properties` maps a key to exactly one of `{ "equals": <value> }` or
 `{ "exists": true|false }`; `topic` is `{ "topic_id", "status" }` and matches only
 contacts with an explicit subscription row in that state (an unsubscribe condition
-never matches contacts that simply have no row). Unknown keys or operators answer
+never matches contacts that simply have no row); `event` is
+`{ "type", "within_days"? }` and matches contacts with at least one such event —
+directly on the contact (app events) or on an email sent to their address — where
+bot-flagged opens/clicks never count. Unknown keys or operators answer
 `400 invalid_request`. Segment/topic writes need `admin`; reads and previews need `read`.
 
 - `GET /v1/broadcasts`, `POST /v1/broadcasts`, `GET /v1/broadcasts/:id` — a broadcast is
