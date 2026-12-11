@@ -247,8 +247,10 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
     throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
   }
+  const modeRaw = field(v, "mode");
+  const mode: S["Mode"] = modeRaw === "test" ? "test" : "live";
   // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
-  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"] };
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode };
 }
 
 function validEventFilter(v: string) {
@@ -502,7 +504,7 @@ const routes: Route[] = [
     evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
-    return [200, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+    return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
   }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -682,11 +684,12 @@ const routes: Route[] = [
   ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
     const s = storeFor(req);
     const body = apiKeyFields(await readJson(req));
-    const secret = apiKeySecret();
+    const secret = body.mode === "test" ? `hk_test_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}` : apiKeySecret();
     const key: S["ApiKey"] = {
       id: newId("key_"),
       name: body.name,
       prefix: secret.slice(0, 12),
+      mode: body.mode,
       scopes: body.scopes,
       created_at: iso(Date.now()),
       last_used_at: null,
@@ -809,6 +812,7 @@ const routes: Route[] = [
       id: newId("key_"),
       name: "First key",
       prefix: plain.slice(0, 12),
+      mode: "live",
       // SAFETY: validScopes checked every entry is a scope enum string.
       scopes: validScopes ? (scopes as S["CreateApiKeyResponse"]["scopes"]) : ["admin"],
       created_at: s.created_at,

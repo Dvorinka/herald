@@ -528,7 +528,7 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: "key_7Qp2Lm9Xw4Ra",
       name: "Production sender",
-      prefix: "hk_live_7Qm2",
+      prefix: "hk_live_7Qm2", mode: "live",
       scopes: ["send"],
       created_at: iso(T0 - 90 * DAY),
       last_used_at: iso(T0 - 4 * MIN),
@@ -537,7 +537,7 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Inbound pusher",
-      prefix: "hk_live_Mx41",
+      prefix: "hk_live_Mx41", mode: "live",
       scopes: ["inbound"],
       created_at: iso(T0 - 60 * DAY),
       last_used_at: iso(T0 - 2 * HOUR),
@@ -546,7 +546,7 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Legacy export reader",
-      prefix: "hk_live_Zx8q",
+      prefix: "hk_live_Zx8q", mode: "live",
       scopes: ["read"],
       created_at: iso(T0 - 200 * DAY),
       last_used_at: iso(T0 - 96 * DAY),
@@ -555,7 +555,7 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Old worker",
-      prefix: "hk_live_Qa52",
+      prefix: "hk_live_Qa52", mode: "live",
       scopes: ["send", "read"],
       created_at: iso(T0 - 180 * DAY),
       last_used_at: iso(T0 - 40 * DAY),
@@ -901,8 +901,8 @@ function seedAcme(): ProjectStore {
   );
   seedWebhooks(s);
   s.apiKeys.push(
-    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
-    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", mode: "live", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", mode: "live", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
   );
   seedTemplates(s);
   seedApiKeys(s);
