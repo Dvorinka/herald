@@ -165,7 +165,10 @@ The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
 provider feedback to `delivered`, `bounced` or `complained`; `suppressed`
 when the address was dropped before handoff). Addresses dropped as suppressed
 at acceptance are not listed — the `email.suppressed` events returned by
-`GET /v1/events?subject_id=` say which ones and why.
+`GET /v1/events?subject_id=` say which ones and why. `attempts` counts the
+provider handoff attempts claimed so far, `idempotency_key` is the key the
+send carried (null when none, or once it has expired), and `size_bytes` is
+the stored body size (html + text + attachment sizes).
 
 Status enum: `queued → sent → delivered | bounced | complained | failed`
 

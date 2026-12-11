@@ -153,6 +153,9 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
         ? { type: "hard", smtp_code: "550 5.1.1", diagnostic: `Recipient address rejected: User unknown in virtual mailbox table`, suppressed: true }
         : null,
     recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
+    attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    idempotency_key: null,
+    size_bytes: html.length + text.length,
   };
   return e;
 }
@@ -179,6 +182,7 @@ function seedEmails(store: ProjectStore) {
   };
   // The email the design follows: a hard bounce two hours ago.
   const pinned = makeEmail("em_2xK9fQ7mRw4k", "bounced", T0 - 2 * HOUR - 7 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0142 is ready", { invoice: "INV-2026-0142", customer: "cus_8812" });
+  pinned.idempotency_key = "invoice-2026-0142-send";
   for (let k = 0; k < 160; k++) {
     const created = T0 - Math.floor((k + 1) * 9 * MIN * (0.6 + rand() * 0.8));
     let status = statusOf();
@@ -193,6 +197,18 @@ function seedEmails(store: ProjectStore) {
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());
+    if (e.id === pinned.id) {
+      // A delivery confirmation that lands after the bounce: recorded on
+      // the timeline as late audit data, the status stays bounced.
+      evs.push({
+        id: newId("ev_"),
+        type: "email.delivered",
+        subject_id: e.id,
+        created_at: iso(new Date(e.created_at).getTime() + 3600_000),
+        detail: "Late delivery confirmation from the provider",
+        response: "250 2.0.0 OK",
+      });
+    }
     store.events.set(e.id, evs);
     e.last_event_at = evs.at(-1)?.created_at ?? null;
   }

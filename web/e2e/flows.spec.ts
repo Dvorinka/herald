@@ -140,3 +140,18 @@ test("email detail shows recipients and cancels a scheduled send", async ({ page
   await expect(page.getByText("Scheduled email canceled")).toBeVisible();
   await expect(page.getByTestId("cancel-send")).toHaveCount(0);
 });
+
+test("email detail shows the Sending step, a late-event note, all fields and the remote-image toggle", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.getByTestId("journey")).toContainText("Sending");
+  await expect(page.getByTestId("journey")).toContainText("attempt 1");
+  await expect(page.getByTestId("timeline")).toContainText("Arrived after a final status. Recorded; status stays Bounced.");
+  await page.getByTestId("all-fields-toggle").click();
+  await expect(page.locator("aside")).toContainText("Idempotency key");
+  await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
+  await expect(page.locator("aside")).toContainText("Attempts");
+  await page.getByTestId("tab-preview").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
+  await page.getByTestId("remote-images-toggle").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src https:/);
+});
