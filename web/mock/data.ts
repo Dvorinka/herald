@@ -874,7 +874,7 @@ function seedAcme(): ProjectStore {
 // sending domain and one verified receiving-only domain, so the sidebar
 // domains counter is exactly 1 on a fixture no other test mutates.
 function seedNorthwind(): ProjectStore {
-  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 });
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 }, iso(T0 - 30 * DAY));
   makeDomain(s, "mail.northwind.test", T0 - DAY, { missing: [0] });
   makeDomain(s, "in.northwind.test", T0 - DAY, { receiving: true });
   return s;
