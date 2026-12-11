@@ -1455,6 +1455,10 @@ export interface components {
             region?: string | null;
             records_required: number;
             records_found: number;
+            /** @description Stored DKIM selector for domains herald signs itself (for example `herald`); null for provider-managed signing such as SES. */
+            dkim_selector?: string | null;
+            /** @description Stored base64 PKIX public key matching `dkim_selector` when herald holds the private key; null for SES/provider-managed signing and for rows created before a key was generated. The private key is never exposed. */
+            dkim_public_key?: string | null;
             /** Format: date-time */
             checked_at?: string | null;
             /** Format: date-time */

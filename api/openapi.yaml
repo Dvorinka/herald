@@ -2423,6 +2423,18 @@ components:
         region: { type: [string, "null"], examples: [eu-west-1] }
         records_required: { type: integer }
         records_found: { type: integer }
+        dkim_selector:
+          type: [string, "null"]
+          description: >-
+            Stored DKIM selector for domains herald signs itself (for example
+            `herald`); null for provider-managed signing such as SES.
+        dkim_public_key:
+          type: [string, "null"]
+          description: >-
+            Stored base64 PKIX public key matching `dkim_selector` when
+            herald holds the private key; null for SES/provider-managed
+            signing and for rows created before a key was generated. The
+            private key is never exposed.
         checked_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
 
