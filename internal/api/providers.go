@@ -1,0 +1,370 @@
+package api
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+type createProviderRequest struct {
+	Name            string  `json:"name"`
+	Type            string  `json:"type"`
+	Region          *string `json:"region"`
+	AccessKeyID     *string `json:"access_key_id"`
+	SecretAccessKey *string `json:"secret_access_key"`
+	Host            *string `json:"host"`
+	Port            *int    `json:"port"`
+	Username        *string `json:"username"`
+	Password        *string `json:"password"`
+	Security        *string `json:"security"`
+	HELO            *string `json:"helo"`
+}
+
+type updateProviderRequest struct {
+	Name            *string `json:"name"`
+	Type            *string `json:"type"`
+	Region          *string `json:"region"`
+	AccessKeyID     *string `json:"access_key_id"`
+	SecretAccessKey *string `json:"secret_access_key"`
+	Host            *string `json:"host"`
+	Port            *int    `json:"port"`
+	Username        *string `json:"username"`
+	Password        *string `json:"password"`
+	Security        *string `json:"security"`
+	HELO            *string `json:"helo"`
+}
+
+func trimmedPtr(s *string, maxRunes int) (*string, bool) {
+	if s == nil {
+		return nil, true
+	}
+	v := strings.TrimSpace(*s)
+	if utf8.RuneCountInString(v) > maxRunes {
+		return nil, false
+	}
+	return &v, true
+}
+
+// rawPtr copies a credential value without trimming: secrets are stored
+// byte-for-byte as sent.
+func rawPtr(s *string, maxRunes int) (*string, bool) {
+	if s == nil {
+		return nil, true
+	}
+	if utf8.RuneCountInString(*s) > maxRunes {
+		return nil, false
+	}
+	v := *s
+	return &v, true
+}
+
+func strPtrValue(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}
+
+func validProviderSecurity(s string) bool {
+	return s == "starttls" || s == "tls" || s == "none"
+}
+
+// providerJSON never includes credentials: they are write-only. credentials_set
+// reports whether any secret is stored, computed by decrypting the blob
+// (a blob this instance cannot read reports false rather than failing reads).
+func (h *handlers) providerJSON(p store.Provider) gin.H {
+	set := false
+	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
+		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
+			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != ""
+		}
+	}
+	return gin.H{"id": p.ID, "name": p.Name, "type": p.Type, "region": p.Region, "host": p.Host,
+		"port": p.Port, "security": p.Security, "helo": p.HELO, "credentials_set": set,
+		"created_at": p.CreatedAt, "updated_at": p.UpdatedAt}
+}
+
+func (h *handlers) sealCredentials(creds store.ProviderCredentials) ([]byte, error) {
+	plain, err := creds.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	return secret.Seal(h.secretKey, plain)
+}
+
+func (h *handlers) openCredentials(p store.Provider) (store.ProviderCredentials, error) {
+	plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted)
+	if err != nil {
+		return store.ProviderCredentials{}, err
+	}
+	return store.UnmarshalProviderCredentials(plain)
+}
+
+func (h *handlers) createProvider(c *gin.Context) {
+	var req createProviderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid provider JSON.")
+		return
+	}
+	name, ok := trimmedPtr(&req.Name, 120)
+	typ := strings.ToLower(strings.TrimSpace(req.Type))
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses or smtp are required.")
+		return
+	}
+	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
+	var creds store.ProviderCredentials
+	if typ == "ses" {
+		region, okRegion := trimmedPtr(req.Region, 64)
+		access, okAccess := rawPtr(req.AccessKeyID, 512)
+		secretKey, okSecret := rawPtr(req.SecretAccessKey, 512)
+		if !okRegion || !okAccess || !okSecret || region == nil || *region == "" || access == nil || strings.TrimSpace(*access) == "" || secretKey == nil || strings.TrimSpace(*secretKey) == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "An ses provider needs region, access_key_id and secret_access_key.")
+			return
+		}
+		p.Region = region
+		creds = store.ProviderCredentials{AccessKeyID: *access, SecretAccessKey: *secretKey}
+	} else {
+		host, okHost := trimmedPtr(req.Host, 253)
+		username, okUser := rawPtr(req.Username, 512)
+		password, okPass := rawPtr(req.Password, 512)
+		helo, okHelo := trimmedPtr(req.HELO, 255)
+		security := "starttls"
+		okSecurity := true
+		if req.Security != nil {
+			security = strings.ToLower(strings.TrimSpace(*req.Security))
+			okSecurity = validProviderSecurity(security)
+		}
+		port := 587
+		okPort := true
+		if req.Port != nil {
+			port = *req.Port
+			okPort = port >= 1 && port <= 65535
+		}
+		if !okHost || !okUser || !okPass || !okHelo || !okSecurity || !okPort || host == nil || *host == "" || strings.ContainsAny(*host, " \t\r\n") {
+			fail(c, http.StatusBadRequest, "invalid_request", "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.")
+			return
+		}
+		p.Host, p.Port, p.Security, p.HELO = host, &port, &security, helo
+		creds = store.ProviderCredentials{Username: strPtrValue(username), Password: strPtrValue(password)}
+	}
+	sealed, err := h.sealCredentials(creds)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Provider credentials cannot be encrypted with this configuration.")
+		return
+	}
+	p.CredentialsEncrypted = sealed
+	created, err := h.store.CreateProvider(c.Request.Context(), p)
+	if errors.Is(err, store.ErrExists) {
+		fail(c, http.StatusConflict, "provider_exists", "A provider with that name already exists in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the provider. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusCreated, h.providerJSON(created))
+}
+
+func (h *handlers) listProviders(c *gin.Context) {
+	providers, err := h.store.ListProviders(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list providers. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, p := range providers {
+		data = append(data, h.providerJSON(p))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+func (h *handlers) getProvider(c *gin.Context) {
+	p, err := h.store.GetProvider(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no provider with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, h.providerJSON(p))
+}
+
+func (h *handlers) updateProvider(c *gin.Context) {
+	var req updateProviderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid provider JSON.")
+		return
+	}
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	p, err := h.store.GetProvider(ctx, projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no provider with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+		return
+	}
+	if req.Type != nil && strings.ToLower(strings.TrimSpace(*req.Type)) != p.Type {
+		fail(c, http.StatusBadRequest, "invalid_request", "A provider's type cannot be changed; create a new provider instead.")
+		return
+	}
+	invalid := func(msg string) {
+		fail(c, http.StatusBadRequest, "invalid_request", msg)
+	}
+	if req.Name != nil {
+		name, ok := trimmedPtr(req.Name, 120)
+		if !ok || *name == "" {
+			invalid("name must be non-blank and at most 120 characters.")
+			return
+		}
+		p.Name = *name
+	}
+	creds, err := h.openCredentials(p)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Provider credentials cannot be read with this instance key.")
+		return
+	}
+	if p.Type == "ses" {
+		if req.Region != nil {
+			region, ok := trimmedPtr(req.Region, 64)
+			if !ok {
+				invalid("region must be at most 64 characters.")
+				return
+			}
+			p.Region = region
+		}
+		if p.Region == nil || *p.Region == "" {
+			invalid("An ses provider needs a region.")
+			return
+		}
+		if req.AccessKeyID != nil {
+			v, ok := rawPtr(req.AccessKeyID, 512)
+			if !ok {
+				invalid("access_key_id must be at most 512 characters.")
+				return
+			}
+			creds.AccessKeyID = *v
+		}
+		if req.SecretAccessKey != nil {
+			v, ok := rawPtr(req.SecretAccessKey, 512)
+			if !ok {
+				invalid("secret_access_key must be at most 512 characters.")
+				return
+			}
+			creds.SecretAccessKey = *v
+		}
+		if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+			invalid("An ses provider needs access_key_id and secret_access_key.")
+			return
+		}
+	} else {
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a hostname or IP without spaces.")
+				return
+			}
+			p.Host = host
+		}
+		if p.Host == nil || *p.Host == "" {
+			invalid("An smtp provider needs a host.")
+			return
+		}
+		if req.Port != nil {
+			if *req.Port < 1 || *req.Port > 65535 {
+				invalid("port must be between 1 and 65535.")
+				return
+			}
+			p.Port = req.Port
+		}
+		if req.Security != nil {
+			security := strings.ToLower(strings.TrimSpace(*req.Security))
+			if !validProviderSecurity(security) {
+				invalid("security must be starttls, tls or none.")
+				return
+			}
+			p.Security = &security
+		}
+		if req.HELO != nil {
+			helo, ok := trimmedPtr(req.HELO, 255)
+			if !ok {
+				invalid("helo must be at most 255 characters.")
+				return
+			}
+			p.HELO = helo
+		}
+		if req.Username != nil {
+			v, ok := rawPtr(req.Username, 512)
+			if !ok {
+				invalid("username must be at most 512 characters.")
+				return
+			}
+			creds.Username = *v
+		}
+		if req.Password != nil {
+			v, ok := rawPtr(req.Password, 512)
+			if !ok {
+				invalid("password must be at most 512 characters.")
+				return
+			}
+			creds.Password = *v
+		}
+	}
+	sealed, err := h.sealCredentials(creds)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Provider credentials cannot be encrypted with this configuration.")
+		return
+	}
+	p.CredentialsEncrypted = sealed
+	updated, err := h.store.UpdateProvider(ctx, projectID, p)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no provider with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrExists) {
+		fail(c, http.StatusConflict, "provider_exists", "A provider with that name already exists in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the provider. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, h.providerJSON(updated))
+}
+
+func (h *handlers) deleteProvider(c *gin.Context) {
+	err := h.store.DeleteProvider(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrProviderInUse) {
+		fail(c, http.StatusConflict, "provider_in_use", "A domain still selects this provider or it is a project default; change that selection first.")
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no provider with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the provider. Try again shortly.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) registerProviderRoutes(v1 *gin.RouterGroup) {
+	v1.POST("/providers", need(apikey.Admin), h.createProvider)
+	v1.GET("/providers", need(apikey.Read), h.listProviders)
+	v1.GET("/providers/:id", need(apikey.Read), h.getProvider)
+	v1.PATCH("/providers/:id", need(apikey.Admin), h.updateProvider)
+	v1.DELETE("/providers/:id", need(apikey.Admin), h.deleteProvider)
+}

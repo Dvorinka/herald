@@ -82,9 +82,10 @@ Domains, Providers, Suppressions, API keys, Webhooks, Event log and Settings.
 Audience appears with v0.3, Routes with v0.4, Analytics with v0.5.
 
 Sidebar counters appear only for things that need a person: inbound messages
-that failed processing, failing webhook endpoints, domains not verified. They
-use the status mark of the problem and a number, never a red badge with no
-meaning.
+that failed processing, failing webhook endpoints, domains not verified, and
+the setup steps still left on the Overview item while the first-run checklist
+is unfinished (§4.1 step 4). They use the status mark of the problem and a
+number, never a red badge with no meaning.
 
 ### 1.2 Project switcher
 
@@ -356,7 +357,7 @@ footer (instance health), not on the overview.
 email*. Every number links to the filtered list behind it.
 
 **API.** `GET /v1/stats` (gap), `GET /v1/emails?status=…`, `GET
-/v1/instance/health` (gap).
+/v1/instance/health`.
 
 [screens/overview-light.png](screens/overview-light.png) ·
 [dark](screens/overview-dark.png)
@@ -484,7 +485,9 @@ domains, *Add domain*) instead of a master list, then the selected domain:
 domain* (typed confirmation).
 
 **API.** `GET/POST /v1/domains`, `GET /v1/domains/:id/records`, `POST
-/v1/domains/:id/verify`; per-record found values, `PATCH` and `DELETE` (gaps).
+/v1/domains/:id/verify`, `DELETE /v1/domains/:id` (typed confirmation; refused
+with `domain_in_use` while mail from the domain is still in flight); per-record
+found values and `PATCH` (gaps).
 
 **States.** A pending domain still sends in Test mode, and the page says so.
 
@@ -559,7 +562,8 @@ that caused it), added, added by.
 marked you as spam hurts every sender on this domain."), *Import CSV* with a
 preview of rows to add, skip and reject, *Export*.
 
-**API.** `GET/POST/DELETE /v1/suppressions`; search and bulk import (gaps).
+**API.** `GET/POST/DELETE /v1/suppressions`, CSV export with
+`GET /v1/suppressions?format=csv`; search and bulk import (gaps).
 
 ### 3.9 Templates - v0.2
 
@@ -691,7 +695,10 @@ follow the chart rules in system.md §3.4.
 - **Rate limits** (v0.2): per key and per project, with current usage.
 - **Audit log** (v1.0, events-backed from v0.2): who did what, from where,
   filterable, exportable.
-- **Personal preferences:** theme, density, time zone.
+- **Personal preferences:** theme, density, time zone. Stored per user via
+  `GET|PUT /v1/me/preferences` (v0.2); theme and time zone apply on load, and
+  density swaps the row token (`data-density="compact"` sets `--row` to
+  `--row-compact`; phones always use the comfortable row).
 
 ### 3.18 Sandbox - v0.2
 
@@ -871,12 +878,12 @@ client.
 | Replay | `POST /v1/webhook-deliveries/:id/replay`, `POST /v1/webhook-endpoints/:id/replay` with `{after, before, status}` | Webhooks |
 | Rotate secret | `POST /v1/webhook-endpoints/:id/rotate-secret` | Webhooks |
 | DNS check results | `GET /v1/domains/:id/records` returning `found` values and per-record state | Domains, onboarding |
-| Domain edit and delete | `PATCH/DELETE /v1/domains/:id` | Domains |
+| Domain edit | `PATCH /v1/domains/:id` (delete shipped in v0.2 as `DELETE /v1/domains/:id`) | Domains |
 | Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` | Suppressions |
-| Stats | `GET /v1/stats?range=&group_by=&domain=&tag=` (aggregated from events) | Overview, analytics |
+| Grouped/filtered stats | `group_by=&domain=&tag=` on `GET /v1/stats` (the basic range endpoint exists) | Overview, analytics |
 | Search | `GET /v1/search?q=` across resources, with id-prefix detection | Palette |
-| Instance health | `GET /v1/instance/health` (workers, queue depth, oldest job, version) | Sidebar footer, overview |
-| Session and projects | `GET /v1/me`, `GET/POST /v1/projects`, members and invites | Shell, switcher, settings |
+| Instance health | `GET /v1/instance/health` exists (workers, queue depth, oldest job, version) | Sidebar footer, overview |
+| Session and projects | `GET /v1/me`, `GET/POST /v1/projects`; members and invites shipped in v0.2 as `GET/PATCH/DELETE /v1/members`, `GET/POST/DELETE /v1/invites`, `POST /v1/invites/accept` | Shell, switcher, settings |
 
 Two inconsistencies in api.md worth fixing at the same time:
 
