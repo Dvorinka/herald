@@ -168,7 +168,10 @@ at acceptance are not listed — the `email.suppressed` events returned by
 `GET /v1/events?subject_id=` say which ones and why. `attempts` counts the
 provider handoff attempts claimed so far, `idempotency_key` is the key the
 send carried (null when none, or once it has expired), and `size_bytes` is
-the stored body size (html + text + attachment sizes).
+the stored body size (html + text + attachment sizes). `api_key_id` and
+`api_key_name` name the API key that sent the email (the name resolves at
+read time and survives revocation); both are null for dashboard-session
+sends and for rows stored before the fields existed.
 
 Status enum: `queued → sent → delivered | bounced | complained | failed`
 

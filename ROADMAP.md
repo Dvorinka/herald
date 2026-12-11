@@ -357,7 +357,7 @@ delivery feedback, batch/templates/attachments, object storage,
 multi-project, rate limits, retention and its blob GC, SMTP submission,
 the local MTA profile, CLI/SDKs, stats, the SSE event stream, email-detail
 completion (recipients, all-fields aside, Sending journey step, late-event
-notes, remote-image preview toggle), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+notes, remote-image preview toggle, sending API key fact), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
 its recipient-routing contract is tracked in
 [#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
 below are post-merge verification (docs-only operator run, Resend swap

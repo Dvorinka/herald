@@ -156,6 +156,8 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
     attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
     idempotency_key: null,
     size_bytes: html.length + text.length,
+    api_key_id: "key_7Hq2mPx4K9",
+    api_key_name: "Billing app",
   };
   return e;
 }

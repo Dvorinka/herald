@@ -146,6 +146,8 @@ test("email detail shows the Sending step, a late-event note, all fields and the
   await expect(page.getByTestId("journey")).toContainText("Sending");
   await expect(page.getByTestId("journey")).toContainText("attempt 1");
   await expect(page.getByTestId("timeline")).toContainText("Arrived after a final status. Recorded; status stays Bounced.");
+  await expect(page.locator("aside")).toContainText("API key");
+  await expect(page.locator("aside")).toContainText("Billing app");
   await page.getByTestId("all-fields-toggle").click();
   await expect(page.locator("aside")).toContainText("Idempotency key");
   await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
