@@ -402,6 +402,7 @@ test, 14-day Invico run on the tagged release).
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
+- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test` (the dashboard Live/Test switch and sandbox screen follow against this API, see §6)
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
@@ -676,6 +677,7 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `email.complained` | Provider feedback reports a spam complaint | v0.2 |
 | `email.failed` | Herald gave up (retries exhausted, rejected) | v0.1 |
 | `email.suppressed` | Recipient blocked by suppression | v0.1 |
+| `email.test` | Accepted with a test-mode key; recorded in the sandbox, never handed to a provider | v0.2 |
 | `email.canceled` | Scheduled email canceled before send | v0.2 |
 | `email.opened` / `email.clicked` | Tracking enabled only | v0.3 |
 | `email.replied` | Inbound reply matched to this email | v0.4 |

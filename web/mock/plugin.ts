@@ -252,8 +252,10 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
     throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
   }
+  const modeRaw = field(v, "mode");
+  const mode: S["Mode"] = modeRaw === "test" ? "test" : "live";
   // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
-  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"] };
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode };
 }
 
 function validEventFilter(v: string) {
@@ -645,8 +647,12 @@ const routes: Route[] = [
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
+    const modeParam = url.searchParams.get("mode");
+    if (modeParam !== null && modeParam !== "live" && modeParam !== "test") throw new HttpError(400, "invalid_filter", "mode must be live or test.");
+    const mode = modeParam ?? "live";
     const list = s.emails
       .map((e) => settle(s, e))
+      .filter((e) => e.mode === mode)
       .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
@@ -659,7 +665,7 @@ const routes: Route[] = [
         const extra = s.extraRecipients.get(e.id);
         return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
-      .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
+      .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
@@ -668,17 +674,19 @@ const routes: Route[] = [
     const fingerprint = canonicalSend(body);
     const key = req.headers["idempotency-key"];
     if (typeof key === "string" && key.length > 255) throw new HttpError(400, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.");
+    const auth = req.headers["authorization"];
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
     const prior = typeof key === "string" && key !== "" ? s.idempotency.get(key) : undefined;
     if (prior && prior.expiresAt > Date.now()) {
       if (prior.body !== fingerprint) throw new HttpError(409, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.");
       const email = s.emails.find((e) => e.id === prior.response.id);
       const status = email ? settle(s, email).status : prior.response.status;
-      return [200, { id: prior.response.id, status } satisfies S["SendEmailResponse"]];
+      return [200, { id: prior.response.id, status, mode: email?.mode ?? prior.response.mode } satisfies S["SendEmailResponse"]];
     }
     if (prior && typeof key === "string") s.idempotency.delete(key);
     if (body.template_id) applyTemplate(s, body);
-    const e = addEmail(s, body);
-    const out: S["SendEmailResponse"] = { id: e.id, status: e.status };
+    const e = addEmail(s, body, mode);
+    const out: S["SendEmailResponse"] = { id: e.id, status: e.status, mode: e.mode };
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
@@ -692,7 +700,7 @@ const routes: Route[] = [
     evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
-    return [200, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+    return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
   }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -1037,17 +1045,20 @@ const routes: Route[] = [
     };
     const parsed = parseSend(candidate);
     applyTemplate(s, parsed);
-    const e = addEmail(s, parsed);
-    return [202, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+    const auth = req.headers["authorization"];
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const e = addEmail(s, parsed, mode);
+    return [202, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
   }],
   ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
     const s = storeFor(req);
     const body = apiKeyFields(await readJson(req));
-    const secret = apiKeySecret();
+    const secret = body.mode === "test" ? `hk_test_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}` : apiKeySecret();
     const key: S["ApiKey"] = {
       id: newId("key_"),
       name: body.name,
       prefix: secret.slice(0, 12),
+      mode: body.mode,
       scopes: body.scopes,
       created_at: iso(Date.now()),
       last_used_at: null,
@@ -1170,6 +1181,7 @@ const routes: Route[] = [
       id: newId("key_"),
       name: "First key",
       prefix: plain.slice(0, 12),
+      mode: "live",
       // SAFETY: validScopes checked every entry is a scope enum string.
       scopes: validScopes ? (scopes as S["CreateApiKeyResponse"]["scopes"]) : ["admin"],
       created_at: s.created_at,

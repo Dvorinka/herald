@@ -565,7 +565,13 @@ paths:
       tags: [emails]
       operationId: listEmails
       summary: Sent and scheduled emails, newest first
-      description: Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+      description: >-
+        Filters combine with AND. `status`, `tag`, `to`, `after` and `before`
+        are exact v0.1 filters; `q` remains a simple substring search. `mode`
+        (v0.2) selects live or test-mode email; omitted means live email only,
+        `mode=test` is the sandbox inbox, and `mode=live` is the same as
+        omitted. Test-mode email is accepted and evented but never handed to
+        a provider.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -604,6 +610,13 @@ paths:
           in: query
           description: Matches recipient, sender, subject, tag value, herald id or provider message id.
           schema: { type: string, maxLength: 200 }
+        - name: mode
+          in: query
+          description: >-
+            `live` (the default when omitted) lists only email sent with live
+            keys. `test` lists the sandbox: email accepted with a test-mode
+            key (`hk_test_...`), recorded and evented but never delivered.
+          schema: { $ref: "#/components/schemas/Mode" }
       responses:
         "200":
           description: OK
@@ -624,13 +637,18 @@ paths:
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
-        `DKIM-Signature`). An attachment sent by `url` is fetched once at
-        acceptance (10 second timeout, at most 5 redirects, http/https only,
-        SSRF-guarded like webhook URLs); the fetched bytes are stored with
-        the email, so later sends and idempotent replays never refetch. A
-        blocked or invalid `url` fails with `400 invalid_attachment_url`; an
-        origin error, timeout or non-2xx response fails with
-        `502 attachment_fetch_failed` and creates no email.
+        `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the
+        email is still validated, suppression-checked, persisted and evented
+        (`email.test`), but it is never handed to a provider: the response
+        status is `test` and the email appears only in the sandbox
+        (`GET /v1/emails?mode=test`). An attachment sent by `url` is fetched
+        once at acceptance (10 second timeout, at most 5 redirects,
+        http/https only, SSRF-guarded like webhook URLs); the fetched bytes
+        are stored with the email, so later sends and idempotent replays
+        never refetch. A blocked or invalid `url` fails with
+        `400 invalid_attachment_url`; an origin error, timeout or non-2xx
+        response fails with `502 attachment_fetch_failed` and creates no
+        email.
         `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
         list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
         (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
@@ -1009,7 +1027,16 @@ paths:
       tags: [inbound]
       operationId: acceptInbound
       summary: Accept a raw RFC 822 message pushed by an inbound source
-      description: Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
+      description: >-
+        Raw bytes are committed before herald answers 202. `message/rfc822`
+        takes the raw body and comma-separated envelope recipients in
+        `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry
+        is deduplicated by SHA-256. A transport-shifted copy is stored as a
+        duplicate only when its Message-ID and its end-to-end content
+        fingerprint both match; distinct content under the same Message-ID is
+        accepted as new mail. Requires a live key (v0.2); a test-mode key is
+        refused with `403 test_mode_forbidden`, so sandbox credentials cannot
+        inject mail into the live inbound log.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1672,7 +1699,14 @@ paths:
       tags: [api keys]
       operationId: createApiKey
       summary: Create an API key
-      description: Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+      description: >-
+        Requires the `admin` scope of a live key. The plaintext key is
+        returned only in this response; herald stores only its SHA-256 hash.
+        `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends
+        with it are accepted, evented and kept in the sandbox
+        (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage
+        API keys or push inbound mail (`403 test_mode_forbidden`). Omitting
+        `mode` mints a live key.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -2408,7 +2442,7 @@ components:
     apiKey:
       type: http
       scheme: bearer
-      description: An API key, `hk_...`, scoped with `send`, `read`, `inbound` or `admin`.
+      description: An API key, `hk_live_...` or a test-mode `hk_test_...` (v0.2), scoped with `send`, `read`, `inbound` or `admin`.
     session:
       type: apiKey
       in: cookie
@@ -2736,16 +2770,25 @@ components:
                 properties:
                   start: { type: string, format: date-time }
 
+    Mode:
+      type: string
+      enum: [live, test]
+      description: >-
+        `live` is real mail. `test` (v0.2) is accepted and evented but never
+        delivered; sends keep it in the sandbox, keys carry it as the
+        `hk_test_` prefix.
+
     EmailStatus:
       type: string
-      enum: [scheduled, queued, sending, sent, delayed, delivered, bounced, complained, failed, suppressed, canceled]
+      enum: [scheduled, queued, sending, sent, delayed, delivered, bounced, complained, failed, suppressed, canceled, test]
 
     EmailSummary:
       type: object
-      required: [id, status, from, to, subject, tags, created_at]
+      required: [id, status, mode, from, to, subject, tags, created_at]
       properties:
         id: { type: string, examples: [em_01JE6X2M8Q] }
         status: { $ref: "#/components/schemas/EmailStatus" }
+        mode: { $ref: "#/components/schemas/Mode" }
         from: { type: string }
         to: { type: array, items: { type: string } }
         subject: { type: string }
@@ -2857,10 +2900,11 @@ components:
 
     SendEmailResponse:
       type: object
-      required: [id, status]
+      required: [id, status, mode]
       properties:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
+        mode: { $ref: "#/components/schemas/Mode" }
 
     BatchEmailItem:
       allOf:
@@ -3120,11 +3164,12 @@ components:
 
     ApiKey:
       type: object
-      required: [id, name, prefix, scopes, created_at]
+      required: [id, name, prefix, scopes, mode, created_at]
       properties:
         id: { type: string }
         name: { type: string }
         prefix: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
         scopes: { type: array, items: { type: string, enum: [send, read, inbound, admin] } }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
@@ -3142,6 +3187,13 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
         scopes: { type: array, minItems: 1, items: { type: string, enum: [send, read, inbound, admin] } }
+        mode:
+          allOf:
+            - $ref: "#/components/schemas/Mode"
+          default: live
+          description: >-
+            `test` mints a test-mode key (`hk_test_...`); omitted or `live`
+            mints a live key.
 
     CreateApiKeyResponse:
       allOf:
@@ -3207,6 +3259,7 @@ components:
         - email.complained
         - email.failed
         - email.suppressed
+        - email.test
         - email.canceled
         - inbound.received
         - inbound.stored
