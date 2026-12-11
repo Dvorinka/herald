@@ -495,6 +495,31 @@ test("webhooks screen fetches a delivery outside the loaded list by id", async (
   await expect(inspector).toContainText("Delivered on attempt 1");
 });
 
+test("bulk replay previews the match count, then replays by status", async ({ page }) => {
+  const name = `Bulk replay probe ${Date.now()}`;
+  await page.goto(`${P}/webhooks`);
+  await page.getByTestId("new-endpoint").click();
+  await page.getByTestId("endpoint-url").fill("https://hooks.example.com/bulk-replay");
+  await page.getByTestId("endpoint-description").fill(name);
+  await page.getByTestId("endpoint-save").click();
+  await expect(page.getByText("Endpoint created")).toBeVisible();
+  await page.getByTestId("endpoint-chip").filter({ hasText: name }).click();
+  await page.getByTestId("send-test-event").click();
+  const inspector = page.getByTestId("inspector");
+  await expect(inspector).toContainText("webhook.test");
+  await expect(inspector).toContainText("Delivered on attempt 1");
+
+  await page.getByTestId("replay-bulk").click();
+  await expect(page.getByTestId("bulk-replay-preview")).toContainText("No deliveries match.");
+  await page.getByTestId("bulk-replay-status").selectOption("delivered");
+  await expect(page.getByTestId("bulk-replay-preview")).toContainText("1 delivery matches");
+  // The preview is a dry run: the delivery is still delivered, not pending again.
+  await expect(inspector).toContainText("Delivered on attempt 1");
+  await page.getByTestId("bulk-replay-confirm").click();
+  await expect(page.getByText("Replayed 1 delivery")).toBeVisible();
+  await expect(inspector).toContainText(/Attempt 2 at/);
+});
+
 test("settings: retention saves against the API and sticks", async ({ page }) => {
   const NW = "/p/northwind/settings?tab=retention";
   await page.goto(NW);

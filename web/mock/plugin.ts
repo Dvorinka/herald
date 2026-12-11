@@ -948,6 +948,30 @@ const routes: Route[] = [
     find(s.endpoints, id, "webhook endpoint");
     return [200, page(s.deliveries.filter((d) => d.endpoint_id === id), url)];
   }],
+  ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/replay$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.endpoints, id, "webhook endpoint");
+    // SAFETY: readJson returns parsed JSON or {}; every field is validated below before use (status enum, date parse), mirroring the Go handler.
+    const body = (await readJson(req).catch(() => ({}))) as S["BulkWebhookReplayRequest"];
+    const statuses = ["delivered", "retrying", "failed", "pending"];
+    if (body.status !== undefined && !statuses.includes(body.status)) throw new HttpError(400, "invalid_filter", "status must be one of delivered, retrying, failed, pending.");
+    const after = body.after ? new Date(body.after).getTime() : null;
+    const before = body.before ? new Date(body.before).getTime() : null;
+    if ((body.after && Number.isNaN(after)) || (body.before && Number.isNaN(before))) throw new HttpError(400, "invalid_filter", "after and before must be RFC 3339 timestamps.");
+    if (after !== null && before !== null && after >= before) throw new HttpError(400, "invalid_filter", "after must be before before.");
+    const matched = s.deliveries
+      .filter((d) => d.endpoint_id === id)
+      .filter((d) => !body.status || d.status === body.status)
+      .filter((d) => after === null || new Date(d.created_at).getTime() >= after)
+      .filter((d) => before === null || new Date(d.created_at).getTime() < before)
+      .toSorted((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    const replayed = body.dry_run ? 0 : Math.min(matched.length, 100);
+    for (const d of matched.slice(0, replayed)) {
+      d.status = "pending";
+      d.next_attempt_at = iso(Date.now());
+    }
+    return [body.dry_run ? 200 : 202, { matched: matched.length, replayed, truncated: matched.length > 100 }];
+  }],
   ["GET", /^\/v1\/webhook-deliveries\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).deliveries, id, "delivery")]],
   ["POST", /^\/v1\/webhook-deliveries\/([\w-]+)\/replay$/, ([, id = ""], req) => {
     const s = storeFor(req);
