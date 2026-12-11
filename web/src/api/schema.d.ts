@@ -558,6 +558,10 @@ export interface components {
         EmailList: {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         SendEmailRequest: {
             from: string;
@@ -747,6 +751,10 @@ export interface components {
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";

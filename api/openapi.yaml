@@ -926,6 +926,13 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/EmailSummary" } }
         next_cursor: { type: [string, "null"] }
+        status_counts:
+          type: object
+          description: >-
+            Per-status counts for the status facets, respecting every filter
+            except `status` and `cursor`. Counts are exact up to 10,000;
+            10001 means "10,000 or more".
+          additionalProperties: { type: integer }
 
     SendEmailRequest:
       type: object
@@ -1211,6 +1218,13 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+        status_counts:
+          type: object
+          description: >-
+            Per-status counts for the status facets, respecting every filter
+            except `status` and `cursor`. Counts are exact up to 10,000;
+            10001 means "10,000 or more".
+          additionalProperties: { type: integer }
 
     DomainStatus:
       type: string
