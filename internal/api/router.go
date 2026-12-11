@@ -39,6 +39,7 @@ type Deps struct {
 	WebFS               fs.FS
 	SESTopicARN         string
 	SoftBounceThreshold int
+	BounceDomain        string
 	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
 	// certificate fetches and subscription confirmation; tests inject a fake.
 	FeedbackHTTPClient *http.Client
@@ -46,6 +47,9 @@ type Deps struct {
 	// buckets in requests per minute; zero disables that bucket.
 	RateLimitKeyPerMinute     int
 	RateLimitProjectPerMinute int
+	// SecureCookies marks dashboard cookies Secure even when the plain-HTTP
+	// listener sits behind a reverse proxy whose public URL is HTTPS.
+	SecureCookies bool
 	// Version and the worker counts describe this process for
 	// GET /v1/instance/health; cmd/herald fills them from its build version
 	// and the background loops it started. Zero values report "dev" and
@@ -70,7 +74,9 @@ type handlers struct {
 	throttle            *loginThrottle
 	sesTopicARN         string
 	softBounceThreshold int
+	bounceDomain        string
 	feedbackClient      *http.Client
+	secureCookies       bool
 	version             string
 	workersRunning      int
 	workersTotal        int
@@ -121,7 +127,7 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
@@ -131,6 +137,7 @@ func New(d Deps) *gin.Engine {
 	h.registerWebhookRoutes(v1)
 	h.registerDomainRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
+	h.registerProjectRoutes(v1)
 	h.registerTemplateRoutes(v1)
 	h.registerProjectRateLimitRoutes(v1)
 	h.registerAuthRoutes(r)

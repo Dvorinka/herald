@@ -75,7 +75,10 @@ creation instead of login.
 Successful bootstrap and login responses return the `GET /v1/me` shape and set
 two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
 (`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
-read it). Both are `Secure` when herald is served over HTTPS. A
+read it). Both are `Secure` when herald is served over HTTPS; because herald's
+own listener is plain HTTP behind a TLS-terminating proxy, operators declare
+that deployment with `HERALD_SECURE_COOKIES=true` rather than herald trusting
+forwarded-proto headers implicitly. A
 mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
 token bound to that session. Passwords are stored only as Argon2id hashes. The
@@ -515,8 +518,17 @@ events:
 - **DSNs through inbound** — a `multipart/report; report-type=delivery-status`
   message accepted by any inbound source is parsed for `Final-Recipient`,
   `Action`, `Status` and `Diagnostic-Code`, and the original `Message-ID`
-  from the returned headers part finds the email. Non-DSN inbound is
-  untouched.
+  from the returned headers part finds the email. Because that Message-ID is
+  visible to recipients, it is only a correlation hint: herald applies the
+  report only when the inbound envelope recipient is the recipient-bound
+  VERP address herald generated for that send and the DSN recipient is one
+  of the original recipient rows. The MAC is keyed by `HERALD_SECRET_KEY`
+  over the project, email id, recipient and configured `HERALD_BOUNCE_DOMAIN`.
+  herald generates that return path for single-recipient handoffs when
+  `HERALD_BOUNCE_DOMAIN` is set. Multi-recipient handoffs keep the ordinary
+  sender and their DSNs stay unapplied until per-recipient handoffs exist.
+  Reports without this proof remain stored inbound mail, never feedback events
+  or suppressions. Non-DSN inbound is untouched.
 
 Status only moves forward: a `delivered` email can still go `bounced` (a
 late DSN), but `bounced`, `complained`, `failed`, `canceled` and
@@ -593,6 +605,25 @@ Cancels a still-`scheduled` email: `200` with `{ "id", "status": "canceled" }`
 and an `email.canceled` event. Any other status returns
 `409 email_not_cancellable`; an unknown or cross-project id returns
 `404 not_found`. Requires the `send` scope.
+
+## Projects
+
+Projects are instance-level; an `admin` key in any project manages them.
+Scoped keys see only their own project through their routes.
+
+- `GET /v1/projects` — every project (`id`, `slug`, `name`, `created_at`). Requires `admin`.
+- `POST /v1/projects` — `{ "slug", "name", "scopes"? }` → `201` with
+  `{ "project": {...}, "api_key": { ..., "key": "hk_..." } }`. The first key
+  is returned once (only its hash is stored); `scopes` defaults to
+  `["admin"]`. Slug must match `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`;
+  a duplicate slug is `409 already_exists`. Requires `admin`.
+- `GET /v1/projects/:slug` — one project. Requires `admin`.
+- `PATCH /v1/projects/:slug` — `{ "name" }`. Requires `admin`.
+- `DELETE /v1/projects/:slug` — deletes the project and everything in it
+  (cascade) → `204`. The caller's own project is refused
+  (`400 cannot_delete_current_project`, so use a key from another project)
+  and the instance's last project cannot be deleted
+  (`400 cannot_delete_last_project`). Requires `admin`.
 
 ## Open questions (resolve during v0.1)
 

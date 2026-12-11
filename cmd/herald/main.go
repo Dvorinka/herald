@@ -164,10 +164,11 @@ func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
 // `serve` and `worker` build it the same way, so a split deployment behaves
 // exactly like the all-in-one one.
 type background struct {
-	store    *store.Store
-	secret   secret.Key
-	provider mailprovider.Provider
-	guard    *netguard.Guard
+	store        *store.Store
+	secret       secret.Key
+	provider     mailprovider.Provider
+	guard        *netguard.Guard
+	bounceDomain string
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -183,11 +184,11 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	return background{store: store.New(pool), secret: key, provider: provider, guard: guard}, nil
+	return background{store: store.New(pool), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain}, nil
 }
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
 }
 
@@ -229,7 +230,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
