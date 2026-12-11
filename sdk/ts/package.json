@@ -1,0 +1,15 @@
+{
+  "name": "@herald/sdk",
+  "version": "0.1.0",
+  "description": "TypeScript client for herald, generated types from api/openapi.yaml",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json && node --test"
+  },
+  "devDependencies": { "typescript": "^5.7.0" }
+}
