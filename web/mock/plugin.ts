@@ -1073,7 +1073,6 @@ const routes: Route[] = [
     const s = storeFor(req);
     const body = apiKeyFields(await readJson(req));
     const secret = apiKeySecret(body.mode);
-    const secret = body.mode === "test" ? `hk_test_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}` : apiKeySecret();
     const key: S["ApiKey"] = {
       id: newId("key_"),
       name: body.name,
