@@ -48,6 +48,8 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 24
+      - name: no merge-conflict markers
+        run: "! git grep -nE '^(<<<<<<<|>>>>>>>) '"
       - name: gofmt
         run: test -z "$(gofmt -l cmd internal migrations web)" || (gofmt -l cmd internal migrations web && exit 1)
       - name: vet
