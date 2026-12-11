@@ -1,0 +1,46 @@
+// Package retention runs the nightly body sweeper (ROADMAP §4.8).
+package retention
+
+import (
+	"context"
+	"log/slog"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+type Sweeper struct {
+	store    *store.Store
+	log      *slog.Logger
+	interval time.Duration
+}
+
+func New(st *store.Store, log *slog.Logger) *Sweeper {
+	return &Sweeper{store: st, log: log, interval: 24 * time.Hour}
+}
+
+// Run sweeps once at startup (catching up after downtime), then nightly.
+func (s *Sweeper) Run(ctx context.Context) {
+	s.once(ctx)
+	t := time.NewTicker(s.interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.once(ctx)
+		}
+	}
+}
+
+func (s *Sweeper) once(ctx context.Context) {
+	res, err := s.store.SweepRetentionOnce(ctx)
+	if err != nil {
+		s.log.ErrorContext(ctx, "retention sweep", "error", err)
+		return
+	}
+	if res.InboundNulled > 0 || res.OutboundNulled > 0 {
+		s.log.InfoContext(ctx, "retention sweep", "inbound_nulled", res.InboundNulled, "outbound_nulled", res.OutboundNulled)
+	}
+}

@@ -64,7 +64,6 @@ func TestDownRejectsProviderManagedRows(t *testing.T) {
 	if _, err := p.DownTo(ctx, beforeProviderAware); err == nil || !strings.Contains(err.Error(), "cannot roll back provider-aware DKIM") || !strings.Contains(err.Error(), "ses-only.test") {
 		t.Fatalf("down error = %v; want provider-managed row named in a clear rollback refusal", err)
 	}
-
 	if _, err := pool.Exec(ctx, `DELETE FROM domains WHERE id = 'dom_ses_only'`); err != nil {
 		t.Fatal(err)
 	}
