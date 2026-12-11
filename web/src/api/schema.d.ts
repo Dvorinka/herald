@@ -1035,6 +1035,15 @@ export interface components {
             bounce?: components["schemas"]["Bounce"] | null;
             /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
             recipients?: components["schemas"]["EmailRecipient"][];
+            /** @description Provider handoff attempts claimed so far (0 until the worker first claims the email). */
+            attempts?: number;
+            /** @description The Idempotency-Key this email was created with, or null when the send carried none (or the key has expired). */
+            idempotency_key?: string | null;
+            /**
+             * Format: int64
+             * @description Stored body size in bytes — html and text parts plus attachment sizes.
+             */
+            size_bytes?: number;
         };
         EmailRecipient: {
             /** @enum {string} */

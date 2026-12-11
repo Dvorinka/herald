@@ -1717,6 +1717,18 @@ components:
                 suppressed at acceptance are not listed; see the
                 `email.suppressed` events on the timeline instead.
               items: { $ref: "#/components/schemas/EmailRecipient" }
+            attempts:
+              type: integer
+              description: Provider handoff attempts claimed so far (0 until the worker first claims the email).
+            idempotency_key:
+              type: [string, "null"]
+              description: >-
+                The Idempotency-Key this email was created with, or null
+                when the send carried none (or the key has expired).
+            size_bytes:
+              type: integer
+              format: int64
+              description: Stored body size in bytes — html and text parts plus attachment sizes.
 
     EmailRecipient:
       type: object
