@@ -534,6 +534,18 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 	return e, nil
 }
 
+// ClearTestEmails hard-deletes every test-mode email in the project (the
+// sandbox). Recipients and idempotency records cascade with their email;
+// event rows deliberately survive as the audit log. Returns how many emails
+// were deleted.
+func (s *Store) ClearTestEmails(ctx context.Context, projectID string) (int64, error) {
+	tag, err := s.db.Exec(ctx, `DELETE FROM emails WHERE project_id = $1 AND mode = 'test'`, projectID)
+	if err != nil {
+		return 0, fmt.Errorf("clear test emails: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // Mode is "test" for the sandbox inbox; empty or "live" lists live mail only.
 // EmailFilter carries the exact v0.1 email-list filters plus the free-text q.
 type EmailFilter struct {

@@ -710,8 +710,10 @@ follow the chart rules in system.md §3.4.
 emails (to, subject, time) and the rendered message with headers. Nothing
 here was delivered, and the page says so in its description.
 
-**Actions.** *Clear sandbox*, *Open as email* (goes to the email detail with
-the timeline).
+**Actions.** *Clear sandbox* (confirms first; `POST
+/v1/emails/clear-sandbox` hard-deletes the test-mode emails, recipients and
+idempotency records, and the event log keeps its `email.test` rows as the
+audit record), *Open as email* (goes to the email detail with the timeline).
 
 ### 3.19 Event log - v0.2 (proposal P4)
 
