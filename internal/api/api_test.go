@@ -62,6 +62,30 @@ func TestHealthAndReady(t *testing.T) {
 	}
 }
 
+func TestOpenAPIJSON(t *testing.T) {
+	r := New(deps(nil)) // public operational surface; never reaches the database
+	rec, _ := do(t, r, "GET", "/openapi.json", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("openapi.json without credentials: %d %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("openapi.json content type %q", got)
+	}
+	var spec struct {
+		OpenAPI string                    `json:"openapi"`
+		Paths   map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatalf("openapi.json is not valid JSON: %v", err)
+	}
+	if spec.OpenAPI != "3.1.0" {
+		t.Fatalf("openapi version %q, want 3.1.0", spec.OpenAPI)
+	}
+	if _, ok := spec.Paths["/v1/emails"]["post"]; !ok {
+		t.Fatal("served spec lacks POST /v1/emails")
+	}
+}
+
 func TestNotReadyUntilMigrated(t *testing.T) {
 	r := New(deps(testdb.Empty(t)))
 	rec, body := do(t, r, "GET", "/readyz", nil)
@@ -72,7 +96,9 @@ func TestNotReadyUntilMigrated(t *testing.T) {
 
 func TestErrorShapes(t *testing.T) {
 	r := New(deps(nil)) // these paths never reach the database
-	if rec, body := do(t, r, "GET", "/nope", nil); rec.Code != http.StatusNotFound || body.Error.Code != "not_found" {
+	// A non-GET to an unknown path is still the JSON 404; an extensionless
+	// GET now falls back to the dashboard shell (dashboard_test.go).
+	if rec, body := do(t, r, "POST", "/nope", nil); rec.Code != http.StatusNotFound || body.Error.Code != "not_found" {
 		t.Fatalf("unknown route: %d %s", rec.Code, rec.Body)
 	}
 	if rec, body := do(t, r, "POST", "/healthz", nil); rec.Code != http.StatusMethodNotAllowed || body.Error.Code != "method_not_allowed" {
@@ -111,7 +137,7 @@ func TestAuth(t *testing.T) {
 
 	// A test-only route on the real middleware chain.
 	r := New(d)
-	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
+	v1 := r.Group("/v1", authenticate(d.Log, d.Store, store.RateLimit{}))
 	v1.GET("/probe/send", need(apikey.Send), func(c *gin.Context) { c.String(http.StatusOK, keyOf(c).ProjectSlug) })
 	v1.GET("/probe/read", need(apikey.Read), func(c *gin.Context) { c.String(http.StatusOK, keyOf(c).ProjectSlug) })
 

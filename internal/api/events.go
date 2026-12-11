@@ -22,6 +22,10 @@ func eventJSON(e store.Event) gin.H {
 	} else {
 		out["response"] = nil
 	}
+	out["actor_api_key_id"] = e.ActorAPIKeyID
+	out["actor_api_key_name"] = e.ActorAPIKeyName
+	out["actor_user_id"] = e.ActorUserID
+	out["actor_user_name"] = e.ActorUserName
 	return out
 }
 

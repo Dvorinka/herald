@@ -13,9 +13,18 @@ func TestLoadConfig(t *testing.T) {
 	if err != nil || c.addr != ":8080" || c.logLevel != slog.LevelInfo || c.databaseURL != url || c.inboundMaxBytes != 40<<20 {
 		t.Fatalf("defaults: %+v, %v", c, err)
 	}
-	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_ADDR": "127.0.0.1:9000", "HERALD_LOG_LEVEL": "DEBUG", "HERALD_INBOUND_MAX_BYTES": "1024"}))
-	if err != nil || c.addr != "127.0.0.1:9000" || c.logLevel != slog.LevelDebug || c.inboundMaxBytes != 1024 {
+	if c.rateLimitKeyPerMinute != 600 || c.rateLimitProjectPerMinute != 3000 {
+		t.Fatalf("rate limit defaults: key=%d project=%d, want 600/3000", c.rateLimitKeyPerMinute, c.rateLimitProjectPerMinute)
+	}
+	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_ADDR": "127.0.0.1:9000", "HERALD_LOG_LEVEL": "DEBUG", "HERALD_INBOUND_MAX_BYTES": "1024", "HERALD_RATE_LIMIT_KEY_PER_MINUTE": "0", "HERALD_RATE_LIMIT_PROJECT_PER_MINUTE": "42"}))
+	if err != nil || c.addr != "127.0.0.1:9000" || c.logLevel != slog.LevelDebug || c.inboundMaxBytes != 1024 || c.rateLimitKeyPerMinute != 0 || c.rateLimitProjectPerMinute != 42 {
 		t.Fatalf("overrides: %+v, %v", c, err)
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_RATE_LIMIT_KEY_PER_MINUTE": "-1"})); err == nil {
+		t.Fatal("negative HERALD_RATE_LIMIT_KEY_PER_MINUTE accepted")
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_RATE_LIMIT_PROJECT_PER_MINUTE": "many"})); err == nil {
+		t.Fatal("non-numeric HERALD_RATE_LIMIT_PROJECT_PER_MINUTE accepted")
 	}
 	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_INBOUND_MAX_BYTES": "0"})); err == nil {
 		t.Fatal("bad HERALD_INBOUND_MAX_BYTES accepted")

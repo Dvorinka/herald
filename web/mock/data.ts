@@ -42,6 +42,7 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
@@ -60,20 +61,27 @@ const recipient = () => `${pick(FIRST)}@${pick(HOSTS)}`;
 
 // ---------- Emails ----------
 function emailEvents(e: S["Email"], created: number): S["Event"][] {
-  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null): S["Event"] => ({
+  const actor = {
+    actor_api_key_id: e.api_key_id ?? null,
+    actor_api_key_name: e.api_key_name ?? null,
+    actor_user_id: null,
+    actor_user_name: null,
+  };
+  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null, withActor = false): S["Event"] => ({
     id: newId("ev_"),
     type,
     subject_id: e.id,
     created_at: iso(created + dt),
     detail,
     response,
+    ...(withActor ? actor : { actor_api_key_id: null, actor_api_key_name: null, actor_user_id: null, actor_user_name: null }),
   });
   const to = e.to[0] ?? "";
   const host = to.split("@")[1] ?? "example.com";
-  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API")];
-  const out = [ev("email.queued", 0, "Accepted by the API")];
+  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API", null, true)];
+  const out = [ev("email.queued", 0, "Accepted by the API", null, true)];
   if (e.status === "suppressed") {
-    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`));
+    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`, null, true));
     return out;
   }
   if (e.status !== "queued") {
@@ -108,6 +116,14 @@ function emailBody(subject: string, tags: S["Tags"]) {
   const text = `${subject}\n\nHi, your invoice ${inv} for 1,240.00 EUR is ready. It is due on 20 December 2026.\n\nView invoice: https://billing.acme.test/i/${inv}\n\nAcme Billing, 1 Example Street`;
   return { html, text };
 }
+
+/** The recipient row follows the email outcome (real store: queued -> sent on handoff, then feedback). */
+const recipientStatus = (status: S["EmailStatus"]): S["EmailRecipient"]["status"] =>
+  status === "delivered" || status === "bounced" || status === "complained" || status === "suppressed"
+    ? status
+    : status === "sent" || status === "delayed" || status === "sending"
+      ? "sent"
+      : "queued";
 
 function makeEmail(id: string, status: S["EmailStatus"], created: number, to: string, subject: string, tags: S["Tags"]): S["Email"] {
   const from = "Acme Billing <billing@mail.acme.test>";
@@ -144,6 +160,12 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
       status === "bounced"
         ? { type: "hard", smtp_code: "550 5.1.1", diagnostic: `Recipient address rejected: User unknown in virtual mailbox table`, suppressed: true }
         : null,
+    recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
+    attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    idempotency_key: null,
+    size_bytes: html.length + text.length,
+    api_key_id: "key_7Hq2mPx4K9",
+    api_key_name: "Billing app",
   };
   return e;
 }
@@ -170,6 +192,7 @@ function seedEmails(store: ProjectStore) {
   };
   // The email the design follows: a hard bounce two hours ago.
   const pinned = makeEmail("em_2xK9fQ7mRw4k", "bounced", T0 - 2 * HOUR - 7 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0142 is ready", { invoice: "INV-2026-0142", customer: "cus_8812" });
+  pinned.idempotency_key = "invoice-2026-0142-send";
   for (let k = 0; k < 160; k++) {
     const created = T0 - Math.floor((k + 1) * 9 * MIN * (0.6 + rand() * 0.8));
     let status = statusOf();
@@ -179,9 +202,23 @@ function seedEmails(store: ProjectStore) {
     store.emails.push(makeEmail(newId("em_"), status, created, recipient(), tpl.replace("{n}", String(n)), tags(n)));
   }
   store.emails.push(pinned);
+  // Pinned scheduled email: the cancel action on its detail page.
+  store.emails.push(makeEmail("em_2xK9fQ7mRw4l", "scheduled", T0 - 5 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0143 is ready", { invoice: "INV-2026-0143", customer: "cus_8812" }));
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());
+    if (e.id === pinned.id) {
+      // A delivery confirmation that lands after the bounce: recorded on
+      // the timeline as late audit data, the status stays bounced.
+      evs.push({
+        id: newId("ev_"),
+        type: "email.delivered",
+        subject_id: e.id,
+        created_at: iso(new Date(e.created_at).getTime() + 3600_000),
+        detail: "Late delivery confirmation from the provider",
+        response: "250 2.0.0 OK",
+      });
+    }
     store.events.set(e.id, evs);
     e.last_event_at = evs.at(-1)?.created_at ?? null;
   }
@@ -195,6 +232,7 @@ export function settle(store: ProjectStore, e: S["Email"]) {
   const status: S["EmailStatus"] = dt > 5000 ? "delivered" : dt > 1800 ? "sent" : "queued";
   if (status !== e.status) {
     e.status = status;
+    for (const r of e.recipients ?? []) if (r.status === "queued" || r.status === "sent") r.status = recipientStatus(status);
     e.sent_at = status === "queued" ? null : iso(o.at + 1200);
     const evs = emailEvents(e, o.at).filter((ev) => new Date(ev.created_at).getTime() <= Date.now());
     store.events.set(e.id, evs);
@@ -205,13 +243,23 @@ export function settle(store: ProjectStore, e: S["Email"]) {
 
 export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["Email"] {
   const now = Date.now();
-  const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject, body.tags ?? {});
+  // subject is optional when template_id provides it; the mock does not
+  // render templates, so a template send shows an empty subject in dev.
+  const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject ?? "", body.tags ?? {});
   e.from = body.from;
   e.to = body.to;
   e.html = body.html ?? null;
   e.text = body.text ?? null;
+  e.template_id = body.template_id ?? null;
+  e.template_version = body.template_id ? (body.template_version ?? 1) : null;
+  e.variables = body.variables ?? {};
   e.reply_to = body.reply_to ?? null;
   e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
+  e.recipients = [
+    ...(body.to ?? []).map((address): S["EmailRecipient"] => ({ kind: "to", address, status: "queued" })),
+    ...(body.cc ?? []).map((address): S["EmailRecipient"] => ({ kind: "cc", address, status: "queued" })),
+    ...(body.bcc ?? []).map((address): S["EmailRecipient"] => ({ kind: "bcc", address, status: "queued" })),
+  ];
   store.emails.unshift(e);
   store.extraRecipients.set(e.id, { cc: body.cc ?? [], bcc: body.bcc ?? [] });
   store.outcomes.set(e.id, { at: now });
@@ -606,6 +654,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    apiKeys: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
@@ -622,6 +671,10 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
   seedWebhooks(s);
+  s.apiKeys.push(
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+  );
   return s;
 }
 

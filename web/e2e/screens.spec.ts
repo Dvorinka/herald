@@ -12,7 +12,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["settings", `${P}/settings`, "project-info"],
   ["event log", `${P}/events`, "event-table"],
   ["setup", `${P}/setup`, "setup"],
-  ["empty project", "/p/northwind/overview", "attn-setup"],
+  ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];
 
 function watchErrors(page: Page) {

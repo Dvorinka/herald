@@ -20,6 +20,22 @@ type Event struct {
 	SubjectID   string
 	Data        map[string]any
 	CreatedAt   time.Time
+	// ActorAPIKeyID/UserID snapshot who performed the action at insert
+	// time; the names resolve by join at read (keys and users are never
+	// deleted in practice, and SET NULL guards a genuine removal). Nil
+	// for system events and rows stored before the columns existed.
+	ActorAPIKeyID   *string
+	ActorAPIKeyName *string
+	ActorUserID     *string
+	ActorUserName   *string
+}
+
+// EventActor is the authenticated identity behind one request, snapped
+// onto the events that request writes. Empty fields store NULL: an
+// API-key request sets APIKeyID, a dashboard session sets UserID.
+type EventActor struct {
+	APIKeyID string
+	UserID   string
 }
 
 func eventMatches(patterns []string, typ string) bool {
@@ -34,19 +50,32 @@ func eventMatches(patterns []string, typ string) bool {
 	return false
 }
 
+// insertEventTx is the system-event path: worker claims, outcomes and
+// provider feedback carry no human actor, and must never inherit one
+// derived from the subject (the claim writes email.queued too).
 func insertEventTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectType, subjectID string, data map[string]any) (Event, error) {
+	return insertEventActorTx(ctx, tx, projectID, typ, subjectType, subjectID, data, EventActor{})
+}
+
+func insertEventActorTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectType, subjectID string, data map[string]any, actor EventActor) (Event, error) {
 	if data == nil {
 		data = map[string]any{}
 	}
 	e := Event{ID: id.New("ev"), ProjectID: projectID, Type: typ, SubjectType: subjectType, SubjectID: subjectID, Data: data}
+	if actor.APIKeyID != "" {
+		e.ActorAPIKeyID = &actor.APIKeyID
+	}
+	if actor.UserID != "" {
+		e.ActorUserID = &actor.UserID
+	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return Event{}, fmt.Errorf("event data: %w", err)
 	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO events (id, project_id, type, subject_type, subject_id, data)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at`, e.ID, projectID, typ, subjectType, subjectID, string(raw),
+		INSERT INTO events (id, project_id, type, subject_type, subject_id, data, actor_api_key_id, actor_user_id)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''))
+		RETURNING created_at`, e.ID, projectID, typ, subjectType, subjectID, string(raw), actor.APIKeyID, actor.UserID,
 	).Scan(&e.CreatedAt)
 	if err != nil {
 		return Event{}, fmt.Errorf("insert event: %w", err)
@@ -124,10 +153,16 @@ func (s *Store) RecordEvent(ctx context.Context, projectID, typ, subjectType, su
 	return e, nil
 }
 
+const eventColumns = `e.id, e.type, e.subject_type, e.subject_id, e.data, e.created_at, e.actor_api_key_id, k.name, e.actor_user_id, u.name`
+
+const eventJoins = `FROM events e
+		LEFT JOIN api_keys k ON k.id = e.actor_api_key_id
+		LEFT JOIN users u ON u.id = e.actor_user_id`
+
 func scanEvent(row pgx.Row) (Event, error) {
 	var e Event
 	var raw []byte
-	err := row.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt)
+	err := row.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt, &e.ActorAPIKeyID, &e.ActorAPIKeyName, &e.ActorUserID, &e.ActorUserName)
 	if err != nil {
 		return Event{}, err
 	}
@@ -150,10 +185,10 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, curso
 		limit = 50
 	}
 	args := []any{projectID}
-	where := "project_id = $1"
+	where := "e.project_id = $1"
 	if subjectID != "" {
 		args = append(args, subjectID)
-		where += fmt.Sprintf(" AND subject_id = $%d", len(args))
+		where += fmt.Sprintf(" AND e.subject_id = $%d", len(args))
 	}
 	if typ != "" {
 		if strings.HasSuffix(typ, ".*") {
@@ -175,9 +210,9 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, curso
 		}
 		args = append(args, cursor)
 		if asc {
-			where += fmt.Sprintf(" AND id > $%d", len(args))
+			where += fmt.Sprintf(" AND e.id > $%d", len(args))
 		} else {
-			where += fmt.Sprintf(" AND id < $%d", len(args))
+			where += fmt.Sprintf(" AND e.id < $%d", len(args))
 		}
 	}
 	dir := "DESC"
@@ -186,9 +221,9 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, curso
 	}
 	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, `
-		SELECT id, type, subject_type, subject_id, data, created_at
-		FROM events WHERE `+where+`
-		ORDER BY id `+dir+` LIMIT $`+fmt.Sprint(len(args)), args...)
+		SELECT `+eventColumns+`
+		`+eventJoins+` WHERE `+where+`
+		ORDER BY e.id `+dir+` LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list events: %w", err)
 	}
@@ -197,7 +232,7 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, curso
 	for rows.Next() {
 		var e Event
 		var raw []byte
-		if err := rows.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt); err != nil {
+		if err := rows.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt, &e.ActorAPIKeyID, &e.ActorAPIKeyName, &e.ActorUserID, &e.ActorUserName); err != nil {
 			return nil, "", fmt.Errorf("scan event: %w", err)
 		}
 		if len(raw) > 0 {
