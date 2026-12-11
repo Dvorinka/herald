@@ -229,6 +229,10 @@ func (h *handlers) getInboundRaw(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
 		return
 	}
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "get inbound raw", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
@@ -269,6 +273,10 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		return
 	}
 	updated, raw, err := h.reprocessMessage(c.Request.Context(), projectID, m)
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper and cannot be reprocessed.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "reprocess inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not reparse the message. Try again shortly.")
@@ -326,6 +334,11 @@ func (h *handlers) bulkReprocessInbound(c *gin.Context) {
 	results := []gin.H{}
 	for _, m := range msgs {
 		updated, raw, err := h.reprocessMessage(c.Request.Context(), projectID, m)
+		if errors.Is(err, store.ErrRawExpired) {
+			// Swept raw bytes cannot be reparsed; the store query excludes
+			// them, so this is only a race guard.
+			continue
+		}
 		if err != nil {
 			h.log.ErrorContext(c.Request.Context(), "bulk reprocess inbound", "error", err, "inbound_id", m.ID)
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not reprocess every matching message. Messages already reprocessed stay reprocessed; try again.")

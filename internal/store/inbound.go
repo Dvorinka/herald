@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +33,7 @@ type InboundMessage struct {
 	DedupeHash         []byte
 	DuplicateOf        *string
 	Raw                []byte
+	BlobKey            *string // object-store key when Raw is in object storage; never exposed by the API
 	ParseError         *string
 	ReceivedAt         time.Time
 	ProcessedAt        *time.Time
@@ -44,14 +47,14 @@ type InboundMessage struct {
 }
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
-	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at,
+	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at, blob_key,
 	pusher_api_key_id, pusher_ip`
 
 func scanInbound(row pgx.Row) (InboundMessage, error) {
 	var m InboundMessage
 	var headersRaw []byte
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.To, &m.Cc, &m.Subject,
-		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt,
+		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt, &m.BlobKey,
 		&m.PusherAPIKeyID, &m.PusherIP)
 	if err != nil {
 		return InboundMessage{}, err
@@ -147,16 +150,45 @@ func inboundRawMessage(projectID, source string, recipients []string, raw, sha, 
 	return m
 }
 
+// inboundBlobKey is the object key for one inbound raw body.
+func inboundBlobKey(projectID, inboundID string) string {
+	return "inbound/" + projectID + "/" + inboundID
+}
+
 func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage) error {
+	// Object storage mode: the object lands before the row commits, exactly
+	// like the bytea write did, so the source is still acknowledged only
+	// after the bytes are durable. A failed insert deletes the object again.
+	var rawParam any = m.Raw
+	if s.blobs != nil {
+		key := inboundBlobKey(m.ProjectID, m.ID)
+		if err := s.blobs.Put(ctx, key, m.Raw); err != nil {
+			return fmt.Errorf("store inbound raw object: %w", err)
+		}
+		committed := false
+		defer func() {
+			if !committed {
+				_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+			}
+		}()
+		m.BlobKey = &key
+		rawParam = nil
+		return s.insertInboundRawRow(ctx, m, rawParam, &committed)
+	}
+	committed := true
+	return s.insertInboundRawRow(ctx, m, rawParam, &committed)
+}
+
+func (s *Store) insertInboundRawRow(ctx context.Context, m *InboundMessage, rawParam any, committed *bool) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw, pusher_api_key_id, pusher_ip)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, m.Raw, m.PusherAPIKeyID, m.PusherIP,
+		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw, blob_key, pusher_api_key_id, pusher_ip)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, rawParam, m.BlobKey, m.PusherAPIKeyID, m.PusherIP,
 	).Scan(&m.ReceivedAt)
 	if err != nil {
 		return fmt.Errorf("store inbound raw: %w", err)
@@ -179,6 +211,7 @@ func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit inbound raw: %w", err)
 	}
+	*committed = true
 	return nil
 }
 
@@ -323,14 +356,36 @@ func (s *Store) GetInbound(ctx context.Context, projectID, messageID string) (In
 	return m, nil
 }
 
+// ErrRawExpired reports a message whose raw body the retention sweeper nulled.
+var ErrRawExpired = errors.New("raw expired")
+
 func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) ([]byte, error) {
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT raw FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&raw)
+	var blobKey *string
+	var sha []byte
+	err := s.db.QueryRow(ctx, `SELECT raw, blob_key, sha256 FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&raw, &blobKey, &sha)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read inbound raw: %w", err)
+	}
+	if blobKey != nil {
+		if s.blobs == nil {
+			return nil, ErrBlobUnavailable
+		}
+		data, err := s.blobs.Get(ctx, *blobKey)
+		if err != nil {
+			return nil, fmt.Errorf("read inbound raw object: %w", err)
+		}
+		sum := sha256.Sum256(data)
+		if !bytes.Equal(sum[:], sha) {
+			return nil, fmt.Errorf("read inbound raw object: sha256 mismatch for %s", *blobKey)
+		}
+		return data, nil
+	}
+	if raw == nil {
+		return nil, ErrRawExpired
 	}
 	return raw, nil
 }
@@ -340,11 +395,11 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 // capped bulk reprocess can report how much is left for the next call.
 func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status string, limit int) ([]InboundMessage, int, error) {
 	var matched int
-	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM inbound_messages WHERE project_id = $1 AND status = $2`, projectID, status).Scan(&matched); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM inbound_messages WHERE project_id = $1 AND status = $2 AND (raw IS NOT NULL OR blob_key IS NOT NULL)`, projectID, status).Scan(&matched); err != nil {
 		return nil, 0, fmt.Errorf("count inbound for reprocess: %w", err)
 	}
 	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages
-		WHERE project_id = $1 AND status = $2 ORDER BY received_at ASC, id ASC LIMIT $3`, projectID, status, limit)
+		WHERE project_id = $1 AND status = $2 AND (raw IS NOT NULL OR blob_key IS NOT NULL) ORDER BY received_at ASC, id ASC LIMIT $3`, projectID, status, limit)
 	if err != nil {
 		return nil, 0, fmt.Errorf("list inbound for reprocess: %w", err)
 	}

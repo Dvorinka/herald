@@ -82,9 +82,10 @@ Domains, Providers, Suppressions, API keys, Webhooks, Event log and Settings.
 Audience appears with v0.3, Routes with v0.4, Analytics with v0.5.
 
 Sidebar counters appear only for things that need a person: inbound messages
-that failed processing, failing webhook endpoints, domains not verified. They
-use the status mark of the problem and a number, never a red badge with no
-meaning.
+that failed processing, failing webhook endpoints, domains not verified, and
+the setup steps still left on the Overview item while the first-run checklist
+is unfinished (§4.1 step 4). They use the status mark of the problem and a
+number, never a red badge with no meaning.
 
 ### 1.2 Project switcher
 

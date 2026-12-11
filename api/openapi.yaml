@@ -39,6 +39,7 @@ tags:
   - name: events
   - name: inbound
   - name: domains
+  - name: providers
   - name: webhooks
   - name: suppressions
   - name: api keys
@@ -623,6 +624,13 @@ paths:
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
+        `DKIM-Signature`). An attachment sent by `url` is fetched once at
+        acceptance (10 second timeout, at most 5 redirects, http/https only,
+        SSRF-guarded like webhook URLs); the fetched bytes are stored with
+        the email, so later sends and idempotent replays never refetch. A
+        blocked or invalid `url` fails with `400 invalid_attachment_url`; an
+        origin error, timeout or non-2xx response fails with
+        `502 attachment_fetch_failed` and creates no email.
         `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
         list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
         (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
@@ -885,6 +893,11 @@ paths:
           content:
             message/rfc822:
               schema: { type: string }
+        "410":
+          description: Raw body removed by the retention sweeper (`raw_expired`); metadata is kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound/{id}/reprocess:
@@ -1008,9 +1021,12 @@ paths:
       operationId: createDomain
       summary: Add a sending domain
       description: >-
-        `provider` and `region` describe the instance's single v0.1 outbound
-        provider. A request naming another provider is a 422
-        `provider_mismatch`; per-domain providers arrive in v0.2. SES domains
+        `provider_id` selects a provider row in this project (v0.2); its type
+        becomes the domain's provider and its credentials deliver the domain's
+        mail, whatever the instance default is. Without it, a `provider` naming
+        anything but the instance's configured outbound provider is a 422
+        `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no
+        provider in this project is a 400 `invalid_provider_id`. SES domains
         use provider-managed DKIM, so herald stores no DKIM key for them.
       x-herald-since: v0.1
       parameters:
@@ -1029,6 +1045,33 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}:
+    patch:
+      tags: [domains]
+      operationId: updateDomain
+      summary: Change a domain's outbound provider selection
+      description: >-
+        Requires the `admin` scope. `provider_id` selects a provider row in
+        this project; `null` clears the selection so the domain falls back to
+        the instance provider. Selecting an `smtp` provider for a domain that
+        has no herald DKIM key generates one; switching away from a verified
+        provider resets the domain to `pending` until DNS is re-checked.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateDomainRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Domain" }
+        default: { $ref: "#/components/responses/Error" }
+
     delete:
       tags: [domains]
       operationId: deleteDomain
@@ -1041,6 +1084,104 @@ paths:
         this domain is still scheduled, queued or sending, the delete is
         refused with `409 domain_in_use` so in-flight mail does not lose its
         DKIM signature; wait for those messages to finish or cancel them.
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers:
+    get:
+      tags: [providers]
+      operationId: listProviders
+      summary: Outbound providers configured in this project, without credentials
+      description: Requires the `read` scope. Credentials are write-only and never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [providers]
+      operationId: createProvider
+      summary: Configure an outbound provider with encrypted credentials
+      description: >-
+        Requires the `admin` scope. For `ses`, `region`, `access_key_id` and
+        `secret_access_key` are required. For `smtp`, `host` is required and
+        `port` (default 587), `username`, `password`, `security` (default
+        `starttls`) and `helo` are optional. Secret fields are encrypted at
+        rest with the instance key and are never returned afterwards.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProviderRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers/{id}:
+    get:
+      tags: [providers]
+      operationId: getProvider
+      summary: One provider, without credentials
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [providers]
+      operationId: updateProvider
+      summary: Update a provider's name, routing fields or credentials
+      description: >-
+        Requires the `admin` scope. Partial update: omitted fields keep their
+        values. Credential fields are write-only; an explicitly empty
+        `password` clears it. The provider `type` cannot be changed.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateProviderRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [providers]
+      operationId: deleteProvider
+      summary: Delete a provider no domain selects
+      description: >-
+        Requires the `admin` scope. A provider still selected by a domain
+        cannot be deleted (`409 provider_in_use`).
+      x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -1345,9 +1486,12 @@ paths:
         key; dashboard sessions are not accepted on `/resend/*`. At least one
         of `html` or `text` must be non-empty. `Idempotency-Key` follows
         herald's semantics (canonical payload compare, 24 h). Fields herald
-        cannot honor — `template`, `attachments`, `topic_id`, and a
-        `reply_to` list of more than one address — are rejected with
-        `422 unsupported_option` rather than silently dropped.
+        cannot honor — `template`, `topic_id`, and a `reply_to` list of more
+        than one address — are rejected with `422 unsupported_option`
+        rather than silently dropped. `attachments` map onto herald's
+        send attachments: Resend's `content` is herald's base64 `content`
+        and Resend's `path` is herald's fetched `url`, under herald's
+        per-email limits.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -1917,8 +2061,15 @@ paths:
     patch:
       tags: [projects]
       operationId: updateProject
-      summary: Rename a project
-      description: Requires the `admin` scope.
+      summary: Update a project
+      description: >-
+        Requires the `admin` scope. Renames the project and/or sets its
+        default provider: `default_provider_id` names a provider row in
+        this project (resolution step 3 in ROADMAP §4.3, after the sending
+        domain's own selection and before the instance env provider), and
+        explicit `null` clears it back to the instance provider. An id
+        that names no provider in this project is `400 invalid_provider_id`.
+        At least one of `name` or `default_provider_id` must be present.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/ProjectSlug"
@@ -1944,6 +2095,47 @@ paths:
         - $ref: "#/components/parameters/ProjectSlug"
       responses:
         "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/retention:
+    get:
+      tags: [settings]
+      operationId: getRetentionSettings
+      summary: This project's retention windows
+      description: >-
+        Requires the `admin` scope. Defaults are 90 days for raw inbound and
+        30 days for outbound bodies; a nightly sweeper nulls bodies older
+        than these windows and keeps metadata and events. `0` expires bodies
+        on the next sweep.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateRetentionSettings
+      summary: Change this project's retention windows
+      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
 components:
@@ -2033,6 +2225,17 @@ components:
           schema: { $ref: "#/components/schemas/ResendError" }
 
   schemas:
+    RetentionSettings:
+      type: object
+      required: [inbound_days, outbound_days]
+      properties:
+        inbound_days: { type: integer, minimum: 0, maximum: 36500, description: Days to keep raw inbound MIME before the sweeper nulls it }
+        outbound_days: { type: integer, minimum: 0, maximum: 36500, description: Days to keep outbound html/text bodies before the sweeper nulls them }
+    RetentionSettingsUpdate:
+      type: object
+      properties:
+        inbound_days: { type: integer, minimum: 0, maximum: 36500 }
+        outbound_days: { type: integer, minimum: 0, maximum: 36500 }
     Error:
       type: object
       required: [error]
@@ -2358,9 +2561,34 @@ components:
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          maxItems: 10
+          description: >-
+            Attachments, each either base64 `content` or a fetched `url`.
+            Each resolves to at most 5 MiB and all together to at most
+            10 MiB.
+          items: { $ref: "#/components/schemas/SendAttachment" }
         template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
         template_version: { type: integer, minimum: 1, description: Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
+
+    SendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type: { type: string, maxLength: 255, description: "MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream" }
+        content: { type: string, format: byte, description: Base64-encoded file bytes. Exactly one of `content` or `url` must be sent }
+        url: { type: string, maxLength: 8192, description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent" }
+
+    AttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     SendEmailResponse:
       type: object
@@ -2588,6 +2816,7 @@ components:
         id: { type: string }
         slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
         name: { type: string }
+        default_provider_id: { type: [string, "null"], description: The project's default provider row, or null when sends fall back to the instance provider }
         created_at: { type: string, format: date-time }
 
     ProjectList:
@@ -2616,9 +2845,11 @@ components:
 
     UpdateProjectRequest:
       type: object
-      required: [name]
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        default_provider_id:
+          type: [string, "null"]
+          description: Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged.
 
     EventType:
       type: string
@@ -2801,6 +3032,7 @@ components:
         sending: { type: boolean }
         receiving: { type: boolean }
         provider: { type: [string, "null"], examples: [ses] }
+        provider_id: { type: [string, "null"], description: The selected provider row, or null when the domain uses the instance provider }
         region: { type: [string, "null"], examples: [eu-west-1] }
         records_required: { type: integer }
         records_found: { type: integer }
@@ -2824,11 +3056,112 @@ components:
         provider:
           type: string
           enum: [ses, smtp]
-          description: Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+          description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
+        provider_id:
+          type: string
+          description: A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider.
         region:
           type: string
           maxLength: 64
           description: The provider region, when the provider has one (for SES, the AWS region).
+
+    UpdateDomainRequest:
+      type: object
+      required: [provider_id]
+      properties:
+        provider_id:
+          type: [string, "null"]
+          description: Provider row to select, or null to fall back to the instance provider.
+
+    ProviderType:
+      type: string
+      enum: [ses, smtp]
+
+    Provider:
+      type: object
+      required: [id, name, type, credentials_set, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [pv_01JE6Z] }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/ProviderType" }
+        region: { type: [string, "null"], examples: [eu-west-1], description: SES region, when the provider has one }
+        host: { type: [string, "null"], description: SMTP relay host }
+        port: { type: [integer, "null"], minimum: 1, maximum: 65535 }
+        security: { type: [string, "null"], enum: [starttls, tls, none, null], description: SMTP transport security }
+        helo: { type: [string, "null"] }
+        credentials_set:
+          type: boolean
+          description: Whether secret credentials are stored. The credentials themselves are write-only and never returned.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ProviderList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Provider" } }
+
+    CreateProviderRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/ProviderType" }
+        region:
+          type: string
+          maxLength: 64
+          description: Required for `ses` (the AWS region). Ignored for `smtp`.
+        access_key_id:
+          type: string
+          maxLength: 512
+          description: Required for `ses`. Write-only; stored encrypted, never returned.
+        secret_access_key:
+          type: string
+          maxLength: 512
+          description: Required for `ses`. Write-only; stored encrypted, never returned.
+        host:
+          type: string
+          maxLength: 253
+          description: Required for `smtp` (the relay host). Ignored for `ses`.
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 587
+          description: SMTP only.
+        username:
+          type: string
+          maxLength: 512
+          description: SMTP only. Write-only; stored encrypted, never returned.
+        password:
+          type: string
+          maxLength: 512
+          description: SMTP only. Write-only; stored encrypted, never returned.
+        security:
+          type: string
+          enum: [starttls, tls, none]
+          default: starttls
+          description: SMTP only.
+        helo:
+          type: string
+          maxLength: 255
+          description: SMTP only.
+
+    UpdateProviderRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/ProviderType", description: Must equal the existing type; a provider's type cannot be changed }
+        region: { type: string, maxLength: 64 }
+        access_key_id: { type: string, maxLength: 512, description: Write-only replacement }
+        secret_access_key: { type: string, maxLength: 512, description: Write-only replacement }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512, description: Write-only replacement; an empty value clears it }
+        password: { type: string, maxLength: 512, description: Write-only replacement; an empty value clears it }
+        security: { type: string, enum: [starttls, tls, none] }
+        helo: { type: string, maxLength: 255 }
 
     DnsRecord:
       type: object
@@ -2971,8 +3304,14 @@ components:
           description: ISO 8601 instant; maps to herald's `scheduled_at`.
         attachments:
           type: array
-          description: Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice.
-          items: { type: object }
+          description: >-
+            Resend attachment shapes. Each item sends exactly one of
+            `content` (base64 bytes, stored as-is) or `path` (an http/https
+            URL herald fetches once at acceptance and then stores; the
+            origin is SSRF-guarded exactly like herald's own `url`
+            attachments). At most 10 attachments, 5 MiB each and 10 MiB
+            combined after decoding or fetching.
+          items: { $ref: "#/components/schemas/ResendAttachment" }
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -2980,6 +3319,32 @@ components:
         topic_id:
           type: string
           description: Resend topics have no herald equivalent; rejected with `422 unsupported_option`.
+
+    ResendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type:
+          type: string
+          maxLength: 255
+          description: "MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream"
+        content:
+          type: string
+          format: byte
+          description: Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+        path:
+          type: string
+          maxLength: 8192
+          description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them."
+
+    ResendAttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     ResendSendEmailResponse:
       type: object
@@ -3027,6 +3392,10 @@ components:
         reply_to: { type: [array, "null"], items: { type: string } }
         last_event: { $ref: "#/components/schemas/ResendLastEvent" }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          items: { $ref: "#/components/schemas/ResendAttachmentInfo" }
+          description: Attachment metadata only; bytes are never returned here.
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -3224,21 +3593,6 @@ components:
         object: { type: string, enum: [api_key] }
         id: { type: string }
         deleted: { type: boolean, enum: [true] }
-    SendAttachment:
-      type: object
-      required: [filename, content]
-      properties:
-        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
-        content_type: { type: string, maxLength: 255, description: MIME type, defaults to application/octet-stream }
-        content: { type: string, format: byte, description: Base64-encoded file bytes }
-    AttachmentInfo:
-      type: object
-      required: [filename, content_type, size_bytes]
-      properties:
-        filename: { type: string }
-        content_type: { type: string }
-        size_bytes: { type: integer, format: int64 }
-
     TemplateVariables:
       type: object
       description: >-

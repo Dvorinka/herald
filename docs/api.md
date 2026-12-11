@@ -174,13 +174,39 @@ phones always comfortable) via a `data-density` attribute on the document.
 }
 ```
 
-Attachments: at most 10 per email, each decoding from base64 to at most
-5 MiB and 10 MiB in total (`content_type` defaults to
-`application/octet-stream`). `filename` must be a bare printable-ASCII name
-(no path separators). Bytes are stored with the email row and sent as MIME
-parts through the configured provider. `GET /v1/emails/:id` returns
-attachment metadata (`filename`, `content_type`, `size_bytes`) only, never
-the content. URL-fetched attachments are not supported.
+Attachments: at most 10 per email, each resolving to at most 5 MiB and
+10 MiB in total. Each attachment sends exactly one of `content` (base64) or
+`url`; sending both or neither is `400 invalid_attachment`. `content_type`
+defaults to `application/octet-stream` for base64 attachments. `filename`
+must be a bare printable-ASCII name (no path separators). Bytes are stored
+with the email row (in Postgres or the object store, see Body storage below)
+and sent as MIME parts through the configured provider.
+`GET /v1/emails/:id` returns attachment metadata (`filename`,
+`content_type`, `size_bytes`) only, never the content or the source URL.
+
+A `url` attachment is fetched once, at acceptance:
+
+```json
+{ "filename": "invoice.pdf", "url": "https://files.example.com/invoice.pdf" }
+```
+
+- http/https only, no credentials in the URL, at most 8192 characters,
+  10 second timeout, at most 5 redirects. The same SSRF guard as webhook
+  URLs applies (`internal/netguard`): hosts resolving to private, loopback,
+  link-local or metadata addresses are blocked unless the operator
+  allowlists them with `HERALD_WEBHOOK_PRIVATE_ALLOWLIST`, and every dial -
+  redirects included - is revalidated. A blocked or invalid URL is
+  `400 invalid_attachment_url`.
+- An origin error (non-2xx, timeout, unreachable) is
+  `502 attachment_fetch_failed` and creates no email, so the caller may
+  retry the same `Idempotency-Key` once the origin recovers.
+- The fetched bytes and size limits are the same as base64 attachments.
+  When `content_type` is omitted it is taken from the origin response
+  `Content-Type` header when that is a valid media type, otherwise
+  `application/octet-stream`; an explicit `content_type` wins.
+- Fetching happens at acceptance even for scheduled sends: the bytes are
+  stored with the email and never refetched. An idempotent replay returns
+  the original email without fetching, even if the origin URL is gone.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 
@@ -307,6 +333,25 @@ not change the message's own status.
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
+
+### Body storage (operator setting, no API change)
+
+Raw inbound bodies and outbound attachment bytes live either in Postgres
+`bytea` (the default) or in an S3-compatible object store — AWS S3, Cloudflare
+R2 or MinIO — selected with `HERALD_STORAGE=s3`, `HERALD_S3_BUCKET` and
+credentials (`HERALD_S3_ACCESS_KEY_ID` / `HERALD_S3_SECRET_ACCESS_KEY`, falling
+back to `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). Set
+`HERALD_S3_ENDPOINT` for R2/MinIO/custom endpoints (path-style addressing),
+`HERALD_S3_REGION` and `HERALD_S3_PREFIX` as needed; see `.env.example`.
+
+With object storage on, new bodies are written to the store before their row
+commits (the durability rule above is unchanged) and Postgres keeps only the
+object key and hash. Reads verify the hash / size before returning bytes, and
+`GET /v1/inbound/:id/raw` is byte-identical either way. Existing `bytea` rows
+move over with `herald storage-migrate` (add `dry-run` to only count); each
+row is verified, copied, then pointed at its object, so the tool is safe to
+rerun and both storage modes can read a half-migrated database. A process
+without object storage configured answers `503` for object-backed bodies.
 
 ### `GET /v1/inbound?limit=&cursor=&status=&q=`
 
@@ -449,11 +494,44 @@ with the v0.2 feedback ingestion paths.
 
 - `GET /v1/domains` — verified state per domain
 - `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
+- `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
+- `PATCH /v1/domains/:id` (v0.2, admin) — `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider. Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
 
+Which provider delivers a domain's mail: the domain's selected provider row
+when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
+events for a handoff carry `data.provider` (the type) and, for a selected
+row, `data.provider_id`. A domain with neither selection nor instance
+provider fails its sends permanently with a "no usable outbound provider"
+failure event — configure a selection or the env default.
+
 For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
+
+## Providers (v0.2)
+
+Outbound transports configured per project. Credentials are encrypted at
+rest with `HERALD_SECRET_KEY` (AES-GCM) and write-only: responses carry
+routing fields plus `credentials_set`, never the secrets.
+
+- `POST /v1/providers` (admin) — `{ "name", "type": "ses" | "smtp", ... }` → `201`.
+  For `ses`, `region`, `access_key_id` and `secret_access_key` are required.
+  For `smtp`, `host` is required; `port` (default 587), `username`,
+  `password`, `security` (`starttls` | `tls` | `none`, default `starttls`)
+  and `helo` are optional. Duplicate names in a project are
+  `409 provider_exists`
+- `GET /v1/providers`, `GET /v1/providers/:id` (read) — without credentials
+- `PATCH /v1/providers/:id` (admin) — partial update of name, routing fields
+  and credentials; omitted fields keep their values, an empty `password` or
+  `username` clears it. The `type` cannot be changed
+- `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
+  selects, or that is its project's default, is `409 provider_in_use`
+
+An `smtp` provider may point at an internal relay (for example a local MTA
+on loopback): provider configuration is admin-only operator configuration,
+like the env SMTP settings it replaces per domain, so no SSRF destination
+guard applies to it.
 
 ## API keys
 
@@ -504,11 +582,20 @@ Differences an integrator should know:
   `next_cursor`, and `before` returns `400 unsupported_option` — herald
   pages forward only.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: `template`, `attachments`, `topic_id`, multi-value
+  than silently ignored: `template`, `topic_id`, multi-value
   `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
   `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
-  `capabilities.receiving`), `domain_id` on key creation, and `before` on
+  `capabilities.receiving`), and `domain_id` on key creation, and `before` on
   the paginated email list.
+- `attachments` map onto herald's send attachments: Resend's `content`
+  (base64) is herald's `content`, and Resend's `path` (an http/https URL)
+  is herald's fetched `url` — fetched once at acceptance, SSRF-guarded and
+  capped exactly like a `/v1` url attachment, then stored with the email.
+  Exactly one of `content`/`path` per item, otherwise `400
+  invalid_attachment`; herald's limits apply (10 per email, 5 MiB each,
+  10 MiB total). `GET /resend/emails/:id` returns attachment metadata
+  (`filename`, `content_type`, `size_bytes`) only, never bytes or the
+  source URL.
 - `tags` travel as Resend's `[{name, value}]` array and map onto herald's
   `key=value` tag map. `last_event` maps herald statuses onto Resend's
   event names (`delayed` → `delivery_delayed`, `sending` → `queued`;
@@ -624,6 +711,9 @@ client fields (`template_id`, `template_version`, `variables`) before
 rendering, so an idempotent replay returns the original email even if the
 template has since changed or been deleted.
 
+Dashboard: Mail → Templates is a plain client of these endpoints — it lists
+templates, edits subject/HTML/text (each save appends a version), previews a
+pinned version with sample variables, test-sends it, and deletes it.
 
 ### `POST /v1/emails/:id/cancel`
 
@@ -646,7 +736,15 @@ shown once), rename, open, and delete with the protections below.
   `["admin"]`. Slug must match `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`;
   a duplicate slug is `409 already_exists`. Requires `admin`.
 - `GET /v1/projects/:slug` — one project. Requires `admin`.
-- `PATCH /v1/projects/:slug` — `{ "name" }`. Requires `admin`.
+- `PATCH /v1/projects/:slug` — `{ "name"?, "default_provider_id"? }`.
+  `default_provider_id` names a provider row in this project to use as the
+  project default (resolution step 3: a sending domain's own `provider_id`
+  wins, then the project default, then the instance env provider);
+  explicit `null` clears it. An id naming no provider in this project is
+  `400 invalid_provider_id`. At least one field must be present. Requires
+  `admin`. Project responses carry `default_provider_id` (`null` when
+  unset), and a provider that is a project default cannot be deleted
+  (`409 provider_in_use`) until the default is cleared or changed.
 - `DELETE /v1/projects/:slug` — deletes the project and everything in it
   (cascade) → `204`. The caller's own project is refused
   (`400 cannot_delete_current_project`, so use a key from another project)
@@ -660,3 +758,7 @@ shown once), rename, open, and delete with the protections below.
 - Attachments: `attachments: [{ "filename", "content_type", "content_base64" | "url" }]`
   — decide before first implementation pass
 - Rate limits / quotas: single-tenant first — env-configured limits only
+
+## Retention settings
+
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.

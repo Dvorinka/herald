@@ -68,6 +68,7 @@ type CreateEmailInput struct {
 	CC             []string
 	BCC            []string
 	ScheduledAt    *time.Time
+	Attachments    []Attachment
 	IdempotencyKey string
 	BodyHash       []byte
 	Dropped        map[string]Suppression
@@ -76,7 +77,6 @@ type CreateEmailInput struct {
 	TemplateID      *string
 	TemplateVersion *int
 	Variables       map[string]string
-	Attachments     []Attachment
 }
 
 func scanEmail(row pgx.Row) (Email, error) {
@@ -268,9 +268,33 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		}
 	}
 
+	// Object-storage mode puts attachment bytes before their rows commit; a
+	// rolled-back send deletes them again (see the cleanup defer).
+	var putKeys []string
+	committed := false
+	defer func() {
+		if !committed {
+			for _, key := range putKeys {
+				_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+			}
+		}
+	}()
+	if s.blobs != nil {
+		for i, a := range in.Attachments {
+			key := attachmentBlobKey(in.ProjectID, e.ID, i)
+			if err := s.blobs.Put(ctx, key, a.Content); err != nil {
+				return Email{}, false, fmt.Errorf("store attachment object: %w", err)
+			}
+			putKeys = append(putKeys, key)
+		}
+	}
 	for i, a := range in.Attachments {
-		if _, err := tx.Exec(ctx, `INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content) VALUES ($1,$2,$3,$4,$5,$6)`,
-			e.ID, i, a.Filename, a.ContentType, len(a.Content), a.Content); err != nil {
+		var contentParam, keyParam any = a.Content, nil
+		if s.blobs != nil {
+			contentParam, keyParam = nil, putKeys[i]
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content, content_key) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			e.ID, i, a.Filename, a.ContentType, len(a.Content), contentParam, keyParam); err != nil {
 			return Email{}, false, fmt.Errorf("insert attachment: %w", err)
 		}
 		e.Attachments = append(e.Attachments, Attachment{Filename: a.Filename, ContentType: a.ContentType, SizeBytes: int64(len(a.Content)), Content: a.Content})
@@ -319,6 +343,7 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 			return Email{}, false, errIdempotencyRace
 		}
 	}
+	committed = true
 	return e, false, nil
 }
 
@@ -433,21 +458,48 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 	return results, nil
 }
 
+// attachmentBlobKey is the object key for one outbound attachment body.
+func attachmentBlobKey(projectID, emailID string, position int) string {
+	return fmt.Sprintf("emails/%s/%s/attachments/%d", projectID, emailID, position)
+}
+
 func (s *Store) emailAttachments(ctx context.Context, emailID string) ([]Attachment, error) {
-	rows, err := s.db.Query(ctx, `SELECT filename, content_type, size_bytes, content FROM email_attachments WHERE email_id = $1 ORDER BY position`, emailID)
+	rows, err := s.db.Query(ctx, `SELECT filename, content_type, size_bytes, content, content_key FROM email_attachments WHERE email_id = $1 ORDER BY position`, emailID)
 	if err != nil {
 		return nil, fmt.Errorf("email attachments: %w", err)
 	}
 	defer rows.Close()
 	var out []Attachment
+	var keys []*string
 	for rows.Next() {
 		var a Attachment
-		if err := rows.Scan(&a.Filename, &a.ContentType, &a.SizeBytes, &a.Content); err != nil {
+		var key *string
+		if err := rows.Scan(&a.Filename, &a.ContentType, &a.SizeBytes, &a.Content, &key); err != nil {
 			return nil, fmt.Errorf("scan attachment: %w", err)
 		}
 		out = append(out, a)
+		keys = append(keys, key)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, key := range keys {
+		if key == nil {
+			continue
+		}
+		if s.blobs == nil {
+			return nil, ErrBlobUnavailable
+		}
+		data, err := s.blobs.Get(ctx, *key)
+		if err != nil {
+			return nil, fmt.Errorf("read attachment object: %w", err)
+		}
+		if int64(len(data)) != out[i].SizeBytes {
+			return nil, fmt.Errorf("read attachment object: size mismatch for %s", *key)
+		}
+		out[i].Content = data
+	}
+	return out, nil
 }
 
 func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email, error) {
@@ -615,23 +667,36 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 // ClaimEmail atomically moves one due outbound row to sending. A crashed
 // sending row becomes claimable again after two minutes; the provider handoff
 // is idempotent because SMTP either accepts the message or the retry is a new
-// attempt the operator can inspect.
+// attempt the operator can inspect. providerName is the instance provider's
+// name, used in the attempted event unless the sending domain selects a
+// provider row, whose type and id are recorded instead.
 func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Email{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	var emailID, priorStatus, projectID string
+	var emailID, priorStatus, projectID, providerID, providerType string
+	// The attempted event names the provider that will be resolved for
+	// this row: the sending domain's selected provider when it has one,
+	// else the project's default provider, otherwise the instance provider
+	// passed in. The sender domain is the text after the last '@' up to
+	// any '>' (senders are validated addresses at insert, so this is the
+	// envelope domain).
 	err = tx.QueryRow(ctx, `
-		SELECT id, status, project_id FROM emails
-		WHERE (status = 'queued' AND next_attempt_at <= now())
-		   OR (status = 'scheduled' AND scheduled_at <= now())
-		   OR (status = 'sending' AND updated_at < now() - interval '2 minutes')
-		ORDER BY next_attempt_at, created_at
+		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, '')
+		FROM emails e
+		LEFT JOIN domains d ON d.project_id = e.project_id
+			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
+		LEFT JOIN projects pr ON pr.id = e.project_id
+		LEFT JOIN providers p ON p.id = coalesce(d.provider_id, pr.default_provider_id)
+		WHERE (e.status = 'queued' AND e.next_attempt_at <= now())
+		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
+		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes')
+		ORDER BY e.next_attempt_at, e.created_at
 		LIMIT 1
-		FOR UPDATE SKIP LOCKED`,
-	).Scan(&emailID, &priorStatus, &projectID)
+		FOR UPDATE OF e SKIP LOCKED`,
+	).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
 	}
@@ -651,11 +716,16 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		WHERE id = $1 RETURNING project_id, attempts`, emailID).Scan(&projectID, &attempt); err != nil {
 		return Email{}, false, fmt.Errorf("mark sending: %w", err)
 	}
-	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, map[string]any{
+	attemptData := map[string]any{
 		"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
 		"attempt":  attempt,
 		"provider": providerName,
-	})
+	}
+	if providerType != "" {
+		attemptData["provider"] = providerType
+		attemptData["provider_id"] = providerID
+	}
+	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, attemptData)
 	if err != nil {
 		return Email{}, false, err
 	}
