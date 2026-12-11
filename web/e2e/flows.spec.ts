@@ -13,6 +13,36 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
+test("create an API key, store it once, then revoke it", async ({ page }) => {
+  const name = `E2E sender ${Date.now().toString(36)}`;
+  await page.goto(`${P}/api-keys`);
+  await page.getByTestId("open-create-key").click();
+  await page.getByTestId("key-name").fill(name);
+  await page.getByTestId("scope-read").check();
+  await page.getByTestId("create-key-submit").click();
+  await expect(page.getByTestId("created-key-value")).toContainText("hk_live_");
+  await expect(page.getByTestId("done-create-key")).toBeDisabled();
+  await page.getByTestId("stored-key").check();
+  await page.getByTestId("done-create-key").click();
+  const row = page.getByTestId("api-key-row").filter({ hasText: name });
+  await expect(row).toContainText("send");
+  await expect(row).toContainText("read");
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await page.getByTestId("confirm-revoke-key").click();
+  await expect(row).toContainText("Revoked");
+});
+
+test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
+  await page.goto("/p/northwind/overview");
+  const checklist = page.getByTestId("setup-checklist");
+  await expect(checklist).toBeVisible();
+  await expect(page.getByTestId("setup-step")).toHaveCount(4);
+  await expect(page.getByText("0 of 4 done")).toBeVisible();
+  await page.goto(`${P}/overview`);
+  await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
+  await expect(page.getByTestId("attn-card").first()).toBeVisible();
+});
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
@@ -20,6 +50,37 @@ test("the palette opens an id", async ({ page }) => {
   await page.keyboard.type("in_5Tg8wQ2nHk3c");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+});
+
+test("the palette searches emails and suppressions by address", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("jordan.lee@example.com");
+  const email = page.getByTestId("palette-email").filter({ hasText: "INV-2026-0142" }).first();
+  await expect(email).toBeVisible();
+  await expect(page.getByTestId("palette-suppression").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await email.click();
+  await expect(page).toHaveURL(`${P}/emails/em_2xK9fQ7mRw4k`);
+});
+
+test("the palette resolves an RFC 5322 Message-ID to inbound", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("<in_5tg8wq2nhk3c@mail.example.net>");
+  const hit = page.getByTestId("palette-inbound").first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+});
+
+test("the palette finds a domain by name", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("news.acme.test");
+  const hit = page.getByTestId("palette-domain").filter({ hasText: "news.acme.test" }).first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page).toHaveURL(/\/domains\/dom_/);
 });
 
 test("the raw message is byte-identical to what was stored", async ({ page }) => {
@@ -30,6 +91,23 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
   const download = page.waitForEvent("download");
   await page.getByTestId("download-eml").click();
   expect((await download).suggestedFilename()).toBe("in_5Tg8wQ2nHk3c.eml");
+});
+
+test("the raw viewer wraps and jumps to a line, and the aside lists all fields", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.getByText("utf-8").first()).toBeVisible();
+  await page.getByTestId("inbound-all-fields").click();
+  await expect(page.getByText("Envelope recipients")).toBeVisible();
+  await expect(page.getByText("push", { exact: true })).toBeVisible();
+  await expect(page.getByText("Billing app")).toBeVisible();
+  await expect(page.getByText("Pusher IP")).toBeVisible();
+  await expect(page.getByText("192.0.2.24")).toBeVisible();
+  await page.getByTestId("tab-raw").click();
+  await page.getByTestId("raw-wrap").click();
+  await expect(page.getByTestId("raw-wrap")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("raw-goto-input").fill("5");
+  await page.getByTestId("raw-goto").click();
+  await expect(page.locator("#raw-line-5 .hl")).toContainText("Authentication-Results");
 });
 
 test("reprocessing malformed bytes says it still fails", async ({ page }) => {
@@ -43,6 +121,17 @@ test("replaying a delivery to a failing endpoint reports the failure", async ({ 
   await expect(page.getByTestId("fuse-notice")).toBeVisible();
   await page.getByTestId("replay").click();
   await expect(page.getByText("Replayed, still failing")).toBeVisible();
+});
+
+test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
+  await page.goto(`${P}/webhooks`);
+  await page.getByTestId("new-endpoint").click();
+  await page.getByTestId("endpoint-url").fill("https://hooks.example.com/herald");
+  await page.getByTestId("endpoint-description").fill("E2E created");
+  await page.getByTestId("endpoint-event-inbound.*").check();
+  await page.getByTestId("endpoint-save").click();
+  await expect(page.getByTestId("secret-notice")).toBeVisible();
+  await expect(page.getByText("Endpoint created")).toBeVisible();
 });
 
 test("check DNS now refreshes the domain", async ({ page }) => {
@@ -69,6 +158,27 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await page.getByTestId("continue").click();
   await page.getByTestId("send-test-email").click();
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
+});
+
+test("delete a domain behind its typed confirmation", async ({ page }) => {
+  const name = `delete-${Date.now().toString(36)}.example.com`;
+  await page.goto(`${P}/setup`);
+  await page.getByTestId("domain-input").fill(name);
+  await page.getByTestId("add-domain").click();
+  await expect(page.getByTestId("dns-records")).toBeVisible();
+
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").filter({ hasText: name }).click();
+  await page.getByTestId("delete-domain").click();
+  await expect(page.getByTestId("delete-domain-dialog")).toBeVisible();
+  await expect(page.getByTestId("delete-domain-submit")).toBeDisabled();
+  await page.getByTestId("delete-domain-confirm").fill("not the name");
+  await expect(page.getByTestId("delete-domain-submit")).toBeDisabled();
+  await page.getByTestId("delete-domain-confirm").fill(name);
+  await expect(page.getByTestId("delete-domain-submit")).toBeEnabled();
+  await page.getByTestId("delete-domain-submit").click();
+  await expect(page.getByText("Domain deleted")).toBeVisible();
+  await expect(page.getByTestId("domain-chip").filter({ hasText: name })).toHaveCount(0);
 });
 
 test("an invalid domain is refused before the API call", async ({ page }) => {

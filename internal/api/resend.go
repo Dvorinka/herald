@@ -518,6 +518,10 @@ func (h *handlers) resendDeleteDomain(c *gin.Context) {
 			resendFail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 			return
 		}
+		if errors.Is(err, store.ErrInUse) {
+			resendFail(c, http.StatusConflict, "domain_in_use", "Mail from this domain is still scheduled, queued or sending. Wait for it to finish or cancel it, then delete the domain.")
+			return
+		}
 		h.log.ErrorContext(c.Request.Context(), "resend delete domain", "error", err)
 		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the domain. Try again shortly.")
 		return
