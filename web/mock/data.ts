@@ -42,6 +42,7 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  suppressions: S["Suppression"][];
   apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
@@ -344,11 +345,11 @@ function inboundEvents(m: S["Inbound"]): S["Event"][] {
 function makeInbound(store: ProjectStore, id: string, at: number, from: string, to: string, subject: string, kind: "ok" | "broken" | "route") {
   const raw = rawMessage({ from, to, subject, date: at, id, broken: kind === "broken" });
   const parts: S["MimePart"][] = [
-    { path: "", content_type: "multipart/mixed", size_bytes: raw.length, depth: 0, filename: null, error: null },
-    { path: "1", content_type: "multipart/alternative", size_bytes: 612, depth: 1, filename: null, error: null },
-    { path: "1.1", content_type: "text/plain", size_bytes: 92, depth: 2, filename: null, error: null },
-    { path: "1.2", content_type: "text/html", size_bytes: 148, depth: 2, filename: null, error: kind === "broken" ? "Invalid base64 at byte 1,184" : null },
-    { path: "2", content_type: "application/pdf", size_bytes: 148_210, depth: 1, filename: "INV-2026-0139.pdf", error: null },
+    { path: "", content_type: "multipart/mixed", size_bytes: raw.length, depth: 0, filename: null, charset: null, error: null },
+    { path: "1", content_type: "multipart/alternative", size_bytes: 612, depth: 1, filename: null, charset: null, error: null },
+    { path: "1.1", content_type: "text/plain", size_bytes: 92, depth: 2, filename: null, charset: "utf-8", error: null },
+    { path: "1.2", content_type: "text/html", size_bytes: 148, depth: 2, filename: null, charset: "utf-8", error: kind === "broken" ? "Invalid base64" : null },
+    { path: "2", content_type: "application/pdf", size_bytes: 148_210, depth: 1, filename: "INV-2026-0139.pdf", charset: null, error: null },
   ];
   const headers = raw.split("\r\n\r\n")[0]?.replace(/\r\n\t/g, " ").split("\r\n").map((l) => {
     const i = l.indexOf(":");
@@ -368,6 +369,10 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
+    source: "push",
+    pusher_api_key_id: "key_7Hq2mPx4K9",
+    pusher_api_key_name: "Billing app",
+    pusher_ip: "192.0.2.24",
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
     parts,
     headers,
@@ -495,6 +500,48 @@ export function addDomain(store: ProjectStore, name: string, region?: string) {
   return d;
 }
 
+// ---------- API keys ----------
+function seedApiKeys(store: ProjectStore) {
+  store.apiKeys.push(
+    {
+      id: "key_7Qp2Lm9Xw4Ra",
+      name: "Production sender",
+      prefix: "hk_live_7Qm2",
+      scopes: ["send"],
+      created_at: iso(T0 - 90 * DAY),
+      last_used_at: iso(T0 - 4 * MIN),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Inbound pusher",
+      prefix: "hk_live_Mx41",
+      scopes: ["inbound"],
+      created_at: iso(T0 - 60 * DAY),
+      last_used_at: iso(T0 - 2 * HOUR),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Legacy export reader",
+      prefix: "hk_live_Zx8q",
+      scopes: ["read"],
+      created_at: iso(T0 - 200 * DAY),
+      last_used_at: iso(T0 - 96 * DAY),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Old worker",
+      prefix: "hk_live_Qa52",
+      scopes: ["send", "read"],
+      created_at: iso(T0 - 180 * DAY),
+      last_used_at: iso(T0 - 40 * DAY),
+      revoked_at: iso(T0 - 30 * DAY),
+    },
+  );
+}
+
 // ---------- Webhooks ----------
 function seedWebhooks(store: ProjectStore) {
   const failingSince = T0 - 2 * HOUR - 14 * MIN;
@@ -608,6 +655,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    suppressions: [],
     apiKeys: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
@@ -623,11 +671,12 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
-  seedWebhooks(s);
-  s.apiKeys.push(
-    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
-    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+  s.suppressions.push(
+    { id: "sup_9Kx2mQ7wR4tA", type: "bounce", address: "jordan.lee@example.com", domain: null, reason: "Hard bounce from provider", notes: null, created_at: iso(T0 - 2 * HOUR) },
+    { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
   );
+  seedWebhooks(s);
+  seedApiKeys(s);
   return s;
 }
 

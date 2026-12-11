@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -16,6 +17,14 @@ type Recipient struct {
 	Kind    string
 	Address string
 	Status  string
+}
+
+// Attachment is one outbound file part. Content is the decoded bytes.
+type Attachment struct {
+	Filename    string
+	ContentType string
+	SizeBytes   int64
+	Content     []byte
 }
 
 type Email struct {
@@ -43,6 +52,7 @@ type Email struct {
 	TemplateID        *string
 	TemplateVersion   *int
 	Variables         map[string]string
+	Attachments       []Attachment
 }
 
 type CreateEmailInput struct {
@@ -66,6 +76,7 @@ type CreateEmailInput struct {
 	TemplateID      *string
 	TemplateVersion *int
 	Variables       map[string]string
+	Attachments     []Attachment
 }
 
 func scanEmail(row pgx.Row) (Email, error) {
@@ -257,6 +268,14 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		}
 	}
 
+	for i, a := range in.Attachments {
+		if _, err := tx.Exec(ctx, `INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content) VALUES ($1,$2,$3,$4,$5,$6)`,
+			e.ID, i, a.Filename, a.ContentType, len(a.Content), a.Content); err != nil {
+			return Email{}, false, fmt.Errorf("insert attachment: %w", err)
+		}
+		e.Attachments = append(e.Attachments, Attachment{Filename: a.Filename, ContentType: a.ContentType, SizeBytes: int64(len(a.Content)), Content: a.Content})
+	}
+
 	eventType := "email.queued"
 	detail := "Accepted by the API"
 	if status == "scheduled" {
@@ -414,6 +433,23 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 	return results, nil
 }
 
+func (s *Store) emailAttachments(ctx context.Context, emailID string) ([]Attachment, error) {
+	rows, err := s.db.Query(ctx, `SELECT filename, content_type, size_bytes, content FROM email_attachments WHERE email_id = $1 ORDER BY position`, emailID)
+	if err != nil {
+		return nil, fmt.Errorf("email attachments: %w", err)
+	}
+	defer rows.Close()
+	var out []Attachment
+	for rows.Next() {
+		var a Attachment
+		if err := rows.Scan(&a.Filename, &a.ContentType, &a.SizeBytes, &a.Content); err != nil {
+			return nil, fmt.Errorf("scan attachment: %w", err)
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email, error) {
 	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, emailID))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -423,6 +459,10 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 		return Email{}, fmt.Errorf("read email: %w", err)
 	}
 	e.Recipients, err = s.emailRecipients(ctx, emailID)
+	if err != nil {
+		return Email{}, err
+	}
+	e.Attachments, err = s.emailAttachments(ctx, emailID)
 	if err != nil {
 		return Email{}, err
 	}
@@ -442,8 +482,12 @@ type EmailFilter struct {
 	Limit    int
 }
 
-// ListEmails pages newest first. Q is intentionally simple v0.1 search over
-// sender, subject, recipient and tag values; it is not a search engine.
+// likeContains builds a substring ILIKE pattern with wildcards escaped, so a
+// pasted provider id or Message-ID containing % or _ matches literally.
+func likeContains(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(s) + "%"
+}
 
 // CancelScheduledEmail moves a scheduled email to canceled in one transaction,
 // locking the row so a worker claim racing the cancel either wins first (then
@@ -483,6 +527,10 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 	return e, err
 }
 
+// ListEmails pages newest first. Q is intentionally simple search over
+// sender, subject, recipient, tag values, herald id and provider message id;
+// it is not a search engine.
+
 func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
 	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
@@ -513,13 +561,13 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		where += fmt.Sprintf(" AND created_at < $%d", len(args))
 	}
 	if filter.Q != "" {
-		args = append(args, "%"+filter.Q+"%")
+		args = append(args, likeContains(filter.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR EXISTS (
+		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR id ILIKE $%d OR EXISTS (
 			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
 		) OR EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
-		))`, n, n, n, n)
+		))`, n, n, n, n, n, n)
 	}
 	if filter.Cursor != "" {
 		var exists bool
@@ -622,6 +670,10 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		return Email{}, false, fmt.Errorf("read claimed email: %w", err)
 	}
 	e.Recipients, err = s.emailRecipients(ctx, emailID)
+	if err != nil {
+		return e, true, err
+	}
+	e.Attachments, err = s.emailAttachments(ctx, emailID)
 	return e, true, err
 }
 
