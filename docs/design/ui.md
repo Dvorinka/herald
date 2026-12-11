@@ -694,8 +694,9 @@ follow the chart rules in system.md §3.4.
 - **Audit log** (v1.0, events-backed from v0.2): who did what, from where,
   filterable, exportable.
 - **Personal preferences:** theme, density, time zone. Stored per user via
-  `GET|PUT /v1/me/preferences` (v0.2); theme and time zone apply on load, the
-  density token swap (P11) is still to wire.
+  `GET|PUT /v1/me/preferences` (v0.2); theme and time zone apply on load, and
+  density swaps the row token (`data-density="compact"` sets `--row` to
+  `--row-compact`; phones always use the comfortable row).
 
 ### 3.18 Sandbox - v0.2
 

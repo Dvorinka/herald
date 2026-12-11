@@ -139,6 +139,20 @@ object. A user who has never set preferences reads the defaults (`system`,
 on load and saves theme changes back here; `localStorage` remains only the
 pre-paint cache.
 
+`GET /v1/me/preferences` and `PUT /v1/me/preferences` (v0.2) store the
+signed-in user's personal dashboard preferences - a closed key set:
+`theme` (`system` | `light` | `dark`), `density` (`comfortable` |
+`compact`) and `timezone` (an IANA name such as `Europe/Prague`, or empty
+for the browser's zone). They are session-cookie operations only (API keys
+get `401`), `PUT` also needs the CSRF header, and `PUT` merges the fields
+it is given - omitted fields keep their values - then returns the full
+object. A user who has never set preferences reads the defaults (`system`,
+`comfortable`, empty). The dashboard applies the server theme, density and
+time zone on load and saves theme and density changes back here; `density`
+swaps the list row token (`compact` rows are 44 px against the 56 px default,
+phones always comfortable) via a `data-density` attribute on the document.
+`localStorage` remains only the pre-paint cache.
+
 ## Outbound
 
 ### `POST /v1/emails`
