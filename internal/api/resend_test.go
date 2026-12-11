@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
@@ -148,7 +150,6 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 		mutate func(map[string]any)
 	}{
 		{"template", func(p map[string]any) { p["template"] = map[string]any{"id": "tmpl_1"} }},
-		{"attachments", func(p map[string]any) { p["attachments"] = []any{map[string]any{"filename": "a.pdf"}} }},
 		{"topic_id", func(p map[string]any) { p["topic_id"] = "topic_1" }},
 		{"multi reply_to", func(p map[string]any) { p["reply_to"] = []string{"a@x.com", "b@x.com"} }},
 	}
@@ -165,6 +166,200 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 		e := resendErr(t, rec.Body.Bytes())
 		if e.StatusCode != 422 || e.Name != "unsupported_option" {
 			t.Fatalf("%s error %+v", tc.name, e)
+		}
+	}
+}
+
+func TestResendSendWithAttachments(t *testing.T) {
+	srv, hits := urlAttachmentServer(t)
+	d := allowLoopback(t, deps(testdb.New(t)))
+	key := projectAndKey(t, d)
+	r := New(d)
+	content := base64.StdEncoding.EncodeToString([]byte("hello file"))
+	payload := map[string]any{
+		"from": "sender@example.com", "to": "customer@example.com",
+		"subject": "Report", "text": "See attached",
+		"attachments": []map[string]any{
+			{"filename": "inline.txt", "content_type": "text/plain", "content": content},
+			{"filename": "report.txt", "path": srv.URL + "/report.txt"},
+		},
+	}
+	headers := map[string]string{"Idempotency-Key": "resend-att-1"}
+	rec := jsonRequest(t, r, "POST", "/resend/emails", key, payload, headers)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend send with attachments: %d %s", rec.Code, rec.Body)
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sent); err != nil || sent.ID == "" {
+		t.Fatalf("send response %q", rec.Body)
+	}
+
+	// Idempotent replay returns the same email without refetching the path.
+	rec = jsonRequest(t, r, "POST", "/resend/emails", key, payload, headers)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend replay: %d %s", rec.Code, rec.Body)
+	}
+	var replay struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &replay); err != nil || replay.ID != sent.ID {
+		t.Fatalf("replay response %q want id %s", rec.Body, sent.ID)
+	}
+	if got := hits("/report.txt"); got != 1 {
+		t.Fatalf("path fetched %d times, want 1 (replay must not refetch)", got)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails/"+sent.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend get: %d %s", rec.Code, rec.Body)
+	}
+	var detail struct {
+		Attachments []struct {
+			Filename    string `json:"filename"`
+			ContentType string `json:"content_type"`
+			SizeBytes   int64  `json:"size_bytes"`
+		} `json:"attachments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Attachments) != 2 ||
+		detail.Attachments[0].Filename != "inline.txt" || detail.Attachments[0].ContentType != "text/plain" || detail.Attachments[0].SizeBytes != 10 ||
+		detail.Attachments[1].Filename != "report.txt" || detail.Attachments[1].ContentType != "text/plain" || detail.Attachments[1].SizeBytes != 10 {
+		t.Fatalf("attachment metadata: %+v body=%s", detail.Attachments, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), srv.URL) {
+		t.Fatal("attachment path must not be returned in email detail")
+	}
+
+	// The fetched bytes are stored with the email.
+	var stored []byte
+	if err := d.DB.QueryRow(context.Background(),
+		`SELECT content FROM email_attachments WHERE email_id = $1 AND position = 1`, sent.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if string(stored) != "hello file" {
+		t.Fatalf("stored path bytes %q", stored)
+	}
+}
+
+func TestResendAttachmentRejections(t *testing.T) {
+	srv, _ := urlAttachmentServer(t)
+	content := base64.StdEncoding.EncodeToString([]byte("hello file"))
+	cases := []struct {
+		name       string
+		attachment map[string]any
+		wantName   string
+	}{
+		{"neither content nor path", map[string]any{"filename": "a.pdf"}, "invalid_attachment"},
+		{"both content and path", map[string]any{"filename": "a.pdf", "content": content, "path": srv.URL + "/report.txt"}, "invalid_attachment"},
+		{"content not base64", map[string]any{"filename": "a.pdf", "content": "!!not-base64!!"}, "invalid_attachment"},
+		{"bad filename", map[string]any{"filename": "dir/a.pdf", "content": content}, "invalid_attachment"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := allowLoopback(t, deps(testdb.New(t)))
+			key := projectAndKey(t, d)
+			r := New(d)
+			rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+				"from": "sender@example.com", "to": "customer@example.com",
+				"subject": "Report", "text": "See attached",
+				"attachments": []map[string]any{tc.attachment},
+			}, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("%s: %d %s", tc.name, rec.Code, rec.Body)
+			}
+			e := resendErr(t, rec.Body.Bytes())
+			if e.StatusCode != 400 || e.Name != tc.wantName {
+				t.Fatalf("%s error %+v", tc.name, e)
+			}
+		})
+	}
+
+	// Without an operator allowlist the loopback path host is private and
+	// the fetch is refused before any email is created.
+	t.Run("path to private host blocked", func(t *testing.T) {
+		d := deps(testdb.New(t))
+		key := projectAndKey(t, d)
+		r := New(d)
+		rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+			"from": "sender@example.com", "to": "customer@example.com",
+			"subject": "Report", "text": "See attached",
+			"attachments": []map[string]any{{"filename": "report.txt", "path": srv.URL + "/report.txt"}},
+		}, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("private path: %d %s", rec.Code, rec.Body)
+		}
+		e := resendErr(t, rec.Body.Bytes())
+		if e.Name != "invalid_attachment_url" {
+			t.Fatalf("private path error %+v", e)
+		}
+	})
+}
+
+func TestResendBatchWithAttachments(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	content := base64.StdEncoding.EncodeToString([]byte("hello file"))
+	rec := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []any{
+		map[string]any{
+			"from": "a@example.com", "to": "b@example.com", "subject": "One", "text": "one",
+			"attachments": []map[string]any{{"filename": "a.txt", "content": content}},
+		},
+		map[string]any{"from": "a@example.com", "to": "c@example.com", "subject": "Two", "text": "two"},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend batch with attachment: %d %s", rec.Code, rec.Body)
+	}
+	var resp struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || len(resp.Data) != 2 {
+		t.Fatalf("batch response %q", rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/resend/emails/"+resp.Data[0].ID, key, nil, nil)
+	var detail struct {
+		Attachments []struct {
+			Filename  string `json:"filename"`
+			SizeBytes int64  `json:"size_bytes"`
+		} `json:"attachments"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &detail); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail.Attachments) != 1 || detail.Attachments[0].Filename != "a.txt" || detail.Attachments[0].SizeBytes != 10 {
+		t.Fatalf("batch attachment metadata: %+v body=%s", detail.Attachments, rec.Body)
+	}
+
+	// An invalid attachment in any message rejects the whole batch before
+	// queueing: the valid first message must not appear afterwards.
+	postAll := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []any{
+		map[string]any{"from": "a@example.com", "to": "b@example.com", "subject": "Three", "text": "three"},
+		map[string]any{
+			"from": "a@example.com", "to": "c@example.com", "subject": "Four", "text": "four",
+			"attachments": []map[string]any{{"filename": "a.txt"}},
+		},
+	}, nil)
+	if postAll.Code != http.StatusBadRequest {
+		t.Fatalf("batch with invalid attachment: %d %s", postAll.Code, postAll.Body)
+	}
+	list := jsonRequest(t, r, "GET", "/resend/emails", key, nil, nil)
+	var listed struct {
+		Data []struct {
+			Subject string `json:"subject"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(list.Body.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range listed.Data {
+		if item.Subject == "Three" {
+			t.Fatal("rejected batch left the valid first message queued")
 		}
 	}
 }

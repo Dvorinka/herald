@@ -624,6 +624,13 @@ paths:
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
+        `DKIM-Signature`). An attachment sent by `url` is fetched once at
+        acceptance (10 second timeout, at most 5 redirects, http/https only,
+        SSRF-guarded like webhook URLs); the fetched bytes are stored with
+        the email, so later sends and idempotent replays never refetch. A
+        blocked or invalid `url` fails with `400 invalid_attachment_url`; an
+        origin error, timeout or non-2xx response fails with
+        `502 attachment_fetch_failed` and creates no email.
         `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
         list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
         (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
@@ -1457,9 +1464,12 @@ paths:
         key; dashboard sessions are not accepted on `/resend/*`. At least one
         of `html` or `text` must be non-empty. `Idempotency-Key` follows
         herald's semantics (canonical payload compare, 24 h). Fields herald
-        cannot honor — `template`, `attachments`, `topic_id`, and a
-        `reply_to` list of more than one address — are rejected with
-        `422 unsupported_option` rather than silently dropped.
+        cannot honor — `template`, `topic_id`, and a `reply_to` list of more
+        than one address — are rejected with `422 unsupported_option`
+        rather than silently dropped. `attachments` map onto herald's
+        send attachments: Resend's `content` is herald's base64 `content`
+        and Resend's `path` is herald's fetched `url`, under herald's
+        per-email limits.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -2529,9 +2539,34 @@ components:
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          maxItems: 10
+          description: >-
+            Attachments, each either base64 `content` or a fetched `url`.
+            Each resolves to at most 5 MiB and all together to at most
+            10 MiB.
+          items: { $ref: "#/components/schemas/SendAttachment" }
         template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
         template_version: { type: integer, minimum: 1, description: Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
+
+    SendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type: { type: string, maxLength: 255, description: "MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream" }
+        content: { type: string, format: byte, description: Base64-encoded file bytes. Exactly one of `content` or `url` must be sent }
+        url: { type: string, maxLength: 8192, description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent" }
+
+    AttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     SendEmailResponse:
       type: object
@@ -3232,8 +3267,14 @@ components:
           description: ISO 8601 instant; maps to herald's `scheduled_at`.
         attachments:
           type: array
-          description: Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice.
-          items: { type: object }
+          description: >-
+            Resend attachment shapes. Each item sends exactly one of
+            `content` (base64 bytes, stored as-is) or `path` (an http/https
+            URL herald fetches once at acceptance and then stores; the
+            origin is SSRF-guarded exactly like herald's own `url`
+            attachments). At most 10 attachments, 5 MiB each and 10 MiB
+            combined after decoding or fetching.
+          items: { $ref: "#/components/schemas/ResendAttachment" }
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -3241,6 +3282,32 @@ components:
         topic_id:
           type: string
           description: Resend topics have no herald equivalent; rejected with `422 unsupported_option`.
+
+    ResendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type:
+          type: string
+          maxLength: 255
+          description: "MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream"
+        content:
+          type: string
+          format: byte
+          description: Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+        path:
+          type: string
+          maxLength: 8192
+          description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them."
+
+    ResendAttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     ResendSendEmailResponse:
       type: object
@@ -3288,6 +3355,10 @@ components:
         reply_to: { type: [array, "null"], items: { type: string } }
         last_event: { $ref: "#/components/schemas/ResendLastEvent" }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          items: { $ref: "#/components/schemas/ResendAttachmentInfo" }
+          description: Attachment metadata only; bytes are never returned here.
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -3485,21 +3556,6 @@ components:
         object: { type: string, enum: [api_key] }
         id: { type: string }
         deleted: { type: boolean, enum: [true] }
-    SendAttachment:
-      type: object
-      required: [filename, content]
-      properties:
-        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
-        content_type: { type: string, maxLength: 255, description: MIME type, defaults to application/octet-stream }
-        content: { type: string, format: byte, description: Base64-encoded file bytes }
-    AttachmentInfo:
-      type: object
-      required: [filename, content_type, size_bytes]
-      properties:
-        filename: { type: string }
-        content_type: { type: string }
-        size_bytes: { type: integer, format: int64 }
-
     TemplateVariables:
       type: object
       description: >-
