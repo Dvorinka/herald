@@ -29,10 +29,11 @@ A binary built from a tree where the dashboard was never built
 (`just web-build`, or the Docker build) serves a short notice page at `/`
 instead of the app; the API under `/v1` works either way.
 
-## Dashboard sessions (proposed v0.2)
+## Dashboard sessions (v0.2)
 
-The draft session contract in `api/openapi.yaml` has three operations:
-`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
+The session contract in `api/openapi.yaml` has three operations:
+`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`,
+plus the TOTP enrollment operations described below.
 Bootstrap is the only user-creating call that can run without a session, and
 only while the instance has no users. A fresh instance with no projects needs no
 credential. When a v0.1 deployment already has a project, the call must carry
@@ -49,35 +50,30 @@ two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
 read it). Both are `Secure` when herald is served over HTTPS. A
 mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
-token bound to that session. Passwords are stored only as Argon2id hashes. The
-login request already reserves `totp_code` for accounts with TOTP enabled;
-TOTP enrollment and invite-management operations are separate proposed v0.2
-slices.
+token bound to that session. Passwords are stored only as Argon2id hashes.
 
-## Dashboard sessions (proposed v0.2)
+Optional authenticator-app TOTP is per user, managed from the signed-in
+session (mutating calls need the CSRF header like logout):
 
-The draft session contract in `api/openapi.yaml` has three operations:
-`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
-Bootstrap is the only user-creating call that can run without a session, and
-only while the instance has no users. A fresh instance with no projects needs no
-credential. When a v0.1 deployment already has a project, the call must carry
-that project's admin API key as `Authorization: Bearer hk_...`; the first user
-then becomes its owner. That keeps a public upgrade deployment from handing the
-existing project to whoever reaches the setup form first. On an instance with
-no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
-ordinary `401 unauthorized`, so the first-run UI knows to offer account
-creation instead of login.
+- `POST /v1/me/totp` — starts enrollment: returns a base32 `secret` and its
+  `otpauth_url` once and stores the secret sealed (pending) with
+  `HERALD_SECRET_KEY`. `409 totp_enabled` when already on.
+- `POST /v1/me/totp/confirm` — `{ "code" }` from the authenticator app.
+  A wrong code is `400 invalid_totp_code` and enrollment stays pending;
+  success enables TOTP and returns eight `recovery_codes` shown once
+  (herald stores only their SHA-256 hashes).
+- `POST /v1/me/totp/recovery-codes` — `{ "code" }` replaces the recovery
+  codes and returns new ones; old codes stop working.
+- `DELETE /v1/me/totp` — `{ "code" }` turns TOTP off and clears the secret
+  and every recovery code. `204` on success.
 
-Successful bootstrap and login responses return the `GET /v1/me` shape and set
-two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
-(`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
-read it). Both are `Secure` when herald is served over HTTPS. A
-mutating session-authenticated call sends the CSRF cookie's value back in the
-`X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
-token bound to that session. Passwords are stored only as Argon2id hashes. The
-login request already reserves `totp_code` for accounts with TOTP enabled;
-TOTP enrollment and invite-management operations are separate proposed v0.2
-slices.
+Codes are RFC 6238 (SHA-1, 30-second steps, six digits, one step of skew);
+a matched time-step code is consumed, so it cannot be replayed inside its
+window. `GET /v1/me` reports `user.totp_enabled`. When TOTP is on, login
+requires `totp_code` — a current authenticator code or one unused recovery
+code — and a missing or wrong code returns the same
+`401 invalid_credentials` as a wrong password. Invite-management operations
+remain a separate proposed v0.2 slice.
 
 ## Outbound
 

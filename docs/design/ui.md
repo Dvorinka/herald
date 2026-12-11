@@ -685,8 +685,9 @@ follow the chart rules in system.md §3.4.
   delete project.
 - **Members** (v0.2): invite by email with a role, pending invites, change
   role, remove.
-- **Security** (v0.2): the user's password, TOTP 2FA, sessions with revoke;
-  SSO via OIDC in v1.0.
+- **Security** (v0.2): the user's password, TOTP 2FA (enroll, confirm,
+  recovery codes, disable — shipped in the sidebar Security dialog until the
+  Settings screen lands), sessions with revoke; SSO via OIDC in v1.0.
 - **Retention** (v0.2): raw inbound days, outbound body days, with what the
   sweeper will remove next.
 - **Tracking** (v0.3): opens and clicks opt-in, tracking domain.
