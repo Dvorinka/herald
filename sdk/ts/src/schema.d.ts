@@ -791,6 +791,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/settings/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tracking settings for this project
+         * @description Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+         */
+        get: operations["getTrackingSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Enable or disable tracking for this project */
+        patch: operations["patchTrackingSettings"];
+        trace?: never;
+    };
     "/v1/domains": {
         parameters: {
             query?: never;
@@ -1836,6 +1857,9 @@ export interface components {
              * @description Optional future start. Omit for a draft that waits for the start call.
              */
             scheduled_at?: string;
+        };
+        TrackingSettings: {
+            tracking_enabled: boolean;
         };
         IngestEventRequest: {
             /** @description Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected. */
@@ -4193,6 +4217,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmailList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
                 };
             };
             default: components["responses"]["Error"];
