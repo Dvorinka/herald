@@ -39,22 +39,28 @@ func doJSON(t *testing.T, h http.Handler, method, path, body string, header map[
 	return rec, out, eb
 }
 
-func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) string {
+func cookieNamed(t *testing.T, rec *httptest.ResponseRecorder, name string) *http.Cookie {
 	t.Helper()
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "herald_session" {
-			return c.Value
+		if c.Name == name {
+			return c
 		}
+	}
+	return nil
+}
+
+func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if c := cookieNamed(t, rec, "herald_session"); c != nil {
+		return c.Value
 	}
 	return ""
 }
 
 func csrfCookie(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
-	for _, c := range rec.Result().Cookies() {
-		if c.Name == "herald_csrf" {
-			return c.Value
-		}
+	if c := cookieNamed(t, rec, "herald_csrf"); c != nil {
+		return c.Value
 	}
 	return ""
 }
@@ -107,6 +113,9 @@ func TestBootstrapLoginMeLogout(t *testing.T) {
 	if cookie == "" || csrf == "" {
 		t.Fatalf("bootstrap cookies: session %q csrf %q", cookie, csrf)
 	}
+	if cookieNamed(t, boot, "herald_session").Secure || cookieNamed(t, boot, "herald_csrf").Secure {
+		t.Fatal("plain-HTTP bootstrap unexpectedly marked cookies Secure")
+	}
 	user, _ := me["user"].(map[string]any)
 	if user["email"] != "sam@example.com" {
 		t.Fatalf("bootstrap user: %v", user)
@@ -152,6 +161,35 @@ func TestBootstrapLoginMeLogout(t *testing.T) {
 	}
 	if rec, _, eb := doSession(t, r, "GET", "/v1/me", loginCookie, loginCSRF, nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
 		t.Fatalf("me after logout: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSecureCookiesBehindHTTPSProxy(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.SecureCookies = true
+	r := New(d)
+
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated {
+		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
+	}
+	for _, name := range []string{"herald_session", "herald_csrf"} {
+		c := cookieNamed(t, boot, name)
+		if c == nil || !c.Secure {
+			t.Fatalf("bootstrap cookie %s is not Secure: %#v", name, c)
+		}
+	}
+
+	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
+	logout, _, _ := doSession(t, r, "POST", "/v1/auth/logout", cookie, csrf, map[string]string{"X-Herald-CSRF": csrf})
+	if logout.Code != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", logout.Code, logout.Body)
+	}
+	for _, name := range []string{"herald_session", "herald_csrf"} {
+		c := cookieNamed(t, logout, name)
+		if c == nil || !c.Secure {
+			t.Fatalf("logout clearing cookie %s is not Secure: %#v", name, c)
+		}
 	}
 }
 

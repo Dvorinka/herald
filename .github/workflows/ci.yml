@@ -8,6 +8,7 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'migrations/**'
+      - 'sdk/go/**'
       - 'api/openapi.yaml'
       - 'Dockerfile'
       - 'docker-compose*.yml'
@@ -58,6 +59,11 @@ jobs:
         run: go build ./...
       - name: test
         run: go test ./... -race -count=1
+      - name: Go SDK test
+        working-directory: sdk/go
+        run: |
+          go vet ./...
+          go test ./...
 
   image:
     runs-on: ubuntu-latest
