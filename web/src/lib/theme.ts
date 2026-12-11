@@ -4,8 +4,10 @@ import { api } from "../api/client";
 
 export type ThemePref = "light" | "dark" | "system";
 export type Theme = "light" | "dark";
+export type Density = "comfortable" | "compact";
 
 const KEY = "herald.theme";
+const DENSITY_KEY = "herald.density";
 const media = () => window.matchMedia("(prefers-color-scheme: dark)");
 
 // The server preference (GET /v1/me/preferences) wins over localStorage once
@@ -59,11 +61,64 @@ function storeLocal(pref: ThemePref) {
   }
 }
 
+// Density mirrors theme: the server value wins once hydrated, localStorage
+// is only the pre-paint cache (public/theme.js sets data-density first).
+let serverDensity: Density | null = null;
+
+function readDensity(): Density {
+  if (serverDensity !== null) return serverDensity;
+  try {
+    if (localStorage.getItem(DENSITY_KEY) === "compact") return "compact";
+  } catch {
+    // storage blocked: fall through to the comfortable default
+  }
+  return "comfortable";
+}
+
+const densityListeners = new Set<() => void>();
+function emitDensity() {
+  document.documentElement.setAttribute("data-density", readDensity());
+  densityListeners.forEach((l) => l());
+}
+
+function subscribeDensity(l: () => void) {
+  densityListeners.add(l);
+  return () => {
+    densityListeners.delete(l);
+  };
+}
+
+const densitySnapshot = (): Density =>
+  document.documentElement.getAttribute("data-density") === "compact" ? "compact" : "comfortable";
+
+function storeDensityLocal(density: Density) {
+  try {
+    if (density === "comfortable") localStorage.removeItem(DENSITY_KEY);
+    else localStorage.setItem(DENSITY_KEY, density);
+  } catch {
+    // storage blocked: the change still applies to this page via the attribute
+  }
+}
+
+// Persist one preference field server-side, best-effort. The client
+// middleware also echoes the CSRF cookie; the generated type wants the
+// header here. A signed-out tab simply has nowhere to save.
+function savePreference(body: { theme: ThemePref } | { density: Density }) {
+  const csrf = /(?:^|;\s*)herald_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? "";
+  void api
+    .PUT("/v1/me/preferences", {
+      params: { header: { "X-Herald-CSRF": decodeURIComponent(csrf) } },
+      body,
+    })
+    .catch(() => undefined);
+}
+
 /**
- * Loads the signed-in user's preferences once and applies the theme (and
- * returns the timezone for format.ts). Best-effort: logged-out visitors and
- * ?theme= screenshot runs keep today's local behaviour. Returns "" for the
- * timezone when nothing could be loaded or the user picked the browser zone.
+ * Loads the signed-in user's preferences once and applies theme and density
+ * (and returns the timezone for format.ts). Best-effort: logged-out visitors
+ * and ?theme= screenshot runs keep today's local behaviour. Returns "" for
+ * the timezone when nothing could be loaded or the user picked the browser
+ * zone.
  */
 let hydrated = false;
 export async function hydratePreferences(): Promise<string> {
@@ -78,6 +133,11 @@ export async function hydratePreferences(): Promise<string> {
       storeLocal(data.theme);
       emit();
     }
+    if (data.density === "comfortable" || data.density === "compact") {
+      serverDensity = data.density;
+      storeDensityLocal(data.density);
+      emitDensity();
+    }
     return data.timezone ?? "";
   } catch {
     return "";
@@ -90,17 +150,23 @@ export function useTheme() {
     serverPref = pref;
     storeLocal(pref);
     emit();
-    // Persist server-side best-effort; localStorage above already applied it,
-    // and a signed-out tab simply has nowhere to save. The client middleware
-    // also echoes the CSRF cookie; the generated type wants the header here.
-    const csrf = /(?:^|;\s*)herald_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? "";
-    void api
-      .PUT("/v1/me/preferences", {
-        params: { header: { "X-Herald-CSRF": decodeURIComponent(csrf) } },
-        body: { theme: pref },
-      })
-      .catch(() => undefined);
+    savePreference({ theme: pref });
   }, []);
   const toggle = useCallback(() => setPref(resolved === "dark" ? "light" : "dark"), [resolved, setPref]);
   return { resolved, setPref, toggle };
+}
+
+export function useDensity() {
+  const density = useSyncExternalStore(subscribeDensity, densitySnapshot, () => "comfortable" as const);
+  const setDensity = useCallback((next: Density) => {
+    serverDensity = next;
+    storeDensityLocal(next);
+    emitDensity();
+    savePreference({ density: next });
+  }, []);
+  const toggle = useCallback(
+    () => setDensity(density === "compact" ? "comfortable" : "compact"),
+    [density, setDensity],
+  );
+  return { density, setDensity, toggle };
 }
