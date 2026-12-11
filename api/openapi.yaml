@@ -289,6 +289,27 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/events/{id}:
+    get:
+      tags: [events]
+      operationId: getEvent
+      summary: One event by id
+      description: >-
+        The event row itself, for deep links (the dashboard Event log
+        inspector opens by id). An event id unknown to this project
+        answers `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound:
     get:
       tags: [inbound]
