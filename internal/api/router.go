@@ -123,6 +123,7 @@ func New(d Deps) *gin.Engine {
 	h.registerTemplateRoutes(v1)
 	h.registerProjectRateLimitRoutes(v1)
 	h.registerAuthRoutes(r)
+	h.registerMemberRoutes(r, v1)
 
 	// Provider feedback arrives signed, not keyed: the SNS signature and the
 	// configured topic ARN are the credentials.
