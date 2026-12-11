@@ -43,6 +43,7 @@ export interface ProjectStore {
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
   suppressions: S["Suppression"][];
+  apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
@@ -205,11 +206,16 @@ export function settle(store: ProjectStore, e: S["Email"]) {
 
 export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["Email"] {
   const now = Date.now();
-  const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject, body.tags ?? {});
+  // subject is optional when template_id provides it; the mock does not
+  // render templates, so a template send shows an empty subject in dev.
+  const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject ?? "", body.tags ?? {});
   e.from = body.from;
   e.to = body.to;
   e.html = body.html ?? null;
   e.text = body.text ?? null;
+  e.template_id = body.template_id ?? null;
+  e.template_version = body.template_id ? (body.template_version ?? 1) : null;
+  e.variables = body.variables ?? {};
   e.reply_to = body.reply_to ?? null;
   e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
   store.emails.unshift(e);
@@ -604,6 +610,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     endpoints: [],
     deliveries: [],
     suppressions: [],
+    apiKeys: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
@@ -623,6 +630,10 @@ function seedAcme(): ProjectStore {
     { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
   );
   seedWebhooks(s);
+  s.apiKeys.push(
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+  );
   return s;
 }
 
