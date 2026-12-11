@@ -28,3 +28,5 @@ ignore:
   - llms.txt
   # `just --list` is valid; docsync treats --list as a recipe name.
   - just --list
+  # docsync does not parse default parameter values in recipe signatures.
+  - just init
