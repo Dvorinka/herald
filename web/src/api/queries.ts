@@ -1,16 +1,156 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useProject } from "@/lib/project";
 
-import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
+import { api, ApiError, csrfToken, scoped, unwrap, type Schemas } from "./client";
 
-// Lists poll at 15 s; the Event log screen tails GET /v1/events/stream
-// instead (see useEventLog).
+
+// Lists poll at 15 s as a fallback; the Emails and Inbound lists also tail
+// GET /v1/events/stream (see useLiveArrivals) so new rows surface at once,
+// held behind the arrivals bar instead of moving the list.
+// The Event log screen tails the same stream instead of polling (see useEventLog).
 const LIVE = 15_000;
 
 export function useMe() {
-  return useQuery({ queryKey: ["me"], queryFn: () => unwrap(api.GET("/v1/me")), staleTime: 60_000 });
+  // No retries: a 401 here gates the whole app to login/bootstrap, and the
+  // router must learn that now, not after the retry backoff.
+  return useQuery({ queryKey: ["me"], queryFn: () => unwrap(api.GET("/v1/me")), staleTime: 60_000, retry: false });
+}
+
+export function useLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["LoginRequest"]) => unwrap(api.POST("/v1/auth/login", { body })),
+    onSuccess: (data) => qc.setQueryData(["me"], data),
+  });
+}
+
+export function useBootstrap() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, email, password, adminKey }: { name: string; email: string; password: string; adminKey?: string }) =>
+      unwrap(
+        api.POST("/v1/auth/bootstrap", {
+          body: { name, email, password },
+          // The contract carries the upgrade-guard admin key as a Bearer header.
+          ...(adminKey ? { headers: { Authorization: `Bearer ${adminKey}` } } : {}),
+        }),
+      ),
+    onSuccess: (data) => qc.setQueryData(["me"], data),
+  });
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { error, response } = await api.POST("/v1/auth/logout", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Sign out failed. Try again.");
+      }
+      qc.removeQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+export function useTotpEnroll() {
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/me/totp", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } } })),
+  });
+}
+
+export function useTotpConfirm() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      unwrap(api.POST("/v1/me/totp/confirm", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } }, body: { code } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
+
+export function useTotpRecoveryCodes() {
+  return useMutation({
+    mutationFn: (code: string) =>
+      unwrap(api.POST("/v1/me/totp/recovery-codes", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } }, body: { code } })),
+  });
+}
+
+export function useTotpDisable() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (code: string) => {
+      const { error, response } = await api.DELETE("/v1/me/totp", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+        body: { code },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not turn off authenticator sign-in.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+export function useMySessions() {
+  return useQuery({
+    queryKey: ["me-sessions"],
+    queryFn: () => unwrap(api.GET("/v1/me/sessions")),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useRevokeSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (sessionId: string) => {
+      const { error, response } = await api.DELETE("/v1/me/sessions/{sessionId}", {
+        params: { path: { sessionId }, header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not revoke that session.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me-sessions"] });
+    },
+  });
+}
+
+export function useRevokeOtherSessions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/me/sessions/revoke-others", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me-sessions"] }),
+  });
+}
+
+export function useChangePassword() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: Schemas["PasswordChangeRequest"]) => {
+      const { error, response } = await api.PUT("/v1/me/password", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+        body,
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not change your password.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me-sessions"] });
+    },
+  });
+}
+
+function isAuthError(v: unknown): { code: string; message: string } | undefined {
+  if (typeof v !== "object" || v === null || !("error" in v)) return undefined;
+  const e = v.error;
+  if (typeof e !== "object" || e === null || !("code" in e) || !("message" in e)) return undefined;
+  return typeof e.code === "string" && typeof e.message === "string" ? { code: e.code, message: e.message } : undefined;
 }
 
 export function useHealth() {
@@ -109,6 +249,16 @@ export function useSendEmail() {
           body,
         }),
       ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
+  });
+}
+
+/** Clear the sandbox: hard-delete this project's test-mode emails. */
+export function useClearSandbox() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/emails/clear-sandbox", { params: { header: scoped(p) } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
   });
 }
@@ -568,26 +718,16 @@ export function useAuditEvents(type: string) {
 
 export type EventStreamState = "connecting" | "live" | "reconnecting" | "off";
 
-/** The Event log screen: the same event list, optionally one subject (oldest first). While `live` is on it tails GET /v1/events/stream instead of polling: fetch (not EventSource, which cannot send the Herald-Project header) reads SSE frames, each frame invalidates the list so the server applies the same filters, and a dropped stream reconnects with `after` set to the last frame id. */
-export function useEventLog(type: string, subjectId: string, live: boolean) {
+/** Subscribe to GET /v1/events/stream: fetch (not EventSource, which cannot send the Herald-Project header) reads SSE frames, each valid frame goes to `onEvent`, and a dropped stream reconnects with `after` set to the last frame id. The callback is read through a ref, so callers need not memoize it. */
+export function useEventStream(type: string, subjectId: string, enabled: boolean, onEvent: (ev: Schemas["Event"]) => void): EventStreamState {
   const p = useProject();
-  const qc = useQueryClient();
   const [streamState, setStreamState] = useState<EventStreamState>("off");
-  const query = useInfiniteQuery({
-    queryKey: [p, "event-log", type, subjectId],
-    queryFn: ({ pageParam }) =>
-      unwrap(
-        api.GET("/v1/events", {
-          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined } },
-        }),
-      ),
-    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    placeholderData: keepPreviousData,
-  });
+  const onEventRef = useRef(onEvent);
   useEffect(() => {
-    if (!live) return;
+    onEventRef.current = onEvent;
+  }, [onEvent]);
+  useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     let current: AbortController | null = null;
     let lastId = "";
@@ -622,11 +762,11 @@ export function useEventLog(type: string, subjectId: string, live: boolean) {
               for (const line of frame.split("\n")) {
                 if (!line.startsWith("data:")) continue;
                 try {
-                  // SAFETY: the stream contract puts the event row JSON on the data line; only the id is read, and it is checked to be a string.
-                  const ev = JSON.parse(line.slice(5).trim()) as { id?: unknown };
+                  // SAFETY: the stream contract puts the event row JSON on the data line; the id is checked to be a string before the row is trusted as a resume cursor.
+                  const ev = JSON.parse(line.slice(5).trim()) as Schemas["Event"];
                   if (typeof ev.id === "string") {
                     lastId = ev.id;
-                    void qc.invalidateQueries({ queryKey: [p, "event-log", type, subjectId] });
+                    onEventRef.current(ev);
                   }
                 } catch {
                   // A malformed frame must not kill the tail.
@@ -651,8 +791,82 @@ export function useEventLog(type: string, subjectId: string, live: boolean) {
       cancelled = true;
       current?.abort();
     };
-  }, [p, qc, type, subjectId, live]);
+  }, [p, type, subjectId, enabled]);
+  return enabled ? streamState : "off";
+}
+
+/** The Event log screen: the same event list, optionally one subject (oldest first). While `live` is on it tails the stream instead of polling: each frame invalidates the list so the server applies the same filters. */
+export function useEventLog(type: string, subjectId: string, live: boolean) {
+  const p = useProject();
+  const qc = useQueryClient();
+  const streamState = useEventStream(
+    type,
+    subjectId,
+    live,
+    useCallback(
+      () => {
+        void qc.invalidateQueries({ queryKey: [p, "event-log", type, subjectId] });
+      },
+      [p, qc, type, subjectId],
+    ),
+  );
+  const query = useInfiniteQuery({
+    queryKey: [p, "event-log", type, subjectId],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
   return { query, streamState };
+}
+
+/** Live arrivals for a list screen: tails the stream for the list's event
+ *  family and invalidates its queries per frame. The list's own arrivals
+ *  logic holds the new rows behind its bar, and its 15 s poll stays as the
+ *  fallback while the stream reconnects (ui.md section 2.10). */
+export function useLiveArrivals(kind: "emails" | "inbound"): EventStreamState {
+  const p = useProject();
+  const qc = useQueryClient();
+  const type = kind === "emails" ? "email.*" : "inbound.*";
+  return useEventStream(
+    type,
+    "",
+    true,
+    useCallback(
+      () => {
+        void qc.invalidateQueries({ queryKey: [p, kind] });
+      },
+      [p, qc, kind],
+    ),
+  );
+}
+
+/** Live detail timeline (ui.md section 2.10): tails the stream for one
+ *  subject — the server filters by subject_id, the callback rechecks — and
+ *  invalidates that subject's detail and timeline queries per frame, so the
+ *  journey, notice and timeline move while the page stays open. */
+export function useLiveDetail(subjectId: string, kind: "email" | "inbound"): EventStreamState {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useEventStream(
+    "",
+    subjectId,
+    subjectId !== "",
+    useCallback(
+      (ev: Schemas["Event"]) => {
+        if (ev.subject_id !== subjectId) return;
+        void qc.invalidateQueries({ queryKey: [p, kind === "email" ? "email" : "inbound-item", subjectId] });
+        void qc.invalidateQueries({ queryKey: [p, "events", subjectId] });
+      },
+      [p, qc, kind, subjectId],
+    ),
+  );
 }
 
 export function useProjects() {

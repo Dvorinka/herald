@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -24,19 +24,44 @@ class HttpError extends Error {
   }
 }
 
-function send(res: ServerResponse, status: number, body: unknown, type = "application/json") {
+function send(res: ServerResponse, status: number, body: unknown, type = "application/json", headers?: Record<string, string | string[]>) {
   res.statusCode = status;
   res.setHeader("content-type", type);
   res.setHeader("x-request-id", `req_mock_${Math.random().toString(36).slice(2, 10)}`);
+  for (const [name, value] of Object.entries(headers ?? {})) res.setHeader(name, value);
   res.end(type === "application/json" ? JSON.stringify(body) : String(body));
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+function cookieValue(req: IncomingMessage, name: string): string | undefined {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) return rest.join("=");
+  }
+  return undefined;
+}
+
+/** Session cookies the real server sets on bootstrap/login, minus Secure (the mock is http). */
+function sessionHeaders() {
+  return {
+    "set-cookie": [
+      "herald_session=mock-session; Path=/; HttpOnly; SameSite=Lax",
+      "herald_csrf=mock-csrf; Path=/; SameSite=Strict",
+      "herald_mock_state=; Path=/; Max-Age=0",
+    ],
+  };
+}
+
+async function readText(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c)));
-  if (chunks.length === 0) return {};
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const text = await readText(req);
+  if (text.length === 0) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(text);
   } catch {
     throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
   }
@@ -619,10 +644,182 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
   return myPreferences;
 }
 
-type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The signed-in user the auth endpoints return, with the fixture projects attached. */
+const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
+
+type Route = [
+  method: string,
+  pattern: RegExp,
+  handler: (
+    m: string[],
+    req: IncomingMessage,
+    url: URL,
+  ) => Promise<[number, unknown, string?, Record<string, string | string[]>?]> | [number, unknown, string?, Record<string, string | string[]>?],
+];
+
+/** Mock TOTP fixtures: the confirm code and recovery codes the dialog flow expects. */
+const MOCK_TOTP_SECRET = "JBSWY3DPEHPK3PXQ";
+const MOCK_TOTP_CODE = "123456";
+const MOCK_RECOVERY_CODES = ["K7P2Q-9X4MR", "M3T8W-5K6JN", "P9X4M-R7K2Q", "W5K6J-N3T8M", "X4MRK-7P2Q9", "5K6JNM-3T8W", "7P2Q9K-4MRX4", "3T8WM5-K6JN9"];
+const mockTotpEnabled = (req: IncomingMessage) => cookieValue(req, "herald_mock_state") === "totp";
+// totpout is the pre-login twin of totp: the account has TOTP on but no session yet.
+const mockTotpAccount = (req: IncomingMessage) => mockTotpEnabled(req) || cookieValue(req, "herald_mock_state") === "totpout";
+const mockTotpCodeOK = (code: string) => code === MOCK_TOTP_CODE || MOCK_RECOVERY_CODES.includes(code.trim().toUpperCase());
+// The signed-in fixture carries no CSRF cookie; only enforce the echo once one exists.
+const mockCsrfOK = (req: IncomingMessage) => {
+  const cookie = cookieValue(req, "herald_csrf");
+  return !cookie || req.headers["x-herald-csrf"] === cookie;
+};
+const mockTotpStateHeaders = (enabled: boolean) => ({
+  "set-cookie": [
+    "herald_session=mock-session; Path=/; HttpOnly; SameSite=Lax",
+    "herald_csrf=mock-csrf; Path=/; SameSite=Strict",
+    enabled ? "herald_mock_state=totp; Path=/; SameSite=Lax" : "herald_mock_state=; Path=/; Max-Age=0",
+  ],
+});
+/** Mock sessions for the Security dialog; revoking mutates this list like the other stores. */
+const MOCK_CURRENT_SESSION = "ses_mockCurrent1";
+let mockSessions: S["SessionInfo"][] = [
+  { id: MOCK_CURRENT_SESSION, created_at: iso(Date.now() - 2 * 60 * 60_000), last_seen_at: iso(Date.now() - 5 * 60_000), expires_at: iso(Date.now() + 29 * 24 * 60 * 60_000), current: true, ip_address: "203.0.113.7", user_agent: "Mock browser" },
+  { id: "ses_mockOther12", created_at: iso(Date.now() - 2 * 24 * 60 * 60_000), last_seen_at: iso(Date.now() - 26 * 60 * 60_000), expires_at: iso(Date.now() + 27 * 24 * 60 * 60_000), current: false, ip_address: null, user_agent: null },
+];
+const mockRequireSignedIn = (req: IncomingMessage) => {
+  const state = cookieValue(req, "herald_mock_state");
+  if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
+  if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+};
 
 const routes: Route[] = [
-  ["GET", /^\/v1\/me$/, () => [200, me]],
+  // Dev-mock auth state rides in a cookie so parallel e2e workers stay isolated:
+  // herald_mock_state=bootstrap|out gates /v1/me; absent means signed in (the
+  // fixture default every pre-auth screen test relies on).
+  ["GET", /^\/v1\/me$/, (_m, req) => {
+    const state = cookieValue(req, "herald_mock_state");
+    if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
+    if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+    if (state === "totp") return [200, { ...me, user: { ...me.user, totp_enabled: true } }];
+    return [200, me];
+  }],
+  ["POST", /^\/v1\/auth\/bootstrap$/, async (_m, req) => {
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawName = field(v, "name");
+    const rawEmail = field(v, "email");
+    const rawPassword = field(v, "password");
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (name === "" || [...name].length > 120 || !EMAIL_RE.test(email) || [...password].length < 12 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "name, a valid email and a password of 12 to 1024 characters are required.");
+    }
+    // The upgrade-guard admin key (Authorization header) is not checked by the mock.
+    return [201, authMe({ id: "usr_7Hq2", name, email, totp_enabled: false }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/auth\/login$/, async (_m, req) => {
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawEmail = field(v, "email");
+    const rawPassword = field(v, "password");
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (!EMAIL_RE.test(email) || password.length < 1 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "A valid email and password are required.");
+    }
+    // Mock fixture: this password always fails, so screens can show the error.
+    if (password === "wrong-password") throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
+    // With herald_mock_state=totpout the fixture account has TOTP on: login then
+    // needs the mock code or a mock recovery code, like the real server.
+    if (mockTotpAccount(req)) {
+      const code = field(v, "totp_code");
+      if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
+      return [200, authMe({ ...me.user, email, totp_enabled: true }), undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    }
+    return [200, authMe({ ...me.user, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/auth\/logout$/, (_m, req) => {
+    // Mirrors the server's double-submit check: the header must echo the cookie.
+    if (!req.headers["x-herald-csrf"] || req.headers["x-herald-csrf"] !== cookieValue(req, "herald_csrf")) {
+      throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    }
+    return [204, null, undefined, {
+      "set-cookie": [
+        "herald_session=; Path=/; Max-Age=0; HttpOnly",
+        "herald_csrf=; Path=/; Max-Age=0",
+        "herald_mock_state=out; Path=/; SameSite=Lax",
+      ],
+    }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/me\/totp$/, (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (mockTotpEnabled(req)) throw new HttpError(409, "totp_enabled", "Authenticator sign-in is already on for this account.");
+    return [200, { secret: MOCK_TOTP_SECRET, otpauth_url: `otpauth://totp/herald:${me.user.email}?secret=${MOCK_TOTP_SECRET}&issuer=herald&digits=6&period=30` }];
+  }],
+  ["POST", /^\/v1\/me\/totp\/confirm$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (mockTotpEnabled(req)) throw new HttpError(409, "totp_enabled", "Authenticator sign-in is already on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (code !== MOCK_TOTP_CODE) throw new HttpError(400, "invalid_totp_code", "That code is not right. Check the time on your authenticator app and try again.");
+    return [200, { recovery_codes: [...MOCK_RECOVERY_CODES] }, undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/me\/totp\/recovery-codes$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (!mockTotpEnabled(req)) throw new HttpError(409, "totp_not_enabled", "Authenticator sign-in is not on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(400, "invalid_totp_code", "That code is not right.");
+    return [200, { recovery_codes: [...MOCK_RECOVERY_CODES] }];
+  }],
+  ["DELETE", /^\/v1\/me\/totp$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (!mockTotpEnabled(req)) throw new HttpError(409, "totp_not_enabled", "Authenticator sign-in is not on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(400, "invalid_totp_code", "That code is not right.");
+    return [204, null, undefined, mockTotpStateHeaders(false)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["GET", /^\/v1\/me\/sessions$/, (_m, req) => {
+    mockRequireSignedIn(req);
+    return [200, { sessions: [...mockSessions] } satisfies S["SessionListResponse"]];
+  }],
+  ["DELETE", /^\/v1\/me\/sessions\/([^/]+)$/, (m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const id = m[1];
+    if (!mockSessions.some((s) => s.id === id)) throw new HttpError(404, "not_found", "There is no session with that id for this account.");
+    mockSessions = mockSessions.filter((s) => s.id !== id);
+    if (id === MOCK_CURRENT_SESSION) {
+      return [204, null, undefined, {
+        "set-cookie": [
+          "herald_session=; Path=/; Max-Age=0; HttpOnly",
+          "herald_csrf=; Path=/; Max-Age=0",
+          "herald_mock_state=out; Path=/; SameSite=Lax",
+        ],
+      }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    }
+    return [204, null];
+  }],
+  ["POST", /^\/v1\/me\/sessions\/revoke-others$/, (_m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const revoked = mockSessions.filter((s) => !s.current).length;
+    mockSessions = mockSessions.filter((s) => s.current);
+    return [200, { revoked } satisfies S["RevokeOtherSessionsResponse"]];
+  }],
+  ["PUT", /^\/v1\/me\/password$/, async (_m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const current = field(v, "current_password");
+    const next = field(v, "new_password");
+    if (current !== "correct horse battery") throw new HttpError(401, "invalid_current_password", "That current password is not right.");
+    if (typeof next !== "string" || [...next].length < 12 || [...next].length > 1024) throw new HttpError(400, "invalid_request", "The new password must be 12 to 1024 characters.");
+    // Like the server, a password change revokes every other session.
+    mockSessions = mockSessions.filter((s) => s.current);
+    return [204, null];
+  }],
   ["GET", /^\/v1\/me\/preferences$/, () => [200, myPreferences]],
   ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req))]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
@@ -686,6 +883,20 @@ const routes: Route[] = [
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
+  ["POST", /^\/v1\/emails\/clear-sandbox$/, (_m, req) => {
+    const s = storeFor(req);
+    const cleared = new Set(s.emails.filter((e) => e.mode === "test").map((e) => e.id));
+    s.emails = s.emails.filter((e) => e.mode !== "test");
+    for (const id of cleared) {
+      s.extraRecipients.delete(id);
+      s.outcomes.delete(id);
+    }
+    for (const [key, prior] of s.idempotency) {
+      if (cleared.has(prior.response.id)) s.idempotency.delete(key);
+    }
+    // Event rows stay: the audit log is kept, like the real store.
+    return [200, { deleted: cleared.size }];
+  }],
   ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const e = settle(s, find(s.emails, id, "email"));
@@ -737,6 +948,16 @@ const routes: Route[] = [
     if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
     s.retention = next;
     return [200, s.retention];
+  }],
+  ["POST", /^\/v1\/inbound$/, async (_m, req) => {
+    const s = storeFor(req);
+    const rcpt = req.headers["x-herald-rcpt-to"];
+    const raw = await readText(req);
+    if (typeof rcpt !== "string" || rcpt.trim() === "" || raw.length === 0) {
+      throw new HttpError(400, "invalid_request", "A raw message and at least one recipient (X-Herald-Rcpt-To) are required.");
+    }
+    const m = acceptInbound(s, raw, rcpt);
+    return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -1292,7 +1513,7 @@ const handle: Connect.NextHandleFunction = (req, res, next) => {
   setTimeout(() => {
     Promise.resolve()
       .then(() => fn([...match], req, url))
-      .then(([status, body, type]) => send(res, status, body, type))
+      .then(([status, body, type, headers]) => send(res, status, body, type, headers))
       .catch((e: unknown) => {
         if (e instanceof HttpError) send(res, e.status, { error: { code: e.code, message: e.message } });
         else send(res, 500, { error: { code: "mock_error", message: e instanceof Error ? e.message : "Mock failed" } });

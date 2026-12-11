@@ -687,7 +687,11 @@ follow the chart rules in system.md §3.4.
   delete project.
 - **Members** (v0.2): invite by email with a role, pending invites, change
   role, remove.
-- **Security** (v0.2): the user's password, TOTP 2FA, sessions with revoke;
+- **Security** (v0.2): the user's password (change, which signs out other
+  sessions), TOTP 2FA (enroll, confirm, recovery codes, disable), sessions
+  with revoke and their sign-in provenance (peer IP and user agent; the
+  provenance line is omitted for sessions that predate provenance) — all
+  shipped in the sidebar Security dialog until the Settings screen lands;
   SSO via OIDC in v1.0.
 - **Retention** (v0.2): raw inbound days, outbound body days, with what the
   sweeper will remove next.
@@ -708,8 +712,10 @@ follow the chart rules in system.md §3.4.
 emails (to, subject, time) and the rendered message with headers. Nothing
 here was delivered, and the page says so in its description.
 
-**Actions.** *Clear sandbox*, *Open as email* (goes to the email detail with
-the timeline).
+**Actions.** *Clear sandbox* (confirms first; `POST
+/v1/emails/clear-sandbox` hard-deletes the test-mode emails, recipients and
+idempotency records, and the event log keeps its `email.test` rows as the
+audit record), *Open as email* (goes to the email detail with the timeline).
 
 ### 3.19 Event log - v0.2 (proposal P4)
 

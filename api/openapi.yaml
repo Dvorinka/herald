@@ -180,6 +180,279 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /v1/me/totp:
+    post:
+      tags: [session]
+      operationId: enrollTotp
+      summary: Start authenticator-app enrollment for the signed-in user
+      description: >-
+        Generates a new base32 TOTP secret and stores it sealed as pending.
+        The secret and its otpauth:// URL are returned once; TOTP is not
+        enabled until `POST /v1/me/totp/confirm` proves the user can produce
+        a code from it. Starting enrollment again replaces the pending
+        secret. Returns `409 totp_enabled` when TOTP is already on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200":
+          description: Pending secret created; confirm it to enable TOTP
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpEnrollResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [session]
+      operationId: disableTotp
+      summary: Turn off authenticator-app TOTP for the signed-in user
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Clears the TOTP secret and every recovery code;
+        the user must enroll again to turn TOTP back on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "204": { description: TOTP disabled }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/confirm:
+    post:
+      tags: [session]
+      operationId: confirmTotp
+      summary: Confirm enrollment and enable authenticator-app TOTP
+      description: >-
+        Verifies a current code from the pending secret, enables TOTP, and
+        returns eight one-time recovery codes shown once. A wrong code is
+        `400 invalid_totp_code` and leaves enrollment pending.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: TOTP enabled; recovery codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: No enrollment is pending (`totp_not_enrolling`), or TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/recovery-codes:
+    post:
+      tags: [session]
+      operationId: regenerateTotpRecoveryCodes
+      summary: Replace the signed-in user's TOTP recovery codes
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Invalidates every previous recovery code and
+        returns eight new ones shown once.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: Recovery codes replaced; new codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions:
+    get:
+      tags: [session]
+      operationId: listMySessions
+      summary: List the signed-in user's live dashboard sessions
+      description: >-
+        Returns every session for the signed-in user that has not expired or
+        been revoked, newest first. The session making the request is marked
+        `current`, and each row carries the provenance recorded when it
+        signed in (peer IP and user agent; null for sessions created before
+        provenance was recorded). Session tokens are never part of the response.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionListResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions/{sessionId}:
+    delete:
+      tags: [session]
+      operationId: revokeMySession
+      summary: Revoke one of the signed-in user's sessions
+      description: >-
+        Revokes the named session when it belongs to the signed-in user;
+        an unknown or other user's session is `404 not_found`. Revoking the
+        current session also clears both cookies, like logout.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Session revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions/revoke-others:
+    post:
+      tags: [session]
+      operationId: revokeOtherSessions
+      summary: Revoke every other session of the signed-in user
+      description: >-
+        Revokes every live session of the signed-in user except the current
+        one, and answers how many were revoked.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200":
+          description: Other sessions revoked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RevokeOtherSessionsResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/me/password:
+    put:
+      tags: [session]
+      operationId: changePassword
+      summary: Change the signed-in user's password
+      description: >-
+        Requires the current password (`401 invalid_current_password` when it
+        does not match) and a new password of 12 to 1024 characters. Every
+        other session of the user is revoked, so other devices must sign in
+        again with the new password.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChangeRequest" }
+      responses:
+        "204": { description: Password changed }
+        "400":
+          description: The new password is not 12 to 1024 characters (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: The current password does not match (`invalid_current_password`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+
   /v1/me/preferences:
     get:
       tags: [session]
@@ -237,6 +510,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+
 
   /v1/members:
     get:
@@ -517,6 +791,7 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+
   /v1/instance/health:
     get:
       tags: [session]
@@ -753,6 +1028,33 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Email" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/emails/clear-sandbox:
+    post:
+      tags: [emails]
+      operationId: clearSandbox
+      summary: Delete every test-mode email in the project (clear the sandbox)
+      description: >-
+        Hard-deletes the emails accepted with test-mode keys (`mode=test`,
+        including fully suppressed test sends) and their recipients and
+        idempotency records in this project; live email is untouched. Rows in
+        the event log (such as `email.test`) are deliberately kept: events are
+        the immutable audit log, and webhook deliveries already fanned out
+        from them stay as delivered. Because an email's idempotency record
+        goes with it, the same `Idempotency-Key` can be reused after a clear
+        and creates a fresh sandbox email. Clearing an empty sandbox deletes
+        nothing and answers `deleted: 0`. Requires the `admin` scope of a live
+        key; a test-mode key answers `403 test_mode_forbidden`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClearSandboxResponse" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/emails/{id}/cancel:
@@ -2599,8 +2901,10 @@ components:
         totp_code:
           type: string
           writeOnly: true
-          pattern: "^[0-9]{6}$"
-          description: Current six-digit authenticator code, required when the account has TOTP enabled.
+          maxLength: 64
+          description: >-
+            Current six-digit authenticator code, or one unused recovery code,
+            required when the account has TOTP enabled.
 
     Me:
       type: object
@@ -2613,6 +2917,7 @@ components:
             id: { type: string }
             name: { type: string }
             email: { type: string, format: email }
+            totp_enabled: { type: boolean, description: Whether authenticator-app TOTP is enabled for this user }
         projects:
           type: array
           items: { $ref: "#/components/schemas/Project" }
@@ -2637,6 +2942,79 @@ components:
           type: string
           maxLength: 64
           description: IANA time zone name, or empty for the browser's zone
+
+    TotpEnrollResponse:
+      type: object
+      required: [secret, otpauth_url]
+      properties:
+        secret:
+          type: string
+          writeOnly: true
+          description: Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand.
+        otpauth_url:
+          type: string
+          description: otpauth:// URL carrying the same secret for QR-code enrollment.
+
+    TotpCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          writeOnly: true
+          maxLength: 64
+          description: Current six-digit authenticator code, or one unused recovery code.
+
+    TotpConfirmResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+          description: One-time recovery codes, shown once when TOTP is enabled or regenerated; herald stores only their hashes.
+
+    SessionInfo:
+      type: object
+      required: [id, created_at, expires_at, current]
+      properties:
+        id: { type: string, description: Session id (`ses_...`); never a session token }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, "null"], format: date-time, description: Last authenticated request, once known }
+        expires_at: { type: string, format: date-time }
+        current: { type: boolean, description: True for the session making the request }
+        ip_address: { type: [string, "null"], description: "TCP peer IP the session signed in from (a proxy's address when herald sits behind one); null for sessions created before provenance was recorded or with an unparseable peer address" }
+        user_agent: { type: [string, "null"], maxLength: 512, description: User-Agent header recorded at sign-in, truncated to 512 characters; null when the sign-in sent none or predates provenance }
+
+    SessionListResponse:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: { $ref: "#/components/schemas/SessionInfo" }
+
+    RevokeOtherSessionsResponse:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: { type: integer, minimum: 0, description: How many sessions were revoked }
+
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          writeOnly: true
+          maxLength: 1024
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 1024
+
+
 
     Project:
       type: object
@@ -2905,6 +3283,12 @@ components:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
         mode: { $ref: "#/components/schemas/Mode" }
+
+    ClearSandboxResponse:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer, description: Test-mode emails deleted from this project }
 
     BatchEmailItem:
       allOf:
