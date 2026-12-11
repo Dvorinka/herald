@@ -53,6 +53,9 @@ const usage = `usage:
   herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
+  herald import resend <slug> [--dry-run]
+                                  import domains from a Resend account (RESEND_API_KEY)
+  herald version                  print the binary version
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
   herald events tail [--subject ID] [--once]         follow the event log
@@ -122,6 +125,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
 		return initProject(ctx, args[1:], pool, stdout)
+	case "import":
+		return importResend(ctx, args[1:], cfg, store.New(pool), stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
