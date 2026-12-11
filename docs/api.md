@@ -157,7 +157,7 @@ than 100 items is rejected wholesale with `400 invalid_request`.
 The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
 `provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
 `template_id`/`template_version`/`variables` when the send used a template,
-`last_error` (the stored provider handoff error from the most recent failed attempt; null until the worker first claims the email and cleared on a successful handoff),
+`next_attempt_at` (the stored outbox due time for the next provider handoff, refreshed on each retryable failure), `last_error` (the stored provider handoff error from the most recent failed attempt; null until the worker first claims the email and cleared on a successful handoff),
 `attachments` metadata (filename, content type, size — never the content),
 `bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null; derived at read time from the latest `email.bounced` event, `suppressed` when a bounce suppression names that recipient),
 `body_retention_days` (the project's outbound retention window at read time)
@@ -224,7 +224,7 @@ Returns the stored RFC822 verbatim (`message/rfc822`).
 
 ### Inbound detail parts and attachment downloads
 
-`GET /v1/inbound/:id` carries the message's MIME tree in `parts` (path,
+`GET /v1/inbound/:id` carries `processed_at` (when the parser finished structuring the message; null until processed, and duplicates are never processed) and the message's MIME tree in `parts` (path,
 content type, decoded size, depth, filename), walked from the stored raw
 message at read time; when the sweeper has nulled the raw body the list is
 empty and `raw_present` is false. The same read derives the first

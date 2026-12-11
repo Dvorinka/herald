@@ -1837,6 +1837,13 @@ components:
             sent_at: { type: [string, "null"], format: date-time }
             provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
+            next_attempt_at:
+              type: string
+              format: date-time
+              description: >-
+                When the worker next attempts (or last scheduled) this email's
+                provider handoff; the stored outbox due time, refreshed on each
+                retryable failure.
             last_error:
               type: [string, "null"]
               description: >-
@@ -2315,6 +2322,13 @@ components:
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
+            processed_at:
+              type: [string, "null"]
+              format: date-time
+              description: >-
+                When the parser finished structuring this message (header and
+                MIME extraction). Null until processed; duplicates are never
+                processed.
             duplicate_of:
               type: [string, "null"]
               description: The canonical inbound message when this row is a stored shifted duplicate copy

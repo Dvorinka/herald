@@ -163,6 +163,7 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
         : null,
     recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
     attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    next_attempt_at: status === "delayed" ? iso(T0 + 8 * MIN) : iso(created),
     last_error:
       status === "failed"
         ? "MessageRejected: Email address is not verified."
@@ -424,6 +425,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     date: iso(at),
     size_bytes: Buffer.byteLength(raw) + 148_210,
     received_at: iso(at),
+    processed_at: iso(at + 1000),
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),

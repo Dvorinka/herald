@@ -60,6 +60,7 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 		duplicateOf = *m.DuplicateOf
 	}
 	out["duplicate_of"] = duplicateOf
+	out["processed_at"] = m.ProcessedAt
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["auth"] = gin.H{"spf": authSPF, "dkim": authDKIM, "dmarc": authDMARC}
 	out["parts"] = inboundPartsJSON(parts)

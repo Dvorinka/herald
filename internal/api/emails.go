@@ -150,6 +150,7 @@ func emailJSON(e store.Email) gin.H {
 	out["provider"] = e.Provider
 	out["provider_message_id"] = e.ProviderMessageID
 	out["last_error"] = e.LastError
+	out["next_attempt_at"] = e.NextAttemptAt
 	out["headers"] = headers
 	out["html"] = e.HTML
 	out["text"] = e.Text
