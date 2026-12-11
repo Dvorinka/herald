@@ -42,6 +42,43 @@ test("the sandbox refuses to show test mail in Live mode", async ({ page }) => {
   await expect(page.getByTestId("sandbox-list")).toBeVisible();
 });
 
+test("clearing the sandbox deletes its test mail and leaves live mail alone", async ({ page }) => {
+  // Northwind starts with an empty sandbox in the mock, so this test owns
+  // every row it clears and cannot race the seeded acme-billing sandbox.
+  const project = { "Herald-Project": "northwind", "Content-Type": "application/json" };
+  const subject = `Clear me ${Date.now()}`;
+  const live = await page.request.post("/v1/emails", {
+    headers: { ...project, Authorization: "Bearer hk_live_mock" },
+    data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject: "Keep me", text: "body" },
+  });
+  expect(live.ok()).toBeTruthy();
+  // SAFETY: the mock answers every accepted send with {id,status,mode}, and ok() passed above.
+  const liveBody = (await live.json()) as { id: string };
+  const testMail = await page.request.post("/v1/emails", {
+    headers: { ...project, Authorization: "Bearer hk_test_mock" },
+    data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject, text: "body" },
+  });
+  expect(testMail.ok()).toBeTruthy();
+  // SAFETY: same send response shape as above; ok() passed.
+  const testBody = (await testMail.json()) as { id: string };
+
+  await page.goto("/p/northwind/sandbox?mode=test");
+  await expect(page.getByTestId("sandbox-list")).toBeVisible();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(1);
+  await page.getByTestId("sandbox-clear").click();
+  const dialog = page.getByTestId("clear-sandbox");
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("clear-sandbox-confirm").click();
+  await expect(page.getByText("Sandbox is empty")).toBeVisible();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(0);
+
+  const after = await page.request.get("/v1/emails", { headers: { ...project, Authorization: "Bearer hk_live_mock" } });
+  // SAFETY: the list endpoint always answers {data:[{id,...}],next_cursor}; ids are read only for membership checks.
+  const list = (await after.json()) as { data: { id: string }[] };
+  expect(list.data.map((e) => e.id)).toContain(liveBody.id);
+  expect(list.data.map((e) => e.id)).not.toContain(testBody.id);
+});
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");

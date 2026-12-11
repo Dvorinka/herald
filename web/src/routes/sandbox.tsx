@@ -1,11 +1,14 @@
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
 
-import { useEmail, useEmails } from "@/api/queries";
+import { ApiError } from "@/api/client";
+import { useClearSandbox, useEmail, useEmails } from "@/api/queries";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { addressOf, formatDateTime, formatRelative } from "@/lib/format";
 import { useMode } from "@/lib/mode";
 import { useNow } from "@/lib/now";
@@ -13,6 +16,48 @@ import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 
 import { Preview } from "./email";
+
+/** Clear sandbox (ui.md section 3.18): confirmed hard delete of test-mode mail. */
+function ClearSandbox() {
+  const [open, setOpen] = useState(false);
+  const clear = useClearSandbox();
+  const go = async () => {
+    try {
+      const res = await clear.mutateAsync();
+      setOpen(false);
+      toast.success("Sandbox cleared", {
+        description: `${res.deleted} test-mode ${res.deleted === 1 ? "email" : "emails"} deleted. Live email is untouched.`,
+      });
+    } catch (err) {
+      toast.error("Not cleared", { description: err instanceof ApiError ? err.message : "The request failed." });
+    }
+  };
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)} data-testid="sandbox-clear">
+        <Trash2 />
+        Clear sandbox
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="clear-sandbox">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Clear the sandbox?</DialogTitle>
+            <DialogDescription>
+              herald deletes every test-mode email in this project, with their recipients and idempotency records. Live email is untouched, and the
+              event log keeps its record of what was accepted.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="danger" onClick={() => void go()} disabled={clear.isPending} data-testid="clear-sandbox-confirm">
+              {clear.isPending ? "Clearing" : "Clear sandbox"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
 
 /** Sandbox inbox (ui.md sections 1.3, 3.18): what test-mode sends would have delivered. */
 export default function Sandbox() {
@@ -48,6 +93,7 @@ export default function Sandbox() {
         sub="Nothing here was delivered. Test-mode sends are accepted and recorded, but never handed to a provider."
         actions={
           <>
+            {rows.length > 0 && <ClearSandbox />}
             <CurlButton path="/v1/emails?mode=test" />
             {e && (
               <Button variant="secondary" onClick={() => void navigate(`/p/${project}/emails/${e.id}?mode=test`)} data-testid="sandbox-open">

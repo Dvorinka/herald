@@ -290,6 +290,20 @@ const routes: Route[] = [
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
+  ["POST", /^\/v1\/emails\/clear-sandbox$/, (_m, req) => {
+    const s = storeFor(req);
+    const cleared = new Set(s.emails.filter((e) => e.mode === "test").map((e) => e.id));
+    s.emails = s.emails.filter((e) => e.mode !== "test");
+    for (const id of cleared) {
+      s.extraRecipients.delete(id);
+      s.outcomes.delete(id);
+    }
+    for (const [key, prior] of s.idempotency) {
+      if (cleared.has(prior.response.id)) s.idempotency.delete(key);
+    }
+    // Event rows stay: the audit log is kept, like the real store.
+    return [200, { deleted: cleared.size }];
+  }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, settle(s, find(s.emails, id, "email"))];

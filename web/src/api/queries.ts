@@ -96,6 +96,16 @@ export function useSendEmail() {
   });
 }
 
+/** Clear the sandbox: hard-delete this project's test-mode emails. */
+export function useClearSandbox() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/emails/clear-sandbox", { params: { header: scoped(p) } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
+  });
+}
+
 export function useInboundList(status?: Schemas["InboundStatus"]) {
   const p = useProject();
   return useInfiniteQuery({
