@@ -442,7 +442,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 **Triggered sends** (simple, not a workflow engine)
 - [x] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…
 - [x] Trigger rule = event name + optional filter + delay + template → one email
-- [ ] Contact timeline in UI: events received, emails sent, subscription changes — contact-events timeline shipped with the Contacts screen; sent emails join it pending
+- [ ] Contact timeline in UI: events received, emails sent, subscription changes — unified timeline API shipped; Contacts screen still shows contact events only, wiring pending
 
 **Tracking (off by default)**
 - [x] Open pixel and click redirect, per project opt-in, per message opt-out

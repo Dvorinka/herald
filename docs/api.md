@@ -426,6 +426,12 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
   prefetch that looks like a real client is counted as human. Tokens are signed
   and expire after 180 days
 
+- `GET /v1/contacts/:id/timeline?cursor=<cursor>&limit=<n>` — the contact's unified
+  timeline, newest first: contact-scoped events (app events, subscription changes,
+  lifecycle) merged with emails sent to the contact's address (`kind` is `event` or
+  `email`; email items carry sender/subject/current status). Cursor-paged with
+  `next_cursor`; open an email item for its own event-by-event timeline
+
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
