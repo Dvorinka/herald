@@ -143,6 +143,20 @@ func scanEvent(row pgx.Row) (Event, error) {
 	return e, nil
 }
 
+// GetEvent returns one event by id within the project, for deep links
+// past the newest page of the log.
+func (s *Store) GetEvent(ctx context.Context, projectID, eventID string) (Event, error) {
+	e, err := scanEvent(s.db.QueryRow(ctx, `SELECT id, type, subject_type, subject_id, data, created_at
+		FROM events WHERE project_id = $1 AND id = $2`, projectID, eventID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Event{}, ErrNotFound
+	}
+	if err != nil {
+		return Event{}, fmt.Errorf("read event: %w", err)
+	}
+	return e, nil
+}
+
 // ListEventsAfter returns up to limit events oldest first with id > after
 // (all of them when after is empty), for the SSE stream's poll loop. The
 // typ filter keeps the ListEvents `prefix.*` shape. An after id the project

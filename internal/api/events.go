@@ -140,6 +140,21 @@ func (h *handlers) streamEvents(c *gin.Context) {
 	}
 }
 
+// getEvent returns one event by id, for deep links (the dashboard Event
+// log inspector opens by id, past the loaded newest page).
+func (h *handlers) getEvent(c *gin.Context) {
+	e, err := h.store.GetEvent(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no event with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the event. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, eventJSON(e))
+}
+
 // listEventDeliveries is ui.md 3.19: the deliveries one event caused,
 // across every endpoint it fanned out to.
 func (h *handlers) listEventDeliveries(c *gin.Context) {
@@ -166,5 +181,6 @@ func (h *handlers) listEventDeliveries(c *gin.Context) {
 func (h *handlers) registerEventRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/events", need(apikey.Read), h.listEvents)
 	v1.GET("/events/stream", need(apikey.Read), h.streamEvents)
+	v1.GET("/events/:id", need(apikey.Read), h.getEvent)
 	v1.GET("/events/:id/deliveries", need(apikey.Read), h.listEventDeliveries)
 }
