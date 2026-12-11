@@ -9,6 +9,7 @@
 //	herald config check             validate env config (no database needed)
 //	herald send --from .. --to ..   queue one email via the API (HERALD_API_URL, HERALD_API_KEY)
 //	herald events tail [--subject]  follow the event log
+//	herald webhooks replay <id>     replay matching deliveries in bulk
 //
 // Configuration comes from the environment; see .env.example.
 package main
@@ -55,14 +56,17 @@ const usage = `usage:
   herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
-  herald storage-migrate [dry-run] move bytea bodies (inbound raw, attachments) to the S3 store
+  herald storage-migrate [dry-run]          move bytea bodies (inbound raw, attachments) to the S3 store
+  herald storage-migrate reverse [dry-run]  move object-backed bodies back to bytea (then delete the objects)
+  herald storage-migrate forward [dry-run]  same as the plain form
   herald import resend <slug> [--dry-run]
                                   import domains from a Resend account (RESEND_API_KEY)
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
-  herald events tail [--subject ID] [--once]         follow the event log
+  herald events tail [--subject ID] [--type T] [--once]   follow the event log (SSE stream)
   herald keys list|create --name N --scopes S|revoke ID   manage API keys
   herald replay <delivery-id>       re-queue a webhook delivery
+  herald webhooks replay <endpoint-id> [--status failed] [--after RFC3339] [--before RFC3339] [--dry-run]   replay matching deliveries in bulk
   herald version                  print the binary version`
 
 func main() {
@@ -98,6 +102,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return keysCLI(ctx, args[1:], getenv, stdout, nil)
 	case "replay":
 		return replayCLI(ctx, args[1:], getenv, stdout, nil)
+	case "webhooks":
+		return webhooksCLI(ctx, args[1:], getenv, stdout, nil)
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {
@@ -166,11 +172,25 @@ func blobStore(cfg config) (blobstore.Store, error) {
 }
 
 func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	reverse := false
+	seenDirection := false
 	dryRun := false
 	for _, a := range args {
-		if a == "dry-run" {
+		switch a {
+		case "reverse":
+			if seenDirection {
+				return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
+			}
+			seenDirection = true
+			reverse = true
+		case "forward":
+			if seenDirection {
+				return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
+			}
+			seenDirection = true
+		case "dry-run":
 			dryRun = true
-		} else {
+		default:
 			return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
 		}
 	}
@@ -179,15 +199,27 @@ func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpoo
 		return err
 	}
 	if blobs == nil {
+		if reverse {
+			return errors.New("HERALD_STORAGE=s3 (with bucket and credentials) is required to restore bodies from object storage")
+		}
 		return errors.New("HERALD_STORAGE=s3 (with bucket and credentials) is required to migrate bodies to object storage")
 	}
-	res, err := store.New(pool).MigrateBlobs(ctx, blobs, dryRun)
-	if err != nil {
-		return err
-	}
+	st := store.New(pool)
 	verb := "migrated"
 	if dryRun {
 		verb = "would migrate"
+	}
+	if reverse {
+		res, err := st.RestoreBlobs(ctx, blobs, dryRun)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s %d inbound raw bodies and %d attachment bodies from object storage back to bytea (%d skipped)\n", verb, res.Inbound, res.Attachments, res.Skipped)
+		return nil
+	}
+	res, err := st.MigrateBlobs(ctx, blobs, dryRun)
+	if err != nil {
+		return err
 	}
 	fmt.Fprintf(stdout, "%s %d inbound raw bodies and %d attachment bodies to object storage (%d skipped)\n", verb, res.Inbound, res.Attachments, res.Skipped)
 	return nil

@@ -347,7 +347,7 @@ canvas.dither { display: block; color: var(--fg); }
   .topbar { padding: 0 var(--space-2); }
   .topbar .menu-btn { display: inline-flex; }
   .topbar .crumbs .hide-sm, .topbar .crumbs .sep { display: none; }
-  .topbar-actions .seg, .topbar-actions .hide-sm { display: none; }
+  .topbar-actions .hide-sm { display: none; }
   .main-inner { padding: var(--space-6) var(--gutter) var(--space-12); }
   .page-head { flex-wrap: wrap; align-items: flex-start; margin-bottom: var(--space-6); }
   .page-head h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
@@ -370,6 +370,8 @@ canvas.dither { display: block; color: var(--fg); }
   .table-stack td[data-sm="hide"] { display: none; }
   .table-stack td[data-sm="end"] { text-align: right; color: var(--fg-subtle); font-size: var(--text-sm); }
   .table-stack tbody tr[aria-selected="true"] td:first-child { box-shadow: none; }
+  .event-log td[data-label="Summary"] { grid-column: 1 / -1; }
+  .event-log td[data-label="Event"], .event-log td[data-label="Subject"], .event-log td[data-label="Summary"] { white-space: normal; overflow: visible; }
   .ev { grid-template-columns: 24px minmax(0, 1fr); }
   .ev .when { grid-column: 2; text-align: left; order: -1; }
   .filterbar .search { flex-basis: 100%; max-width: none; }

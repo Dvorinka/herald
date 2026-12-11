@@ -180,6 +180,279 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /v1/me/totp:
+    post:
+      tags: [session]
+      operationId: enrollTotp
+      summary: Start authenticator-app enrollment for the signed-in user
+      description: >-
+        Generates a new base32 TOTP secret and stores it sealed as pending.
+        The secret and its otpauth:// URL are returned once; TOTP is not
+        enabled until `POST /v1/me/totp/confirm` proves the user can produce
+        a code from it. Starting enrollment again replaces the pending
+        secret. Returns `409 totp_enabled` when TOTP is already on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200":
+          description: Pending secret created; confirm it to enable TOTP
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpEnrollResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [session]
+      operationId: disableTotp
+      summary: Turn off authenticator-app TOTP for the signed-in user
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Clears the TOTP secret and every recovery code;
+        the user must enroll again to turn TOTP back on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "204": { description: TOTP disabled }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/confirm:
+    post:
+      tags: [session]
+      operationId: confirmTotp
+      summary: Confirm enrollment and enable authenticator-app TOTP
+      description: >-
+        Verifies a current code from the pending secret, enables TOTP, and
+        returns eight one-time recovery codes shown once. A wrong code is
+        `400 invalid_totp_code` and leaves enrollment pending.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: TOTP enabled; recovery codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: No enrollment is pending (`totp_not_enrolling`), or TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/recovery-codes:
+    post:
+      tags: [session]
+      operationId: regenerateTotpRecoveryCodes
+      summary: Replace the signed-in user's TOTP recovery codes
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Invalidates every previous recovery code and
+        returns eight new ones shown once.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: Recovery codes replaced; new codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions:
+    get:
+      tags: [session]
+      operationId: listMySessions
+      summary: List the signed-in user's live dashboard sessions
+      description: >-
+        Returns every session for the signed-in user that has not expired or
+        been revoked, newest first. The session making the request is marked
+        `current`, and each row carries the provenance recorded when it
+        signed in (peer IP and user agent; null for sessions created before
+        provenance was recorded). Session tokens are never part of the response.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionListResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions/{sessionId}:
+    delete:
+      tags: [session]
+      operationId: revokeMySession
+      summary: Revoke one of the signed-in user's sessions
+      description: >-
+        Revokes the named session when it belongs to the signed-in user;
+        an unknown or other user's session is `404 not_found`. Revoking the
+        current session also clears both cookies, like logout.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Session revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions/revoke-others:
+    post:
+      tags: [session]
+      operationId: revokeOtherSessions
+      summary: Revoke every other session of the signed-in user
+      description: >-
+        Revokes every live session of the signed-in user except the current
+        one, and answers how many were revoked.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200":
+          description: Other sessions revoked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RevokeOtherSessionsResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/me/password:
+    put:
+      tags: [session]
+      operationId: changePassword
+      summary: Change the signed-in user's password
+      description: >-
+        Requires the current password (`401 invalid_current_password` when it
+        does not match) and a new password of 12 to 1024 characters. Every
+        other session of the user is revoked, so other devices must sign in
+        again with the new password.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChangeRequest" }
+      responses:
+        "204": { description: Password changed }
+        "400":
+          description: The new password is not 12 to 1024 characters (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: The current password does not match (`invalid_current_password`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+
   /v1/me/preferences:
     get:
       tags: [session]
@@ -237,6 +510,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+
 
   /v1/members:
     get:
@@ -517,6 +791,7 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+
   /v1/instance/health:
     get:
       tags: [session]
@@ -565,7 +840,13 @@ paths:
       tags: [emails]
       operationId: listEmails
       summary: Sent and scheduled emails, newest first
-      description: Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+      description: >-
+        Filters combine with AND. `status`, `tag`, `to`, `after` and `before`
+        are exact v0.1 filters; `q` remains a simple substring search. `mode`
+        (v0.2) selects live or test-mode email; omitted means live email only,
+        `mode=test` is the sandbox inbox, and `mode=live` is the same as
+        omitted. Test-mode email is accepted and evented but never handed to
+        a provider.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -604,6 +885,13 @@ paths:
           in: query
           description: Matches recipient, sender, subject, tag value, herald id or provider message id.
           schema: { type: string, maxLength: 200 }
+        - name: mode
+          in: query
+          description: >-
+            `live` (the default when omitted) lists only email sent with live
+            keys. `test` lists the sandbox: email accepted with a test-mode
+            key (`hk_test_...`), recorded and evented but never delivered.
+          schema: { $ref: "#/components/schemas/Mode" }
       responses:
         "200":
           description: OK
@@ -624,13 +912,18 @@ paths:
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
-        `DKIM-Signature`). An attachment sent by `url` is fetched once at
-        acceptance (10 second timeout, at most 5 redirects, http/https only,
-        SSRF-guarded like webhook URLs); the fetched bytes are stored with
-        the email, so later sends and idempotent replays never refetch. A
-        blocked or invalid `url` fails with `400 invalid_attachment_url`; an
-        origin error, timeout or non-2xx response fails with
-        `502 attachment_fetch_failed` and creates no email.
+        `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the
+        email is still validated, suppression-checked, persisted and evented
+        (`email.test`), but it is never handed to a provider: the response
+        status is `test` and the email appears only in the sandbox
+        (`GET /v1/emails?mode=test`). An attachment sent by `url` is fetched
+        once at acceptance (10 second timeout, at most 5 redirects,
+        http/https only, SSRF-guarded like webhook URLs); the fetched bytes
+        are stored with the email, so later sends and idempotent replays
+        never refetch. A blocked or invalid `url` fails with
+        `400 invalid_attachment_url`; an origin error, timeout or non-2xx
+        response fails with `502 attachment_fetch_failed` and creates no
+        email.
         `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
         list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
         (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
@@ -737,6 +1030,33 @@ paths:
               schema: { $ref: "#/components/schemas/Email" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/emails/clear-sandbox:
+    post:
+      tags: [emails]
+      operationId: clearSandbox
+      summary: Delete every test-mode email in the project (clear the sandbox)
+      description: >-
+        Hard-deletes the emails accepted with test-mode keys (`mode=test`,
+        including fully suppressed test sends) and their recipients and
+        idempotency records in this project; live email is untouched. Rows in
+        the event log (such as `email.test`) are deliberately kept: events are
+        the immutable audit log, and webhook deliveries already fanned out
+        from them stay as delivered. Because an email's idempotency record
+        goes with it, the same `Idempotency-Key` can be reused after a clear
+        and creates a fresh sandbox email. Clearing an empty sandbox deletes
+        nothing and answers `deleted: 0`. Requires the `admin` scope of a live
+        key; a test-mode key answers `403 test_mode_forbidden`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClearSandboxResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails/{id}/cancel:
     post:
       tags: [emails]
@@ -790,6 +1110,195 @@ paths:
               schema: { $ref: "#/components/schemas/EventList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/events/stream:
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: Live stream of project events over Server-Sent Events
+      description: >-
+        Streams events created after the connection opens (or after `after`,
+        on reconnect) as SSE frames, oldest first. Each frame carries the
+        event id, the event type as its SSE event name, and one `data:` line
+        holding the same JSON row `GET /v1/events` returns. `: heartbeat`
+        comments keep idle connections visible. The stream closes when the
+        client disconnects; resume with `after` set to the last frame's id.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: type
+          in: query
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like `GET /v1/events`
+          schema: { type: string }
+        - name: subject_id
+          in: query
+          schema: { type: string }
+        - name: after
+          in: query
+          description: Resume after this event id (exclusive, oldest first). Omit to stream only events created after connecting. An id unknown to this project answers `400 invalid_cursor` before the stream starts.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK, a never-ending `text/event-stream` of event frames
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources:
+    get:
+      tags: [inbound sources]
+      operationId: listInboundSources
+      summary: Inbound sources in this project, without their secrets
+      description: Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inbound sources]
+      operationId: createInboundSource
+      summary: Create an inbound source
+      description: Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInboundSourceRequest" }
+      responses:
+        "201":
+          description: Created; a push source's `token` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateInboundSourceResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/events/{id}/deliveries:
+    get:
+      tags: [events]
+      operationId: listEventDeliveries
+      summary: Webhook deliveries one event caused, newest first
+      description: >-
+        Every webhook delivery fanned out for this event, across all
+        endpoints in the project. An event id unknown to this project
+        answers `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}:
+    get:
+      tags: [inbound sources]
+      operationId: getInboundSource
+      summary: One inbound source, without its secrets
+      description: Requires the `read` scope. Unknown and foreign-project ids are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSource" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [inbound sources]
+      operationId: updateInboundSource
+      summary: Update an inbound source
+      description: Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets; sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInboundSourceRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSource" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inbound sources]
+      operationId: deleteInboundSource
+      summary: Delete an inbound source
+      description: Requires the `admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/rotate-token:
+    post:
+      tags: [inbound sources]
+      operationId: rotateInboundSourceToken
+      summary: Replace a push source's token
+      description: Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceTokenResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/push:
+    post:
+      tags: [inbound sources]
+      operationId: pushToInboundSource
+      summary: Push a raw message through one push source
+      description: Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
+      x-herald-since: v0.2
+      security:
+        - inboundSourceToken: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          message/rfc822:
+            schema: { type: string }
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptInboundRequest" }
+      responses:
+        "202":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound:
     get:
       tags: [inbound]
@@ -820,7 +1329,16 @@ paths:
       tags: [inbound]
       operationId: acceptInbound
       summary: Accept a raw RFC 822 message pushed by an inbound source
-      description: Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
+      description: >-
+        Raw bytes are committed before herald answers 202. `message/rfc822`
+        takes the raw body and comma-separated envelope recipients in
+        `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry
+        is deduplicated by SHA-256. A transport-shifted copy is stored as a
+        duplicate only when its Message-ID and its end-to-end content
+        fingerprint both match; distinct content under the same Message-ID is
+        accepted as new mail. Requires a live key (v0.2); a test-mode key is
+        refused with `403 test_mode_forbidden`, so sandbox credentials cannot
+        inject mail into the live inbound log.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -841,6 +1359,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound/reprocess:
+    post:
+      tags: [inbound]
+      operationId: bulkReprocessInbound
+      summary: Reprocess every message matching a status filter, oldest first, up to 100 per call
+      description: The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkReprocessInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound/{id}:
@@ -1367,6 +1907,63 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/webhook-endpoints/{id}/replay:
+    post:
+      tags: [webhooks]
+      operationId: replayWebhookEndpointDeliveries
+      summary: Replay matching deliveries to one endpoint, in bulk
+      description: >-
+        Resets every delivery to this endpoint that matches the filter to
+        `pending` due now, oldest first, at most 100 per call, so a broken
+        stretch can be re-sent after the endpoint is fixed. `after` is
+        inclusive and `before` exclusive, both on the delivery's
+        `created_at`. With `dry_run` set, nothing is replayed and the
+        response only previews how many deliveries match. Requires the
+        `admin` scope. An endpoint id unknown to this project answers
+        `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkWebhookReplayRequest" }
+      responses:
+        "200":
+          description: Dry-run preview; nothing was replayed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkWebhookReplayResult" }
+        "202":
+          description: Accepted; the matched deliveries are pending again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkWebhookReplayResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/webhook-deliveries/{id}:
+    get:
+      tags: [webhooks]
+      operationId: getWebhookDelivery
+      summary: One webhook delivery by id
+      description: >-
+        The delivery with this id in the caller's project, with its attempt
+        ladder, request body and last response. An id unknown to this
+        project answers `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDelivery" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-deliveries/{id}/replay:
     post:
       tags: [webhooks]
@@ -1404,7 +2001,14 @@ paths:
       tags: [api keys]
       operationId: createApiKey
       summary: Create an API key
-      description: Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+      description: >-
+        Requires the `admin` scope of a live key. The plaintext key is
+        returned only in this response; herald stores only its SHA-256 hash.
+        `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends
+        with it are accepted, evented and kept in the sandbox
+        (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage
+        API keys or push inbound mail (`403 test_mode_forbidden`). Omitting
+        `mode` mints a live key.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1433,47 +2037,6 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Revoked }
-        default: { $ref: "#/components/responses/Error" }
-
-  /v1/settings/retention:
-    get:
-      tags: [settings]
-      operationId: getRetentionSettings
-      summary: This project's retention windows
-      description: >-
-        Requires the `admin` scope. Defaults are 90 days for raw inbound and
-        30 days for outbound bodies; a nightly sweeper nulls bodies older
-        than these windows and keeps metadata and events. `0` expires bodies
-        on the next sweep.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
-        default: { $ref: "#/components/responses/Error" }
-    patch:
-      tags: [settings]
-      operationId: updateRetentionSettings
-      summary: Change this project's retention windows
-      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
   /feedback/ses:
@@ -2135,13 +2698,53 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/retention:
+    get:
+      tags: [settings]
+      operationId: getRetentionSettings
+      summary: This project's retention windows
+      description: >-
+        Requires the `admin` scope. Defaults are 90 days for raw inbound and
+        30 days for outbound bodies; a nightly sweeper nulls bodies older
+        than these windows and keeps metadata and events. `0` expires bodies
+        on the next sweep.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateRetentionSettings
+      summary: Change this project's retention windows
+      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
     apiKey:
       type: http
       scheme: bearer
-      description: An API key, `hk_...`, scoped with `send`, `read`, `inbound` or `admin`.
+      description: An API key, `hk_live_...` or a test-mode `hk_test_...` (v0.2), scoped with `send`, `read`, `inbound` or `admin`.
     session:
       type: apiKey
       in: cookie
@@ -2298,8 +2901,10 @@ components:
         totp_code:
           type: string
           writeOnly: true
-          pattern: "^[0-9]{6}$"
-          description: Current six-digit authenticator code, required when the account has TOTP enabled.
+          maxLength: 64
+          description: >-
+            Current six-digit authenticator code, or one unused recovery code,
+            required when the account has TOTP enabled.
 
     Me:
       type: object
@@ -2312,6 +2917,7 @@ components:
             id: { type: string }
             name: { type: string }
             email: { type: string, format: email }
+            totp_enabled: { type: boolean, description: Whether authenticator-app TOTP is enabled for this user }
         projects:
           type: array
           items: { $ref: "#/components/schemas/Project" }
@@ -2336,6 +2942,79 @@ components:
           type: string
           maxLength: 64
           description: IANA time zone name, or empty for the browser's zone
+
+    TotpEnrollResponse:
+      type: object
+      required: [secret, otpauth_url]
+      properties:
+        secret:
+          type: string
+          writeOnly: true
+          description: Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand.
+        otpauth_url:
+          type: string
+          description: otpauth:// URL carrying the same secret for QR-code enrollment.
+
+    TotpCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          writeOnly: true
+          maxLength: 64
+          description: Current six-digit authenticator code, or one unused recovery code.
+
+    TotpConfirmResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+          description: One-time recovery codes, shown once when TOTP is enabled or regenerated; herald stores only their hashes.
+
+    SessionInfo:
+      type: object
+      required: [id, created_at, expires_at, current]
+      properties:
+        id: { type: string, description: Session id (`ses_...`); never a session token }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, "null"], format: date-time, description: Last authenticated request, once known }
+        expires_at: { type: string, format: date-time }
+        current: { type: boolean, description: True for the session making the request }
+        ip_address: { type: [string, "null"], description: "TCP peer IP the session signed in from (a proxy's address when herald sits behind one); null for sessions created before provenance was recorded or with an unparseable peer address" }
+        user_agent: { type: [string, "null"], maxLength: 512, description: User-Agent header recorded at sign-in, truncated to 512 characters; null when the sign-in sent none or predates provenance }
+
+    SessionListResponse:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: { $ref: "#/components/schemas/SessionInfo" }
+
+    RevokeOtherSessionsResponse:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: { type: integer, minimum: 0, description: How many sessions were revoked }
+
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          writeOnly: true
+          maxLength: 1024
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 1024
+
+
 
     Project:
       type: object
@@ -2469,16 +3148,25 @@ components:
                 properties:
                   start: { type: string, format: date-time }
 
+    Mode:
+      type: string
+      enum: [live, test]
+      description: >-
+        `live` is real mail. `test` (v0.2) is accepted and evented but never
+        delivered; sends keep it in the sandbox, keys carry it as the
+        `hk_test_` prefix.
+
     EmailStatus:
       type: string
-      enum: [scheduled, queued, sending, sent, delayed, delivered, bounced, complained, failed, suppressed, canceled]
+      enum: [scheduled, queued, sending, sent, delayed, delivered, bounced, complained, failed, suppressed, canceled, test]
 
     EmailSummary:
       type: object
-      required: [id, status, from, to, subject, tags, created_at]
+      required: [id, status, mode, from, to, subject, tags, created_at]
       properties:
         id: { type: string, examples: [em_01JE6X2M8Q] }
         status: { $ref: "#/components/schemas/EmailStatus" }
+        mode: { $ref: "#/components/schemas/Mode" }
         from: { type: string }
         to: { type: array, items: { type: string } }
         subject: { type: string }
@@ -2590,10 +3278,17 @@ components:
 
     SendEmailResponse:
       type: object
-      required: [id, status]
+      required: [id, status, mode]
       properties:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
+        mode: { $ref: "#/components/schemas/Mode" }
+
+    ClearSandboxResponse:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer, description: Test-mode emails deleted from this project }
 
     BatchEmailItem:
       allOf:
@@ -2675,6 +3370,83 @@ components:
     SuppressionType:
       type: string
       enum: [bounce, complaint, manual]
+
+    InboundSourceType:
+      type: string
+      enum: [push, smtp, provider, imap]
+
+    InboundSourceCredentials:
+      type: object
+      description: Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned.
+      properties:
+        password: { type: string, maxLength: 512 }
+        api_key: { type: string, maxLength: 512 }
+        signing_secret: { type: string, maxLength: 512 }
+
+    InboundSource:
+      type: object
+      required: [id, name, type, enabled, credentials_set, cursor, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: ["string", "null"] }
+        enabled: { type: boolean }
+        host: { type: ["string", "null"] }
+        port: { type: ["integer", "null"] }
+        username: { type: ["string", "null"] }
+        credentials_set: { type: boolean }
+        token_prefix: { type: ["string", "null"], description: Display prefix of a push source's token; the token itself is never returned after creation or rotation }
+        cursor: { type: string, description: The transport's resume position, owned by the transport }
+        last_used_at: { type: ["string", "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    InboundSourceList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundSource" } }
+
+    CreateInboundSourceRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: string }
+        enabled: { type: boolean }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512 }
+        credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    CreateInboundSourceResponse:
+      allOf:
+        - $ref: "#/components/schemas/InboundSource"
+        - type: object
+          required: [token]
+          properties:
+            token: { type: ["string", "null"], description: A push source's token, shown once; null for other source types }
+
+    UpdateInboundSourceRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: string, description: Empty string unbinds the source from its domain }
+        enabled: { type: boolean }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512 }
+        credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    InboundSourceTokenResponse:
+      type: object
+      required: [token, token_prefix]
+      properties:
+        token: { type: string, description: Shown once }
+        token_prefix: { type: string }
 
     Suppression:
       type: object
@@ -2776,11 +3548,12 @@ components:
 
     ApiKey:
       type: object
-      required: [id, name, prefix, scopes, created_at]
+      required: [id, name, prefix, scopes, mode, created_at]
       properties:
         id: { type: string }
         name: { type: string }
         prefix: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
         scopes: { type: array, items: { type: string, enum: [send, read, inbound, admin] } }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
@@ -2798,6 +3571,13 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
         scopes: { type: array, minItems: 1, items: { type: string, enum: [send, read, inbound, admin] } }
+        mode:
+          allOf:
+            - $ref: "#/components/schemas/Mode"
+          default: live
+          description: >-
+            `test` mints a test-mode key (`hk_test_...`); omitted or `live`
+            mints a live key.
 
     CreateApiKeyResponse:
       allOf:
@@ -2863,6 +3643,7 @@ components:
         - email.complained
         - email.failed
         - email.suppressed
+        - email.test
         - email.canceled
         - inbound.received
         - inbound.stored
@@ -3000,6 +3781,21 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+
+    BulkReprocessInboundRequest:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/InboundStatus"
+          description: Only messages with this status are reprocessed. Defaults to `failed`.
+
+    BulkReprocessInboundResponse:
+      type: object
+      required: [matched, reprocessed, results]
+      properties:
+        matched: { type: integer, description: Messages in this project matching the filter when the call started }
+        reprocessed: { type: integer, description: Messages reparsed by this call (at most 100, oldest first) }
+        results: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
 
     DomainStatus:
       type: string
@@ -3230,6 +4026,22 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } }
         next_cursor: { type: [string, "null"] }
+
+    BulkWebhookReplayRequest:
+      type: object
+      properties:
+        after: { type: string, format: date-time, description: Only deliveries created at or after this instant }
+        before: { type: string, format: date-time, description: Only deliveries created before this instant }
+        status: { type: string, enum: [delivered, retrying, failed, pending], description: Only deliveries in this status; omit to match every status }
+        dry_run: { type: boolean, default: false, description: Preview the match count without replaying anything }
+
+    BulkWebhookReplayResult:
+      type: object
+      required: [matched, replayed, truncated]
+      properties:
+        matched: { type: integer, description: Deliveries matching the filter, before the per-call cap }
+        replayed: { type: integer, description: Deliveries reset to pending by this call (0 for a dry run) }
+        truncated: { type: boolean, description: More deliveries matched than one call replays; repeat the call to drain the rest }
 
     ResendError:
       type: object
