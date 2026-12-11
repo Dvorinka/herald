@@ -43,6 +43,20 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
   expect((await download).suggestedFilename()).toBe("in_5Tg8wQ2nHk3c.eml");
 });
 
+test("the raw viewer wraps and jumps to a line, and the aside lists all fields", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.getByText("utf-8").first()).toBeVisible();
+  await page.getByTestId("inbound-all-fields").click();
+  await expect(page.getByText("Envelope recipients")).toBeVisible();
+  await expect(page.getByText("push")).toBeVisible();
+  await page.getByTestId("tab-raw").click();
+  await page.getByTestId("raw-wrap").click();
+  await expect(page.getByTestId("raw-wrap")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("raw-goto-input").fill("5");
+  await page.getByTestId("raw-goto").click();
+  await expect(page.locator("#raw-line-5 .hl")).toContainText("Authentication-Results");
+});
+
 test("reprocessing malformed bytes says it still fails", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await page.getByTestId("reprocess").click();
