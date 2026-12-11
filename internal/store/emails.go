@@ -52,6 +52,9 @@ type Email struct {
 	TemplateVersion   *int
 	Variables         map[string]string
 	Attachments       []Attachment
+	// IdempotencyKey is the send key recorded for this email, when the
+	// send carried one and it has not expired. Detail reads only.
+	IdempotencyKey *string
 }
 
 type CreateEmailInput struct {
@@ -464,6 +467,13 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 	e.Attachments, err = s.emailAttachments(ctx, emailID)
 	if err != nil {
 		return Email{}, err
+	}
+	var idemKey string
+	err = s.db.QueryRow(ctx, `SELECT key FROM idempotency_keys WHERE project_id = $1 AND email_id = $2 LIMIT 1`, projectID, emailID).Scan(&idemKey)
+	if err == nil {
+		e.IdempotencyKey = &idemKey
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, fmt.Errorf("read idempotency key: %w", err)
 	}
 	return e, nil
 }

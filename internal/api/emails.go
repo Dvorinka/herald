@@ -169,6 +169,19 @@ func emailJSON(e store.Email) gin.H {
 		recipients = append(recipients, gin.H{"kind": r.Kind, "address": r.Address, "status": r.Status})
 	}
 	out["recipients"] = recipients
+	out["attempts"] = e.Attempts
+	out["idempotency_key"] = e.IdempotencyKey
+	size := int64(0)
+	if e.HTML != nil {
+		size += int64(len(*e.HTML))
+	}
+	if e.Text != nil {
+		size += int64(len(*e.Text))
+	}
+	for _, a := range e.Attachments {
+		size += a.SizeBytes
+	}
+	out["size_bytes"] = size
 	out["bounce"] = nil
 	return out
 }
