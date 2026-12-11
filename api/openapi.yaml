@@ -1030,6 +1030,33 @@ paths:
               schema: { $ref: "#/components/schemas/Email" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/emails/clear-sandbox:
+    post:
+      tags: [emails]
+      operationId: clearSandbox
+      summary: Delete every test-mode email in the project (clear the sandbox)
+      description: >-
+        Hard-deletes the emails accepted with test-mode keys (`mode=test`,
+        including fully suppressed test sends) and their recipients and
+        idempotency records in this project; live email is untouched. Rows in
+        the event log (such as `email.test`) are deliberately kept: events are
+        the immutable audit log, and webhook deliveries already fanned out
+        from them stay as delivered. Because an email's idempotency record
+        goes with it, the same `Idempotency-Key` can be reused after a clear
+        and creates a fresh sandbox email. Clearing an empty sandbox deletes
+        nothing and answers `deleted: 0`. Requires the `admin` scope of a live
+        key; a test-mode key answers `403 test_mode_forbidden`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClearSandboxResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails/{id}/cancel:
     post:
       tags: [emails]
@@ -3256,6 +3283,12 @@ components:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
         mode: { $ref: "#/components/schemas/Mode" }
+
+    ClearSandboxResponse:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer, description: Test-mode emails deleted from this project }
 
     BatchEmailItem:
       allOf:

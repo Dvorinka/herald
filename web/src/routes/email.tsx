@@ -110,7 +110,7 @@ function Diagnosis({ e, events }: { e: Email; events: Ev[] }) {
   return null;
 }
 
-function Preview({ e }: { e: Email }) {
+export function Preview({ e }: { e: Email }) {
   const [part, setPart] = useState<"html" | "text">(e.html ? "html" : "text");
   const [width, setWidth] = useState<"desktop" | "mobile">("desktop");
   // No scripts, no same origin, no remote loads: the email cannot reach out.

@@ -346,6 +346,25 @@ it, and a future `scheduled_at` does not queue it either. If every recipient
 is suppressed the status is `suppressed` instead, with `mode` still `test`.
 Sandbox mail is read with `GET /v1/emails?mode=test`; the default list and
 `mode=live` exclude it, while `GET /v1/emails/:id` returns it with its mode.
+The dashboard's Live/Test topbar switch selects between the two lists
+(`?mode=test` in the page URL, a hatched band under the topbar while active),
+and its Sandbox screen is the `mode=test` inbox: the list on the left, the
+rendered message and headers on the right, with *Open as email* for the full
+timeline.
+
+`POST /v1/emails/clear-sandbox` empties the sandbox: it hard-deletes this
+project's test-mode emails (including fully suppressed test sends) with their
+recipients and idempotency records, and answers `{ "deleted": <count> }`
+(`0` when the sandbox is already empty). Live email is untouched, and the
+event log rows (`email.test` and friends) are deliberately kept — events are
+the immutable audit log, and webhook deliveries already fanned out from them
+stay as delivered. Because an idempotency record goes with its email,
+reusing the same `Idempotency-Key` after a clear creates a fresh sandbox
+email. The Sandbox screen's *Clear sandbox* action is this call, behind a
+confirmation. It requires the `admin` scope of a live key.
+
+Test-mode keys keep their scopes for sending and reading, but they cannot
+manage API keys, push inbound mail or clear the sandbox: all answer
 Test-mode keys keep their scopes for sending and reading, but they cannot
 manage API keys or push inbound mail: both answer
 `403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or

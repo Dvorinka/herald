@@ -402,6 +402,7 @@ test, 14-day Invico run on the tagged release).
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
+- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test`, with the dashboard Live/Test switch (`?mode=test`, hatched test band) and Sandbox screen against it (see §6)
 - [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test` (the dashboard Live/Test switch and sandbox screen follow against this API, see §6)
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
@@ -548,7 +549,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
 | **Settings** | Project, members & roles, account security (password, sessions with sign-in provenance), retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
-| **Sandbox** | Test-mode inbox showing what would have been sent | v0.2 |
+| **Sandbox** | Test-mode inbox showing what would have been sent, with clear | v0.2 |
 | **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |
 
 ---
