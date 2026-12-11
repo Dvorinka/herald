@@ -116,7 +116,13 @@ payloads carry the full event fields.
 
 ## Suppressions
 
-- `GET /v1/suppressions?type=bounce|complaint|manual`
+- `GET /v1/suppressions?type=bounce|complaint|manual` — JSON list, newest
+  first. `&format=csv` returns the same entries (the `type` filter still
+  applies) as a `text/csv` download (`suppressions.csv`) with columns
+  `address,domain,type,reason,notes,created_at`; fields containing commas,
+  quotes or newlines are quoted, and a missing notes value is an empty
+  field. Any other `format` value is `400 invalid_request`. The CSV needs
+  the same `read` scope as the JSON list — it is the same data.
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `DELETE /v1/suppressions/:id`

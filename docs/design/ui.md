@@ -559,7 +559,8 @@ that caused it), added, added by.
 marked you as spam hurts every sender on this domain."), *Import CSV* with a
 preview of rows to add, skip and reject, *Export*.
 
-**API.** `GET/POST/DELETE /v1/suppressions`; search and bulk import (gaps).
+**API.** `GET/POST/DELETE /v1/suppressions`, CSV export with
+`GET /v1/suppressions?format=csv`; search and bulk import (gaps).
 
 ### 3.9 Templates - v0.2
 
