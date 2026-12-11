@@ -123,12 +123,17 @@ Against a running server, with `HERALD_API_URL` (default
 
 ```bash
 herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
-herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
+herald events tail [--subject <email-or-inbound-id>] [--type <email.*>] [--once] [--interval 2s]
 ```
 
-`send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
-oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
-`--once`).
+`send` prints `<id> <status>`; `events tail` prints the newest
+`GET /v1/events` page (100 events, oldest first; honoring `--subject` and
+`--type`, an exact type or a `prefix.*` filter) and then follows
+`GET /v1/events/stream` from the newest id on that page until Ctrl-C.
+A dropped stream reconnects with `after` set to the last frame id;
+`--interval` is that reconnect delay (it doubles up to 30 s on repeated
+drops). `--once` prints the page and exits without opening the stream.
+Tailing (not `--once`) needs a server with the v0.2 event stream.
 
 ## Dashboard (`web/`)
 

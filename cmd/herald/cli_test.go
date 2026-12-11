@@ -8,7 +8,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestConfigCheckOKAndProblems(t *testing.T) {
@@ -58,12 +61,18 @@ func TestSendCLI(t *testing.T) {
 }
 
 func TestEventsTailOnceAndDedupeOrder(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	var streamHits atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/events", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{
 			{"id": "ev_2", "type": "email.sent", "subject_id": "em_1", "created_at": "2026-01-01T00:00:02Z"},
 			{"id": "ev_1", "type": "email.queued", "subject_id": "em_1", "created_at": "2026-01-01T00:00:01Z"},
 		}, "next_cursor": nil})
-	}))
+	})
+	mux.HandleFunc("/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		streamHits.Add(1)
+	})
+	srv := httptest.NewServer(mux)
 	defer srv.Close()
 	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_x"}
 	var out bytes.Buffer
@@ -74,7 +83,206 @@ func TestEventsTailOnceAndDedupeOrder(t *testing.T) {
 	if len(lines) != 2 || !strings.Contains(lines[0], "email.queued") {
 		t.Fatalf("lines=%v", lines)
 	}
+	if streamHits.Load() != 0 {
+		t.Fatalf("--once opened the stream %d time(s); a live-only stream would hang", streamHits.Load())
+	}
 	if err := eventsTail(context.Background(), []string{"tail", "--once"}, func(k string) string { return env[k] }, &out, nil); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestEventsTailOnceSubjectPageIsOldestFirst(t *testing.T) {
+	var gotSubject string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		gotSubject = r.URL.Query().Get("subject_id")
+		// With a subject the API pages oldest first already.
+		json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{
+			{"id": "ev_1", "type": "email.queued", "subject_id": "em_1", "created_at": "2026-01-01T00:00:01Z"},
+			{"id": "ev_2", "type": "email.sent", "subject_id": "em_1", "created_at": "2026-01-01T00:00:02Z"},
+		}, "next_cursor": nil})
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_x"}
+	var out bytes.Buffer
+	if err := eventsTail(context.Background(), []string{"tail", "--once", "--subject", "em_1"}, func(k string) string { return env[k] }, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if gotSubject != "em_1" {
+		t.Fatalf("subject_id=%q", gotSubject)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 || !strings.Contains(lines[0], "email.queued") {
+		t.Fatalf("lines=%v", lines)
+	}
+}
+
+func sseFrame(id, typ, detail string) string {
+	row := map[string]string{"id": id, "type": typ, "subject_id": "em_1", "created_at": "2026-01-01T00:00:03Z"}
+	if detail != "" {
+		row["detail"] = detail
+	}
+	raw, _ := json.Marshal(row)
+	return "id: " + id + "\nevent: " + typ + "\ndata: " + string(raw) + "\n\n"
+}
+
+func waitForTail(t *testing.T, out *lockedBuffer, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if strings.Contains(out.String(), want) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("tail output %q never contained %q", out.String(), want)
+}
+
+func runTail(t *testing.T, srvURL string, args ...string) (*lockedBuffer, context.CancelFunc, chan error) {
+	t.Helper()
+	env := map[string]string{"HERALD_API_URL": srvURL, "HERALD_API_KEY": "hk_live_x"}
+	ctx, cancel := context.WithCancel(context.Background())
+	out := &lockedBuffer{}
+	done := make(chan error, 1)
+	go func() { done <- eventsTail(ctx, args, func(k string) string { return env[k] }, out, nil) }()
+	return out, cancel, done
+}
+
+func stopTail(t *testing.T, cancel context.CancelFunc, done chan error) {
+	t.Helper()
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("tail after cancel: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("tail did not return after cancel")
+	}
+}
+
+func eventsPageHandler(w http.ResponseWriter, r *http.Request) {
+	json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{
+		{"id": "ev_2", "type": "email.sent", "subject_id": "em_1", "created_at": "2026-01-01T00:00:02Z"},
+		{"id": "ev_1", "type": "email.queued", "subject_id": "em_1", "created_at": "2026-01-01T00:00:01Z"},
+	}, "next_cursor": nil})
+}
+
+func TestEventsTailStreamsAfterInitialPage(t *testing.T) {
+	var mu sync.Mutex
+	got := map[string]string{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/events", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got["list_type"] = r.URL.Query().Get("type")
+		mu.Unlock()
+		eventsPageHandler(w, r)
+	})
+	mux.HandleFunc("/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		got["after"] = r.URL.Query().Get("after")
+		got["type"] = r.URL.Query().Get("type")
+		got["auth"] = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher := w.(http.Flusher)
+		writeStream(t, w, ": connected\n\n: heartbeat\n\n")
+		writeStream(t, w, sseFrame("ev_3", "email.delivered", ""))
+		writeStream(t, w, sseFrame("ev_4", "email.bounced", "mailbox gone"))
+		flusher.Flush()
+		<-r.Context().Done()
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	out, cancel, done := runTail(t, srv.URL, "tail", "--type", "email.*", "--interval", "10ms")
+	waitForTail(t, out, "mailbox gone")
+	stopTail(t, cancel, done)
+	text := out.String()
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) != 4 || !strings.Contains(lines[0], "email.queued") || !strings.Contains(lines[2], "email.delivered") || !strings.Contains(lines[3], "email.bounced") {
+		t.Fatalf("lines=%v", lines)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got["after"] != "ev_2" || got["type"] != "email.*" || got["list_type"] != "email.*" || got["auth"] != "Bearer hk_live_x" {
+		t.Fatalf("requests=%v", got)
+	}
+}
+
+func writeStream(t *testing.T, w http.ResponseWriter, s string) {
+	t.Helper()
+	if _, err := w.Write([]byte(s)); err != nil {
+		t.Errorf("write stream: %v", err)
+	}
+}
+
+func TestEventsTailReconnectsWithLastFrameID(t *testing.T) {
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var secondAfter string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/events", eventsPageHandler)
+	mux.HandleFunc("/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		flusher := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if calls.Add(1) == 1 {
+			writeStream(t, w, sseFrame("ev_3", "email.delivered", ""))
+			flusher.Flush()
+			return // server drops the stream: the tail must resume from ev_3
+		}
+		mu.Lock()
+		secondAfter = r.URL.Query().Get("after")
+		mu.Unlock()
+		writeStream(t, w, sseFrame("ev_4", "email.bounced", ""))
+		flusher.Flush()
+		<-r.Context().Done()
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	out, cancel, done := runTail(t, srv.URL, "tail", "--interval", "10ms")
+	waitForTail(t, out, "email.bounced")
+	stopTail(t, cancel, done)
+	mu.Lock()
+	defer mu.Unlock()
+	if secondAfter != "ev_3" {
+		t.Fatalf("reconnect after=%q, want ev_3", secondAfter)
+	}
+	if n := strings.Count(out.String(), "email.delivered"); n != 1 {
+		t.Fatalf("email.delivered printed %d times:\n%s", n, out.String())
+	}
+}
+
+func TestEventsTailInvalidCursorRestartsLive(t *testing.T) {
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var secondAfter = "unset"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/events", eventsPageHandler)
+	mux.HandleFunc("/v1/events/stream", func(w http.ResponseWriter, r *http.Request) {
+		flusher := w.(http.Flusher)
+		if calls.Add(1) == 1 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			writeStream(t, w, `{"error":{"code":"invalid_cursor","message":"unknown cursor"}}`)
+			return
+		}
+		mu.Lock()
+		secondAfter = r.URL.Query().Get("after")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "text/event-stream")
+		writeStream(t, w, sseFrame("ev_5", "email.delivered", ""))
+		flusher.Flush()
+		<-r.Context().Done()
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	out, cancel, done := runTail(t, srv.URL, "tail", "--interval", "10ms")
+	waitForTail(t, out, "email.delivered")
+	stopTail(t, cancel, done)
+	mu.Lock()
+	defer mu.Unlock()
+	if secondAfter != "" {
+		t.Fatalf("reconnect after=%q, want live-only (empty)", secondAfter)
 	}
 }

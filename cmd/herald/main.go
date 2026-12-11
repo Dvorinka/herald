@@ -44,7 +44,7 @@ const usage = `usage:
   herald init <slug> [name]       create the first project and print its API key once
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
-  herald events tail [--subject ID] [--once]         follow the event log`
+  herald events tail [--subject ID] [--type T] [--once]   follow the event log (SSE stream)`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
