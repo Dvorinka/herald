@@ -182,6 +182,8 @@ func emailJSON(e store.Email) gin.H {
 		size += a.SizeBytes
 	}
 	out["size_bytes"] = size
+	out["api_key_id"] = e.APIKeyID
+	out["api_key_name"] = e.APIKeyName
 	out["bounce"] = nil
 	return out
 }
@@ -272,6 +274,16 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	h.queueEmail(c, &req)
 }
 
+// sendingKeyID is the api_keys row id behind this request, or "" for a
+// dashboard session (whose synthetic key id is not a key row) — session
+// sends store no API-key identity.
+func sendingKeyID(c *gin.Context) string {
+	if sessionOf(c).ID != "" {
+		return ""
+	}
+	return keyOf(c).ID
+}
+
 // queueEmail is the one send path: POST /v1/emails and template test-sends
 // both land here. With TemplateID set, the template supplies the subject
 // (unless the request overrides it) and the bodies, rendered with Variables;
@@ -353,7 +365,7 @@ func (h *handlers) queueEmail(c *gin.Context, req *sendEmailRequest) {
 		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
-		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables,
+		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, APIKeyID: sendingKeyID(c),
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
@@ -449,7 +461,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		inputs = append(inputs, store.CreateEmailInput{
 			ProjectID: projectID, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
-			ScheduledAt: item.ScheduledAt, Attachments: func() []store.Attachment { a, _, _ := decodeAttachments(item.Attachments); return a }(), IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:],
+			ScheduledAt: item.ScheduledAt, Attachments: func() []store.Attachment { a, _, _ := decodeAttachments(item.Attachments); return a }(), IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:], APIKeyID: sendingKeyID(c),
 		})
 	}
 	if len(inputs) > 0 {

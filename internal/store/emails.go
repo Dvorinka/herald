@@ -55,6 +55,10 @@ type Email struct {
 	// IdempotencyKey is the send key recorded for this email, when the
 	// send carried one and it has not expired. Detail reads only.
 	IdempotencyKey *string
+	// APIKeyID is the key that sent this email (null for session sends and
+	// pre-migration rows). APIKeyName is resolved on detail reads only.
+	APIKeyID   *string
+	APIKeyName *string
 }
 
 type CreateEmailInput struct {
@@ -79,6 +83,9 @@ type CreateEmailInput struct {
 	TemplateVersion *int
 	Variables       map[string]string
 	Attachments     []Attachment
+	// APIKeyID is the sending key's row id; empty stores NULL (session
+	// sends, store-level callers that carry no key identity).
+	APIKeyID string
 }
 
 func scanEmail(row pgx.Row) (Email, error) {
@@ -88,7 +95,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 		&e.ID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
 		&headersRaw, &tagsRaw, &e.Provider, &e.ProviderMessageID, &e.Attempts, &e.NextAttemptAt,
 		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt,
-		&e.TemplateID, &e.TemplateVersion, &varsRaw,
+		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.APIKeyID,
 	)
 	if err != nil {
 		return Email{}, err
@@ -116,7 +123,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 
 const emailColumns = `id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
-	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables`
+	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id`
 
 func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipient, error) {
 	rows, err := s.db.Query(ctx, `
@@ -249,14 +256,17 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if e.Variables == nil {
 		e.Variables = map[string]string{}
 	}
+	if in.APIKeyID != "" {
+		e.APIKeyID = &in.APIKeyID
+	}
 	headersRaw, _ := json.Marshal(e.Headers)
 	tagsRaw, _ := json.Marshal(e.Tags)
 	varsRaw, _ := json.Marshal(e.Variables)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw),
+		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
@@ -474,6 +484,15 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 		e.IdempotencyKey = &idemKey
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, fmt.Errorf("read idempotency key: %w", err)
+	}
+	if e.APIKeyID != nil {
+		var keyName string
+		err = s.db.QueryRow(ctx, `SELECT name FROM api_keys WHERE project_id = $1 AND id = $2`, projectID, *e.APIKeyID).Scan(&keyName)
+		if err == nil {
+			e.APIKeyName = &keyName
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return Email{}, fmt.Errorf("read sending api key name: %w", err)
+		}
 	}
 	return e, nil
 }
