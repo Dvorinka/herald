@@ -415,6 +415,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhook-endpoints/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay matching deliveries to one endpoint, in bulk
+         * @description Resets every delivery to this endpoint that matches the filter to `pending` due now, oldest first, at most 100 per call, so a broken stretch can be re-sent after the endpoint is fixed. `after` is inclusive and `before` exclusive, both on the delivery's `created_at`. With `dry_run` set, nothing is replayed and the response only previews how many deliveries match. Requires the `admin` scope. An endpoint id unknown to this project answers `404 not_found`.
+         */
+        post: operations["replayWebhookEndpointDeliveries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhook-deliveries/{id}": {
         parameters: {
             query?: never;
@@ -955,6 +975,36 @@ export interface components {
         WebhookDeliveryList: {
             data: components["schemas"]["WebhookDelivery"][];
             next_cursor: string | null;
+        };
+        BulkWebhookReplayRequest: {
+            /**
+             * Format: date-time
+             * @description Only deliveries created at or after this instant
+             */
+            after?: string;
+            /**
+             * Format: date-time
+             * @description Only deliveries created before this instant
+             */
+            before?: string;
+            /**
+             * @description Only deliveries in this status; omit to match every status
+             * @enum {string}
+             */
+            status?: "delivered" | "retrying" | "failed" | "pending";
+            /**
+             * @description Preview the match count without replaying anything
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        BulkWebhookReplayResult: {
+            /** @description Deliveries matching the filter */
+            matched: number;
+            /** @description Deliveries reset to pending by this call (0 for a dry run) */
+            replayed: number;
+            /** @description More deliveries matched than one call replays; repeat the call to drain the rest */
+            truncated: boolean;
         };
     };
     responses: {
@@ -1792,6 +1842,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookDeliveryList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    replayWebhookEndpointDeliveries: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BulkWebhookReplayRequest"];
+            };
+        };
+        responses: {
+            /** @description Dry-run preview; nothing was replayed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkWebhookReplayResult"];
+                };
+            };
+            /** @description Accepted; the matched deliveries are pending again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkWebhookReplayResult"];
                 };
             };
             default: components["responses"]["Error"];

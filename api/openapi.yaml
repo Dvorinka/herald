@@ -666,6 +666,42 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/webhook-endpoints/{id}/replay:
+    post:
+      tags: [webhooks]
+      operationId: replayWebhookEndpointDeliveries
+      summary: Replay matching deliveries to one endpoint, in bulk
+      description: >-
+        Resets every delivery to this endpoint that matches the filter to
+        `pending` due now, oldest first, at most 100 per call, so a broken
+        stretch can be re-sent after the endpoint is fixed. `after` is
+        inclusive and `before` exclusive, both on the delivery's
+        `created_at`. With `dry_run` set, nothing is replayed and the
+        response only previews how many deliveries match. Requires the
+        `admin` scope. An endpoint id unknown to this project answers
+        `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkWebhookReplayRequest" }
+      responses:
+        "200":
+          description: Dry-run preview; nothing was replayed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkWebhookReplayResult" }
+        "202":
+          description: Accepted; the matched deliveries are pending again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkWebhookReplayResult" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-deliveries/{id}:
     get:
       tags: [webhooks]
@@ -1424,3 +1460,19 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } }
         next_cursor: { type: [string, "null"] }
+
+    BulkWebhookReplayRequest:
+      type: object
+      properties:
+        after: { type: string, format: date-time, description: Only deliveries created at or after this instant }
+        before: { type: string, format: date-time, description: Only deliveries created before this instant }
+        status: { type: string, enum: [delivered, retrying, failed, pending], description: Only deliveries in this status; omit to match every status }
+        dry_run: { type: boolean, default: false, description: Preview the match count without replaying anything }
+
+    BulkWebhookReplayResult:
+      type: object
+      required: [matched, replayed, truncated]
+      properties:
+        matched: { type: integer, description: Deliveries matching the filter, before the per-call cap }
+        replayed: { type: integer, description: Deliveries reset to pending by this call (0 for a dry run) }
+        truncated: { type: boolean, description: More deliveries matched than one call replays; repeat the call to drain the rest }
