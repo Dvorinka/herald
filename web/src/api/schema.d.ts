@@ -1242,6 +1242,14 @@ export interface components {
             detail?: string | null;
             /** @description The provider or remote server response, verbatim. */
             response?: string | null;
+            /** @description Id of the API key that performed the action this event records, snapshotted when the event was written, or null for system events (worker claims and outcomes, provider feedback) and rows stored before this field existed. */
+            actor_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time; it survives revocation. Null whenever actor_api_key_id is null. */
+            actor_api_key_name?: string | null;
+            /** @description Id of the dashboard user that performed the action this event records, snapshotted when the event was written; null for API-key and system events. */
+            actor_user_id?: string | null;
+            /** @description Display name of that user, resolved at read time. Null whenever actor_user_id is null. */
+            actor_user_name?: string | null;
         };
         EventList: {
             data: components["schemas"]["Event"][];
