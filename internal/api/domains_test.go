@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
@@ -176,6 +177,85 @@ func TestDomainProviderMustMatchTheInstanceProvider(t *testing.T) {
 	rec := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "ses.example.com", "provider": "ses"}, nil)
 	if rec.Code != http.StatusUnprocessableEntity || !strings.Contains(rec.Body.String(), "provider_mismatch") {
 		t.Fatalf("mismatched provider: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestDeleteDomain(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.OutboundProvider = "ses"
+	ctx := context.Background()
+	p, _, admin, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, reader, err := d.Store.CreateAPIKey(ctx, p.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, otherAdmin, err := d.Store.CreateProject(ctx, "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/domains", admin, map[string]any{"name": "mail.example.com", "provider": "ses"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create domain: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec := jsonRequest(t, r, "DELETE", "/v1/domains/"+created.ID, reader, nil, nil); rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "forbidden") {
+		t.Fatalf("read-scope delete: %d %s, want 403 forbidden", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "DELETE", "/v1/domains/"+created.ID, otherAdmin, nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("other-project delete: %d %s, want 404", rec.Code, rec.Body)
+	}
+
+	// In-flight mail from this domain (display-name sender) blocks the delete.
+	if _, err := d.DB.Exec(ctx, `
+		INSERT INTO emails (id, project_id, status, sender, subject)
+		VALUES ('em_delete_inflight', $1, 'queued', 'Herald <hi@mail.example.com>', 'in flight')`, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := jsonRequest(t, r, "DELETE", "/v1/domains/"+created.ID, admin, nil, nil); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "domain_in_use") {
+		t.Fatalf("in-use delete: %d %s, want 409 domain_in_use", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "GET", "/v1/domains/"+created.ID+"/records", admin, nil, nil); rec.Code != http.StatusOK {
+		t.Fatalf("domain after refused delete: %d %s", rec.Code, rec.Body)
+	}
+
+	// Once the mail is terminal, deletion succeeds and is not repeatable.
+	if _, err := d.DB.Exec(ctx, `UPDATE emails SET status = 'sent' WHERE id = 'em_delete_inflight'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := jsonRequest(t, r, "DELETE", "/v1/domains/"+created.ID, admin, nil, nil); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s, want 204", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "GET", "/v1/domains/"+created.ID+"/records", admin, nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("records after delete: %d %s, want 404", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "DELETE", "/v1/domains/"+created.ID, admin, nil, nil); rec.Code != http.StatusNotFound {
+		t.Fatalf("second delete: %d %s, want 404", rec.Code, rec.Body)
+	}
+
+	// The name is free again, with a fresh domain id.
+	rec = jsonRequest(t, r, "POST", "/v1/domains", admin, map[string]any{"name": "mail.example.com", "provider": "ses"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("re-create after delete: %d %s", rec.Code, rec.Body)
+	}
+	var recreated struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &recreated); err != nil {
+		t.Fatal(err)
+	}
+	if recreated.ID == created.ID {
+		t.Fatal("re-created domain reused the deleted id")
 	}
 }
 
