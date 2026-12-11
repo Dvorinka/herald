@@ -11,7 +11,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["api keys", `${P}/api-keys`, "api-keys-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["setup", `${P}/setup`, "setup"],
-  ["empty project", "/p/northwind/overview", "attn-setup"],
+  ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];
 
 function watchErrors(page: Page) {

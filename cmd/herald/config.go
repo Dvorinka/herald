@@ -18,6 +18,9 @@ type config struct {
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
 
+	rateLimitKeyPerMinute     int // HERALD_RATE_LIMIT_KEY_PER_MINUTE, default 600, 0 disables
+	rateLimitProjectPerMinute int // HERALD_RATE_LIMIT_PROJECT_PER_MINUTE, default 3000, 0 disables
+
 	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp
 	sesRegion    string // HERALD_SES_REGION
 	awsAccess    string // AWS_ACCESS_KEY_ID
@@ -27,6 +30,9 @@ type config struct {
 	smtpUser     string // HERALD_SMTP_USERNAME
 	smtpPass     string // HERALD_SMTP_PASSWORD
 	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
+
+	sesTopicARN         string // HERALD_SES_SNS_TOPIC_ARN: the one SNS topic /feedback/ses accepts
+	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -36,11 +42,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
+		sesTopicARN: strings.TrimSpace(getenv("HERALD_SES_SNS_TOPIC_ARN")),
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
-			return config{}, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
+			return c, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
 		}
 		c.smtpPort = n
 	}
@@ -48,19 +55,42 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if limit := getenv("HERALD_INBOUND_MAX_BYTES"); limit != "" {
 		n, err := strconv.ParseInt(limit, 10, 64)
 		if err != nil || n < 1 || n > (1<<31)-1 {
-			return config{}, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
+			return c, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
 		}
 		c.inboundMaxBytes = n
+	}
+	c.rateLimitKeyPerMinute = 600
+	if v := getenv("HERALD_RATE_LIMIT_KEY_PER_MINUTE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return config{}, fmt.Errorf("HERALD_RATE_LIMIT_KEY_PER_MINUTE %q is not a non-negative integer", v)
+		}
+		c.rateLimitKeyPerMinute = n
+	}
+	c.rateLimitProjectPerMinute = 3000
+	if v := getenv("HERALD_RATE_LIMIT_PROJECT_PER_MINUTE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return config{}, fmt.Errorf("HERALD_RATE_LIMIT_PROJECT_PER_MINUTE %q is not a non-negative integer", v)
+		}
+		c.rateLimitProjectPerMinute = n
 	}
 	if c.addr == "" {
 		c.addr = ":8080"
 	}
 	if c.databaseURL == "" {
-		return config{}, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
+		return c, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
+	}
+	if threshold := getenv("HERALD_SOFT_BOUNCE_THRESHOLD"); threshold != "" {
+		n, err := strconv.Atoi(threshold)
+		if err != nil || n < 1 || n > 100 {
+			return config{}, fmt.Errorf("HERALD_SOFT_BOUNCE_THRESHOLD %q is not a count between 1 and 100", threshold)
+		}
+		c.softBounceThreshold = n
 	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {
-			return config{}, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
+			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
 		}
 	}
 	return c, nil

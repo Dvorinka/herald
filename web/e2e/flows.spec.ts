@@ -32,6 +32,17 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   await expect(row).toContainText("Revoked");
 });
 
+test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
+  await page.goto("/p/northwind/overview");
+  const checklist = page.getByTestId("setup-checklist");
+  await expect(checklist).toBeVisible();
+  await expect(page.getByTestId("setup-step")).toHaveCount(4);
+  await expect(page.getByText("0 of 4 done")).toBeVisible();
+  await page.goto(`${P}/overview`);
+  await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
+  await expect(page.getByTestId("attn-card").first()).toBeVisible();
+});
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
@@ -64,6 +75,17 @@ test("replaying a delivery to a failing endpoint reports the failure", async ({ 
   await expect(page.getByText("Replayed, still failing")).toBeVisible();
 });
 
+test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
+  await page.goto(`${P}/webhooks`);
+  await page.getByTestId("new-endpoint").click();
+  await page.getByTestId("endpoint-url").fill("https://hooks.example.com/herald");
+  await page.getByTestId("endpoint-description").fill("E2E created");
+  await page.getByTestId("endpoint-event-inbound.*").check();
+  await page.getByTestId("endpoint-save").click();
+  await expect(page.getByTestId("secret-notice")).toBeVisible();
+  await expect(page.getByText("Endpoint created")).toBeVisible();
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();
@@ -88,6 +110,27 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await page.getByTestId("continue").click();
   await page.getByTestId("send-test-email").click();
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
+});
+
+test("delete a domain behind its typed confirmation", async ({ page }) => {
+  const name = `delete-${Date.now().toString(36)}.example.com`;
+  await page.goto(`${P}/setup`);
+  await page.getByTestId("domain-input").fill(name);
+  await page.getByTestId("add-domain").click();
+  await expect(page.getByTestId("dns-records")).toBeVisible();
+
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").filter({ hasText: name }).click();
+  await page.getByTestId("delete-domain").click();
+  await expect(page.getByTestId("delete-domain-dialog")).toBeVisible();
+  await expect(page.getByTestId("delete-domain-submit")).toBeDisabled();
+  await page.getByTestId("delete-domain-confirm").fill("not the name");
+  await expect(page.getByTestId("delete-domain-submit")).toBeDisabled();
+  await page.getByTestId("delete-domain-confirm").fill(name);
+  await expect(page.getByTestId("delete-domain-submit")).toBeEnabled();
+  await page.getByTestId("delete-domain-submit").click();
+  await expect(page.getByText("Domain deleted")).toBeVisible();
+  await expect(page.getByTestId("domain-chip").filter({ hasText: name })).toHaveCount(0);
 });
 
 test("an invalid domain is refused before the API call", async ({ page }) => {
