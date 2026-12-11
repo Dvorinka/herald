@@ -358,7 +358,7 @@ multi-project, rate limits, retention and its blob GC, SMTP submission,
 the local MTA profile, CLI/SDKs, stats, the SSE event stream, email-detail
 completion (recipients, all-fields aside, Sending journey step, late-event
 notes, remote-image preview toggle, sending API key fact, event actor
-snapshot), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+snapshot and its webhook payload fields), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
 its recipient-routing contract is tracked in
 [#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
 below are post-merge verification (docs-only operator run, Resend swap
@@ -537,7 +537,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Inbound** | Log, message detail with parsed view / raw MIME / attachments, reprocess, route that matched, raw-retention fact | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
-| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
+| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation, actor fields in event payloads | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
 | **Templates** | Code editor with live preview (desktop/mobile, light/dark), variables panel, versions, test send | v0.2 |
 | **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health | v0.2 → v0.5 |

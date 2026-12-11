@@ -176,7 +176,7 @@ the stored body size (html + text + attachment sizes). `api_key_id` and
 read time and survives revocation); both are null for dashboard-session
 sends and for rows stored before the fields existed.
 
-Status enum: `queued → sent → delivered | bounced | complained | failed`
+Status enum (the contract's `EmailStatus`): `scheduled`, `queued`, `sending`, `sent`, `delayed`, `delivered`, `bounced`, `complained`, `failed`, `suppressed`, `canceled`.
 
 ### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
 
@@ -233,13 +233,17 @@ List with parsed metadata (`from`, structured `to` and `cc` address lists,
 Project-scoped event log, cursor-paginated. With `subject_id` events return
 oldest first for that subject; without it they return newest first. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
-payloads carry the full event fields. Each row also carries `actor_api_key_id`
+payloads carry the full event fields, actor included (shape under Webhooks).
+Each row also carries `actor_api_key_id`
 and `actor_api_key_name`, or `actor_user_id` and `actor_user_name`, naming who
 performed the action the event records: the identity is snapshotted onto the
 event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+Webhook payloads carry the same four actor fields in `data`; there the names
+resolve when the delivery is queued, inside the event transaction, so a
+later key or user rename does not rewrite a queued body.
 
 ## Stats
 
@@ -301,6 +305,15 @@ Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed
 when it was created, but uses the endpoint URL and signing state visible when
 the delivery is claimed.
+
+Payload: `{ "type", "occurred_at", "data": { "event_id", "subject_type",
+"subject_id", "actor_api_key_id", "actor_api_key_name", "actor_user_id",
+"actor_user_name", "fields" } }`. `fields` is the event's stored data object.
+The actor fields name who performed the action the event records - the API
+key or dashboard user behind the request that wrote it - with the name
+resolved when the delivery was queued; all four are null for system events
+(worker claims and outcomes, provider feedback, `webhook.test` and
+`webhook.endpoint_disabled`).
 
 Webhook URLs must be public HTTP(S) destinations at creation or update time and
 again on every delivery attempt. Private, loopback, link-local, metadata-service

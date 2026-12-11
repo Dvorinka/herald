@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -105,6 +106,30 @@ func insertEventActorTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectT
 	if err := rows.Err(); err != nil {
 		return Event{}, err
 	}
+	// The delivery body is fixed at insert time, so the actor names
+	// resolve here in the fan-out transaction instead of by join at read
+	// like the event API. A later rename does not rewrite queued bodies.
+	var actorKeyName, actorUserName *string
+	if len(endpoints) > 0 && actor.APIKeyID != "" {
+		var name string
+		err := tx.QueryRow(ctx, `SELECT name FROM api_keys WHERE id = $1`, actor.APIKeyID).Scan(&name)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Event{}, fmt.Errorf("actor api key name: %w", err)
+		}
+		if err == nil {
+			actorKeyName = &name
+		}
+	}
+	if len(endpoints) > 0 && actor.UserID != "" {
+		var name string
+		err := tx.QueryRow(ctx, `SELECT name FROM users WHERE id = $1`, actor.UserID).Scan(&name)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Event{}, fmt.Errorf("actor user name: %w", err)
+		}
+		if err == nil {
+			actorUserName = &name
+		}
+	}
 	for _, ep := range endpoints {
 		if typ == "webhook.test" {
 			if ep.id != subjectID {
@@ -118,10 +143,14 @@ func insertEventActorTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectT
 			"type":        typ,
 			"occurred_at": e.CreatedAt.UTC().Format(time.RFC3339Nano),
 			"data": map[string]any{
-				"event_id":     e.ID,
-				"subject_type": subjectType,
-				"subject_id":   subjectID,
-				"fields":       data,
+				"event_id":           e.ID,
+				"subject_type":       subjectType,
+				"subject_id":         subjectID,
+				"actor_api_key_id":   e.ActorAPIKeyID,
+				"actor_api_key_name": actorKeyName,
+				"actor_user_id":      e.ActorUserID,
+				"actor_user_name":    actorUserName,
+				"fields":             data,
 			},
 		})
 		if err != nil {
