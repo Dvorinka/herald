@@ -1,10 +1,13 @@
 package api
 
 import (
+	"bytes"
+	"encoding/csv"
 	"errors"
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -32,14 +35,23 @@ func suppressionJSON(s store.Suppression) gin.H {
 }
 
 func (h *handlers) listSuppressions(c *gin.Context) {
+	format := c.Query("format")
+	if format != "" && format != "csv" {
+		fail(c, http.StatusBadRequest, "invalid_request", "format must be csv when given.")
+		return
+	}
 	typ := c.Query("type")
 	if typ != "" && !validSuppressionType(typ) {
 		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint or manual.")
 		return
 	}
-	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ)
+	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, c.Query("q"))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
+		return
+	}
+	if format == "csv" {
+		writeSuppressionsCSV(c, items)
 		return
 	}
 	data := []gin.H{}
@@ -47,6 +59,36 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 		data = append(data, suppressionJSON(item))
 	}
 	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+// writeSuppressionsCSV renders the list in the column order the dashboard's
+// CSV import reads back, quoting fields that contain commas, quotes or
+// newlines (stdlib csv rules).
+func writeSuppressionsCSV(c *gin.Context, items []store.Suppression) {
+	var buf bytes.Buffer
+	w := csv.NewWriter(&buf)
+	_ = w.Write([]string{"address", "domain", "type", "reason", "notes", "created_at"})
+	for _, item := range items {
+		address, domain, notes := "", "", ""
+		if item.Address != nil {
+			address = *item.Address
+		}
+		if item.Domain != nil {
+			domain = *item.Domain
+		}
+		if item.Notes != nil {
+			notes = *item.Notes
+		}
+		_ = w.Write([]string{address, domain, item.Type, item.Reason, notes,
+			item.CreatedAt.UTC().Format(time.RFC3339)})
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export suppressions. Try again shortly.")
+		return
+	}
+	c.Header("Content-Disposition", `attachment; filename="suppressions.csv"`)
+	c.Data(http.StatusOK, "text/csv; charset=utf-8", buf.Bytes())
 }
 
 // normalizeSuppressionRequest validates one suppression entry in place and

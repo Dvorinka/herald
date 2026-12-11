@@ -32,7 +32,7 @@ func (h *handlers) sesFeedback(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not a JSON SNS message.")
 		return
 	}
-	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold)
+	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
 	client := h.feedbackClient
 	if client == nil {
 		client = h.webhookGuard.HTTPClient(snsHTTPTimeout)
