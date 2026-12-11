@@ -1033,6 +1033,19 @@ export interface components {
             /** @description Attachment metadata (content is never returned). */
             attachments?: components["schemas"]["AttachmentInfo"][];
             bounce?: components["schemas"]["Bounce"] | null;
+            /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
+            recipients?: components["schemas"]["EmailRecipient"][];
+        };
+        EmailRecipient: {
+            /** @enum {string} */
+            kind: "to" | "cc" | "bcc";
+            /** Format: email */
+            address: string;
+            /**
+             * @description Per-recipient outcome: `queued` until the provider accepts the message (`sent`), then following provider feedback. `suppressed` when the address was dropped before handoff.
+             * @enum {string}
+             */
+            status: "queued" | "sent" | "delivered" | "bounced" | "complained" | "suppressed";
         };
         Bounce: {
             /** @enum {string} */

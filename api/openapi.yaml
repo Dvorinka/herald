@@ -1709,6 +1709,28 @@ components:
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
                 - type: "null"
+            recipients:
+              type: array
+              description: >-
+                The envelope recipients herald holds for this email (to, cc
+                and bcc), each with its own status. Addresses dropped as
+                suppressed at acceptance are not listed; see the
+                `email.suppressed` events on the timeline instead.
+              items: { $ref: "#/components/schemas/EmailRecipient" }
+
+    EmailRecipient:
+      type: object
+      required: [kind, address, status]
+      properties:
+        kind: { type: string, enum: [to, cc, bcc] }
+        address: { type: string, format: email }
+        status:
+          type: string
+          enum: [queued, sent, delivered, bounced, complained, suppressed]
+          description: >-
+            Per-recipient outcome: `queued` until the provider accepts the
+            message (`sent`), then following provider feedback. `suppressed`
+            when the address was dropped before handoff.
 
     Bounce:
       type: object
