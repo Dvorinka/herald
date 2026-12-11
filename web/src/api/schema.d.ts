@@ -170,7 +170,7 @@ export interface paths {
         put?: never;
         /**
          * Invite a person to the caller's project by email
-         * @description Creates a pending invite for the given email and role and returns the invite token once — only its SHA-256 hash is stored, so the token cannot be recovered later; deliver it to the invitee outside this API (a future mail transport will send it). Invites expire after 7 days. Granting the `owner` role is reserved to owners. Re-inviting an email that is already a member is `409 already_member`; a still-valid pending invite for the same email is `409 invite_exists` (revoke it first, or let it expire).
+         * @description Creates a pending invite for the given email and role and returns the invite token once â€” only its SHA-256 hash is stored, so the token cannot be recovered later; deliver it to the invitee outside this API (a future mail transport will send it). Invites expire after 7 days. Granting the `owner` role is reserved to owners. Re-inviting an email that is already a member is `409 already_member`; a still-valid pending invite for the same email is `409 invite_exists` (revoke it first, or let it expire).
          */
         post: operations["createInvite"];
         delete?: never;
@@ -212,7 +212,7 @@ export interface paths {
         put?: never;
         /**
          * Accept an invite with its token
-         * @description Accepts a pending invite. The token is the credential: unknown, accepted, revoked and expired tokens all answer the same `400 invalid_invite`, so the response is not an oracle. When the invite email has no account yet, `name` and `password` create one (password rules match bootstrap) and the caller is signed in with the usual session cookies (`201`). When the invite email already has an account, the caller must instead be signed in as that same user — a valid session plus CSRF joins the existing account to the project (`200`); without that session the answer is `409 email_taken`, telling the invitee to sign in first. A session for a different email is `403 invite_email_mismatch`.
+         * @description Accepts a pending invite. The token is the credential: unknown, accepted, revoked and expired tokens all answer the same `400 invalid_invite`, so the response is not an oracle. When the invite email has no account yet, `name` and `password` create one (password rules match bootstrap) and the caller is signed in with the usual session cookies (`201`). When the invite email already has an account, the caller must instead be signed in as that same user â€” a valid session plus CSRF joins the existing account to the project (`200`); without that session the answer is `409 email_taken`, telling the invitee to sign in first. A session for a different email is `403 invite_email_mismatch`.
          */
         post: operations["acceptInvite"];
         delete?: never;
@@ -234,7 +234,7 @@ export interface paths {
          *     background loops it started (outbox drain, webhook dispatcher) are
          *     running out of how many, and the binary version. `queue_depth` and
          *     `oldest_job_seconds` are scoped to the caller's project and count
-         *     only due work — queued or due-scheduled emails plus pending or
+         *     only due work â€” queued or due-scheduled emails plus pending or
          *     retrying webhook deliveries whose attempt time has arrived;
          *     `oldest_job_seconds` is the age of the oldest due job, or 0 when
          *     nothing is due. `status` follows the workers: `healthy` when all
@@ -319,6 +319,26 @@ export interface paths {
         };
         /** One email with its content and headers */
         get: operations["getEmail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/emails/{id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound replies linked to one outbound email
+         * @description Returns distinct inbound messages whose RFC 5322 `In-Reply-To` or `References` headers identify this outbound email, oldest first in conversation order. Stored duplicate inbound copies are not linked and never appear as a second reply. Requires the `read` scope.
+         */
+        get: operations["listEmailReplies"];
         put?: never;
         post?: never;
         delete?: never;
@@ -765,13 +785,13 @@ export interface paths {
         };
         /**
          * List emails (Resend shape)
-         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is accepted for SDK compatibility but rejected with `400 unsupported_option` because herald pages forward only.
+         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page â€” the same value Resend SDKs derive from `data` â€” and maps onto herald's cursor, which is also an email id. `before` is accepted for SDK compatibility but rejected with `400 unsupported_option` because herald pages forward only.
          */
         get: operations["resendListEmails"];
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor â€” `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address â€” are rejected with `422 unsupported_option` rather than silently dropped.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -835,7 +855,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain (Resend shape)
-         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`, and `capabilities.receiving` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). Options herald does not implement â€” open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`, and `capabilities.receiving` â€” are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
          */
         post: operations["resendCreateDomain"];
         delete?: never;
@@ -903,7 +923,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key (Resend shape)
-         * @description Resend's `POST /api-keys`. Requires the `admin` scope. `permission` maps onto herald scopes: `full_access` grants `send`/`read`/`inbound`/`admin`, `sending_access` grants `send` only. `domain_id` is rejected with `422 unsupported_option` — herald keys are project-scoped, not domain-scoped. The plaintext `hk_` token is returned once as `token`.
+         * @description Resend's `POST /api-keys`. Requires the `admin` scope. `permission` maps onto herald scopes: `full_access` grants `send`/`read`/`inbound`/`admin`, `sending_access` grants `send` only. `domain_id` is rejected with `422 unsupported_option` â€” herald keys are project-scoped, not domain-scoped. The plaintext `hk_` token is returned once as `token`.
          */
         post: operations["resendCreateApiKey"];
         delete?: never;
@@ -1304,6 +1324,8 @@ export interface components {
             last_event_at?: string | null;
         };
         Email: components["schemas"]["EmailSummary"] & {
+            /** @description The RFC 5322 Message-ID herald writes on the wire, angle brackets included. Stable for the life of the email and used to match inbound replies. */
+            message_id?: string;
             reply_to?: string | null;
             /** Format: date-time */
             scheduled_at?: string | null;
@@ -1519,7 +1541,7 @@ export interface components {
             name: string;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -1576,6 +1598,10 @@ export interface components {
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
             in_reply_to: string;
+            /** @description Message-IDs parsed from the References header, in header order, angle brackets included. */
+            reference_ids?: string[];
+            /** @description The outbound email this message replies to when In-Reply-To or References matches one in this project. */
+            replied_email_id?: string | null;
             /** @description The canonical inbound message when this row is a stored shifted duplicate copy */
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
@@ -1605,6 +1631,9 @@ export interface components {
                 message: string;
                 part?: string | null;
             } | null;
+        };
+        InboundReplyList: {
+            data: components["schemas"]["InboundSummary"][];
         };
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
@@ -1826,7 +1855,7 @@ export interface components {
         ResendDomainStatus: "pending" | "verified" | "failed" | "not_started" | "partially_verified" | "partially_failed";
         ResendDomainRecord: {
             /**
-             * @description Resend's five record kinds plus `DMARC`, a herald extension — Resend has no DMARC record type and lists the DMARC suggestion only in prose.
+             * @description Resend's five record kinds plus `DMARC`, a herald extension â€” Resend has no DMARC record type and lists the DMARC suggestion only in prose.
              * @enum {string}
              */
             record: "SPF" | "DKIM" | "Receiving" | "Tracking" | "TrackingCAA" | "DMARC";
@@ -1834,7 +1863,7 @@ export interface components {
             name: string;
             /** @enum {string} */
             type: "MX" | "TXT" | "CNAME" | "CAA";
-            /** @description `Auto` — herald does not prescribe a TTL */
+            /** @description `Auto` â€” herald does not prescribe a TTL */
             ttl: string;
             /**
              * @description Herald's found/missing/mismatch mapped onto Resend's record states.
@@ -1849,7 +1878,7 @@ export interface components {
             /** @enum {string} */
             sending: "enabled" | "disabled";
             /**
-             * @description Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+             * @description Always `disabled` in v0.2 â€” herald inbound is not bound to domain verification.
              * @enum {string}
              */
             receiving: "enabled" | "disabled";
@@ -2029,7 +2058,7 @@ export interface components {
             html?: string;
             text?: string;
         };
-        /** @description Omitted fields keep the current version's values; an empty `html` or `text` clears that part. Every successful update appends a new version — earlier versions stay readable and sendable by pinning `template_version`. */
+        /** @description Omitted fields keep the current version's values; an empty `html` or `text` clears that part. Every successful update appends a new version â€” earlier versions stay readable and sendable by pinning `template_version`. */
         UpdateTemplateRequest: {
             subject?: string;
             html?: string;
@@ -2107,7 +2136,7 @@ export interface components {
         Cursor: string;
         /** @description Resend's page size. Herald pages are capped at 200 rows. */
         ResendLimit: number;
-        /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+        /** @description Resend's forward cursor â€” the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
         ResendAfter: string;
         /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
         ResendBefore: string;
@@ -2887,6 +2916,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Email"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listEmailReplies: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundReplyList"];
                 };
             };
             default: components["responses"]["Error"];
@@ -3683,7 +3738,7 @@ export interface operations {
             query?: {
                 /** @description Resend's page size. Herald pages are capped at 200 rows. */
                 limit?: components["parameters"]["ResendLimit"];
-                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                /** @description Resend's forward cursor â€” the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
                 /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
                 before?: components["parameters"]["ResendBefore"];
@@ -3790,7 +3845,7 @@ export interface operations {
             query?: {
                 /** @description Resend's page size. Herald pages are capped at 200 rows. */
                 limit?: components["parameters"]["ResendLimit"];
-                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                /** @description Resend's forward cursor â€” the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
                 /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
                 before?: components["parameters"]["ResendBefore"];
@@ -3912,7 +3967,7 @@ export interface operations {
             query?: {
                 /** @description Resend's page size. Herald pages are capped at 200 rows. */
                 limit?: components["parameters"]["ResendLimit"];
-                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                /** @description Resend's forward cursor â€” the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
                 /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
                 before?: components["parameters"]["ResendBefore"];

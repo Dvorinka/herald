@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/messageid"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -36,6 +37,7 @@ func Parse(raw []byte) store.InboundParsed {
 	out.Subject = get("Subject")
 	out.MessageID = get("Message-ID")
 	out.InReplyTo = get("In-Reply-To")
+	out.ReferenceIDs = messageid.Extract(h["References"]...)
 	if v := h.Get("Date"); v != "" {
 		if t, err := mail.ParseDate(v); err == nil {
 			tt := t.UTC()
@@ -179,7 +181,7 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		return m, dup, err
 	}
 	applyParsed := func() {
-		m.From, m.To, m.Cc, m.Subject, m.MessageID, m.InReplyTo, m.HeaderDate, m.Headers = parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, parsed.Headers
+		m.From, m.To, m.Cc, m.Subject, m.MessageID, m.InReplyTo, m.ReferenceIDs, m.HeaderDate, m.Headers = parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.ReferenceIDs, parsed.HeaderDate, parsed.Headers
 		m.ParseError = parsed.ParseError
 		now := time.Now()
 		m.ProcessedAt = &now

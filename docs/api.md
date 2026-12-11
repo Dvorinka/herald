@@ -194,7 +194,9 @@ At least one of `html` or `text` must be non-empty. Empty `html`, `text` or
 `reply_to` values are treated as omitted. Custom headers may supplement but never
 replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
 `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`,
-`Content-Transfer-Encoding`, `DKIM-Signature`).
+`Content-Transfer-Encoding`, `DKIM-Signature`). Herald writes a stable
+`<em_...@sender-domain>` Message-ID and exposes it as `message_id` on email detail;
+that is the id inbound threading matches.
 
 Per-message `List-Unsubscribe` passes through verbatim to the provider handoff:
 send it as a header, e.g. `"List-Unsubscribe": "<https://app.example/unsubscribe?u=42>"`
@@ -285,7 +287,9 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
 ### `GET /v1/inbound/:id`
 
-Detail: the summary fields plus `message_id`, `in_reply_to`, `duplicate_of`
+Detail: the summary fields plus `message_id`, `in_reply_to`, parsed
+`reference_ids`, `replied_email_id` (the outbound email linked by threading,
+else `null`), `duplicate_of`
 (the canonical message for a stored shifted copy, else `null`), `sha256`,
 `source` (the transport that accepted the message, `push` for HTTPS push),
 `pusher_api_key_id` and its read-time resolved `pusher_api_key_name` (the
@@ -303,6 +307,15 @@ from the stored raw bytes on every read. Each part carries `path`
 `size_bytes`, `depth` and `error` (why that part failed to parse — for
 example invalid base64 — else `null`). A part error marks the tree; it does
 not change the message's own status.
+
+### `GET /v1/emails/:id/replies`
+
+Returns the distinct inbound messages linked to this outbound email, oldest first.
+Threading matches `In-Reply-To` first and then `References` against herald's stored
+outbound `message_id` inside the same project. Stored duplicate inbound copies are
+not linked, so retries cannot appear or notify twice. The first durable link writes
+`email.replied` on the outbound email in the same transaction as inbound parsing;
+reprocessing the same inbound row does not emit it again.
 
 ### `GET /v1/inbound/:id/raw`
 
