@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	openapi "github.com/Dvorinka/herald/api"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -23,24 +24,32 @@ import (
 )
 
 type Deps struct {
-	Log              *slog.Logger
-	DB               *pgxpool.Pool
-	Store            *store.Store
-	SecretKey        secret.Key
-	InboundMaxBytes  int64
-	WebhookGuard     *netguard.Guard
-	OutboundProvider string
-	LookupTXT        func(context.Context, string) ([]string, error)
+	Log                 *slog.Logger
+	DB                  *pgxpool.Pool
+	Store               *store.Store
+	SecretKey           secret.Key
+	InboundMaxBytes     int64
+	WebhookGuard        *netguard.Guard
+	OutboundProvider    string
+	LookupTXT           func(context.Context, string) ([]string, error)
+	SESTopicARN         string
+	SoftBounceThreshold int
+	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
+	// certificate fetches and subscription confirmation; tests inject a fake.
+	FeedbackHTTPClient *http.Client
 }
 
 type handlers struct {
-	log              *slog.Logger
-	store            *store.Store
-	secretKey        secret.Key
-	inboundMaxBytes  int64
-	webhookGuard     *netguard.Guard
-	outboundProvider string
-	lookupTXT        func(context.Context, string) ([]string, error)
+	log                 *slog.Logger
+	store               *store.Store
+	secretKey           secret.Key
+	inboundMaxBytes     int64
+	webhookGuard        *netguard.Guard
+	outboundProvider    string
+	lookupTXT           func(context.Context, string) ([]string, error)
+	sesTopicARN         string
+	softBounceThreshold int
+	feedbackClient      *http.Client
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -57,6 +66,7 @@ func New(d Deps) *gin.Engine {
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
+	r.GET("/openapi.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSON()) })
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
@@ -73,7 +83,7 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerInboundRoutes(v1)
@@ -81,6 +91,11 @@ func New(d Deps) *gin.Engine {
 	h.registerWebhookRoutes(v1)
 	h.registerDomainRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
+	h.registerTemplateRoutes(v1)
+
+	// Provider feedback arrives signed, not keyed: the SNS signature and the
+	// configured topic ARN are the credentials.
+	r.POST("/feedback/ses", h.sesFeedback)
 
 	return r
 }
