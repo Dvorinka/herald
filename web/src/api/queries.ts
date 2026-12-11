@@ -203,6 +203,34 @@ export function useVerifyDomain() {
   });
 }
 
+export function useSuppressions() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "suppressions"],
+    queryFn: () => unwrap(api.GET("/v1/suppressions", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateSuppression() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateSuppressionRequest"]) =>
+      unwrap(api.POST("/v1/suppressions", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
+  });
+}
+
+export function useDeleteSuppression() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/suppressions/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
+  });
+}
+
 export function useWebhookEndpoints() {
   const p = useProject();
   return useQuery({

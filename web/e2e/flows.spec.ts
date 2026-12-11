@@ -45,6 +45,31 @@ test("replaying a delivery to a failing endpoint reports the failure", async ({ 
   await expect(page.getByText("Replayed, still failing")).toBeVisible();
 });
 
+test("add and remove a suppression", async ({ page }) => {
+  const address = `flow-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/suppressions`);
+  await expect(page.getByTestId("suppressions-table")).toBeVisible();
+  await page.getByTestId("open-add-suppression").click();
+  await page.getByTestId("suppression-target").fill(address);
+  await page.getByTestId("suppression-reason").fill("Playwright imported bounce");
+  await page.getByTestId("create-suppression-submit").click();
+  const row = page.getByTestId("suppression-row").filter({ hasText: address });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.getByTestId("confirm-remove-suppression").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("suppression type facets filter the list", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("filter-complaint").click();
+  await expect(page).toHaveURL(/type=complaint/);
+  await expect(page.getByTestId("suppression-row")).toHaveCount(1);
+  await expect(page.getByText("casey.nguyen@example.net")).toBeVisible();
+  await expect(page.getByText("jordan.lee@example.com")).toHaveCount(0);
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();

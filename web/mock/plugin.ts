@@ -157,6 +157,39 @@ function canonicalSend(body: S["SendEmailRequest"]): string {
 
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
 
+function suppressionFields(v: unknown): S["CreateSuppressionRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  const rawType = field(v, "type");
+  if (rawType !== undefined && rawType !== null && typeof rawType !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  const typeText = typeof rawType === "string" && rawType !== "" ? rawType : "manual";
+  if (typeText !== "bounce" && typeText !== "complaint" && typeText !== "manual") throw new HttpError(400, "invalid_request", "type must be bounce, complaint or manual.");
+  const rawAddress = field(v, "address");
+  const rawDomain = field(v, "domain");
+  const rawReason = field(v, "reason");
+  const rawNotes = field(v, "notes");
+  if ((rawAddress == null) === (rawDomain == null) || typeof rawReason !== "string" || rawReason.trim() === "") {
+    throw new HttpError(400, "invalid_request", "Give exactly one of address or domain, plus a reason.");
+  }
+  if (rawNotes !== undefined && rawNotes !== null && typeof rawNotes !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  const out: S["CreateSuppressionRequest"] = { type: typeText, reason: rawReason.trim(), ...(typeof rawNotes === "string" ? { notes: rawNotes } : {}) };
+  if (rawAddress != null) {
+    if (typeof rawAddress !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+    const input = rawAddress.trim().toLowerCase();
+    if (input.length > 320) throw new HttpError(400, "invalid_request", "address must be at most 320 characters.");
+    const mailbox = input.replace(/^.*<([^<>]+)>$/, "$1");
+    if (!/^[^@\s]+@[^@\s]+$/.test(mailbox)) throw new HttpError(400, "invalid_request", "address must be a valid email address.");
+    out.address = mailbox;
+  } else {
+    if (typeof rawDomain !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+    const domain = rawDomain.trim().toLowerCase();
+    if (domain.length > 253 || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(domain)) {
+      throw new HttpError(400, "invalid_request", "domain must be a domain name, not an address or URL.");
+    }
+    out.domain = domain;
+  }
+  return out;
+}
+
 function validEventFilter(v: string) {
   if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
   const parts = v.split(".");
@@ -347,6 +380,36 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
+    const type = url.searchParams.get("type");
+    if (type !== null && type !== "bounce" && type !== "complaint" && type !== "manual") throw new HttpError(400, "invalid_request", "type must be bounce, complaint or manual.");
+    const list = storeFor(req).suppressions.filter((s) => type === null || s.type === type);
+    return [200, { data: list }];
+  }],
+  ["POST", /^\/v1\/suppressions$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = suppressionFields(await readJson(req));
+    if (s.suppressions.some((x) => body.address !== undefined ? x.address === body.address : x.domain === body.domain)) {
+      throw new HttpError(409, "suppression_exists", "That address or domain is already suppressed.");
+    }
+    const sup: S["Suppression"] = {
+      id: newId("sup_"),
+      type: body.type ?? "manual",
+      address: body.address ?? null,
+      domain: body.domain ?? null,
+      reason: body.reason,
+      notes: body.notes ?? null,
+      created_at: iso(Date.now()),
+    };
+    s.suppressions.unshift(sup);
+    return [201, sup];
+  }],
+  ["DELETE", /^\/v1\/suppressions\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.suppressions, id, "suppression");
+    s.suppressions = s.suppressions.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
