@@ -213,14 +213,6 @@ export function useVerifyDomain() {
   });
 }
 
-export function useApiKeys() {
-  const p = useProject();
-  return useQuery({
-    queryKey: [p, "api-keys"],
-    queryFn: () => unwrap(api.GET("/v1/api-keys", { params: { header: scoped(p) } })),
-  });
-}
-
 export function useCreateApiKey() {
   const p = useProject();
   const qc = useQueryClient();
