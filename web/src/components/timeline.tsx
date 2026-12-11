@@ -17,6 +17,8 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "email.complained": ["Marked as spam", "complained"],
   "email.failed": ["Failed", "failed"],
   "email.suppressed": ["Not sent: the address is suppressed", "suppressed"],
+  "email.test": ["Accepted in test mode, never delivered", "test"],
+  "email.canceled": ["Canceled before send", "canceled"],
   "inbound.received": ["Received", "received"],
   "inbound.stored": ["Stored, 202 returned", "ok"],
   "inbound.duplicate": ["Duplicate copy stored", "duplicate"],

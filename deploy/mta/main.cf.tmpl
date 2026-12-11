@@ -1,0 +1,27 @@
+# Rendered by entrypoint.sh; $HERALD_MTA_HOSTNAME must be the public FQDN
+# whose A record resolves to this host (the HELO/EHLO name recipients see).
+myhostname = __HERALD_MTA_HOSTNAME__
+mydomain = __HERALD_MTA_HOSTNAME__
+myorigin = $myhostname
+inet_interfaces = all
+inet_protocols = ipv4
+mydestination =
+# Only the Compose networks may relay. This is the anti-open-relay line:
+# the port is never published on the host by the mta profile.
+mynetworks = 127.0.0.0/8 [::ffff:127.0.0.0]/104 172.16.0.0/12 10.0.0.0/8 192.168.0.0/16
+relay_domains =
+smtpd_relay_restrictions = permit_mynetworks, reject_unauth_destination
+smtpd_recipient_restrictions = permit_mynetworks, reject_unauth_destination
+# Dev/local profile only: no submission AUTH, no TLS listeners. The link
+# herald -> mta stays inside the Compose network; never publish port 25
+# from this container to the internet (that would face inbound relay
+# attempts and invites abuse scanning).
+smtpd_use_tls = no
+smtp_use_tls = yes
+smtp_tls_security_level = opportunistic
+smtp_tls_CAfile = /etc/ssl/certs/ca-certificates.crt
+biff = no
+mailbox_size_limit = 0
+message_size_limit = 41943040
+maillog_file = /dev/stdout
+compatibility_level = 3.6
