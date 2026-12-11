@@ -2,6 +2,9 @@ const nf = new Intl.NumberFormat("en-US");
 
 export const formatNumber = (n: number) => nf.format(n);
 
+/** Facet counts are exact up to 10,000 and "10,000+" past that; the API caps counts at 10001. */
+export const formatFacetCount = (n: number) => (n > 10000 ? "10,000+" : nf.format(n));
+
 /** 0.0112 -> "1.1", 0.0002 -> "0.02": enough digits to show a non-zero rate. */
 export function formatPercent(fraction: number): string {
   const p = fraction * 100;

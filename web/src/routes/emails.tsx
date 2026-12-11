@@ -10,7 +10,7 @@ import { Kbd, Mark, Pennant } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
-import { formatHour, formatNumber, formatRelative } from "@/lib/format";
+import { formatFacetCount, formatHour, formatNumber, formatRelative } from "@/lib/format";
 import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import type { Tincture } from "@/lib/status";
 import { useNow } from "@/lib/now";
@@ -90,6 +90,9 @@ export default function Emails() {
   });
   const now = useNow(60_000);
   const rows = useMemo(() => emails.data?.pages.flatMap((p) => p.data) ?? [], [emails.data]);
+  const statusCounts = emails.data?.pages[0]?.status_counts ?? {};
+  const facetCount = (value: Status | "") =>
+    formatFacetCount(value === "" ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : (statusCounts[value] ?? 0));
 
   // New arrivals wait behind a button so rows never move under the cursor.
   // Both reset when the filter changes (adjusted during render, not in an effect).
@@ -172,9 +175,10 @@ export default function Emails() {
         />
         <div className="facets basis-full" role="group" aria-label="Status">
           {FACETS.map((f) => (
-            <button key={f.label} type="button" className="chip" aria-pressed={(status ?? "") === f.value} onClick={() => setFilter("status", f.value)}>
+            <button key={f.label} type="button" className="chip" aria-pressed={(status ?? "") === f.value} onClick={() => setFilter("status", f.value)} data-testid={`facet-${f.value || "all"}`}>
               {f.value && <Mark status={f.value} label="" />}
               {f.label}
+              <span className="n">{facetCount(f.value)}</span>
             </button>
           ))}
         </div>

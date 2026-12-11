@@ -320,14 +320,13 @@ type InboundFilter struct {
 	Limit   int
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID string, filter InboundFilter) ([]InboundMessage, string, error) {
-	limit := filter.Limit
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+// inboundListWhere builds the shared list filter clause. Cursor and limit
+// are list-only concerns handled by ListInbound; includeStatus=false serves
+// the facet counts, which respect every filter except status itself.
+func inboundListWhere(projectID string, filter InboundFilter, includeStatus bool) (string, []any) {
 	args := []any{projectID}
 	where := "project_id = $1"
-	if filter.Status != "" {
+	if includeStatus && filter.Status != "" {
 		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
@@ -357,6 +356,38 @@ func (s *Store) ListInbound(ctx context.Context, projectID string, filter Inboun
 		n := len(args)
 		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE a ILIKE $%d) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE a ILIKE $%d))`, n, n, n, n)
 	}
+	return where, args
+}
+
+// CountInboundByStatus counts inbound messages per status under the same
+// filters as ListInbound except status, cursor and limit. Counts cap at
+// StatusCountCap.
+func (s *Store) CountInboundByStatus(ctx context.Context, projectID string, filter InboundFilter) (map[string]int, error) {
+	where, args := inboundListWhere(projectID, filter, false)
+	rows, err := s.db.Query(ctx, fmt.Sprintf(
+		`SELECT status, LEAST(COUNT(*), %d) FROM inbound_messages WHERE %s GROUP BY status`, StatusCountCap, where), args...)
+	if err != nil {
+		return nil, fmt.Errorf("count inbound by status: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return nil, fmt.Errorf("scan inbound status count: %w", err)
+		}
+		out[status] = count
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListInbound(ctx context.Context, projectID string, filter InboundFilter) ([]InboundMessage, string, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	where, args := inboundListWhere(projectID, filter, true)
 	cursor := filter.Cursor
 	if cursor != "" {
 		var exists bool

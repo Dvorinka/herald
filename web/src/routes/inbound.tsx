@@ -7,7 +7,7 @@ import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
-import { formatBytes, formatHour, formatRelative } from "@/lib/format";
+import { formatBytes, formatFacetCount, formatHour, formatRelative } from "@/lib/format";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -48,6 +48,9 @@ export default function Inbound() {
   });
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
+  const statusCounts = list.data?.pages[0]?.status_counts ?? {};
+  const facetCount = (value: Status | "") =>
+    formatFacetCount(value === "" ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : (statusCounts[value] ?? 0));
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
 
   const setFilter = (k: string, v: string) => {
@@ -97,6 +100,7 @@ export default function Inbound() {
             >
               {f.value && <Mark status={f.value} label="" />}
               {f.label}
+              <span className="n">{facetCount(f.value)}</span>
             </button>
           ))}
         </div>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBytes, formatCountdown, formatPercent, formatRelative } from "./format";
+import { formatBytes, formatCountdown, formatFacetCount, formatPercent, formatRelative } from "./format";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const at = (seconds: number) => new Date(now + seconds * 1000).toISOString();
@@ -34,6 +34,15 @@ describe("formatPercent", () => {
     expect(formatPercent(0.0112)).toBe("1.1");
     expect(formatPercent(0.905)).toBe("90.5");
     expect(formatPercent(0.5)).toBe("50");
+  });
+});
+
+describe("formatFacetCount", () => {
+  it("is exact up to 10,000 and capped past that", () => {
+    expect(formatFacetCount(0)).toBe("0");
+    expect(formatFacetCount(42)).toBe("42");
+    expect(formatFacetCount(10000)).toBe("10,000");
+    expect(formatFacetCount(10001)).toBe("10,000+");
   });
 });
 

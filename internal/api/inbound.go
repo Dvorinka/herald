@@ -186,11 +186,17 @@ func (h *handlers) listInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list inbound mail. Try again shortly.")
 		return
 	}
+	counts, err := h.store.CountInboundByStatus(c.Request.Context(), keyOf(c).ProjectID, filter)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "count inbound by status", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not count inbound mail. Try again shortly.")
+		return
+	}
 	data := []gin.H{}
 	for _, m := range msgs {
 		data = append(data, inboundSummary(m))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next), "status_counts": counts})
 }
 
 func (h *handlers) getInbound(c *gin.Context) {

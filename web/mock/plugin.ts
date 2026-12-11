@@ -279,9 +279,8 @@ const routes: Route[] = [
     const idFilter = url.searchParams.get("id");
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
-    const list = s.emails
+    const matched = s.emails
       .map((e) => settle(s, e))
-      .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
       .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
@@ -298,8 +297,12 @@ const routes: Route[] = [
         const extra = s.extraRecipients.get(e.id);
         return [e.from, e.subject, ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
+    const statusCounts: Record<string, number> = {};
+    for (const e of matched) statusCounts[e.status] = Math.min((statusCounts[e.status] ?? 0) + 1, 10001);
+    const list = matched
+      .filter((e) => !status || e.status === status)
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
-    return [200, page(list, url)];
+    return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
     const s = storeFor(req);
@@ -340,8 +343,7 @@ const routes: Route[] = [
     const iq = (url.searchParams.get("q") ?? "").toLowerCase();
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
-    const list = s.inbound
-      .filter((m) => !status || m.status === status)
+    const matched = s.inbound
       .filter((m) => !fromFilter || mailboxOf(m.from) === fromFilter)
       .filter((m) => !toFilter || [...m.to, ...m.recipients].some((address) => address.toLowerCase() === toFilter))
       .filter((m) => !subjectQ || m.subject.toLowerCase().includes(subjectQ))
@@ -349,9 +351,13 @@ const routes: Route[] = [
         const received = new Date(m.received_at).getTime();
         return (after === null || received >= after) && (before === null || received < before);
       })
-      .filter((m) => !iq || [m.from, m.subject, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(iq)))
+      .filter((m) => !iq || [m.from, m.subject, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(iq)));
+    const statusCounts: Record<string, number> = {};
+    for (const m of matched) statusCounts[m.status] = Math.min((statusCounts[m.status] ?? 0) + 1, 10001);
+    const list = matched
+      .filter((m) => !status || m.status === status)
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
-    return [200, page(list, url)];
+    return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {

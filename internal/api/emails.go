@@ -345,11 +345,17 @@ func (h *handlers) listEmails(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list emails. Try again shortly.")
 		return
 	}
+	counts, err := h.store.CountEmailsByStatus(c.Request.Context(), keyOf(c).ProjectID, filter)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "count emails by status", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not count emails. Try again shortly.")
+		return
+	}
 	data := []gin.H{}
 	for _, e := range emails {
 		data = append(data, emailSummary(e))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next), "status_counts": counts})
 }
 
 func nullable(s string) any {

@@ -82,6 +82,10 @@ returns `invalid_cursor`. In the dashboard these filters are one query string
 (`status:bounced domain:mail.acme.test`, quotes for values with spaces): each
 token is the param of the same name and the remaining words are `q`.
 
+The response also carries `status_counts`: per-status counts for the status
+facets, respecting every filter except `status` and `cursor`. Counts are exact
+up to 10,000; `10001` means "10,000 or more".
+
 ## Inbound
 
 ### `POST /v1/inbound`
@@ -121,6 +125,10 @@ parsed To header or an envelope recipient; `subject` — case-insensitive
 substring match on the parsed subject; `after` / `before` — `received_at`
 bounds (`after` inclusive, `before` exclusive; RFC 3339 or `YYYY-MM-DD` as UTC
 midnight); `q` — substring match over sender, recipients or subject.
+
+The response also carries `status_counts`: per-status counts for the status
+facets, respecting every filter except `status` and `cursor`. Counts are exact
+up to 10,000; `10001` means "10,000 or more".
 Malformed filters return `400` with code `invalid_filter`. The dashboard
 filter tokens mirror the email list: token key is the param name, leftover
 words are `q`.

@@ -112,6 +112,21 @@ test("inbound filters by query tokens", async ({ page }) => {
   await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
 });
 
+test("status facets show counts that respect the other filters", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await page.getByTestId("email-search").fill("domain:absent.example");
+  await page.getByTestId("email-search").press("Enter");
+  await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-delivered").locator(".n")).toHaveText("0");
+  await page.goto(`${P}/inbound`);
+  await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await page.getByTestId("inbound-search").fill("from:absent@example.net");
+  await page.getByTestId("inbound-search").press("Enter");
+  await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-failed").locator(".n")).toHaveText("0");
+});
+
 test("the palette opens a token search on the emails list", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
