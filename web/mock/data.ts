@@ -37,6 +37,7 @@ export interface ProjectStore {
   inbound: S["Inbound"][];
   raw: Map<string, string>;
   domains: S["Domain"][];
+  providers: S["Provider"][];
   records: Map<string, S["DnsRecord"][]>;
   /** For domains added at runtime: when their records "appear" in DNS. */
   dnsClock: Map<string, number>;
@@ -606,6 +607,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     inbound: [],
     raw: new Map(),
     domains: [],
+    providers: [],
     records: new Map(),
     dnsClock: new Map(),
     endpoints: [],
@@ -618,6 +620,19 @@ function emptyStore(project: S["Project"]): ProjectStore {
 
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 });
+  s.providers.push({
+    id: newId("pv_"),
+    name: "Local relay",
+    type: "smtp",
+    region: null,
+    host: "127.0.0.1",
+    port: 25,
+    security: "none",
+    helo: null,
+    credentials_set: false,
+    created_at: iso(T0 - 30 * DAY),
+    updated_at: iso(T0 - 30 * DAY),
+  });
   seedEmails(s);
   seedInbound(s);
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});

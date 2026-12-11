@@ -1,13 +1,16 @@
 import { Plus } from "lucide-react";
+import { useState } from "react";
 import { Navigate, useNavigate, useParams } from "react-router";
+import { toast } from "sonner";
 
-import type { Schemas } from "@/api/client";
-import { useDomainRecords, useDomains } from "@/api/queries";
+import { ApiError, type Schemas } from "@/api/client";
+import { useDomainRecords, useDomains, useProviders, useUpdateDomain } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { outstanding } from "@/lib/dns";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
@@ -15,7 +18,7 @@ import { statusOf } from "@/lib/status";
 type Domain = Schemas["Domain"];
 type Rec = Schemas["DnsRecord"];
 
-const role = (d: Domain) => (d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : "sending");
+const role = (d: Domain) => (d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : d.sending ? "sending" : "paused");
 
 export interface VerifyCopy {
   title: string;
@@ -73,6 +76,93 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
   );
 }
 
+function SendingSettings({ d }: { d: Domain }) {
+  const providers = useProviders();
+  const update = useUpdateDomain();
+  const [open, setOpen] = useState(false);
+  const [sending, setSending] = useState(d.sending);
+  const [receiving, setReceiving] = useState(d.receiving);
+  const [providerChoice, setProviderChoice] = useState(d.provider_id ?? "");
+  const providerRows = providers.data?.data ?? [];
+  const selected = providerRows.find((p) => p.id === d.provider_id);
+  const via = selected ? `${selected.name} (${selected.type.toUpperCase()})` : `Instance provider${d.provider ? ` (${d.provider.toUpperCase()})` : ""}`;
+
+  const openDialog = () => {
+    setSending(d.sending);
+    setReceiving(d.receiving);
+    setProviderChoice(d.provider_id ?? "");
+    setOpen(true);
+  };
+  const body: Schemas["UpdateDomainRequest"] = {};
+  if (sending !== d.sending) body.sending = sending;
+  if (receiving !== d.receiving) body.receiving = receiving;
+  const providerValue = providerChoice === "" ? null : providerChoice;
+  if (providerValue !== (d.provider_id ?? null)) body.provider_id = providerValue;
+  const save = () =>
+    update.mutate(
+      { id: d.id, body },
+      {
+        onSuccess: () => {
+          setOpen(false);
+          toast.success("Domain updated", { description: d.name });
+        },
+        onError: (err) => toast.error("Update failed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      },
+    );
+
+  return (
+    <section className="section" data-testid="sending-settings">
+      <div className="section-head">
+        <h2>Sending settings</h2>
+        <span className="meta">{role(d)}</span>
+        <Button variant="secondary" size="sm" onClick={openDialog} data-testid="edit-sending">Edit sending</Button>
+      </div>
+      <p className="field-help">
+        Sending {d.sending ? "on" : "off"}: {d.sending ? "live sends from this domain are accepted." : "live sends are refused at acceptance and queued mail fails at handoff; test-mode sends still record in the sandbox."}{" "}
+        Receiving {d.receiving ? "on" : "off"}: {d.receiving ? "pushed inbound is stored." : "pushes to this domain are refused before storage, so the pusher keeps the message."} Provider: {via}.
+      </p>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="domain-edit-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Edit sending for {d.name}</DialogTitle>
+            <DialogDescription>The domain name cannot change. Turning sending or receiving off takes effect on the next send or push.</DialogDescription>
+          </DialogHeader>
+          <div className="field">
+            <span className="field-label">Sending</span>
+            <Seg label="Sending" value={sending ? "on" : "off"} onChange={(v) => setSending(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+            <span className="field-help">Off refuses live-key sends from this domain. Test-mode sends still record in the sandbox.</span>
+          </div>
+          <div className="field">
+            <span className="field-label">Receiving</span>
+            <Seg label="Receiving" value={receiving ? "on" : "off"} onChange={(v) => setReceiving(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+            <span className="field-help">Off refuses pushed inbound for this domain before storage; the pusher keeps the message and can retry.</span>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="domain-provider">Provider</label>
+            <select
+              id="domain-provider"
+              className="h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg"
+              value={providerChoice}
+              onChange={(e) => setProviderChoice(e.target.value)}
+              data-testid="domain-provider"
+            >
+              <option value="">Instance provider</option>
+              {providerRows.map((p) => (
+                <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()})</option>
+              ))}
+            </select>
+            <span className="field-help">request → domain → project → instance. Switching provider returns the domain to pending until DNS is re-checked.</span>
+          </div>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={save} disabled={update.isPending || Object.keys(body).length === 0} data-testid="domain-edit-save">{update.isPending ? "Saving" : "Save changes"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
 export default function Domains() {
   const { id } = useParams();
   const project = useProject();
@@ -121,6 +211,7 @@ export default function Domains() {
             <>
               <Verify d={d} records={records.data.records} />
               <ProviderInstructions instructions={records.data.instructions} />
+              <SendingSettings d={d} />
               <section className="section">
                 <div className="section-head">
                   <h2>DNS records</h2>
