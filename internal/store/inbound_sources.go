@@ -1,0 +1,200 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+)
+
+// InboundSourceType values are the transports mail can enter through; see
+// docs/transports.md.
+const (
+	InboundSourcePush     = "push"
+	InboundSourceSMTP     = "smtp"
+	InboundSourceProvider = "provider"
+	InboundSourceIMAP     = "imap"
+)
+
+// InboundSource is one configured way mail enters a project. Non-secret
+// routing fields are columns; CredentialsEncrypted holds every secret as
+// one AES-GCM blob (see InboundSourceCredentials) and is never returned by
+// the API. A push source authenticates with TokenHash instead of
+// credentials: only the token's SHA-256 and a display prefix are stored.
+type InboundSource struct {
+	ID                   string
+	ProjectID            string
+	DomainID             *string
+	Name                 string
+	Type                 string
+	Enabled              bool
+	Host                 *string
+	Port                 *int
+	Username             *string
+	CredentialsEncrypted []byte
+	TokenHash            []byte
+	TokenPrefix          *string
+	Cursor               string
+	LastUsedAt           *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+// InboundSourceCredentials is the plaintext inside CredentialsEncrypted.
+// Only the fields the source type needs are populated.
+type InboundSourceCredentials struct {
+	Password      string `json:"password,omitempty"`
+	APIKey        string `json:"api_key,omitempty"`
+	SigningSecret string `json:"signing_secret,omitempty"`
+}
+
+func (c InboundSourceCredentials) Marshal() ([]byte, error) {
+	return json.Marshal(c)
+}
+
+func UnmarshalInboundSourceCredentials(plaintext []byte) (InboundSourceCredentials, error) {
+	var c InboundSourceCredentials
+	if err := json.Unmarshal(plaintext, &c); err != nil {
+		return InboundSourceCredentials{}, fmt.Errorf("inbound source credentials: %w", err)
+	}
+	return c, nil
+}
+
+func (c InboundSourceCredentials) empty() bool {
+	return c.Password == "" && c.APIKey == "" && c.SigningSecret == ""
+}
+
+const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,
+	credentials_encrypted, token_hash, token_prefix, cursor, last_used_at, created_at, updated_at`
+
+func scanInboundSource(row pgx.Row) (InboundSource, error) {
+	var s InboundSource
+	err := row.Scan(&s.ID, &s.ProjectID, &s.DomainID, &s.Name, &s.Type, &s.Enabled, &s.Host, &s.Port, &s.Username,
+		&s.CredentialsEncrypted, &s.TokenHash, &s.TokenPrefix, &s.Cursor, &s.LastUsedAt, &s.CreatedAt, &s.UpdatedAt)
+	return s, err
+}
+
+func (s *Store) CreateInboundSource(ctx context.Context, src InboundSource) (InboundSource, error) {
+	src.ID = id.New("src")
+	if src.CredentialsEncrypted == nil {
+		src.CredentialsEncrypted = []byte{}
+	}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO inbound_sources (id, project_id, domain_id, name, type, enabled, host, port, username,
+			credentials_encrypted, token_hash, token_prefix)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+		RETURNING created_at, updated_at`, src.ID, src.ProjectID, src.DomainID, src.Name, src.Type, src.Enabled,
+		src.Host, src.Port, src.Username, src.CredentialsEncrypted, src.TokenHash, src.TokenPrefix,
+	).Scan(&src.CreatedAt, &src.UpdatedAt)
+	if isUniqueViolation(err) {
+		return InboundSource{}, ErrExists
+	}
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("create inbound source: %w", err)
+	}
+	return src, nil
+}
+
+func (s *Store) ListInboundSources(ctx context.Context, projectID string) ([]InboundSource, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+inboundSourceColumns+` FROM inbound_sources WHERE project_id = $1 ORDER BY name`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list inbound sources: %w", err)
+	}
+	defer rows.Close()
+	var out []InboundSource
+	for rows.Next() {
+		src, err := scanInboundSource(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan inbound source: %w", err)
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetInboundSource(ctx context.Context, projectID, sourceID string) (InboundSource, error) {
+	src, err := scanInboundSource(s.db.QueryRow(ctx, `SELECT `+inboundSourceColumns+` FROM inbound_sources WHERE project_id = $1 AND id = $2`, projectID, sourceID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InboundSource{}, ErrNotFound
+	}
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("read inbound source: %w", err)
+	}
+	return src, err
+}
+
+// GetInboundSourceByTokenHash resolves a push source by its token hash.
+// Disabled sources and non-push types answer ErrNotFound, so a token can
+// never tell them apart from an unknown token.
+func (s *Store) GetInboundSourceByTokenHash(ctx context.Context, tokenHash []byte) (InboundSource, error) {
+	src, err := scanInboundSource(s.db.QueryRow(ctx, `SELECT `+inboundSourceColumns+`
+		FROM inbound_sources WHERE token_hash = $1 AND type = 'push' AND enabled`, tokenHash))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InboundSource{}, ErrNotFound
+	}
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("read inbound source by token: %w", err)
+	}
+	return src, err
+}
+
+// UpdateInboundSource writes the whole row; the handler merges partial
+// input onto the current row first, so omitted fields keep their values.
+func (s *Store) UpdateInboundSource(ctx context.Context, projectID string, src InboundSource) (InboundSource, error) {
+	src, err := scanInboundSource(s.db.QueryRow(ctx, `
+		UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
+			credentials_encrypted = $9, updated_at = now()
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+inboundSourceColumns, projectID, src.ID, src.DomainID, src.Name, src.Enabled,
+		src.Host, src.Port, src.Username, src.CredentialsEncrypted))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return InboundSource{}, ErrNotFound
+	}
+	if isUniqueViolation(err) {
+		return InboundSource{}, ErrExists
+	}
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("update inbound source: %w", err)
+	}
+	return src, err
+}
+
+func (s *Store) DeleteInboundSource(ctx context.Context, projectID, sourceID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM inbound_sources WHERE project_id = $1 AND id = $2`, projectID, sourceID)
+	if err != nil {
+		return fmt.Errorf("delete inbound source: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RotateInboundSourceToken replaces a push source's token hash. The caller
+// has already checked the source is a push source in this project.
+func (s *Store) RotateInboundSourceToken(ctx context.Context, projectID, sourceID string, tokenHash []byte, tokenPrefix string) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE inbound_sources SET token_hash = $3, token_prefix = $4, updated_at = now()
+		WHERE project_id = $1 AND id = $2`, projectID, sourceID, tokenHash, tokenPrefix)
+	if err != nil {
+		return fmt.Errorf("rotate inbound source token: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// TouchInboundSource records a successful push through the source.
+func (s *Store) TouchInboundSource(ctx context.Context, sourceID string) error {
+	_, err := s.db.Exec(ctx, `UPDATE inbound_sources SET last_used_at = now() WHERE id = $1`, sourceID)
+	if err != nil {
+		return fmt.Errorf("touch inbound source: %w", err)
+	}
+	return nil
+}

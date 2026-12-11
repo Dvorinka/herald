@@ -1,4 +1,4 @@
-import { FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, Send, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
+import { FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -21,12 +21,19 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
       { key: "templates", label: "Templates", path: "templates", icon: LayoutTemplate, hotkey: "t" },
     ],
   },
-  { label: "Deliverability", items: [{ key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" }] },
+  {
+    label: "Deliverability",
+    items: [
+      { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
+      { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "v" },
+    ],
+  },
   {
     label: "Developers",
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
       { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
+      { key: "events", label: "Event log", path: "events", icon: ScrollText, hotkey: "l" },
       { key: "settings", label: "Settings", path: "settings", icon: SettingsIcon, hotkey: "s" },
     ],
   },
@@ -35,12 +42,14 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
 
-/** Ids open their detail page: em_ -> emails, in_ -> inbound. */
+/** Ids open their detail page: em_ -> emails, in_ -> inbound, src_ -> providers (Inbound tab). */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
   if (/^we_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks/${id}`;
   if (/^dom_[A-Za-z0-9]{4,}$/.test(id)) return `domains/${id}`;
+  if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
+  if (/^src_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}?tab=inbound`;
   if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
   return null;
 }

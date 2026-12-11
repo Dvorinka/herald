@@ -390,6 +390,34 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
+// ListInboundForReprocess returns up to limit oldest messages with the given
+// status plus the total number matching the filter in this project, so a
+// capped bulk reprocess can report how much is left for the next call.
+func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status string, limit int) ([]InboundMessage, int, error) {
+	var matched int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM inbound_messages WHERE project_id = $1 AND status = $2 AND (raw IS NOT NULL OR blob_key IS NOT NULL)`, projectID, status).Scan(&matched); err != nil {
+		return nil, 0, fmt.Errorf("count inbound for reprocess: %w", err)
+	}
+	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages
+		WHERE project_id = $1 AND status = $2 AND (raw IS NOT NULL OR blob_key IS NOT NULL) ORDER BY received_at ASC, id ASC LIMIT $3`, projectID, status, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list inbound for reprocess: %w", err)
+	}
+	defer rows.Close()
+	out := []InboundMessage{}
+	for rows.Next() {
+		m, err := scanInbound(rows)
+		if err != nil {
+			return nil, 0, fmt.Errorf("scan inbound for reprocess: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list inbound for reprocess: %w", err)
+	}
+	return out, matched, nil
+}
+
 func (s *Store) ListInbound(ctx context.Context, projectID, status, q, cursor string, limit int) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50

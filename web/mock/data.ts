@@ -43,6 +43,12 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  providers: S["Provider"][];
+  /** Mock-only credential store: the API never returns these, only credentials_set. */
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string }>;
+  inboundSources: S["InboundSource"][];
+  /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
+  inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
   apiKeys: S["ApiKey"][];
@@ -52,7 +58,6 @@ export interface ProjectStore {
   outcomes: Map<string, { at: number }>;
   retention: S["RetentionSettings"];
   record: S["ProjectRecord"];
-  providers: S["Provider"][];
 }
 
 export const me: S["Me"] = {
@@ -76,6 +81,7 @@ function emailEvents(e: S["Email"], created: number): S["Event"][] {
   });
   const to = e.to[0] ?? "";
   const host = to.split("@")[1] ?? "example.com";
+  if (e.status === "test") return [ev("email.test", 0, "Accepted with a test-mode key; recorded in the sandbox, never handed to a provider")];
   if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API")];
   const out = [ev("email.queued", 0, "Accepted by the API")];
   if (e.status === "suppressed") {
@@ -121,6 +127,7 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
   const e: S["Email"] = {
     id,
     status,
+    mode: "live",
     from,
     to: [to],
     subject,
@@ -209,11 +216,17 @@ export function settle(store: ProjectStore, e: S["Email"]) {
   return e;
 }
 
-export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["Email"] {
+export function addEmail(store: ProjectStore, body: S["SendEmailRequest"], mode: S["Mode"] = "live"): S["Email"] {
   const now = Date.now();
   // Template sends arrive already rendered (the plugin applies the template
   // before calling this, mirroring the server's queueEmail).
-  const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject ?? "", body.tags ?? {});
+  const e = makeEmail(newId("em_"), mode === "test" ? "test" : "queued", now, body.to[0] ?? "", body.subject ?? "", body.tags ?? {});
+  if (mode === "test") {
+    e.mode = "test";
+    e.sent_at = null;
+    e.provider = null;
+    e.provider_message_id = null;
+  }
   e.from = body.from;
   e.to = body.to;
   e.html = body.html ?? null;
@@ -225,7 +238,7 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["E
   e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
   store.emails.unshift(e);
   store.extraRecipients.set(e.id, { cc: body.cc ?? [], bcc: body.bcc ?? [] });
-  store.outcomes.set(e.id, { at: now });
+  if (mode === "live") store.outcomes.set(e.id, { at: now });
   store.events.set(e.id, emailEvents(e, now).slice(0, 1));
   return e;
 }
@@ -394,6 +407,46 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   store.events.set(id, inboundEvents(m));
 }
 
+const addresses = (v: string) => v.split(",").map((a) => a.trim()).filter(Boolean);
+
+/** A pushed raw message (POST /v1/inbound): stored byte for byte, headers
+ *  parsed for the list and detail views, inbound.received recorded so the
+ *  SSE tail emits it like the real server. */
+export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) {
+  const id = newId("in_");
+  const at = Date.now();
+  const headers = raw.split(/\r\n\r\n|\n\n/)[0]?.replace(/\r\n[ \t]/g, " ").replace(/\n[ \t]/g, " ").split(/\r\n|\n/).flatMap((line) => {
+    const i = line.indexOf(":");
+    return i > 0 ? [{ name: line.slice(0, i), value: line.slice(i + 1).trim() }] : [];
+  }) ?? [];
+  const header = (name: string) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const m: S["Inbound"] = {
+    id,
+    status: "routed",
+    from: header("from"),
+    to: addresses(header("to")).length > 0 ? addresses(header("to")) : [rcptTo],
+    cc: addresses(header("cc")),
+    recipients: [rcptTo],
+    subject: header("subject"),
+    date: iso(at),
+    size_bytes: Buffer.byteLength(raw),
+    received_at: iso(at),
+    message_id: header("message-id") || `<${id.toLowerCase()}@mail.example.net>`,
+    in_reply_to: header("in-reply-to"),
+    sha256: createHash("sha256").update(raw).digest("hex"),
+    auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
+    parts: [{ path: "", content_type: "text/plain", size_bytes: Buffer.byteLength(raw), depth: 0, filename: null, error: null }],
+    headers,
+    route: null,
+    error: null,
+  };
+  store.inbound.push(m);
+  store.raw.set(id, raw);
+  store.events.set(id, inboundEvents(m));
+  store.inbound.sort((a, b) => b.received_at.localeCompare(a.received_at));
+  return m;
+}
+
 function seedInbound(store: ProjectStore) {
   makeInbound(store, "in_5Tg8wQ2nHk3c", T0 - 47 * MIN, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0139", "broken");
   makeInbound(store, newId("in_"), T0 - 3 * HOUR - 12 * MIN, "Riley Chen <riley.chen@example.org>", "support@in.acme.test", "Can I change my billing email?", "route");
@@ -425,6 +478,14 @@ export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   return m;
 }
 
+export function bulkReprocess(store: ProjectStore, status: S["InboundStatus"]) {
+  const matching = store.inbound
+    .filter((m) => m.status === status)
+    .toSorted((a, b) => a.received_at.localeCompare(b.received_at));
+  const results = matching.slice(0, 100).map((m) => reprocess(store, m));
+  return { matched: matching.length, results };
+}
+
 // ---------- Domains ----------
 function recordsFor(name: string, receiving: boolean): S["DnsRecord"][] {
   if (receiving) {
@@ -446,7 +507,7 @@ export function domainInstructions(d: S["Domain"]): string[] {
   ];
 }
 
-function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string }) {
+function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string }) {
   const recs = recordsFor(name, opts.receiving ?? false);
   for (const i of opts.missing ?? []) {
     const r = recs[i];
@@ -464,6 +525,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     sending: !opts.receiving,
     receiving: opts.receiving ?? false,
     provider: "ses",
+    provider_id: opts.providerId ?? null,
     region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
@@ -508,13 +570,92 @@ export function addDomain(store: ProjectStore, name: string, region?: string) {
   return d;
 }
 
+// ---------- Providers ----------
+export const SES_PROVIDER_ID = "pv_7SesAcme01xY";
+export const SMTP_PROVIDER_ID = "pv_3SmtpRelay9Qw";
+
+function seedProviders(store: ProjectStore) {
+  store.providers.push(
+    {
+      id: SES_PROVIDER_ID,
+      name: "Amazon SES (eu-west-1)",
+      type: "ses",
+      region: "eu-west-1",
+      host: null,
+      port: null,
+      security: null,
+      helo: null,
+      credentials_set: true,
+      created_at: iso(T0 - 200 * DAY),
+      updated_at: iso(T0 - 30 * DAY),
+    },
+    {
+      id: SMTP_PROVIDER_ID,
+      name: "Local relay",
+      type: "smtp",
+      region: null,
+      host: "relay.example.net",
+      port: 587,
+      security: "starttls",
+      helo: "mail.acme.test",
+      credentials_set: true,
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - 12 * DAY),
+    },
+  );
+  store.providerCreds.set(SES_PROVIDER_ID, { access_key_id: "AKIAEXAMPLEMOCK", secret_access_key: "mock-secret" });
+  store.providerCreds.set(SMTP_PROVIDER_ID, { username: "relay-user", password: "mock-password" });
+}
+
+// ---------- Inbound sources ----------
+export const PUSH_SOURCE_ID = "src_7PushAcme01xY";
+export const IMAP_SOURCE_ID = "src_5ImapBox9Qw2";
+
+function seedInboundSources(store: ProjectStore) {
+  store.inboundSources.push(
+    {
+      id: PUSH_SOURCE_ID,
+      name: "Cloudflare Worker push",
+      type: "push",
+      domain_id: null,
+      enabled: true,
+      host: null,
+      port: null,
+      username: null,
+      credentials_set: false,
+      token_prefix: "ins_Ab3d",
+      cursor: "",
+      last_used_at: iso(T0 - 2 * HOUR),
+      created_at: iso(T0 - 90 * DAY),
+      updated_at: iso(T0 - 2 * HOUR),
+    },
+    {
+      id: IMAP_SOURCE_ID,
+      name: "Support mailbox",
+      type: "imap",
+      domain_id: null,
+      enabled: true,
+      host: "imap.example.net",
+      port: 993,
+      username: "support@acme.test",
+      credentials_set: true,
+      token_prefix: null,
+      cursor: "uid:4182",
+      last_used_at: iso(T0 - DAY),
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - DAY),
+    },
+  );
+  store.inboundSourceCreds.set(IMAP_SOURCE_ID, { password: "mock-mailbox-password" });
+}
+
 // ---------- API keys ----------
 function seedApiKeys(store: ProjectStore) {
   store.apiKeys.push(
     {
       id: "key_7Qp2Lm9Xw4Ra",
       name: "Production sender",
-      prefix: "hk_live_7Qm2",
+      prefix: "hk_live_7Qm2", mode: "live",
       scopes: ["send"],
       created_at: iso(T0 - 90 * DAY),
       last_used_at: iso(T0 - 4 * MIN),
@@ -523,7 +664,7 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Inbound pusher",
-      prefix: "hk_live_Mx41",
+      prefix: "hk_live_Mx41", mode: "live",
       scopes: ["inbound"],
       created_at: iso(T0 - 60 * DAY),
       last_used_at: iso(T0 - 2 * HOUR),
@@ -532,7 +673,7 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Legacy export reader",
-      prefix: "hk_live_Zx8q",
+      prefix: "hk_live_Zx8q", mode: "live",
       scopes: ["read"],
       created_at: iso(T0 - 200 * DAY),
       last_used_at: iso(T0 - 96 * DAY),
@@ -541,7 +682,7 @@ function seedApiKeys(store: ProjectStore) {
     {
       id: newId("key_"),
       name: "Old worker",
-      prefix: "hk_live_Qa52",
+      prefix: "hk_live_Qa52", mode: "live",
       scopes: ["send", "read"],
       created_at: iso(T0 - 180 * DAY),
       last_used_at: iso(T0 - 40 * DAY),
@@ -609,6 +750,24 @@ function seedWebhooks(store: ProjectStore) {
         response_body: down ? "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>" : '{"ok":true}',
       });
     }
+  }
+  // One delivery tied to a real seeded event (the pinned email's bounce),
+  // so the Event log inspector can link an event to its deliveries.
+  const bounced = (store.events.get("em_2xK9fQ7mRw4k") ?? []).find((e) => e.type === "email.bounced");
+  if (bounced) {
+    store.deliveries.push({
+      id: newId("wd_"),
+      endpoint_id: billing.id,
+      event_id: bounced.id,
+      event_type: bounced.type,
+      status: "delivered",
+      attempts: [{ n: 1, at: iso(new Date(bounced.created_at).getTime() + 60_000), status_code: 200, duration_ms: 120, error: null }],
+      max_attempts: 8,
+      next_attempt_at: null,
+      created_at: bounced.created_at,
+      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
+      response_body: '{"ok":true}',
+    });
   }
   store.deliveries.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
@@ -845,6 +1004,10 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    providers: [],
+    providerCreds: new Map(),
+    inboundSources: [],
+    inboundSourceCreds: new Map(),
     templates: [],
     suppressions: [],
     apiKeys: [],
@@ -853,7 +1016,6 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     outcomes: new Map(),
     retention: { inbound_days: 90, outbound_days: 30 },
     record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, created_at: iso(T0 - 30 * DAY) },
-    providers: [],
   };
 }
 
@@ -861,7 +1023,9 @@ function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
-  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
+  seedProviders(s);
+  seedInboundSources(s);
+  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
@@ -871,16 +1035,12 @@ function seedAcme(): ProjectStore {
   );
   seedWebhooks(s);
   s.apiKeys.push(
-    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
-    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", mode: "live", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", mode: "live", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
   );
   seedTemplates(s);
   seedApiKeys(s);
-  // Seeded last, so the provider ids do not shift the deterministic ids above.
-  const ses: S["Provider"] = { id: newId("pv_"), name: "Amazon SES", type: "ses", region: "eu-west-1", credentials_set: true, created_at: iso(T0 - 90 * DAY), updated_at: iso(T0 - 90 * DAY) };
-  const mta: S["Provider"] = { id: newId("pv_"), name: "Local MTA", type: "smtp", host: "mailpit", port: 1025, security: "none", credentials_set: false, created_at: iso(T0 - 60 * DAY), updated_at: iso(T0 - 60 * DAY) };
-  s.providers = [ses, mta];
-  s.record.default_provider_id = ses.id;
+  s.record.default_provider_id = SES_PROVIDER_ID;
   return s;
 }
 

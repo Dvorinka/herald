@@ -355,7 +355,7 @@ func TestSuppressionCSVExport(t *testing.T) {
 
 	// The CSV is the same data as the JSON list, so it takes the read
 	// scope the list takes — and no less.
-	_, readKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "reader", []apikey.Scope{apikey.Read})
+	_, readKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestSuppressionCSVExport(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("csv export with read key: %d %s", rec.Code, rec.Body)
 	}
-	_, sendKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "sender", []apikey.Scope{apikey.Send})
+	_, sendKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "sender", []apikey.Scope{apikey.Send}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
