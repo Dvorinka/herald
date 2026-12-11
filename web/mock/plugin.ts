@@ -381,7 +381,6 @@ const routes: Route[] = [
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
   }],
-  ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
   ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
     const s = storeFor(req);
     const body = apiKeyFields(await readJson(req));
