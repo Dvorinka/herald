@@ -129,7 +129,11 @@ was missed, oldest first; an id unknown to the project answers
 dashboard Emails (`type=email.*`) and Inbound (`type=inbound.*`) lists
 subscribe to the stream and hold new rows behind a live-arrivals bar
 until clicked, with a Live indicator in the filter bar; while the
-stream reconnects the lists fall back to their usual polling.
+stream reconnects the lists fall back to their usual polling. The
+email and inbound detail pages subscribe with `subject_id` set to the
+message id and refetch the detail and its timeline per frame, with a
+Live indicator beside the status pill, so a delivery landing or a
+reprocess appears while the page is open.
 
 The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,

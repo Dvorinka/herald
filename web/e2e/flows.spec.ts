@@ -203,3 +203,43 @@ test("email arrivals wait behind the bar until clicked", async ({ page }) => {
   await expect(table).toContainText("arrivals probe email");
   await expect(page.getByTestId("show-new")).toBeHidden();
 });
+
+test("an open email detail follows its timeline live", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  const id = await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "detail probe email", html: "<p>live</p>" }),
+    });
+    if (!res.ok) throw new Error(`email send: ${res.status}`);
+    // SAFETY: the mock answers POST /v1/emails with the created email row, whose id is a string.
+    const body: { id: string } = (await res.json()) as { id: string };
+    return body.id;
+  }, P.split("/")[2] ?? "");
+  await page.goto(`${P}/emails/${id}`);
+  await expect(page.getByTestId("email-live")).toHaveText("Live");
+  const pill = page.locator(".eyebrow-st .pill");
+  // The mock settles queued -> sent -> delivered seconds after the send; the
+  // open detail must follow to Delivered without a reload or manual refresh.
+  await expect(pill).toContainText("Delivered", { timeout: 15_000 });
+  await expect(page.getByTestId("timeline")).toContainText("Handed to the provider", { timeout: 15_000 });
+});
+
+test("an open inbound detail gains reprocess events live", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.getByTestId("inbound-detail-live")).toHaveText("Live");
+  await page.getByTestId("tab-events").click();
+  const timeline = page.getByTestId("timeline");
+  await expect(timeline).toBeVisible();
+  // Reprocess over the API directly (no button, so no local invalidation):
+  // only the stream tail can bring the new event onto the open page.
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/inbound/in_5Tg8wQ2nHk3c/reprocess", {
+      method: "POST",
+      headers: { "Herald-Project": project },
+    });
+    if (!res.ok) throw new Error(`reprocess: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  await expect(timeline).toContainText("Reprocessed:", { timeout: 15_000 });
+});

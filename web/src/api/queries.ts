@@ -406,6 +406,28 @@ export function useLiveArrivals(kind: "emails" | "inbound"): EventStreamState {
   );
 }
 
+/** Live detail timeline (ui.md section 2.10): tails the stream for one
+ *  subject — the server filters by subject_id, the callback rechecks — and
+ *  invalidates that subject's detail and timeline queries per frame, so the
+ *  journey, notice and timeline move while the page stays open. */
+export function useLiveDetail(subjectId: string, kind: "email" | "inbound"): EventStreamState {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useEventStream(
+    "",
+    subjectId,
+    subjectId !== "",
+    useCallback(
+      (ev: Schemas["Event"]) => {
+        if (ev.subject_id !== subjectId) return;
+        void qc.invalidateQueries({ queryKey: [p, kind === "email" ? "email" : "inbound-item", subjectId] });
+        void qc.invalidateQueries({ queryKey: [p, "events", subjectId] });
+      },
+      [p, qc, kind, subjectId],
+    ),
+  );
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();

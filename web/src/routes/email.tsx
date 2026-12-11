@@ -4,11 +4,11 @@ import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useEmail, useEvents, useSendEmail } from "@/api/queries";
+import { useEmail, useEvents, useLiveDetail, useSendEmail } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Pennant } from "@/components/brand/marks";
-import { CurlButton, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -172,6 +172,7 @@ export default function EmailDetail() {
   const { id = "" } = useParams();
   const email = useEmail(id);
   const events = useEvents(id);
+  const streamState = useLiveDetail(id, "email");
   const play = useFirstTime(`journey-${id}`);
   const [tab, setTab] = useState<"timeline" | "preview" | "headers" | "json">("timeline");
   if (email.isError) return <ErrorState error={email.error} retry={() => void email.refetch()} />;
@@ -186,6 +187,7 @@ export default function EmailDetail() {
           <>
             <span className={`pill t-${s.tincture}`}><Mark status={e.status} label="" />{s.label}</span>
             <span className="subtle text-sm">{e.last_event_at ? formatRelative(e.last_event_at) : formatRelative(e.created_at)}</span>
+            <LiveIndicator state={streamState} testId="email-live" />
           </>
         }
         title={e.subject}
