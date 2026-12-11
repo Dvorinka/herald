@@ -519,6 +519,37 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound/{id}/attachments/{part}:
+    get:
+      tags: [inbound]
+      operationId: getInboundAttachment
+      summary: One attachment part of the stored message, transfer-decoded
+      description: >-
+        The part at the given MIME path (from the detail read's `parts` list),
+        decoded from its Content-Transfer-Encoding. Only parts that carry a
+        filename are downloadable; any other path is a 404.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - name: part
+          in: path
+          required: true
+          schema: { type: string, pattern: "^\\d+(\\.\\d+)*$" }
+          description: MIME part path, e.g. `2` or `1.2`
+      responses:
+        "200":
+          description: The decoded attachment bytes, with the part's filename in Content-Disposition
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        "410":
+          description: Raw body removed by the retention sweeper (`raw_expired`); metadata is kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound/{id}/reprocess:
     post:
       tags: [inbound]

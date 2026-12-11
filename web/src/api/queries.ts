@@ -162,6 +162,18 @@ export function useInboundRaw(id: string, enabled: boolean) {
   return useQuery({ ...inboundRawQuery(p, id), enabled });
 }
 
+/** One attachment part of the stored message, transfer-decoded. */
+export function inboundAttachmentQuery(project: string, id: string, part: string) {
+  return {
+    queryKey: [project, "inbound-attachment", id, part],
+    staleTime: Infinity,
+    queryFn: async (): Promise<ArrayBuffer> =>
+      unwrap(
+        api.GET("/v1/inbound/{id}/attachments/{part}", { params: { header: scoped(project), path: { id, part } }, parseAs: "arrayBuffer" }),
+      ),
+  };
+}
+
 export function useReprocessInbound() {
   const p = useProject();
   const qc = useQueryClient();

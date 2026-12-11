@@ -221,6 +221,18 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
 
+### Inbound detail parts and attachment downloads
+
+`GET /v1/inbound/:id` carries the message's MIME tree in `parts` (path,
+content type, decoded size, depth, filename), walked from the stored raw
+message at read time; when the sweeper has nulled the raw body the list is
+empty and `raw_present` is false.
+`GET /v1/inbound/:id/attachments/:part` returns one attachment part — a
+part carrying a filename, addressed by its tree path (e.g. `2`, `1.2`) —
+transfer-decoded, with the part's content type and a `Content-Disposition`
+naming the file. A path with no filename (or no such part) is a 404; a
+swept raw body is `410 raw_expired`, as on the raw read.
+
 ### `GET /v1/inbound?limit=&cursor=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
