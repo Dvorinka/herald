@@ -154,3 +154,32 @@ test("settings: retention saves against the API and sticks", async ({ page }) =>
   await expect(page.getByTestId("retention-outbound")).toHaveValue("45");
   await expect(inbound).toHaveValue("90");
 });
+
+test("settings: rate limits save against the API, clear to the instance default, and stick", async ({ page }) => {
+  await page.goto(`${P}/settings?tab=rate-limits`);
+  const key = page.getByTestId("rate-limit-key");
+  const project = page.getByTestId("rate-limit-project");
+  await expect(key).toHaveValue("120");
+  await expect(project).toHaveValue("");
+  const save = page.getByTestId("rate-limits-save");
+  await expect(save).toBeDisabled();
+  await key.fill("-1");
+  await expect(page.getByRole("alert")).toContainText("whole number of requests per minute");
+  await expect(save).toBeDisabled();
+  await key.fill("0");
+  await project.fill("3000");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Rate limits updated")).toBeVisible();
+  await page.reload();
+  await expect(key).toHaveValue("0");
+  await expect(project).toHaveValue("3000");
+  await key.fill("");
+  await project.fill("");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Rate limits updated").last()).toBeVisible();
+  await page.reload();
+  await expect(key).toHaveValue("");
+  await expect(project).toHaveValue("");
+});
