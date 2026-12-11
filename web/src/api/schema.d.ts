@@ -1055,6 +1055,11 @@ export interface components {
              * @description When the project was created.
              */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description When this membership was granted
+             */
+            joined_at: string;
         };
         InstanceHealth: {
             /** @enum {string} */

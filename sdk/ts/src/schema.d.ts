@@ -1035,6 +1035,11 @@ export interface components {
                 name: string;
                 /** Format: email */
                 email: string;
+                /**
+                 * Format: date-time
+                 * @description When the account was created.
+                 */
+                created_at: string;
             };
             projects: components["schemas"]["Project"][];
         };
@@ -1045,6 +1050,16 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+            /**
+             * Format: date-time
+             * @description When the project was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When this membership was granted
+             */
+            joined_at: string;
         };
         InstanceHealth: {
             /** @enum {string} */

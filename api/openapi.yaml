@@ -1751,7 +1751,7 @@ components:
 
     Project:
       type: object
-      required: [id, slug, name, role, domains, created_at]
+      required: [id, slug, name, role, domains, created_at, joined_at]
       properties:
         id: { type: string }
         slug: { type: string }
@@ -1759,6 +1759,7 @@ components:
         role: { type: string, enum: [owner, admin, developer, viewer] }
         domains: { type: integer, minimum: 0 }
         created_at: { type: string, format: date-time, description: When the project was created. }
+        joined_at: { type: string, format: date-time, description: When this membership was granted, the stored project_memberships.created_at. }
 
     InstanceHealth:
       type: object
