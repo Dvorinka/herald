@@ -293,7 +293,10 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
 - **Configuration** comes from env in v0.1 (one instance default). In v0.2
   it moves to the API and the dashboard: providers in the `providers` table,
   sources in an `inbound_sources` table, both with encrypted, write-only
-  credentials. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
+  credentials. Inbound sources are managed at `/v1/inbound-sources`: a
+  `push` source pushes through its own per-source token today, and `smtp`,
+  `provider` and `imap` rows hold the configuration their transports
+  consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
 - **Providers shipped (v0.2):** `POST/GET/PATCH/DELETE /v1/providers` manage
   project-scoped `ses`/`smtp` rows with AES-GCM-encrypted, write-only

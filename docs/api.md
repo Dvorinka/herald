@@ -425,6 +425,40 @@ oldest first. Repeat the call to continue once a parser fix changes outcomes.
 Both forms require the `admin` scope; a message whose bytes still fail to
 parse stays `failed`.
 
+## Inbound sources
+
+A source is one configured way mail enters a project. Sources are managed
+per project; the type is one of `push`, `smtp`, `provider` or `imap`. A
+source may bind to one domain (`domain_id`) or serve the whole project.
+
+- `POST /v1/inbound-sources` — `{ "name", "type", "domain_id"?, "enabled"?,
+  "host"?, "port"?, "username"?, "credentials"? }`; requires `admin`. An
+  `imap` source needs `host`. `credentials` (`password`, `api_key`,
+  `signing_secret`) are sealed with the instance secret key, write-only,
+  and never returned; list/get show only `credentials_set`. Duplicate
+  names are `409 inbound_source_exists`.
+- `GET /v1/inbound-sources`, `GET /v1/inbound-sources/:id` — requires
+  `read`; unknown and foreign-project ids are `404`.
+- `PATCH /v1/inbound-sources/:id` — requires `admin`. Partial update; the
+  `type` cannot change. Sending `credentials` replaces the stored secrets;
+  sending `domain_id` as `""` unbinds the domain.
+- `DELETE /v1/inbound-sources/:id` — requires `admin`, `204`. Deleting a
+  push source revokes its token at once; stored messages are kept.
+- `POST /v1/inbound-sources/:id/rotate-token` — requires `admin`. Push
+  sources only; the old token stops working immediately.
+
+A `push` source is live today: creation and rotation return its token
+(`ins_...`) once — herald stores only its SHA-256 and a display prefix.
+Push raw mail to `POST /v1/inbound-sources/:id/push` with
+`Authorization: Bearer ins_...`; the token must belong to the source in
+the path, and a disabled source refuses every push exactly like an
+unknown token. The body shapes, size limit and store-before-acknowledge
+rule are those of `POST /v1/inbound`, and the stored message's events
+name the source id. The classic inbound-scope API-key push keeps working
+and names the generic `push` source. `smtp`, `provider` and `imap` rows
+hold the encrypted configuration their transports consume; a source's
+`cursor` is its transport's resume position.
+
 ## Events
 
 ### `GET /v1/events?subject_id=&type=&limit=&cursor=`
@@ -540,7 +574,15 @@ feedback.
   24 h
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
 - `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
+- `GET /v1/webhook-deliveries/:id` — one delivery by id (attempts, request
+  body, last response); an unknown or foreign-project id is `404 not_found`
+  (v0.2)
 - `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
+- `POST /v1/webhook-endpoints/:id/replay` — replay deliveries matching
+  `{after, before, status}` (`after` inclusive, `before` exclusive, on the
+  delivery's `created_at`) oldest first, at most 100 per call; the response
+  carries `matched`, `replayed` and `truncated`, and `dry_run: true`
+  previews the count without replaying (v0.2)
 
 Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed

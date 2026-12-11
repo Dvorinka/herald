@@ -404,6 +404,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound sources in this project, without their secrets
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+         */
+        get: operations["listInboundSources"];
+        put?: never;
+        /**
+         * Create an inbound source
+         * @description Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         */
+        post: operations["createInboundSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events/{id}/deliveries": {
         parameters: {
             query?: never;
@@ -418,6 +442,74 @@ export interface paths {
         get: operations["listEventDeliveries"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One inbound source, without its secrets
+         * @description Requires the `read` scope. Unknown and foreign-project ids are `404`.
+         */
+        get: operations["getInboundSource"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an inbound source
+         * @description Requires the `admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
+         */
+        delete: operations["deleteInboundSource"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an inbound source
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets; sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         */
+        patch: operations["updateInboundSource"];
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace a push source's token
+         * @description Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+         */
+        post: operations["rotateInboundSourceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push a raw message through one push source
+         * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
+         */
+        post: operations["pushToInboundSource"];
         delete?: never;
         options?: never;
         head?: never;
@@ -797,6 +889,46 @@ export interface paths {
         };
         /** Deliveries to one endpoint, newest first */
         get: operations["listWebhookDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-endpoints/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay matching deliveries to one endpoint, in bulk
+         * @description Resets every delivery to this endpoint that matches the filter to `pending` due now, oldest first, at most 100 per call, so a broken stretch can be re-sent after the endpoint is fixed. `after` is inclusive and `before` exclusive, both on the delivery's `created_at`. With `dry_run` set, nothing is replayed and the response only previews how many deliveries match. Requires the `admin` scope. An endpoint id unknown to this project answers `404 not_found`.
+         */
+        post: operations["replayWebhookEndpointDeliveries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-deliveries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One webhook delivery by id
+         * @description The delivery with this id in the caller's project, with its attempt ladder, request body and last response. An id unknown to this project answers `404 not_found`.
+         */
+        get: operations["getWebhookDelivery"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1612,6 +1744,68 @@ export interface components {
         };
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
+        /** @enum {string} */
+        InboundSourceType: "push" | "smtp" | "provider" | "imap";
+        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned. */
+        InboundSourceCredentials: {
+            password?: string;
+            api_key?: string;
+            signing_secret?: string;
+        };
+        InboundSource: {
+            id: string;
+            name: string;
+            type: components["schemas"]["InboundSourceType"];
+            domain_id?: string | null;
+            enabled: boolean;
+            host?: string | null;
+            port?: number | null;
+            username?: string | null;
+            credentials_set: boolean;
+            /** @description Display prefix of a push source's token; the token itself is never returned after creation or rotation */
+            token_prefix?: string | null;
+            /** @description The transport's resume position */
+            cursor: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InboundSourceList: {
+            data: components["schemas"]["InboundSource"][];
+        };
+        CreateInboundSourceRequest: {
+            name: string;
+            type: components["schemas"]["InboundSourceType"];
+            domain_id?: string;
+            enabled?: boolean;
+            host?: string;
+            port?: number;
+            username?: string;
+            credentials?: components["schemas"]["InboundSourceCredentials"];
+        };
+        CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
+            /** @description A push source's token */
+            token: string | null;
+        };
+        UpdateInboundSourceRequest: {
+            name?: string;
+            type?: components["schemas"]["InboundSourceType"];
+            /** @description Empty string unbinds the source from its domain */
+            domain_id?: string;
+            enabled?: boolean;
+            host?: string;
+            port?: number;
+            username?: string;
+            credentials?: components["schemas"]["InboundSourceCredentials"];
+        };
+        InboundSourceTokenResponse: {
+            /** @description Shown once */
+            token: string;
+            token_prefix: string;
+        };
         Suppression: {
             id: string;
             type: components["schemas"]["SuppressionType"];
@@ -2036,6 +2230,36 @@ export interface components {
         WebhookDeliveryList: {
             data: components["schemas"]["WebhookDelivery"][];
             next_cursor: string | null;
+        };
+        BulkWebhookReplayRequest: {
+            /**
+             * Format: date-time
+             * @description Only deliveries created at or after this instant
+             */
+            after?: string;
+            /**
+             * Format: date-time
+             * @description Only deliveries created before this instant
+             */
+            before?: string;
+            /**
+             * @description Only deliveries in this status; omit to match every status
+             * @enum {string}
+             */
+            status?: "delivered" | "retrying" | "failed" | "pending";
+            /**
+             * @description Preview the match count without replaying anything
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        BulkWebhookReplayResult: {
+            /** @description Deliveries matching the filter */
+            matched: number;
+            /** @description Deliveries reset to pending by this call (0 for a dry run) */
+            replayed: number;
+            /** @description More deliveries matched than one call replays; repeat the call to drain the rest */
+            truncated: boolean;
         };
         ResendError: {
             /** @description Mirrors the HTTP status */
@@ -3331,6 +3555,58 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listInboundSources: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSourceList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; a push source's `token` is shown only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateInboundSourceResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listEventDeliveries: {
         parameters: {
             query?: {
@@ -3356,6 +3632,140 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookDeliveryList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSource"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInboundSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSource"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rotateInboundSourceToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSourceTokenResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pushToInboundSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "message/rfc822": string;
+                "application/json": components["schemas"]["AcceptInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptInboundResponse"];
                 };
             };
             default: components["responses"]["Error"];
@@ -4148,6 +4558,71 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WebhookDeliveryList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    replayWebhookEndpointDeliveries: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BulkWebhookReplayRequest"];
+            };
+        };
+        responses: {
+            /** @description Dry-run preview; nothing was replayed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkWebhookReplayResult"];
+                };
+            };
+            /** @description Accepted; the matched deliveries are pending again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkWebhookReplayResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWebhookDelivery: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDelivery"];
                 };
             };
             default: components["responses"]["Error"];

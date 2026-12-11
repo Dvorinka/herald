@@ -565,6 +565,50 @@ func (s *Store) DisableOverdueWebhookEndpoints(ctx context.Context) error {
 	return tx.Commit(ctx)
 }
 
+// BulkReplayFilter narrows a bulk webhook replay: an inclusive lower bound
+// and an exclusive upper bound on created_at, and one delivery status.
+type BulkReplayFilter struct {
+	After  *time.Time
+	Before *time.Time
+	Status string
+}
+
+// ReplayWebhookDeliveries resets the oldest matching deliveries to this
+// endpoint back to pending due now, at most limit of them, and reports how
+// many matched in total before the cap. A dry run only counts. Repeating
+// the call drains the rest oldest first; consumers dedupe on webhook-id.
+func (s *Store) ReplayWebhookDeliveries(ctx context.Context, projectID, endpointID string, f BulkReplayFilter, limit int, dryRun bool) (matched, replayed int, err error) {
+	args := []any{projectID, endpointID}
+	where := "project_id = $1 AND endpoint_id = $2"
+	if f.Status != "" {
+		args = append(args, f.Status)
+		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if f.After != nil {
+		args = append(args, *f.After)
+		where += fmt.Sprintf(" AND created_at >= $%d", len(args))
+	}
+	if f.Before != nil {
+		args = append(args, *f.Before)
+		where += fmt.Sprintf(" AND created_at < $%d", len(args))
+	}
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM webhook_deliveries WHERE `+where, args...).Scan(&matched); err != nil {
+		return 0, 0, fmt.Errorf("count webhook deliveries for replay: %w", err)
+	}
+	if dryRun {
+		return matched, 0, nil
+	}
+	args = append(args, limit)
+	tag, err := s.db.Exec(ctx, `
+		UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = now(), updated_at = now()
+		WHERE id IN (SELECT id FROM webhook_deliveries WHERE `+where+`
+			ORDER BY created_at ASC, id ASC LIMIT $`+fmt.Sprint(len(args))+`)`, args...)
+	if err != nil {
+		return 0, 0, fmt.Errorf("replay webhook deliveries: %w", err)
+	}
+	return matched, int(tag.RowsAffected()), nil
+}
+
 func (s *Store) ReplayWebhookDelivery(ctx context.Context, projectID, deliveryID string) (WebhookDelivery, error) {
 	tag, err := s.db.Exec(ctx, `
 		UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = now(), updated_at = now()
