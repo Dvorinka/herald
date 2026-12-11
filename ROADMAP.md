@@ -369,7 +369,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 
 **Content**
 - [ ] `POST /v1/emails/batch` — up to 100 messages, one transaction
-- [x] Attachments: base64 on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row (URL fetch and object store remain; see Platform)
+- [x] Attachments: base64 or URL fetch on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row / object store
 - [ ] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
       `template_id` + `variables` on send
 - [ ] Per-message `List-Unsubscribe` header passthrough
@@ -545,7 +545,7 @@ These run through every release rather than landing once.
 - Secrets (API keys, ingest tokens, webhook secrets) hashed or encrypted at rest; shown once
 - Provider credentials and DKIM private keys encrypted with an env-supplied key, write-only via API
 - Session auth: HttpOnly + SameSite cookies, CSRF tokens, Argon2id password hashing
-- SSRF protection on webhook URLs at creation and dispatch time (private ranges blocked unless explicitly allowed); attachment URL fetch uses the same guard when attachments land
+- SSRF protection on webhook URLs at creation and dispatch time (private ranges blocked unless explicitly allowed); attachment URL fetch uses the same guard
 - Request size limits everywhere; MIME parser fuzzed in CI
 - Audit events for every key, member, provider and domain change
 - Dependency scanning and SBOM per release; responsible disclosure per [SECURITY.md](SECURITY.md)

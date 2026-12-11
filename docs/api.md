@@ -32,13 +32,39 @@ dashboard's TypeScript client is generated from it, never written by hand.
 }
 ```
 
-Attachments: at most 10 per email, each decoding from base64 to at most
-5 MiB and 10 MiB in total (`content_type` defaults to
-`application/octet-stream`). `filename` must be a bare printable-ASCII name
-(no path separators). Bytes are stored with the email row and sent as MIME
-parts through the configured provider. `GET /v1/emails/:id` returns
-attachment metadata (`filename`, `content_type`, `size_bytes`) only, never
-the content. URL-fetched attachments are not supported.
+Attachments: at most 10 per email, each resolving to at most 5 MiB and
+10 MiB in total. Each attachment sends exactly one of `content` (base64) or
+`url`; sending both or neither is `400 invalid_attachment`. `content_type`
+defaults to `application/octet-stream` for base64 attachments. `filename`
+must be a bare printable-ASCII name (no path separators). Bytes are stored
+with the email row (in Postgres or the object store, see Body storage below)
+and sent as MIME parts through the configured provider.
+`GET /v1/emails/:id` returns attachment metadata (`filename`,
+`content_type`, `size_bytes`) only, never the content or the source URL.
+
+A `url` attachment is fetched once, at acceptance:
+
+```json
+{ "filename": "invoice.pdf", "url": "https://files.example.com/invoice.pdf" }
+```
+
+- http/https only, no credentials in the URL, at most 8192 characters,
+  10 second timeout, at most 5 redirects. The same SSRF guard as webhook
+  URLs applies (`internal/netguard`): hosts resolving to private, loopback,
+  link-local or metadata addresses are blocked unless the operator
+  allowlists them with `HERALD_WEBHOOK_PRIVATE_ALLOWLIST`, and every dial -
+  redirects included - is revalidated. A blocked or invalid URL is
+  `400 invalid_attachment_url`.
+- An origin error (non-2xx, timeout, unreachable) is
+  `502 attachment_fetch_failed` and creates no email, so the caller may
+  retry the same `Idempotency-Key` once the origin recovers.
+- The fetched bytes and size limits are the same as base64 attachments.
+  When `content_type` is omitted it is taken from the origin response
+  `Content-Type` header when that is a valid media type, otherwise
+  `application/octet-stream`; an explicit `content_type` wins.
+- Fetching happens at acceptance even for scheduled sends: the bytes are
+  stored with the email and never refetched. An idempotent replay returns
+  the original email without fetching, even if the origin URL is gone.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 

@@ -70,7 +70,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -574,19 +574,21 @@ export interface components {
             bcc?: string[];
             /** Format: date-time */
             scheduled_at?: string | null;
-            /** @description Base64 attachments. Each decodes to at most 5 MiB; the decoded total is at most 10 MiB. */
+            /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
             attachments?: components["schemas"]["SendAttachment"][];
         };
         SendAttachment: {
             /** @description Display name only; path separators are rejected */
             filename: string;
-            /** @description MIME type */
+            /** @description MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
             content_type?: string;
             /**
              * Format: byte
-             * @description Base64-encoded file bytes
+             * @description Base64-encoded file bytes. Exactly one of `content` or `url` must be sent
              */
-            content: string;
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent */
+            url?: string;
         };
         AttachmentInfo: {
             filename: string;
