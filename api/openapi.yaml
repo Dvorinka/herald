@@ -666,6 +666,27 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/webhook-deliveries/{id}:
+    get:
+      tags: [webhooks]
+      operationId: getWebhookDelivery
+      summary: One webhook delivery by id
+      description: >-
+        The delivery with this id in the caller's project, with its attempt
+        ladder, request body and last response. An id unknown to this
+        project answers `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDelivery" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-deliveries/{id}/replay:
     post:
       tags: [webhooks]
