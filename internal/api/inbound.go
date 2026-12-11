@@ -81,9 +81,17 @@ func parseRecipientsHeader(v string) []string {
 	return out
 }
 
-// acceptInbound is push transport v0.1. Its important property is invisible:
-// inbound.Accept commits raw before this handler is allowed to answer 202.
+// acceptInbound is push transport v0.1, authenticated by an inbound-scope
+// API key. Push sources managed over the API (see inbound_sources.go) share
+// the same accept path with their own token; both name their source in the
+// stored message and its events.
 func (h *handlers) acceptInbound(c *gin.Context) {
+	h.acceptInboundRaw(c, keyOf(c).ProjectID, "push")
+}
+
+// acceptInboundRaw's important property is invisible: inbound.Accept
+// commits raw before this handler is allowed to answer 202.
+func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 	var raw []byte
 	var recipients []string
 	ct := c.ContentType()
@@ -133,7 +141,7 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw)
+	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, projectID, source, recipients, raw)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")
