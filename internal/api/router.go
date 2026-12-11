@@ -47,6 +47,13 @@ type Deps struct {
 	// buckets in requests per minute; zero disables that bucket.
 	RateLimitKeyPerMinute     int
 	RateLimitProjectPerMinute int
+	// Version and the worker counts describe this process for
+	// GET /v1/instance/health; cmd/herald fills them from its build version
+	// and the background loops it started. Zero values report "dev" and
+	// no workers.
+	Version        string
+	WorkersRunning int
+	WorkersTotal   int
 	// TrustedProxies lists reverse-proxy IPs/CIDRs whose forwarded-client
 	// headers are trusted. Nil trusts none; unlike gin's default, herald
 	// never trusts every peer because that makes client IPs spoofable.
@@ -66,6 +73,9 @@ type handlers struct {
 	softBounceThreshold int
 	bounceDomain        string
 	feedbackClient      *http.Client
+	version             string
+	workersRunning      int
+	workersTotal        int
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -113,8 +123,9 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
 	h.registerEmailRoutes(v1)
+	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerStatsRoutes(v1)
 	h.registerInboundRoutes(v1)

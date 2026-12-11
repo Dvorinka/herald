@@ -287,6 +287,27 @@ oldest first for that subject; without it they return newest first. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
 
+## Instance
+
+### `GET /v1/instance/health`
+
+Requires the `read` scope — the same gate as the dashboard callers. `version`
+is the serving binary's build version (`dev` for a plain `go build`;
+release builds stamp it via `-ldflags "-X main.version=..."`). `workers`
+counts the background loops the serving process started — the outbox drain
+and the webhook dispatcher — as `running` of `total`; a process started
+without workers (such as a split `serve --no-worker`, once that lands)
+reports `0` of `2`. `status` follows the workers: `healthy` when all are
+running, `degraded` when some are, `down` when none are.
+
+`queue_depth` and `oldest_job_seconds` are scoped to the caller's project
+and count only due work, mirroring the worker claim queries: queued emails
+whose next attempt is due, scheduled emails whose time has arrived, and
+pending or retrying webhook deliveries that are due. Future-scheduled
+sends, backoff waits and in-flight rows are not queued jobs yet.
+`oldest_job_seconds` is the age of the oldest due job since its creation,
+or 0 when nothing is due. The sidebar footer shows it as "N of M workers
+running. K jobs queued, oldest S s."
 ## Stats
 
 ### `GET /v1/stats?range=24h|7d|30d`
