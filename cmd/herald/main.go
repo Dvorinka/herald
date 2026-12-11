@@ -6,6 +6,9 @@
 //	                                drain + webhook dispatcher), no HTTP listener
 //	herald migrate up|down|status   manage the database schema
 //	herald init <slug> [name]       create the first project and print its API key once
+//	herald config check             validate env config (no database needed)
+//	herald send --from .. --to ..   queue one email via the API (HERALD_API_URL, HERALD_API_KEY)
+//	herald events tail [--subject]  follow the event log
 //
 // Configuration comes from the environment; see .env.example.
 package main
@@ -20,6 +23,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -40,7 +44,10 @@ const usage = `usage:
   herald serve [--no-worker]      run the API (and background workers, unless --no-worker)
   herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
-  herald init <slug> [name]       create the first project and print its API key once`
+  herald init <slug> [name]       create the first project and print its API key once
+  herald config check             validate env config (no database needed)
+  herald send --from A --to B --subject S --text T   queue one email via the API
+  herald events tail [--subject ID] [--once]         follow the event log`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -54,6 +61,19 @@ func main() {
 func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	// Operator commands that talk to a running server (or only validate
+	// config) must not require a database connection.
+	switch args[0] {
+	case "config":
+		if len(args) == 2 && args[1] == "check" {
+			return configCheck(getenv, stdout)
+		}
+		return fmt.Errorf("unknown config command %q\n%s", strings.Join(args[1:], " "), usage)
+	case "send":
+		return sendCLI(ctx, args[1:], getenv, stdout, nil)
+	case "events":
+		return eventsTail(ctx, args[1:], getenv, stdout, nil)
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {
@@ -184,7 +204,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name()}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
