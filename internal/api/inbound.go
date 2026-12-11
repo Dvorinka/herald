@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -139,6 +141,9 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")
 		return
 	}
+	if !duplicate {
+		h.processDSN(c.Request.Context(), raw)
+	}
 	out := gin.H{"id": m.ID, "duplicate": duplicate}
 	if m.DuplicateOf != nil {
 		out["duplicate_of"] = *m.DuplicateOf
@@ -218,8 +223,21 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not reparse the message. Try again shortly.")
 		return
 	}
+	// Reprocessing is also the replay path for stored DSNs.
+	h.processDSN(c.Request.Context(), raw)
 	m, _ = h.store.GetInbound(c.Request.Context(), projectID, messageID)
 	c.JSON(http.StatusAccepted, inboundSummary(m))
+}
+
+// processDSN applies delivery-status reports found in inbound raw through
+// any source. It is best-effort: the raw message is already committed, so a
+// failure is logged and never surfaced to the source — the stored raw stays
+// replayable through POST /v1/inbound/:id/reprocess.
+func (h *handlers) processDSN(ctx context.Context, raw []byte) {
+	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold)
+	if err := svc.ProcessDSN(ctx, raw); err != nil {
+		h.log.WarnContext(ctx, "dsn feedback failed", "error", err)
+	}
 }
 
 func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {

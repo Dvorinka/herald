@@ -10,7 +10,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["domains", `${P}/domains`, "verify"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["setup", `${P}/setup`, "setup"],
-  ["empty project", "/p/northwind/overview", "attn-setup"],
+  ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];
 
 function watchErrors(page: Page) {
