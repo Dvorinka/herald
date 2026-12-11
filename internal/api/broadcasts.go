@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ func broadcastJSON(b store.Broadcast, st store.BroadcastStats) gin.H {
 	out := gin.H{
 		"id": b.ID, "name": b.Name, "template_id": b.TemplateID, "from": b.From,
 		"segment_id": nullablePtr(b.SegmentID), "topic_id": nullablePtr(b.TopicID),
-		"status": b.Status, "scheduled_at": nullableTime(b.ScheduledAt),
+		"status": b.Status, "warning": nullablePtr(b.Warning), "scheduled_at": nullableTime(b.ScheduledAt),
 		"recipient_count": st.Recipients, "suppressed_count": st.Suppressed,
 		"failed_count": st.Failed, "pending_count": st.Pending, "sent_count": st.Sent,
 		"delivered_count": st.Delivered, "bounced_count": st.Bounced,
@@ -75,14 +76,17 @@ func (h *handlers) createBroadcast(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the broadcast. Try again shortly.")
 		return
 	}
+	var segment *store.Segment
 	if req.SegmentID != nil {
-		if _, err := h.store.GetSegment(ctx, projectID, *req.SegmentID); errors.Is(err, store.ErrNotFound) {
+		seg, err := h.store.GetSegment(ctx, projectID, *req.SegmentID)
+		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusBadRequest, "invalid_request", "segment_id does not exist in this project.")
 			return
 		} else if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the broadcast. Try again shortly.")
 			return
 		}
+		segment = &seg
 	}
 	if req.TopicID != nil {
 		if _, err := h.store.GetTopic(ctx, projectID, *req.TopicID); errors.Is(err, store.ErrNotFound) {
@@ -108,7 +112,20 @@ func (h *handlers) createBroadcast(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the broadcast. Try again shortly.")
 		return
 	}
-	b, err := h.store.CreateBroadcast(ctx, projectID, name, req.TemplateID, from, req.SegmentID, req.TopicID, req.ScheduledAt)
+	// Spike guardrail: warn when this segment suddenly matches far more
+	// contacts than the largest previous broadcast to it reached.
+	warning := ""
+	if segment != nil {
+		prev, err := h.store.MaxBroadcastRecipientsForSegment(ctx, projectID, segment.ID)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the broadcast. Try again shortly.")
+			return
+		}
+		if prev > 0 && segment.ContactCount > 2*prev {
+			warning = "Segment audience grew sharply: " + strconv.Itoa(prev) + " recipients on the largest previous broadcast, " + strconv.Itoa(segment.ContactCount) + " contacts match now."
+		}
+	}
+	b, err := h.store.CreateBroadcast(ctx, projectID, name, req.TemplateID, from, req.SegmentID, req.TopicID, req.ScheduledAt, warning)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the broadcast. Try again shortly.")
 		return

@@ -29,6 +29,7 @@ type Broadcast struct {
 	SegmentID   *string
 	TopicID     *string
 	Status      string
+	Warning     *string
 	ScheduledAt *time.Time
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
@@ -48,30 +49,51 @@ type BroadcastStats struct {
 	Clicked      int
 }
 
-const broadcastColumns = `id, project_id, name, template_id, from_address, segment_id, topic_id, status, scheduled_at, created_at, updated_at`
+const broadcastColumns = `id, project_id, name, template_id, from_address, segment_id, topic_id, status, warning, scheduled_at, created_at, updated_at`
 
 func scanBroadcast(row pgx.Row) (Broadcast, error) {
 	var b Broadcast
 	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.TemplateID, &b.From, &b.SegmentID, &b.TopicID,
-		&b.Status, &b.ScheduledAt, &b.CreatedAt, &b.UpdatedAt)
+		&b.Status, &b.Warning, &b.ScheduledAt, &b.CreatedAt, &b.UpdatedAt)
 	return b, err
 }
 
-func (s *Store) CreateBroadcast(ctx context.Context, projectID, name, templateID, from string, segmentID, topicID *string, scheduledAt *time.Time) (Broadcast, error) {
+func (s *Store) CreateBroadcast(ctx context.Context, projectID, name, templateID, from string, segmentID, topicID *string, scheduledAt *time.Time, warning string) (Broadcast, error) {
 	status := "draft"
 	if scheduledAt != nil && scheduledAt.After(time.Now()) {
 		status = "scheduled"
 	}
 	b := Broadcast{ID: id.New("bc"), ProjectID: projectID, Name: name, TemplateID: templateID, From: from,
 		SegmentID: segmentID, TopicID: topicID, Status: status, ScheduledAt: scheduledAt}
+	var warningArg *string
+	if warning != "" {
+		b.Warning = &warning
+		warningArg = &warning
+	}
 	if err := s.db.QueryRow(ctx, `
-		INSERT INTO broadcasts (id, project_id, name, template_id, from_address, segment_id, topic_id, status, scheduled_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING created_at, updated_at`,
-		b.ID, projectID, name, templateID, from, segmentID, topicID, status, scheduledAt,
+		INSERT INTO broadcasts (id, project_id, name, template_id, from_address, segment_id, topic_id, status, scheduled_at, warning)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING created_at, updated_at`,
+		b.ID, projectID, name, templateID, from, segmentID, topicID, status, scheduledAt, warningArg,
 	).Scan(&b.CreatedAt, &b.UpdatedAt); err != nil {
 		return Broadcast{}, fmt.Errorf("create broadcast: %w", err)
 	}
 	return b, nil
+}
+
+// MaxBroadcastRecipientsForSegment returns the largest fan-out ledger size
+// among previous broadcasts to the same segment (0 when none ran yet).
+func (s *Store) MaxBroadcastRecipientsForSegment(ctx context.Context, projectID, segmentID string) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, `
+		SELECT coalesce(max(cnt), 0) FROM (
+			SELECT count(*) AS cnt FROM broadcasts b
+			JOIN broadcast_sends bs ON bs.broadcast_id = b.id
+			WHERE b.project_id = $1 AND b.segment_id = $2
+			GROUP BY b.id
+		) per_broadcast`, projectID, segmentID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("previous broadcast size: %w", err)
+	}
+	return n, nil
 }
 
 func (s *Store) broadcastStats(ctx context.Context, q interface {

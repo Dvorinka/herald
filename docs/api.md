@@ -356,7 +356,9 @@ bot-flagged opens/clicks never count. Unknown keys or operators answer
 - `GET /v1/broadcasts`, `POST /v1/broadcasts`, `GET /v1/broadcasts/:id` — a broadcast is
   `{ "name", "template_id", "from", "segment_id"?, "topic_id"?, "scheduled_at"? }`
   (at least one audience required). The `from` domain must be a verified, sending-enabled
-  domain in the project, or creation answers `422 domain_not_verified`. Reads carry live
+  domain in the project, or creation answers `422 domain_not_verified`. When the segment
+  currently matches more than twice the largest previous broadcast audience for that
+  segment, the created broadcast carries a `warning` saying so. Reads carry live
   stats: recipients reached, suppressed, failed-to-render, queued/sent/delivered/
   bounced/complained counts from the ledger and email statuses, recipients now holding
   an unsubscribed row, and human (non-bot) opened/clicked event counts
