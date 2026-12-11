@@ -39,6 +39,35 @@ func (s *Store) CreateSuppression(ctx context.Context, projectID, typ string, ad
 	return sup, nil
 }
 
+// ImportSuppressions inserts new entries in one transaction and skips ones
+// that already exist for the project. Entries must be validated and
+// normalized by the caller.
+func (s *Store) ImportSuppressions(ctx context.Context, projectID string, entries []Suppression) (created, existing int, err error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return 0, 0, fmt.Errorf("begin suppression import: %w", err)
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	for _, sup := range entries {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO suppressions (id, project_id, type, address, domain, reason, notes)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)
+			ON CONFLICT DO NOTHING`, id.New("sup"), projectID, sup.Type, sup.Address, sup.Domain, sup.Reason, sup.Notes)
+		if err != nil {
+			return 0, 0, fmt.Errorf("import suppression: %w", err)
+		}
+		if tag.RowsAffected() == 1 {
+			created++
+		} else {
+			existing++
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, 0, fmt.Errorf("commit suppression import: %w", err)
+	}
+	return created, existing, nil
+}
+
 func (s *Store) ListSuppressions(ctx context.Context, projectID, typ string) ([]Suppression, error) {
 	where := "project_id = $1"
 	args := []any{projectID}
