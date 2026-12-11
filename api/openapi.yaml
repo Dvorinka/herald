@@ -2256,6 +2256,11 @@ components:
             sha256: { type: string, description: Of the stored raw message }
             auth:
               type: object
+              description: >-
+                SPF/DKIM/DMARC verdicts derived at read time from the stored
+                message's `Authentication-Results` header(s) (first verdict
+                per method). `none` when a method is absent, its verdict is
+                outside `pass|fail|softfail`, or the raw body was swept.
               required: [spf, dkim, dmarc]
               properties:
                 spf: { $ref: "#/components/schemas/AuthResult" }

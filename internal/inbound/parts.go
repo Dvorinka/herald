@@ -79,6 +79,45 @@ func Bodies(raw []byte) (text, html string) {
 	return text, html
 }
 
+// AuthResults reads the SPF/DKIM/DMARC verdicts from the message's
+// Authentication-Results header(s), first verdict per method wins. Methods
+// absent from the header, or with a verdict outside the AuthResult enum
+// (neutral, policy, temperror, …), read "none".
+func AuthResults(raw []byte) (spf, dkim, dmarc string) {
+	spf, dkim, dmarc = "none", "none", "none"
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, v := range msg.Header["Authentication-Results"] {
+		for _, tok := range strings.FieldsFunc(v, func(r rune) bool { return r == ';' || r == ' ' || r == '\t' }) {
+			k, val, ok := strings.Cut(tok, "=")
+			if !ok {
+				continue
+			}
+			k = strings.ToLower(k)
+			if seen[k] || (k != "spf" && k != "dkim" && k != "dmarc") {
+				continue
+			}
+			seen[k] = true
+			val = strings.ToLower(val)
+			if val != "pass" && val != "fail" && val != "softfail" {
+				val = "none"
+			}
+			switch k {
+			case "spf":
+				spf = val
+			case "dkim":
+				dkim = val
+			case "dmarc":
+				dmarc = val
+			}
+		}
+	}
+	return
+}
+
 // PartBody returns the transfer-decoded bytes of the attachment part at
 // path. ok is false when no part carries that path or the part has no
 // filename — only attachments are downloadable.

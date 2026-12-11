@@ -40,7 +40,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
-func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string) gin.H {
+func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string, authSPF, authDKIM, authDMARC string) gin.H {
 	out := inboundSummary(m)
 	headers := []gin.H{}
 	for _, h := range m.Headers {
@@ -61,7 +61,7 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 	}
 	out["duplicate_of"] = duplicateOf
 	out["sha256"] = hex.EncodeToString(m.SHA256)
-	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
+	out["auth"] = gin.H{"spf": authSPF, "dkim": authDKIM, "dmarc": authDMARC}
 	out["parts"] = inboundPartsJSON(parts)
 	out["text"] = text
 	out["html"] = html
@@ -204,13 +204,15 @@ func (h *handlers) getInbound(c *gin.Context) {
 	}
 	var parts []inbound.Part
 	text, html := "", ""
+	authSPF, authDKIM, authDMARC := "none", "none", "none"
 	if m.RawPresent {
 		if raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id")); err == nil {
 			parts = inbound.Parts(raw)
 			text, html = inbound.Bodies(raw)
+			authSPF, authDKIM, authDMARC = inbound.AuthResults(raw)
 		}
 	}
-	c.JSON(http.StatusOK, inboundDetail(m, parts, text, html))
+	c.JSON(http.StatusOK, inboundDetail(m, parts, text, html, authSPF, authDKIM, authDMARC))
 }
 
 // getInboundAttachment serves one attachment part of the stored message,

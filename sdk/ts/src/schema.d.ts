@@ -1356,6 +1356,7 @@ export interface components {
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
             sha256: string;
+            /** @description SPF/DKIM/DMARC verdicts derived at read time from the stored message's `Authentication-Results` header(s) (first verdict per method). `none` when a method is absent, its verdict is outside `pass|fail|softfail`, or the raw body was swept. */
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];

@@ -19,6 +19,7 @@ func TestInboundAttachmentDownload(t *testing.T) {
 
 	payload := []byte("%PDF-fake-bytes-for-the-attachment-part")
 	raw := []byte("From: Sender <sender@example.com>\r\n" +
+		"Authentication-Results: mx.example.net; spf=pass smtp.mailfrom=example.com; dkim=fail header.d=example.com; dmarc=softfail header.from=example.com\r\n" +
 		"To: rcpt@example.com\r\nSubject: With attachment\r\nMessage-ID: <attachment@example.com>\r\n" +
 		"MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"b1\"\r\n\r\n" +
 		"--b1\r\nContent-Type: text/plain\r\n\r\nhello body\r\n" +
@@ -44,8 +45,13 @@ func TestInboundAttachmentDownload(t *testing.T) {
 		t.Fatalf("inbound detail: %d %s", detailRec.Code, detailRec.Body)
 	}
 	var detail struct {
-		Text  string `json:"text"`
-		HTML  string `json:"html"`
+		Text string `json:"text"`
+		HTML string `json:"html"`
+		Auth struct {
+			SPF   string `json:"spf"`
+			DKIM  string `json:"dkim"`
+			DMARC string `json:"dmarc"`
+		} `json:"auth"`
 		Parts []struct {
 			Path        string  `json:"path"`
 			ContentType string  `json:"content_type"`
@@ -55,6 +61,9 @@ func TestInboundAttachmentDownload(t *testing.T) {
 	}
 	if err := json.Unmarshal(detailRec.Body.Bytes(), &detail); err != nil {
 		t.Fatalf("inbound detail json: %v", err)
+	}
+	if detail.Auth.SPF != "pass" || detail.Auth.DKIM != "fail" || detail.Auth.DMARC != "softfail" {
+		t.Fatalf("detail auth from Authentication-Results: %+v", detail.Auth)
 	}
 	var attFound bool
 	for _, p := range detail.Parts {
