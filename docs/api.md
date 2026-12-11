@@ -600,6 +600,25 @@ and an `email.canceled` event. Any other status returns
 `409 email_not_cancellable`; an unknown or cross-project id returns
 `404 not_found`. Requires the `send` scope.
 
+## Projects
+
+Projects are instance-level; an `admin` key in any project manages them.
+Scoped keys see only their own project through their routes.
+
+- `GET /v1/projects` — every project (`id`, `slug`, `name`, `created_at`). Requires `admin`.
+- `POST /v1/projects` — `{ "slug", "name", "scopes"? }` → `201` with
+  `{ "project": {...}, "api_key": { ..., "key": "hk_..." } }`. The first key
+  is returned once (only its hash is stored); `scopes` defaults to
+  `["admin"]`. Slug must match `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`;
+  a duplicate slug is `409 already_exists`. Requires `admin`.
+- `GET /v1/projects/:slug` — one project. Requires `admin`.
+- `PATCH /v1/projects/:slug` — `{ "name" }`. Requires `admin`.
+- `DELETE /v1/projects/:slug` — deletes the project and everything in it
+  (cascade) → `204`. The caller's own project is refused
+  (`400 cannot_delete_current_project`, so use a key from another project)
+  and the instance's last project cannot be deleted
+  (`400 cannot_delete_last_project`). Requires `admin`.
+
 ## Open questions (resolve during v0.1)
 
 - Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`
