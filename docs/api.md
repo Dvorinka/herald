@@ -512,8 +512,17 @@ events:
 - **DSNs through inbound** — a `multipart/report; report-type=delivery-status`
   message accepted by any inbound source is parsed for `Final-Recipient`,
   `Action`, `Status` and `Diagnostic-Code`, and the original `Message-ID`
-  from the returned headers part finds the email. Non-DSN inbound is
-  untouched.
+  from the returned headers part finds the email. Because that Message-ID is
+  visible to recipients, it is only a correlation hint: herald applies the
+  report only when the inbound envelope recipient is the recipient-bound
+  VERP address herald generated for that send and the DSN recipient is one
+  of the original recipient rows. The MAC is keyed by `HERALD_SECRET_KEY`
+  over the project, email id, recipient and configured `HERALD_BOUNCE_DOMAIN`.
+  herald generates that return path for single-recipient handoffs when
+  `HERALD_BOUNCE_DOMAIN` is set. Multi-recipient handoffs keep the ordinary
+  sender and their DSNs stay unapplied until per-recipient handoffs exist.
+  Reports without this proof remain stored inbound mail, never feedback events
+  or suppressions. Non-DSN inbound is untouched.
 
 Status only moves forward: a `delivered` email can still go `bounced` (a
 late DSN), but `bounced`, `complained`, `failed`, `canceled` and
