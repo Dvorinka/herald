@@ -1,12 +1,16 @@
 package api
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +24,8 @@ import (
 const (
 	ctxRequestID = "herald.request_id"
 	ctxKey       = "herald.key"
+	ctxUser      = "herald.user"
+	ctxSession   = "herald.session"
 )
 
 // fail writes the error shape from api/openapi.yaml (#/components/schemas/Error)
@@ -98,34 +104,228 @@ func recovery(log *slog.Logger) gin.HandlerFunc {
 	}
 }
 
-// authenticate resolves `Authorization: Bearer hk_...` to a project. The
-// Herald-Project header, if sent, must name the key's own project.
-func authenticate(log *slog.Logger, st *store.Store) gin.HandlerFunc {
+// authenticate resolves a caller to a project. `Authorization: Bearer
+// hk_...` is an API key; the `herald_session` cookie is a dashboard session
+// that picks its project with Herald-Project (or its only membership). The
+// Herald-Project header, if sent with a key, must name the key's own
+// project. A key that passes auth then spends one token from each enabled
+// rate-limit bucket; an empty bucket is a 429 with Retry-After, and
+// consumes nothing. Session-authenticated calls are not rate limited.
+func authenticate(log *slog.Logger, st *store.Store, lim store.RateLimit) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-		if !ok || !apikey.Plausible(token) {
-			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
-			fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`.")
+		if auth := c.GetHeader("Authorization"); auth != "" {
+			token, ok := strings.CutPrefix(auth, "Bearer ")
+			if !ok || !apikey.Plausible(token) {
+				c.Header("WWW-Authenticate", `Bearer realm="herald"`)
+				fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard.")
+				return
+			}
+			key, err := st.Authenticate(c.Request.Context(), apikey.Hash(token))
+			if errors.Is(err, store.ErrNotFound) {
+				c.Header("WWW-Authenticate", `Bearer realm="herald", error="invalid_token"`)
+				fail(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+				return
+			}
+			if err != nil {
+				log.ErrorContext(c.Request.Context(), "authenticate", "error", err, "request_id", c.GetString(ctxRequestID))
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
+				return
+			}
+			if p := c.GetHeader("Herald-Project"); p != "" && p != key.ProjectSlug {
+				fail(c, http.StatusForbidden, "project_mismatch", "This API key belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
+				return
+			}
+			c.Set(ctxKey, key)
+			// shortcut: one projects PK lookup per key request resolves
+			// per-project overrides over the env sizes; upgrade to a cache
+			// only if authenticate profiling shows it.
+			eff, err := st.EffectiveRateLimit(c.Request.Context(), key.ProjectID, lim)
+			if err != nil {
+				log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
+				return
+			}
+			if eff.Enabled() {
+				allowed, wait, err := st.AllowRate(c.Request.Context(), key.ProjectID, key.ID, eff)
+				if err != nil {
+					log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
+					return
+				}
+				if !allowed {
+					secs := int64(math.Ceil(wait.Seconds()))
+					if secs < 1 {
+						secs = 1
+					}
+					c.Header("Retry-After", strconv.FormatInt(secs, 10))
+					fail(c, http.StatusTooManyRequests, "rate_limited", "Rate limit exceeded. Wait for the interval in the Retry-After header, then retry.")
+					return
+				}
+			}
+			c.Next()
 			return
 		}
-		key, err := st.Authenticate(c.Request.Context(), apikey.Hash(token))
+		if _, err := c.Cookie(sessionCookieName); err != nil {
+			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
+			fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard.")
+			return
+		}
+		sess, u, err := sessionFromCookie(c, st)
 		if errors.Is(err, store.ErrNotFound) {
-			c.Header("WWW-Authenticate", `Bearer realm="herald", error="invalid_token"`)
-			fail(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+			fail(c, http.StatusUnauthorized, "unauthorized", "That session is not valid or has expired.")
 			return
 		}
 		if err != nil {
-			log.ErrorContext(c.Request.Context(), "authenticate", "error", err, "request_id", c.GetString(ctxRequestID))
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
+			log.ErrorContext(c.Request.Context(), "authenticate session", "error", err, "request_id", c.GetString(ctxRequestID))
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the session. Try again shortly.")
 			return
 		}
-		if p := c.GetHeader("Herald-Project"); p != "" && p != key.ProjectSlug {
-			fail(c, http.StatusForbidden, "project_mismatch", "This API key belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
+		if !checkCSRF(c, sess) {
 			return
 		}
-		c.Set(ctxKey, key)
+		if !resolveSessionProject(c, st, sess, u) {
+			return
+		}
 		c.Next()
 	}
+}
+
+// sessionFromCookie resolves the herald_session cookie to its user. Only the
+// token's SHA-256 is stored, so a database read never sees the token itself.
+func sessionFromCookie(c *gin.Context, st *store.Store) (store.Session, store.User, error) {
+	token, err := c.Cookie(sessionCookieName)
+	if err != nil || token == "" {
+		return store.Session{}, store.User{}, store.ErrNotFound
+	}
+	sum := sha256.Sum256([]byte(token))
+	return st.SessionByTokenHash(c.Request.Context(), sum[:])
+}
+
+// checkCSRF enforces the contract's double-submit rule on mutating calls
+// authenticated by session cookie: X-Herald-CSRF must carry the herald_csrf
+// cookie's value, and that value must be the token bound to this session.
+// Bearer API keys are not ambient credentials and never reach this check.
+func checkCSRF(c *gin.Context, sess store.Session) bool {
+	switch c.Request.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	cookie, err := c.Cookie(csrfCookieName)
+	header := c.GetHeader("X-Herald-CSRF")
+	if err != nil || header == "" || header != cookie {
+		fail(c, http.StatusForbidden, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.")
+		return false
+	}
+	sum := sha256.Sum256([]byte(header))
+	if subtle.ConstantTimeCompare(sum[:], sess.CSRFHash) != 1 {
+		fail(c, http.StatusForbidden, "invalid_csrf", "The CSRF token does not belong to this session.")
+		return false
+	}
+	return true
+}
+
+// authenticateSession guards routes that need a signed-in user but no
+// project: /v1/me and /v1/auth/logout. bootstrapHint is set only for
+// /v1/me: on an instance with no users it answers bootstrap_required so
+// first-run setup offers account creation instead of the login form.
+func authenticateSession(log *slog.Logger, st *store.Store, bootstrapHint bool) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		sess, u, err := sessionFromCookie(c, st)
+		if errors.Is(err, store.ErrNotFound) {
+			if bootstrapHint {
+				has, herr := st.HasUsers(c.Request.Context())
+				if herr != nil {
+					log.ErrorContext(c.Request.Context(), "check users", "error", herr, "request_id", c.GetString(ctxRequestID))
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the instance. Try again shortly.")
+					return
+				}
+				if !has {
+					fail(c, http.StatusUnauthorized, "bootstrap_required", "This instance has no users yet; create the first account.")
+					return
+				}
+			}
+			fail(c, http.StatusUnauthorized, "unauthorized", "Sign in to continue.")
+			return
+		}
+		if err != nil {
+			log.ErrorContext(c.Request.Context(), "authenticate session", "error", err, "request_id", c.GetString(ctxRequestID))
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the session. Try again shortly.")
+			return
+		}
+		if !checkCSRF(c, sess) {
+			return
+		}
+		c.Set(ctxSession, sess)
+		c.Set(ctxUser, u)
+		c.Next()
+	}
+}
+
+// resolveSessionProject turns a dashboard session into the same principal an
+// API key would produce, scoped to the project Herald-Project names (or the
+// user's only membership). Role becomes the API scopes need() checks.
+func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, u store.User) bool {
+	projects, err := st.ProjectsForUser(c.Request.Context(), u.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your projects. Try again shortly.")
+		return false
+	}
+	var m store.Membership
+	if slug := c.GetHeader("Herald-Project"); slug != "" {
+		for _, p := range projects {
+			if p.ProjectSlug == slug {
+				m = p
+				break
+			}
+		}
+		if m.ProjectID == "" {
+			fail(c, http.StatusNotFound, "project_not_found", "There is no project called "+slug+" that you can open.")
+			return false
+		}
+	} else {
+		if len(projects) == 0 {
+			fail(c, http.StatusForbidden, "forbidden", "This user is not a member of any project.")
+			return false
+		}
+		if len(projects) > 1 {
+			fail(c, http.StatusBadRequest, "project_required", "Send Herald-Project with the project slug.")
+			return false
+		}
+		m = projects[0]
+	}
+	c.Set(ctxKey, store.APIKey{
+		ID: "session:" + sess.ID, ProjectID: m.ProjectID, ProjectSlug: m.ProjectSlug,
+		Name: "dashboard session", Scopes: roleScopes(m.Role),
+	})
+	c.Set(ctxSession, sess)
+	c.Set(ctxUser, u)
+	return true
+}
+
+// roleScopes maps a project membership to the API scopes need() understands.
+// It is deliberately conservative: viewer reads, developer also sends and
+// accepts inbound, admin and owner pass every check.
+func roleScopes(role string) []string {
+	switch role {
+	case "developer":
+		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound)}
+	case "admin", "owner":
+		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.Admin)}
+	default: // viewer, and anything a future role forgets
+		return []string{string(apikey.Read)}
+	}
+}
+
+func userOf(c *gin.Context) store.User {
+	u, _ := c.Get(ctxUser)
+	user, _ := u.(store.User)
+	return user
+}
+
+func sessionOf(c *gin.Context) store.Session {
+	s, _ := c.Get(ctxSession)
+	sess, _ := s.(store.Session)
+	return sess
 }
 
 // need stops requests whose key lacks scope s. Use it on every /v1 route.
