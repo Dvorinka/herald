@@ -69,7 +69,7 @@ export function useEmail(id: string, follow = false) {
     queryKey: [p, "email", id],
     enabled: id !== "",
     queryFn: () => unwrap(api.GET("/v1/emails/{id}", { params: { header: scoped(p), path: { id } } })),
-    refetchInterval: (q) => (follow && !["delivered", "bounced", "complained", "failed", "suppressed", "canceled"].includes(q.state.data?.status ?? "") ? 1500 : false),
+    refetchInterval: (q) => (follow && !["delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test"].includes(q.state.data?.status ?? "") ? 1500 : false),
   });
 }
 
