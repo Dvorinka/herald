@@ -309,6 +309,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/suppressions/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-import suppressions
+         * @description Creates up to 1000 suppressions in one call, each validated and normalized exactly like `POST /v1/suppressions`. Entries that are already suppressed for this project are counted as `existing` and left unchanged; invalid entries are reported in `invalid` by index. Valid new entries are committed even when other entries are invalid or already exist, so an import can be retried safely.
+         */
+        post: operations["importSuppressions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/suppressions/{id}": {
         parameters: {
             query?: never;
@@ -1094,6 +1114,23 @@ export interface components {
             domain?: string;
             reason: string;
             notes?: string;
+        };
+        ImportSuppressionsRequest: {
+            entries: components["schemas"]["CreateSuppressionRequest"][];
+        };
+        SuppressionImportResult: {
+            /** @description Entries newly suppressed. */
+            created: number;
+            /** @description Entries already suppressed for this project; unchanged. */
+            existing: number;
+            invalid: components["schemas"]["SuppressionImportError"][];
+        };
+        SuppressionImportError: {
+            /** @description Position of the entry in the request. */
+            index: number;
+            /** @description Stable validation error code. */
+            code: string;
+            message: string;
         };
         CreateWebhookEndpointRequest: {
             /**
@@ -2299,6 +2336,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Suppression"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importSuppressions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportSuppressionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Import processed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuppressionImportResult"];
                 };
             };
             default: components["responses"]["Error"];
