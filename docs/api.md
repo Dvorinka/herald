@@ -125,7 +125,11 @@ idle streams open. Without `after` only events created after connecting
 stream. Reconnect with `after` set to the last frame's id to replay what
 was missed, oldest first; an id unknown to the project answers
 `400 invalid_cursor` before the stream starts. `type` (including
-`prefix.*`) and `subject_id` filter exactly like the paged list.
+`prefix.*`) and `subject_id` filter exactly like the paged list. The
+dashboard Emails (`type=email.*`) and Inbound (`type=inbound.*`) lists
+subscribe to the stream and hold new rows behind a live-arrivals bar
+until clicked, with a Live indicator in the filter bar; while the
+stream reconnects the lists fall back to their usual polling.
 
 The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,
