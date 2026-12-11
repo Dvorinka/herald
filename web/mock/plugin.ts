@@ -904,7 +904,7 @@ const routes: Route[] = [
     e.status = "canceled";
     const now = new Date().toISOString();
     const evs = s.events.get(e.id) ?? [];
-    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
     return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];

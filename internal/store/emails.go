@@ -54,6 +54,13 @@ type Email struct {
 	TemplateVersion   *int
 	Variables         map[string]string
 	Attachments       []Attachment
+	// IdempotencyKey is the send key recorded for this email, when the
+	// send carried one and it has not expired. Detail reads only.
+	IdempotencyKey *string
+	// APIKeyID is the key that sent this email (null for session sends and
+	// pre-migration rows). APIKeyName is resolved on detail reads only.
+	APIKeyID   *string
+	APIKeyName *string
 }
 
 type CreateEmailInput struct {
@@ -79,6 +86,13 @@ type CreateEmailInput struct {
 	TemplateID      *string
 	TemplateVersion *int
 	Variables       map[string]string
+	// APIKeyID is the sending key's row id; empty stores NULL (session
+	// sends, store-level callers that carry no key identity).
+	APIKeyID string
+	// ActorUserID is the dashboard user behind a session send; empty
+	// stores NULL. Snapshotted onto the acceptance events (queued,
+	// scheduled, suppressed) so the timeline names who sent.
+	ActorUserID string
 }
 
 func scanEmail(row pgx.Row) (Email, error) {
@@ -88,7 +102,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 		&e.ID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
 		&headersRaw, &tagsRaw, &e.Provider, &e.ProviderMessageID, &e.Attempts, &e.NextAttemptAt,
 		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt,
-		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.Mode,
+		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.APIKeyID, &e.Mode,
 	)
 	if err != nil {
 		return Email{}, err
@@ -116,7 +130,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 
 const emailColumns = `id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
-	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, mode`
+	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id, mode`
 
 func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipient, error) {
 	rows, err := s.db.Query(ctx, `
@@ -256,14 +270,17 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if e.Variables == nil {
 		e.Variables = map[string]string{}
 	}
+	if in.APIKeyID != "" {
+		e.APIKeyID = &in.APIKeyID
+	}
 	headersRaw, _ := json.Marshal(e.Headers)
 	tagsRaw, _ := json.Marshal(e.Tags)
 	varsRaw, _ := json.Marshal(e.Variables)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, mode)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.Mode,
+		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
@@ -323,17 +340,18 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		eventType = "email.suppressed"
 		detail = "Every recipient is on the suppression list; the provider was never called"
 	}
-	first, err := insertEventTx(ctx, tx, in.ProjectID, eventType, "email", e.ID, map[string]any{"detail": detail})
+	actor := EventActor{APIKeyID: in.APIKeyID, UserID: in.ActorUserID}
+	first, err := insertEventActorTx(ctx, tx, in.ProjectID, eventType, "email", e.ID, map[string]any{"detail": detail}, actor)
 	if err != nil {
 		return Email{}, false, err
 	}
 	last := first.CreatedAt
 	for address, sup := range in.Dropped {
-		ev, err := insertEventTx(ctx, tx, in.ProjectID, "email.suppressed", "email", e.ID, map[string]any{
+		ev, err := insertEventActorTx(ctx, tx, in.ProjectID, "email.suppressed", "email", e.ID, map[string]any{
 			"detail":    address + " is on the suppression list and was dropped before provider handoff",
 			"recipient": address,
 			"reason":    sup.Reason,
-		})
+		}, actor)
 		if err != nil {
 			return Email{}, false, err
 		}
@@ -531,6 +549,22 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 	if err != nil {
 		return Email{}, err
 	}
+	var idemKey string
+	err = s.db.QueryRow(ctx, `SELECT key FROM idempotency_keys WHERE project_id = $1 AND email_id = $2 LIMIT 1`, projectID, emailID).Scan(&idemKey)
+	if err == nil {
+		e.IdempotencyKey = &idemKey
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, fmt.Errorf("read idempotency key: %w", err)
+	}
+	if e.APIKeyID != nil {
+		var keyName string
+		err = s.db.QueryRow(ctx, `SELECT name FROM api_keys WHERE project_id = $1 AND id = $2`, projectID, *e.APIKeyID).Scan(&keyName)
+		if err == nil {
+			e.APIKeyName = &keyName
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return Email{}, fmt.Errorf("read sending api key name: %w", err)
+		}
+	}
 	return e, nil
 }
 
@@ -599,7 +633,7 @@ func likeContains(s string) string {
 // CancelScheduledEmail moves a scheduled email to canceled in one transaction,
 // locking the row so a worker claim racing the cancel either wins first (then
 // this returns ErrNotCancellable) or sees canceled and never claims it.
-func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID string) (Email, error) {
+func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID string, actor EventActor) (Email, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Email{}, err
@@ -618,7 +652,7 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 	if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'canceled', updated_at = now() WHERE id = $1`, e.ID); err != nil {
 		return Email{}, err
 	}
-	ev, err := insertEventTx(ctx, tx, projectID, "email.canceled", "email", e.ID, map[string]any{"detail": "Canceled by the API before its scheduled time"})
+	ev, err := insertEventActorTx(ctx, tx, projectID, "email.canceled", "email", e.ID, map[string]any{"detail": "Canceled by the API before its scheduled time"}, actor)
 	if err != nil {
 		return Email{}, err
 	}

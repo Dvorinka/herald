@@ -71,21 +71,28 @@ const recipient = () => `${pick(FIRST)}@${pick(HOSTS)}`;
 
 // ---------- Emails ----------
 function emailEvents(e: S["Email"], created: number): S["Event"][] {
-  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null): S["Event"] => ({
+  const actor = {
+    actor_api_key_id: e.api_key_id ?? null,
+    actor_api_key_name: e.api_key_name ?? null,
+    actor_user_id: null,
+    actor_user_name: null,
+  };
+  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null, withActor = false): S["Event"] => ({
     id: newId("ev_"),
     type,
     subject_id: e.id,
     created_at: iso(created + dt),
     detail,
     response,
+    ...(withActor ? actor : { actor_api_key_id: null, actor_api_key_name: null, actor_user_id: null, actor_user_name: null }),
   });
   const to = e.to[0] ?? "";
   const host = to.split("@")[1] ?? "example.com";
-  if (e.status === "test") return [ev("email.test", 0, "Accepted with a test-mode key; recorded in the sandbox, never handed to a provider")];
-  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API")];
-  const out = [ev("email.queued", 0, "Accepted by the API")];
+  if (e.status === "test") return [ev("email.test", 0, "Accepted with a test-mode key; recorded in the sandbox, never handed to a provider", null, true)];
+  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API", null, true)];
+  const out = [ev("email.queued", 0, "Accepted by the API", null, true)];
   if (e.status === "suppressed") {
-    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`));
+    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`, null, true));
     return out;
   }
   if (e.status !== "queued") {
@@ -120,6 +127,14 @@ function emailBody(subject: string, tags: S["Tags"]) {
   const text = `${subject}\n\nHi, your invoice ${inv} for 1,240.00 EUR is ready. It is due on 20 December 2026.\n\nView invoice: https://billing.acme.test/i/${inv}\n\nAcme Billing, 1 Example Street`;
   return { html, text };
 }
+
+/** The recipient row follows the email outcome (real store: queued -> sent on handoff, then feedback). */
+const recipientStatus = (status: S["EmailStatus"]): S["EmailRecipient"]["status"] =>
+  status === "delivered" || status === "bounced" || status === "complained" || status === "suppressed"
+    ? status
+    : status === "sent" || status === "delayed" || status === "sending"
+      ? "sent"
+      : "queued";
 
 function makeEmail(id: string, status: S["EmailStatus"], created: number, to: string, subject: string, tags: S["Tags"]): S["Email"] {
   const from = "Acme Billing <billing@mail.acme.test>";
@@ -157,6 +172,12 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
       status === "bounced"
         ? { type: "hard", smtp_code: "550 5.1.1", diagnostic: `Recipient address rejected: User unknown in virtual mailbox table`, suppressed: true }
         : null,
+    recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
+    attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    idempotency_key: null,
+    size_bytes: html.length + text.length,
+    api_key_id: "key_7Hq2mPx4K9",
+    api_key_name: "Billing app",
   };
   return e;
 }
@@ -183,6 +204,7 @@ function seedEmails(store: ProjectStore) {
   };
   // The email the design follows: a hard bounce two hours ago.
   const pinned = makeEmail("em_2xK9fQ7mRw4k", "bounced", T0 - 2 * HOUR - 7 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0142 is ready", { invoice: "INV-2026-0142", customer: "cus_8812" });
+  pinned.idempotency_key = "invoice-2026-0142-send";
   for (let k = 0; k < 160; k++) {
     const created = T0 - Math.floor((k + 1) * 9 * MIN * (0.6 + rand() * 0.8));
     let status = statusOf();
@@ -192,6 +214,8 @@ function seedEmails(store: ProjectStore) {
     store.emails.push(makeEmail(newId("em_"), status, created, recipient(), tpl.replace("{n}", String(n)), tags(n)));
   }
   store.emails.push(pinned);
+  // Pinned scheduled email: the cancel action on its detail page.
+  store.emails.push(makeEmail("em_2xK9fQ7mRw4l", "scheduled", T0 - 5 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0143 is ready", { invoice: "INV-2026-0143", customer: "cus_8812" }));
   // Sandbox fixtures: test-mode sends, recorded but never delivered (ui.md section 3.18).
   const sandbox: [string, number, string, string, S["Tags"]][] = [
     ["em_7TstBoxA1b2C", T0 - 26 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0151 is ready", { invoice: "INV-2026-0151" }],
@@ -209,6 +233,18 @@ function seedEmails(store: ProjectStore) {
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());
+    if (e.id === pinned.id) {
+      // A delivery confirmation that lands after the bounce: recorded on
+      // the timeline as late audit data, the status stays bounced.
+      evs.push({
+        id: newId("ev_"),
+        type: "email.delivered",
+        subject_id: e.id,
+        created_at: iso(new Date(e.created_at).getTime() + 3600_000),
+        detail: "Late delivery confirmation from the provider",
+        response: "250 2.0.0 OK",
+      });
+    }
     store.events.set(e.id, evs);
     e.last_event_at = evs.at(-1)?.created_at ?? null;
   }
@@ -222,6 +258,7 @@ export function settle(store: ProjectStore, e: S["Email"]) {
   const status: S["EmailStatus"] = dt > 5000 ? "delivered" : dt > 1800 ? "sent" : "queued";
   if (status !== e.status) {
     e.status = status;
+    for (const r of e.recipients ?? []) if (r.status === "queued" || r.status === "sent") r.status = recipientStatus(status);
     e.sent_at = status === "queued" ? null : iso(o.at + 1200);
     const evs = emailEvents(e, o.at).filter((ev) => new Date(ev.created_at).getTime() <= Date.now());
     store.events.set(e.id, evs);
@@ -250,6 +287,11 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"], mode:
   e.variables = body.variables ?? {};
   e.reply_to = body.reply_to ?? null;
   e.headers = [...(e.headers ?? []), ...Object.entries(body.headers ?? {}).map(([name, value]) => ({ name, value }))];
+  e.recipients = [
+    ...(body.to ?? []).map((address): S["EmailRecipient"] => ({ kind: "to", address, status: "queued" })),
+    ...(body.cc ?? []).map((address): S["EmailRecipient"] => ({ kind: "cc", address, status: "queued" })),
+    ...(body.bcc ?? []).map((address): S["EmailRecipient"] => ({ kind: "bcc", address, status: "queued" })),
+  ];
   store.emails.unshift(e);
   store.extraRecipients.set(e.id, { cc: body.cc ?? [], bcc: body.bcc ?? [] });
   if (mode === "live") store.outcomes.set(e.id, { at: now });

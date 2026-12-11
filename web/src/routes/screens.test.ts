@@ -29,8 +29,17 @@ describe("emailJourney", () => {
     const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4k");
     if (!e) throw new Error("pinned email missing");
     const steps = emailJourney(e, acme.events.get(e.id) ?? []);
-    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sent", "Bounced"]);
+    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sending", "Sent", "Bounced"]);
+    expect(steps[2]).toMatchObject({ state: "done", meta: "attempt 1" });
     expect(steps.at(-1)).toMatchObject({ state: "terminal", tincture: "gules", meta: "550 5.1.1, hard" });
+  });
+
+  it("leaves Sending unreached on a scheduled email", () => {
+    const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4l");
+    if (!e) throw new Error("pinned scheduled email missing");
+    const steps = emailJourney(e, acme.events.get(e.id) ?? []);
+    expect(steps.map((s) => s.label)).toEqual(["Scheduled", "Not suppressed", "Sending", "Sent", "Delivered"]);
+    expect(steps[2]).toMatchObject({ state: "pending" });
   });
 });
 

@@ -357,8 +357,10 @@ delivery feedback, batch/templates/attachments, object storage,
 multi-project, rate limits, retention and its blob GC, SMTP submission,
 the local MTA profile, CLI/SDKs, stats, the SSE event stream, the inbound
 detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
-inbound pusher fact (key and peer IP at accept), and
-packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+inbound pusher fact (key and peer IP at accept), email-detail
+completion (recipients, all-fields aside, Sending journey step, late-event
+notes, remote-image preview toggle, sending API key fact, event actor
+snapshot), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
 its recipient-routing contract is tracked in
 [#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
 below are post-merge verification (docs-only operator run, Resend swap
@@ -534,7 +536,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
-| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail whose timeline follows the same stream live, rendered preview, raw headers, resend | v0.2 |
+| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled | v0.2 |
 | **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |

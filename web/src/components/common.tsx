@@ -148,6 +148,7 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
   ].join(" \\\n");
   return (
     <Button
+      type="button"
       variant="secondary"
       size="icon"
       className="hide-sm"
