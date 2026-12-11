@@ -65,6 +65,31 @@ function find<T extends { id: string }>(items: T[], id: string, what: string): T
   return x;
 }
 
+/** The mailbox inside a stored From value: "Acme <billing@mail.acme.test>" -> "billing@mail.acme.test". */
+const mailboxOf = (from: string): string => /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim().toLowerCase() ?? from.trim().toLowerCase();
+
+const domainOf = (from: string): string => {
+  const m = mailboxOf(from);
+  return m.slice(m.lastIndexOf("@") + 1);
+};
+
+const MAILBOX_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function mailboxFilter(url: URL, name: "from" | "to"): string | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return null;
+  if (!MAILBOX_RE.test(raw)) throw new HttpError(400, "invalid_filter", `${name} must be one valid email address.`);
+  return raw.toLowerCase();
+}
+
+function domainFilter(url: URL): string | null {
+  const raw = url.searchParams.get("domain");
+  if (raw === null) return null;
+  const domain = raw.trim().toLowerCase().replace(/\.$/, "");
+  if (domain === "" || domain.length > 253 || /[\s@/\\<>]/.test(domain)) throw new HttpError(400, "invalid_filter", "domain must be a plain domain name like mail.example.com.");
+  return domain;
+}
+
 function createdBound(url: URL, name: "after" | "before"): number | null {
   const raw = url.searchParams.get(name);
   if (raw === null) return null;
@@ -246,6 +271,8 @@ const routes: Route[] = [
     const tag: readonly [string, string] | null = rawTag === null ? null : [rawTag.slice(0, sep), rawTag.slice(sep + 1)];
     const toFilter = url.searchParams.get("to");
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
+    const fromFilter = mailboxFilter(url, "from");
+    const domain = domainFilter(url);
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
     const list = s.emails
@@ -253,6 +280,8 @@ const routes: Route[] = [
       .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
+      .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
+      .filter((e) => !domain || domainOf(e.from) === domain)
       .filter((e) => {
         const created = new Date(e.created_at).getTime();
         return (after === null || created >= after) && (before === null || created < before);
@@ -298,8 +327,12 @@ const routes: Route[] = [
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
+    const fromFilter = mailboxFilter(url, "from");
+    const toFilter = mailboxFilter(url, "to");
     const list = s.inbound
       .filter((m) => !status || m.status === status)
+      .filter((m) => !fromFilter || mailboxOf(m.from) === fromFilter)
+      .filter((m) => !toFilter || [...m.to, ...m.recipients].some((address) => address.toLowerCase() === toFilter))
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],

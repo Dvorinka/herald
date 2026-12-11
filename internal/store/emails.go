@@ -320,18 +320,26 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 	return e, nil
 }
 
-// EmailFilter carries the exact v0.1 email-list filters plus the free-text q.
+// EmailFilter carries the exact email-list filters plus the free-text q.
 type EmailFilter struct {
 	Status   string
 	Q        string
 	TagKey   string
 	TagValue string
 	To       string
+	From     string
+	Domain   string
 	After    *time.Time
 	Before   *time.Time
 	Cursor   string
 	Limit    int
 }
+
+// senderMailbox extracts the mailbox from a stored From value, which keeps
+// the sender exactly as sent ("Acme Billing <billing@mail.acme.test>" or a
+// bare address). The angle form is anchored at the end so a display name
+// containing "<...>" text cannot win over the real address.
+const senderMailbox = `coalesce(nullif(substring(sender from '<([^<>]+)>[[:space:]]*$'), ''), sender)`
 
 // ListEmails pages newest first. Q is intentionally simple v0.1 search over
 // sender, subject, recipient and tag values; it is not a search engine.
@@ -355,6 +363,14 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		where += fmt.Sprintf(` AND EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.kind = 'to' AND lower(r.address) = lower($%d::text)
 		)`, len(args))
+	}
+	if filter.From != "" {
+		args = append(args, filter.From)
+		where += fmt.Sprintf(" AND lower(%s) = lower($%d::text)", senderMailbox, len(args))
+	}
+	if filter.Domain != "" {
+		args = append(args, filter.Domain)
+		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", senderMailbox, len(args))
 	}
 	if filter.After != nil {
 		args = append(args, *filter.After)

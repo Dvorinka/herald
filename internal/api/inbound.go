@@ -147,7 +147,15 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("cursor"), pageLimit(c))
+	from, ok := queryMailbox(c, "from")
+	if !ok {
+		return
+	}
+	to, ok := queryMailbox(c, "to")
+	if !ok {
+		return
+	}
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), from, to, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

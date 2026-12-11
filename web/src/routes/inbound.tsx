@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
@@ -29,19 +29,74 @@ export default function Inbound() {
   const [params, setParams] = useSearchParams();
   const statusParam = params.get("status");
   const status = isStatus(statusParam) ? statusParam : undefined;
-  const list = useInboundList(status);
+  const from = params.get("from") ?? "";
+  const to = params.get("to") ?? "";
+  const [fromDraft, setFromDraft] = useState(from);
+  const [toDraft, setToDraft] = useState(to);
+  const list = useInboundList({ status, from: from || undefined, to: to || undefined });
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
+
+  const setFilter = (k: string, v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    setParams(next, { replace: true });
+  };
+  const query = new URLSearchParams({
+    limit: "50",
+    ...(status ? { status } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  });
 
   return (
     <>
       <PageHead
         title="Inbound"
         sub="Every message pushed to herald. Each is stored byte for byte before the sender gets its 202."
-        actions={<CurlButton path={`/v1/inbound?limit=50${status ? `&status=${status}` : ""}`} />}
+        actions={<CurlButton path={`/v1/inbound?${query.toString()}`} />}
       />
       <div className="filterbar">
+        <form
+          className="input"
+          style={{ width: 260 }}
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter("from", fromDraft.trim());
+          }}
+        >
+          <input
+            value={fromDraft}
+            onChange={(e) => setFromDraft(e.target.value)}
+            onBlur={() => fromDraft.trim() !== from && setFilter("from", fromDraft.trim())}
+            placeholder="From morgan.diaz@example.net"
+            aria-label="From address"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="inbound-from"
+          />
+        </form>
+        <form
+          className="input"
+          style={{ width: 240 }}
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter("to", toDraft.trim());
+          }}
+        >
+          <input
+            value={toDraft}
+            onChange={(e) => setToDraft(e.target.value)}
+            onBlur={() => toDraft.trim() !== to && setFilter("to", toDraft.trim())}
+            placeholder="To billing@in.acme.test"
+            aria-label="To address"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="inbound-to"
+          />
+        </form>
         <div className="facets" role="group" aria-label="Status">
           {FACETS.map((f) => (
             <button
@@ -49,7 +104,7 @@ export default function Inbound() {
               type="button"
               className="chip"
               aria-pressed={(status ?? "") === f.value}
-              onClick={() => setParams(f.value ? { status: f.value } : {}, { replace: true })}
+              onClick={() => setFilter("status", f.value)}
               data-testid={`facet-${f.value || "all"}`}
             >
               {f.value && <Mark status={f.value} label="" />}
@@ -64,9 +119,11 @@ export default function Inbound() {
       ) : !list.data ? (
         <Loading rows={6} />
       ) : rows.length === 0 ? (
-        status ? (
-          <Empty title={status === "failed" ? "Nothing failed" : `No ${status} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
-            {status === "failed" ? "Every message herald received was parsed and routed." : "Widen the filter to see every message herald received."}
+        status || from || to ? (
+          <Empty title={status === "failed" && !from && !to ? "Nothing failed" : `No ${status ?? "matching"} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
+            {status === "failed" && !from && !to
+              ? "Every message herald received was parsed and routed."
+              : `Nothing ${status ? `with status ${status}` : ""} ${from ? `from “${from}”` : ""} ${to ? `to “${to}”` : ""}. Widen the filter to see every message herald received.`}
           </Empty>
         ) : (
           <Empty title="No inbound mail yet">

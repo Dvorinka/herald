@@ -71,6 +71,36 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
 });
 
+test("emails filter by sender domain and exact from", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await page.getByTestId("email-domain").fill("absent.example");
+  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByText(/at domain “absent.example”/)).toBeVisible();
+  await page.getByTestId("email-domain").fill("MAIL.ACME.TEST");
+  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByTestId("email-from").fill("billing@mail.acme.tes");
+  await page.getByTestId("email-from").press("Enter");
+  await expect(page.getByText(/from “billing@mail.acme.tes”/)).toBeVisible();
+  await page.getByTestId("email-from").fill("BILLING@MAIL.ACME.TEST");
+  await page.getByTestId("email-from").press("Enter");
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+});
+
+test("inbound filters by exact from and to", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await page.getByTestId("inbound-from").fill("morgan.diaz@example.net");
+  await page.getByTestId("inbound-from").press("Enter");
+  await expect(page.getByTestId("inbound-table")).toBeVisible();
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
+  await page.getByTestId("inbound-to").fill("absent@in.acme.test");
+  await page.getByTestId("inbound-to").press("Enter");
+  await expect(page.getByText(/to “absent@in.acme.test”/)).toBeVisible();
+  await page.getByTestId("inbound-to").fill("billing@in.acme.test");
+  await page.getByTestId("inbound-to").press("Enter");
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
+});
+
 test("an invalid domain is refused before the API call", async ({ page }) => {
   await page.goto(`${P}/setup`);
   await page.getByTestId("domain-input").fill("https://example.com/path");

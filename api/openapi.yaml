@@ -109,6 +109,14 @@ paths:
           in: query
           description: Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match.
           schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: from
+          in: query
+          description: Exact sender mailbox, case-insensitive. A display name on the stored From is ignored, so `billing@mail.acme.test` matches `Acme Billing <billing@mail.acme.test>`.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: domain
+          in: query
+          description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive.
+          schema: { type: string, minLength: 1, maxLength: 253 }
         - name: after
           in: query
           description: Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
@@ -241,6 +249,14 @@ paths:
           in: query
           description: Proposed filter.
           schema: { $ref: "#/components/schemas/InboundStatus" }
+        - name: from
+          in: query
+          description: Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: to
+          in: query
+          description: Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient.
+          schema: { type: string, minLength: 3, maxLength: 320 }
       responses:
         "200":
           description: OK

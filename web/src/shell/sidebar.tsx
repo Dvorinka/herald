@@ -53,7 +53,7 @@ function ProjectSwitcher() {
 }
 
 function Counts({ k }: { k: string }) {
-  const failedInbound = useInboundList("failed");
+  const failedInbound = useInboundList({ status: "failed" });
   const hooks = useWebhookEndpoints();
   if (k === "inbound") {
     const n = failedInbound.data?.pages[0]?.data.length ?? 0;

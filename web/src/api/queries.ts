@@ -30,7 +30,12 @@ export function useStats(range: Schemas["StatsRange"]) {
   });
 }
 
-export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined }) {
+export function useEmails(filter: {
+  status?: Schemas["EmailStatus"] | undefined;
+  q?: string | undefined;
+  from?: string | undefined;
+  domain?: string | undefined;
+}) {
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "emails", filter],
@@ -39,7 +44,14 @@ export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined;
         api.GET("/v1/emails", {
           params: {
             header: scoped(p),
-            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined },
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              status: filter.status,
+              q: filter.q || undefined,
+              from: filter.from || undefined,
+              domain: filter.domain || undefined,
+            },
           },
         }),
       ),
@@ -96,13 +108,28 @@ export function useSendEmail() {
   });
 }
 
-export function useInboundList(status?: Schemas["InboundStatus"]) {
+export function useInboundList(filter: {
+  status?: Schemas["InboundStatus"] | undefined;
+  from?: string | undefined;
+  to?: string | undefined;
+}) {
   const p = useProject();
   return useInfiniteQuery({
-    queryKey: [p, "inbound", status ?? "all"],
+    queryKey: [p, "inbound", filter],
     queryFn: ({ pageParam }) =>
       unwrap(
-        api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 50, cursor: pageParam, status } } }),
+        api.GET("/v1/inbound", {
+          params: {
+            header: scoped(p),
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              status: filter.status,
+              from: filter.from || undefined,
+              to: filter.to || undefined,
+            },
+          },
+        }),
       ),
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
     initialPageParam: undefined as string | undefined,
