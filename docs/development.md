@@ -124,7 +124,9 @@ CSRF tokens are stored as SHA-256 hashes only, login is throttled per IP and
 per email, and project membership roles (`owner`, `admin`, `developer`,
 `viewer`) map onto those same scopes with `Herald-Project` choosing the
 project. Mutating session-authenticated calls must send the `herald_csrf`
-cookie's value in `X-Herald-CSRF`. On an upgraded instance that already has
+cookie's value in `X-Herald-CSRF`. When TLS terminates at a reverse proxy,
+set `HERALD_SECURE_COOKIES=true` so those cookies are marked `Secure` even
+though herald's own listener is plain HTTP. On an upgraded instance that already has
 projects, bootstrap requires one of their admin API keys and makes the first
 user that project's owner; `GET /v1/me` answers `401 bootstrap_required`
 while the instance has no users.
