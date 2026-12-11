@@ -47,6 +47,7 @@ type handlers struct {
 	webhookGuard        *netguard.Guard
 	outboundProvider    string
 	lookupTXT           func(context.Context, string) ([]string, error)
+	throttle            *loginThrottle
 	sesTopicARN         string
 	softBounceThreshold int
 	feedbackClient      *http.Client
@@ -83,7 +84,7 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerStatsRoutes(v1)
@@ -93,6 +94,7 @@ func New(d Deps) *gin.Engine {
 	h.registerDomainRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
 	h.registerTemplateRoutes(v1)
+	h.registerAuthRoutes(r)
 
 	// Provider feedback arrives signed, not keyed: the SNS signature and the
 	// configured topic ARN are the credentials.
