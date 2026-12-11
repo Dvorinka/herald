@@ -84,6 +84,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in user's personal preferences
+         * @description Returns the session user's theme, density and time zone preferences, with defaults (`system`, `comfortable`, browser zone) for fields the user has never set. Session cookie only; API keys are not accepted.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Update the signed-in user's personal preferences
+         * @description Merges the given fields into the user's preferences and returns the full resulting object. Omitted fields keep their current values. `timezone` is an IANA name such as `Europe/Prague`, or empty to mean the browser's zone. Session cookie plus CSRF header only; API keys are not accepted.
+         */
+        put: operations["updateMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/members": {
         parameters: {
             query?: never;
@@ -1470,6 +1494,12 @@ export interface components {
              * @example push
              */
             source?: string;
+            /** @description Id of the API key that pushed this message, or null when the push carried no API-key identity (a dashboard session, a transport without a key, or a row stored before this field existed). A byte-identical retry returns the existing row, so the first pusher stands. */
+            pusher_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever pusher_api_key_id is null. */
+            pusher_api_key_name?: string | null;
+            /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
+            pusher_ip?: string | null;
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
@@ -1952,6 +1982,22 @@ export interface components {
             key_per_minute?: number | null;
             project_per_minute?: number | null;
         };
+        Preferences: {
+            /** @enum {string} */
+            theme: "system" | "light" | "dark";
+            /** @enum {string} */
+            density: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone: string;
+        };
+        PreferencesUpdate: {
+            /** @enum {string} */
+            theme?: "system" | "light" | "dark";
+            /** @enum {string} */
+            density?: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone?: string;
+        };
     };
     responses: {
         /** @description Error. Any authenticated operation may also return 429 with code `rate_limited` and a `Retry-After` header (seconds) when the API key's or project's token bucket is empty; see docs/api.md. */
@@ -2142,6 +2188,73 @@ export interface operations {
             };
             /** @description No valid session (`unauthorized`), or the instance has no users yet (`bootstrap_required`) */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    updateMyPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description Unknown theme or density, or timezone is not an IANA name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -124,6 +124,18 @@ same transaction as the change: `member.invited`, `member.joined`,
 `member.invite_revoked`, `member.role_changed`, `member.removed` —
 email and role only, never a token.
 
+`GET /v1/me/preferences` and `PUT /v1/me/preferences` (v0.2) store the
+signed-in user's personal dashboard preferences - a closed key set:
+`theme` (`system` | `light` | `dark`), `density` (`comfortable` |
+`compact`) and `timezone` (an IANA name such as `Europe/Prague`, or empty
+for the browser's zone). They are session-cookie operations only (API keys
+get `401`), `PUT` also needs the CSRF header, and `PUT` merges the fields
+it is given - omitted fields keep their values - then returns the full
+object. A user who has never set preferences reads the defaults (`system`,
+`comfortable`, empty). The dashboard applies the server theme and time zone
+on load and saves theme changes back here; `localStorage` remains only the
+pre-paint cache.
+
 ## Outbound
 
 ### `POST /v1/emails`
@@ -259,6 +271,14 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 Detail: the summary fields plus `message_id`, `in_reply_to`, `duplicate_of`
 (the canonical message for a stored shifted copy, else `null`), `sha256`,
 `source` (the transport that accepted the message, `push` for HTTPS push),
+`pusher_api_key_id` and its read-time resolved `pusher_api_key_name` (the
+key that pushed the message; `null` for a dashboard-session push, a
+transport without a key identity, or a row stored before the field
+existed), and `pusher_ip` (the TCP peer herald accepted the push from —
+behind a proxy, the proxy's address; forwarded headers are never trusted
+for it, and it is `null` for non-HTTP transports and older rows). A
+byte-identical retry returns the existing row, so the first pusher stands.
+Detail also carries
 auth results, all parsed `headers`, and `parts` — the MIME tree derived
 from the stored raw bytes on every read. Each part carries `path`
 (`""` for the root, `1.1` for the second child of the first), `content_type`,

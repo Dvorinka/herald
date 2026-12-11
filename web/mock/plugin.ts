@@ -246,10 +246,43 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
+/** Mirrors GET/PUT /v1/me/preferences: closed key set, partial merge. */
+const myPreferences: S["Preferences"] = { theme: "system", density: "comfortable", timezone: "" };
+
+function preferencesUpdate(body: unknown): S["Preferences"] {
+  if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
+  const theme = field(body, "theme");
+  const density = field(body, "density");
+  const timezone = field(body, "timezone");
+  if (theme !== undefined && theme !== "system" && theme !== "light" && theme !== "dark") {
+    throw new HttpError(400, "invalid_request", "theme must be system, light or dark.");
+  }
+  if (density !== undefined && density !== "comfortable" && density !== "compact") {
+    throw new HttpError(400, "invalid_request", "density must be comfortable or compact.");
+  }
+  if (timezone !== undefined) {
+    if (typeof timezone !== "string") throw new HttpError(400, "invalid_request", "timezone must be an IANA name such as Europe/Prague, or empty.");
+    if (timezone !== "") {
+      try {
+        const probe = new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+        void probe;
+      } catch {
+        throw new HttpError(400, "invalid_request", "timezone must be an IANA name such as Europe/Prague, or empty.");
+      }
+    }
+    myPreferences.timezone = timezone;
+  }
+  if (theme === "system" || theme === "light" || theme === "dark") myPreferences.theme = theme;
+  if (density === "comfortable" || density === "compact") myPreferences.density = density;
+  return myPreferences;
+}
+
 type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
 
 const routes: Route[] = [
   ["GET", /^\/v1\/me$/, () => [200, me]],
+  ["GET", /^\/v1\/me\/preferences$/, () => [200, myPreferences]],
+  ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req))]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");

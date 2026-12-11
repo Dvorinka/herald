@@ -98,7 +98,10 @@ test("the raw viewer wraps and jumps to a line, and the aside lists all fields",
   await expect(page.getByText("utf-8").first()).toBeVisible();
   await page.getByTestId("inbound-all-fields").click();
   await expect(page.getByText("Envelope recipients")).toBeVisible();
-  await expect(page.getByText("push")).toBeVisible();
+  await expect(page.getByText("push", { exact: true })).toBeVisible();
+  await expect(page.getByText("Billing app")).toBeVisible();
+  await expect(page.getByText("Pusher IP")).toBeVisible();
+  await expect(page.getByText("192.0.2.24")).toBeVisible();
   await page.getByTestId("tab-raw").click();
   await page.getByTestId("raw-wrap").click();
   await expect(page.getByTestId("raw-wrap")).toHaveAttribute("aria-pressed", "true");
