@@ -2,7 +2,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 
 import { useProject } from "@/lib/project";
 
-import { api, scoped, unwrap, type Schemas } from "./client";
+import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
 
 // Lists refresh on their own; there is no SSE stream yet (ui.md section 7).
 // ponytail: polling at 15 s, upgrade to GET /v1/events/stream when it exists.
@@ -198,6 +198,26 @@ export function useVerifyDomain() {
       unwrap(api.POST("/v1/domains/{id}/verify", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (data, id) => {
       qc.setQueryData([p, "domain-records", id], data);
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+    },
+  });
+}
+
+export function useDeleteDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    // A 204 has no body for unwrap to return, so read the error shape directly.
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/domains/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: (_data, id) => {
+      qc.removeQueries({ queryKey: [p, "domain-records", id] });
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
     },
   });

@@ -419,6 +419,26 @@ paths:
               schema: { $ref: "#/components/schemas/Domain" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/domains/{id}:
+    delete:
+      tags: [domains]
+      operationId: deleteDomain
+      summary: Delete a domain
+      x-herald-since: v0.2
+      description: >-
+        Removes the domain, its DNS verification state and its herald DKIM
+        key material. Past emails and events keep their history; the name
+        can be registered again afterwards with a fresh key. While mail from
+        this domain is still scheduled, queued or sending, the delete is
+        refused with `409 domain_in_use` so in-flight mail does not lose its
+        DKIM signature; wait for those messages to finish or cancel them.
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/domains/{id}/records:
     get:
       tags: [domains]
