@@ -55,6 +55,8 @@ const usage = `usage:
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
   herald storage-migrate [dry-run] move bytea bodies (inbound raw, attachments) to the S3 store
+  herald import resend <slug> [--dry-run]
+                                  import domains from a Resend account (RESEND_API_KEY)
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
   herald events tail [--subject ID] [--once]         follow the event log
@@ -126,6 +128,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return initProject(ctx, args[1:], pool, stdout)
 	case "storage-migrate":
 		return storageMigrate(ctx, cfg, args[1:], pool, stdout)
+	case "import":
+		return importResend(ctx, args[1:], cfg, store.New(pool), stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}

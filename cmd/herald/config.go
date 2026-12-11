@@ -48,6 +48,8 @@ type config struct {
 	smtpPass     string // HERALD_SMTP_PASSWORD
 	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
 
+	resendAPIKey        string // RESEND_API_KEY, only for `herald import resend`
+	resendBaseURL       string // HERALD_RESEND_BASE_URL, default https://api.resend.com
 	submissionAddr      string // HERALD_SUBMISSION_ADDR, e.g. ":587" (STARTTLS); empty disables
 	submissionTLSAddr   string // HERALD_SUBMISSION_TLS_ADDR, e.g. ":465" (implicit TLS); empty disables
 	submissionDomain    string // HERALD_SUBMISSION_DOMAIN, greeting/EHLO name
@@ -93,6 +95,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		storage: strings.ToLower(getenv("HERALD_STORAGE")), s3Endpoint: strings.TrimRight(getenv("HERALD_S3_ENDPOINT"), "/"),
 		s3Region: getenv("HERALD_S3_REGION"), s3Bucket: getenv("HERALD_S3_BUCKET"), s3Prefix: getenv("HERALD_S3_PREFIX"),
 		s3AccessKey: getenv("HERALD_S3_ACCESS_KEY_ID"), s3SecretKey: getenv("HERALD_S3_SECRET_ACCESS_KEY"),
+		resendAPIKey: getenv("RESEND_API_KEY"), resendBaseURL: getenv("HERALD_RESEND_BASE_URL"),
 		submissionAddr: getenv("HERALD_SUBMISSION_ADDR"), submissionTLSAddr: getenv("HERALD_SUBMISSION_TLS_ADDR"),
 		submissionDomain: getenv("HERALD_SUBMISSION_DOMAIN"), submissionCertFile: getenv("HERALD_SUBMISSION_TLS_CERT_FILE"),
 		submissionKeyFile: getenv("HERALD_SUBMISSION_TLS_KEY_FILE"),
@@ -124,6 +127,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	default:
 		return config{}, fmt.Errorf("HERALD_STORAGE %q: use postgres or s3", c.storage)
+	}
+	if c.resendBaseURL == "" {
+		c.resendBaseURL = "https://api.resend.com"
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)

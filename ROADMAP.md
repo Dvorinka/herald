@@ -373,8 +373,8 @@ test, 14-day Invico run on the tagged release).
 **Resend compatibility**
 - [x] `/resend/*` compatibility layer: Resend's public API shapes for emails, batch,
       domains, API keys — existing Resend SDKs work by changing base URL and key
-- [ ] Migration guide: Resend → herald, including DNS cut-over and webhook re-pointing
-- [ ] Importer: pull domains and audience list from a Resend account via its API
+- [x] Migration guide: Resend → herald, including DNS cut-over and webhook re-pointing
+- [x] Importer: pull domains from a Resend account via its API (`herald import resend <slug>`); audience list import lands with the v0.3 audience tables
 
 **Delivery feedback**
 - [x] SES feedback ingestion (SNS HTTPS subscription, signature-verified) → delivered/bounced/complained
