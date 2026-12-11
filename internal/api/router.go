@@ -46,6 +46,9 @@ type Deps struct {
 	// buckets in requests per minute; zero disables that bucket.
 	RateLimitKeyPerMinute     int
 	RateLimitProjectPerMinute int
+	// SecureCookies marks dashboard cookies Secure even when the plain-HTTP
+	// listener sits behind a reverse proxy whose public URL is HTTPS.
+	SecureCookies bool
 }
 
 type handlers struct {
@@ -60,6 +63,7 @@ type handlers struct {
 	sesTopicARN         string
 	softBounceThreshold int
 	feedbackClient      *http.Client
+	secureCookies       bool
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -104,7 +108,7 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerStatsRoutes(v1)

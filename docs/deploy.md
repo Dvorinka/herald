@@ -12,8 +12,9 @@ secrets plumbing differ. All of them share these steps:
 4. Create the first project and API key: `herald init <slug>`.
 5. Set outbound delivery via `HERALD_OUTBOUND_PROVIDER=ses|smtp` and the
    provider credentials from `.env.example`.
-6. Put TLS in front (`/healthz` and `/readyz` are the probe endpoints) and
-   verify a domain, then send a test email.
+6. Put TLS in front (`/healthz` and `/readyz` are the probe endpoints). When
+   that TLS terminates outside herald, set `HERALD_SECURE_COOKIES=true`; then
+   verify a domain and send a test email.
 
 Never commit real values for these variables; see `.env.example` for the
 full, always-current list.
@@ -54,7 +55,8 @@ fly ssh console -C "herald init acme"
 `fly postgres attach` exports `DATABASE_URL`; rename it to
 `HERALD_DATABASE_URL` with `fly secrets set` (herald reads only the
 `HERALD_*` name). Point your domain's A/AAAA records at the Fly app and
-terminate TLS with `fly certs create <domain>`.
+terminate TLS with `fly certs create <domain>`. The shipped `fly.toml` already
+sets `HERALD_SECURE_COOKIES=true` because Fly terminates TLS before herald.
 
 ## Railway
 
@@ -68,6 +70,7 @@ reference syntax):
 # herald service variables:
 HERALD_DATABASE_URL=${{ Postgres.DATABASE_URL }}
 HERALD_SECRET_KEY=<openssl rand -base64 32 output>
+HERALD_SECURE_COOKIES=true  # Railway terminates TLS before herald
 HERALD_OUTBOUND_PROVIDER=smtp  # plus HERALD_SMTP_* / AWS_* as needed
 ```
 
@@ -95,7 +98,10 @@ Configure with `systemctl edit herald` overrides rather than editing the
 shipped unit, so upgrades stay clean. TLS termination follows the same
 rule as everywhere else: herald listens on plain HTTP on `HERALD_ADDR`
 (default `:8080`, bound to loopback in the shipped unit) behind your
-reverse proxy of choice (Caddy, nginx, …).
+reverse proxy of choice (Caddy, nginx, …). When the proxy's public URL is
+HTTPS, set `HERALD_SECURE_COOKIES=true` so dashboard session and CSRF cookies
+are marked `Secure`; herald deliberately does not infer this from the
+client-controlled `X-Forwarded-Proto` header.
 
 ## Upgrades and rollback
 

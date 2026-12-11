@@ -17,6 +17,7 @@ type config struct {
 	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
+	secureCookies           bool       // HERALD_SECURE_COOKIES, for HTTPS terminated at a reverse proxy
 
 	rateLimitKeyPerMinute     int // HERALD_RATE_LIMIT_KEY_PER_MINUTE, default 600, 0 disables
 	rateLimitProjectPerMinute int // HERALD_RATE_LIMIT_PROJECT_PER_MINUTE, default 3000, 0 disables
@@ -77,6 +78,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if c.addr == "" {
 		c.addr = ":8080"
+	}
+	if v := getenv("HERALD_SECURE_COOKIES"); v != "" {
+		b, err := strconv.ParseBool(v)
+		if err != nil {
+			return config{}, fmt.Errorf("HERALD_SECURE_COOKIES %q is not a boolean", v)
+		}
+		c.secureCookies = b
 	}
 	if c.databaseURL == "" {
 		return c, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")

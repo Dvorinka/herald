@@ -59,7 +59,10 @@ creation instead of login.
 Successful bootstrap and login responses return the `GET /v1/me` shape and set
 two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
 (`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
-read it). Both are `Secure` when herald is served over HTTPS. A
+read it). Both are `Secure` when herald is served over HTTPS; because herald's
+own listener is plain HTTP behind a TLS-terminating proxy, operators declare
+that deployment with `HERALD_SECURE_COOKIES=true` rather than herald trusting
+forwarded-proto headers implicitly. A
 mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
 token bound to that session. Passwords are stored only as Argon2id hashes. The

@@ -154,14 +154,18 @@ func newToken() (token string, hash []byte, err error) {
 	return token, sum[:], nil
 }
 
-func setSessionCookie(c *gin.Context, token string, maxAge int) {
+func (h *handlers) useSecureCookies(c *gin.Context) bool {
+	return h.secureCookies || c.Request.TLS != nil
+}
+
+func setSessionCookie(c *gin.Context, token string, maxAge int, secure bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   c.Request.TLS != nil,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -169,19 +173,19 @@ func setSessionCookie(c *gin.Context, token string, maxAge int) {
 // setCSRFCookie plants the double-submit token. It is deliberately not
 // HttpOnly: the same-origin dashboard reads it and echoes it in
 // X-Herald-CSRF, and SameSite=Strict keeps it off cross-site requests.
-func setCSRFCookie(c *gin.Context, token string, maxAge int) {
+func setCSRFCookie(c *gin.Context, token string, maxAge int, secure bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     csrfCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: false,
-		Secure:   c.Request.TLS != nil,
+		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
 }
 
-func clearSessionCookie(c *gin.Context) {
+func clearSessionCookie(c *gin.Context, secure bool) {
 	for _, name := range []string{sessionCookieName, csrfCookieName} {
 		http.SetCookie(c.Writer, &http.Cookie{
 			Name:     name,
@@ -189,7 +193,7 @@ func clearSessionCookie(c *gin.Context) {
 			Path:     "/",
 			MaxAge:   -1,
 			HttpOnly: name == sessionCookieName,
-			Secure:   c.Request.TLS != nil,
+			Secure:   secure,
 			SameSite: http.SameSiteLaxMode,
 		})
 	}
@@ -225,8 +229,9 @@ func (h *handlers) openSession(c *gin.Context, userID string) (store.Session, st
 		return store.Session{}, "", err
 	}
 	maxAge := int(sessionTTL.Seconds())
-	setSessionCookie(c, token, maxAge)
-	setCSRFCookie(c, csrf, maxAge)
+	secure := h.useSecureCookies(c)
+	setSessionCookie(c, token, maxAge, secure)
+	setCSRFCookie(c, csrf, maxAge, secure)
 	return sess, token, nil
 }
 
@@ -420,7 +425,7 @@ func (h *handlers) logout(c *gin.Context) {
 			return
 		}
 	}
-	clearSessionCookie(c)
+	clearSessionCookie(c, h.useSecureCookies(c))
 	c.Status(http.StatusNoContent)
 }
 
