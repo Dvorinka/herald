@@ -861,6 +861,29 @@ paths:
               schema: { $ref: "#/components/schemas/CreateInboundSourceResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/events/{id}/deliveries:
+    get:
+      tags: [events]
+      operationId: listEventDeliveries
+      summary: Webhook deliveries one event caused, newest first
+      description: >-
+        Every webhook delivery fanned out for this event, across all
+        endpoints in the project. An event id unknown to this project
+        answers `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound-sources/{id}:
     get:
       tags: [inbound sources]

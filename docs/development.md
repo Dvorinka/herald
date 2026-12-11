@@ -165,6 +165,26 @@ herald replay <webhook-delivery-id>
 oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
 `--once`).
 
+**Operator CLI.** `herald config check` validates the env config (database
+URL, secret key, provider settings) and lists every problem without needing
+a database connection — run it before `herald serve` after editing `.env`.
+Against a running server, with `HERALD_API_URL` (default
+`http://localhost:8080`) and `HERALD_API_KEY` set:
+
+```bash
+herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
+herald events tail [--subject <email-or-inbound-id>] [--type <email.*>] [--once] [--interval 2s]
+```
+
+`send` prints `<id> <status>`; `events tail` prints the newest
+`GET /v1/events` page (100 events, oldest first; honoring `--subject` and
+`--type`, an exact type or a `prefix.*` filter) and then follows
+`GET /v1/events/stream` from the newest id on that page until Ctrl-C.
+A dropped stream reconnects with `after` set to the last frame id;
+`--interval` is that reconnect delay (it doubles up to 30 s on repeated
+drops). `--once` prints the page and exits without opening the stream.
+Tailing (not `--once`) needs a server with the v0.2 event stream.
+
 ## Dashboard (`web/`)
 
 React 19, Vite, strict TypeScript, Tailwind v4, shadcn/ui on Base UI, and
