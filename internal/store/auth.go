@@ -210,6 +210,152 @@ func (s *Store) AddMembership(ctx context.Context, projectID, userID, role strin
 	return nil
 }
 
+// TotpState is one user's authenticator-app enrollment. SecretEnc is set
+// only once TOTP is enabled; PendingEnc holds the secret between enrollment
+// start and confirmation. Both are sealed with HERALD_SECRET_KEY.
+type TotpState struct {
+	Enabled    bool
+	SecretEnc  []byte
+	PendingEnc []byte
+	LastStep   int64
+}
+
+func (s *Store) TotpForUser(ctx context.Context, userID string) (TotpState, error) {
+	var st TotpState
+	var enabledAt *time.Time
+	err := s.db.QueryRow(ctx, `
+		SELECT totp_secret_enc, totp_pending_enc, totp_enabled_at, totp_last_step
+		FROM users WHERE id = $1`, userID).Scan(&st.SecretEnc, &st.PendingEnc, &enabledAt, &st.LastStep)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TotpState{}, ErrNotFound
+	}
+	if err != nil {
+		return TotpState{}, fmt.Errorf("totp for user: %w", err)
+	}
+	st.Enabled = enabledAt != nil
+	return st, nil
+}
+
+// SetTotpPending stores a freshly generated enrollment secret. ErrExists
+// means TOTP is already enabled, so the pending secret must not replace it.
+func (s *Store) SetTotpPending(ctx context.Context, userID string, pendingEnc []byte) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE users SET totp_pending_enc = $2
+		WHERE id = $1 AND totp_enabled_at IS NULL`, userID, pendingEnc)
+	if err != nil {
+		return fmt.Errorf("set totp pending: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrExists
+	}
+	return nil
+}
+
+// EnableTotp promotes the pending secret, stamps the enable time, and
+// installs the recovery-code hashes in one transaction. ErrNotFound means
+// there is no pending enrollment to confirm.
+func (s *Store) EnableTotp(ctx context.Context, userID string, recoveryHashes [][]byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin enable totp: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
+		UPDATE users
+		SET totp_secret_enc = totp_pending_enc, totp_pending_enc = NULL,
+		    totp_enabled_at = now(), totp_last_step = 0
+		WHERE id = $1 AND totp_enabled_at IS NULL AND totp_pending_enc IS NOT NULL`, userID)
+	if err != nil {
+		return fmt.Errorf("enable totp: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if err := replaceRecoveryCodes(ctx, tx, userID, recoveryHashes); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit enable totp: %w", err)
+	}
+	return nil
+}
+
+// ConsumeTotpStep records a matched time step so the same code cannot be
+// replayed inside its validity window. False means the step was already used.
+func (s *Store) ConsumeTotpStep(ctx context.Context, userID string, step int64) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE users SET totp_last_step = $2
+		WHERE id = $1 AND totp_last_step < $2`, userID, step)
+	if err != nil {
+		return false, fmt.Errorf("consume totp step: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// UseRecoveryCode marks one recovery-code hash used. False means the code
+// is unknown or was already spent.
+func (s *Store) UseRecoveryCode(ctx context.Context, userID string, codeHash []byte) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE user_recovery_codes SET used_at = now()
+		WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL`, userID, codeHash)
+	if err != nil {
+		return false, fmt.Errorf("use recovery code: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ReplaceRecoveryCodes swaps in a fresh set of recovery-code hashes.
+func (s *Store) ReplaceRecoveryCodes(ctx context.Context, userID string, recoveryHashes [][]byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin replace recovery codes: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := replaceRecoveryCodes(ctx, tx, userID, recoveryHashes); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit replace recovery codes: %w", err)
+	}
+	return nil
+}
+
+func replaceRecoveryCodes(ctx context.Context, tx pgx.Tx, userID string, hashes [][]byte) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("clear recovery codes: %w", err)
+	}
+	for _, h := range hashes {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ($1, $2)`, userID, h); err != nil {
+			return fmt.Errorf("insert recovery code: %w", err)
+		}
+	}
+	return nil
+}
+
+// DisableTotp clears the TOTP secret, any pending enrollment, and every
+// recovery code. The account keeps its password and sessions.
+func (s *Store) DisableTotp(ctx context.Context, userID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin disable totp: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		UPDATE users
+		SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_enabled_at = NULL, totp_last_step = 0
+		WHERE id = $1`, userID); err != nil {
+		return fmt.Errorf("disable totp: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("clear recovery codes: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit disable totp: %w", err)
+	}
+	return nil
+}
+
 // ProjectsForUser lists the projects a dashboard session can open, with the
 // caller's role and how many domains each has.
 func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membership, error) {

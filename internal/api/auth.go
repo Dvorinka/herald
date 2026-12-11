@@ -56,9 +56,8 @@ type bootstrapRequest struct {
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
-	// totp_code is reserved by the contract for accounts with TOTP enabled;
-	// TOTP enrollment is a later v0.2 slice, so the field is accepted and
-	// ignored until then.
+	// totp_code carries a current authenticator code or one unused recovery
+	// code for accounts with TOTP enabled; see totp.go.
 	TotpCode string `json:"totp_code"`
 }
 
@@ -195,7 +194,7 @@ func clearSessionCookie(c *gin.Context) {
 	}
 }
 
-func meJSON(u store.User, projects []store.Membership) gin.H {
+func meJSON(u store.User, projects []store.Membership, totpEnabled bool) gin.H {
 	data := []gin.H{}
 	for _, m := range projects {
 		data = append(data, gin.H{
@@ -204,7 +203,7 @@ func meJSON(u store.User, projects []store.Membership) gin.H {
 		})
 	}
 	return gin.H{
-		"user":     gin.H{"id": u.ID, "name": u.Name, "email": u.Email},
+		"user":     gin.H{"id": u.ID, "name": u.Name, "email": u.Email, "totp_enabled": totpEnabled},
 		"projects": data,
 	}
 }
@@ -236,7 +235,12 @@ func (h *handlers) meFor(c *gin.Context, u store.User) (gin.H, bool) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your projects. Try again shortly.")
 		return nil, false
 	}
-	return meJSON(u, projects), true
+	st, err := h.store.TotpForUser(c.Request.Context(), u.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your account. Try again shortly.")
+		return nil, false
+	}
+	return meJSON(u, projects, st.Enabled), true
 }
 
 // bootstrapKey enforces the upgrade guard: once the instance has projects,
@@ -402,6 +406,26 @@ func (h *handlers) login(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
 		return
 	}
+	// Accounts with TOTP enabled must also present a current authenticator
+	// code or one unused recovery code. The failure is the same
+	// invalid_credentials as a wrong password, so the response is not an
+	// oracle for which factor failed.
+	st, err := h.store.TotpForUser(c.Request.Context(), u.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you in. Try again shortly.")
+		return
+	}
+	if st.Enabled {
+		verified, verr := h.verifyEnabledTotp(c.Request.Context(), u.ID, st, req.TotpCode)
+		if verr != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you in. Try again shortly.")
+			return
+		}
+		if !verified {
+			fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
+			return
+		}
+	}
 	if _, _, err := h.openSession(c, u.ID); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not start a session. Try again shortly.")
 		return
@@ -439,4 +463,8 @@ func (h *handlers) registerAuthRoutes(r *gin.Engine) {
 	r.POST("/v1/auth/login", h.login)
 	r.POST("/v1/auth/logout", session, h.logout)
 	r.GET("/v1/me", sessionMe, h.me)
+	r.POST("/v1/me/totp", session, h.enrollTotp)
+	r.POST("/v1/me/totp/confirm", session, h.confirmTotp)
+	r.DELETE("/v1/me/totp", session, h.disableTotp)
+	r.POST("/v1/me/totp/recovery-codes", session, h.regenerateTotpRecoveryCodes)
 }
