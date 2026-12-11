@@ -189,6 +189,26 @@ func (h *handlers) sendEmail(c *gin.Context) {
 			return
 		}
 	}
+	// A registered domain with sending disabled refuses live sends at
+	// acceptance; already-queued mail is caught again at provider handoff
+	// in the worker. Test-mode sends are exempt (sandbox only, never sent),
+	// and unregistered sender domains keep the v0.1 behaviour.
+	if apikey.Mode(keyOf(c).Mode) != apikey.Test {
+		if addr, err := mail.ParseAddress(req.From); err == nil {
+			if _, domain, ok := strings.Cut(addr.Address, "@"); ok && domain != "" {
+				d, err := h.store.DomainByName(c.Request.Context(), projectID, domain)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					h.log.ErrorContext(c.Request.Context(), "read sender domain", "error", err)
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the sender domain. Try again shortly.")
+					return
+				}
+				if err == nil && !d.Sending {
+					fail(c, http.StatusUnprocessableEntity, "domain_sending_disabled", "Sending is disabled for the domain "+d.Name+". Re-enable it in the Domains screen to send from it.")
+					return
+				}
+			}
+		}
+	}
 	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
 	hits, err := h.store.SuppressedAddresses(c.Request.Context(), projectID, all)
 	if err != nil {

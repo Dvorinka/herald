@@ -283,6 +283,12 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		}
 		return err
 	}
+	// Mail queued or scheduled before the operator disabled sending for this
+	// domain fails permanently here instead of being handed to a provider.
+	// Test-mode rows are never claimed, so they are unaffected.
+	if resolved.domain != nil && !resolved.domain.Sending {
+		return w.store.MarkEmailProviderFailed(ctx, e.ID, resolved.name, "Sending is disabled for the domain "+resolved.domain.Name+".", "domain_sending_disabled")
+	}
 	suppressionData := map[string]any{
 		"detail":   fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),
 		"attempt":  e.Attempts,

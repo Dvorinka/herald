@@ -133,7 +133,37 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw)
+	// Receiving disabled for every recipient domain refuses the push before
+	// anything is stored: the pusher keeps the message (pushers retry on
+	// non-2xx) and can deliver it after the operator re-enables receiving.
+	// Any recipient outside a receiving-disabled domain stores normally, as
+	// do unregistered recipient domains (v0.1 behaviour).
+	projectID := keyOf(c).ProjectID
+	disabled := map[string]bool{}
+	allDisabled := true
+	for _, rcpt := range recipients {
+		domain := rcpt[strings.LastIndex(rcpt, "@")+1:]
+		off, seen := disabled[domain]
+		if !seen {
+			d, err := h.store.DomainByName(c.Request.Context(), projectID, domain)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				h.log.ErrorContext(c.Request.Context(), "read recipient domain", "error", err)
+				fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
+				return
+			}
+			off = err == nil && !d.Receiving
+			disabled[domain] = off
+		}
+		if !off {
+			allDisabled = false
+			break
+		}
+	}
+	if allDisabled {
+		fail(c, http.StatusForbidden, "domain_receiving_disabled", "Receiving is disabled for every recipient domain. Nothing was stored; retry after the operator re-enables receiving.")
+		return
+	}
+	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, projectID, "push", recipients, raw)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")

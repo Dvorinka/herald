@@ -126,6 +126,22 @@ func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) 
 	return nil
 }
 
+// UpdateDomainFlags sets a domain's sending/receiving switches. Status and
+// provider selection are untouched: turning a domain back on does not
+// re-verify DNS, and turning it off does not unverify it.
+func (s *Store) UpdateDomainFlags(ctx context.Context, projectID, domainID string, sending, receiving bool) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `
+		UPDATE domains SET sending = $3, receiving = $4
+		WHERE project_id = $1 AND id = $2 RETURNING `+domainColumns, projectID, domainID, sending, receiving))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("update domain flags: %w", err)
+	}
+	return d, nil
+}
+
 // SetDomainProvider changes a domain's provider selection. provider is the
 // effective provider type after the change (the selected provider's type,
 // or the instance provider when clearing), kept in sync with provider_id
