@@ -220,6 +220,58 @@ export function useVerifyDomain() {
   });
 }
 
+export function useProviders() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "providers"],
+    queryFn: () => unwrap(api.GET("/v1/providers", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateProviderRequest"]) =>
+      unwrap(api.POST("/v1/providers", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useUpdateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateProviderRequest"] }) =>
+      unwrap(api.PATCH("/v1/providers/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useDeleteProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/providers/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useUpdateDomainProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, providerId }: { id: string; providerId: string | null }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id } }, body: { provider_id: providerId } })),
+    onSuccess: (_d, { id }) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", id] });
+      void qc.invalidateQueries({ queryKey: [p, "providers"] });
+    },
+  });
+}
+
 export function useWebhookEndpoints() {
   const p = useProject();
   return useQuery({

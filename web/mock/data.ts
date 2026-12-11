@@ -42,6 +42,9 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  providers: S["Provider"][];
+  /** Mock-only credential store: the API never returns these, only credentials_set. */
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string }>;
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
@@ -431,7 +434,7 @@ export function domainInstructions(d: S["Domain"]): string[] {
   ];
 }
 
-function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string }) {
+function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string }) {
   const recs = recordsFor(name, opts.receiving ?? false);
   for (const i of opts.missing ?? []) {
     const r = recs[i];
@@ -449,6 +452,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     sending: !opts.receiving,
     receiving: opts.receiving ?? false,
     provider: "ses",
+    provider_id: opts.providerId ?? null,
     region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
@@ -491,6 +495,43 @@ export function addDomain(store: ProjectStore, name: string, region?: string) {
   store.dnsClock.set(d.id, Date.now());
   checkDns(store, d);
   return d;
+}
+
+// ---------- Providers ----------
+export const SES_PROVIDER_ID = "pv_7SesAcme01xY";
+export const SMTP_PROVIDER_ID = "pv_3SmtpRelay9Qw";
+
+function seedProviders(store: ProjectStore) {
+  store.providers.push(
+    {
+      id: SES_PROVIDER_ID,
+      name: "Amazon SES (eu-west-1)",
+      type: "ses",
+      region: "eu-west-1",
+      host: null,
+      port: null,
+      security: null,
+      helo: null,
+      credentials_set: true,
+      created_at: iso(T0 - 200 * DAY),
+      updated_at: iso(T0 - 30 * DAY),
+    },
+    {
+      id: SMTP_PROVIDER_ID,
+      name: "Local relay",
+      type: "smtp",
+      region: null,
+      host: "relay.example.net",
+      port: 587,
+      security: "starttls",
+      helo: "mail.acme.test",
+      credentials_set: true,
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - 12 * DAY),
+    },
+  );
+  store.providerCreds.set(SES_PROVIDER_ID, { access_key_id: "AKIAEXAMPLEMOCK", secret_access_key: "mock-secret" });
+  store.providerCreds.set(SMTP_PROVIDER_ID, { username: "relay-user", password: "mock-password" });
 }
 
 // ---------- Webhooks ----------
@@ -624,6 +665,8 @@ function emptyStore(project: S["Project"]): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    providers: [],
+    providerCreds: new Map(),
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
@@ -635,7 +678,8 @@ function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 });
   seedEmails(s);
   seedInbound(s);
-  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
+  seedProviders(s);
+  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });

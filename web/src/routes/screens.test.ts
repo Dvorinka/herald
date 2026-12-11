@@ -6,6 +6,7 @@ import { verifyCopy } from "./domains";
 import { retentionBody, retentionInvalid } from "./settings";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
+import { createProviderBody, emptyProviderForm, routingSummary, updateProviderBody } from "./providers";
 import { fuseDays, slots } from "./webhooks";
 import { eventTypeParam } from "./events";
 
@@ -47,6 +48,32 @@ describe("verifyCopy", () => {
   it("says verified when nothing is outstanding", () => {
     const { d, records } = domain("mail.acme.test");
     expect(verifyCopy(d, records).title).toBe("mail.acme.test is verified");
+  });
+});
+
+describe("providers", () => {
+  const ses = acme.providers.find((p) => p.type === "ses");
+  const smtp = acme.providers.find((p) => p.type === "smtp");
+
+  it("summarizes routing as the SES region or host:port (security)", () => {
+    if (!ses || !smtp) throw new Error("pinned providers missing");
+    expect(routingSummary(ses)).toBe("eu-west-1");
+    expect(routingSummary(smtp)).toBe("relay.example.net:587 (starttls)");
+  });
+
+  it("builds an smtp create body, omitting empty optional credentials", () => {
+    const body = createProviderBody({ ...emptyProviderForm, name: " Relay ", type: "smtp", host: " relay2.example.net ", port: "2525", security: "tls" });
+    expect(body).toMatchObject({ name: "Relay", type: "smtp", host: "relay2.example.net", port: 2525, security: "tls" });
+    expect(body).not.toHaveProperty("username");
+    expect(body).not.toHaveProperty("password");
+    expect(body).not.toHaveProperty("helo");
+  });
+
+  it("builds partial updates: changed fields only, blank credentials keep the stored ones", () => {
+    if (!smtp) throw new Error("pinned smtp provider missing");
+    const form = { ...emptyProviderForm, name: smtp.name, type: "smtp" as const, host: "new-relay.example.net", port: "587", security: smtp.security ?? "starttls" };
+    expect(updateProviderBody(smtp, form)).toEqual({ host: "new-relay.example.net" });
+    expect(updateProviderBody(smtp, { ...form, host: smtp.host ?? "" })).toEqual({});
   });
 });
 

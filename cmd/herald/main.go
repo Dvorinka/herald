@@ -105,7 +105,9 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
 		})
 	case "":
-		return nil, errors.New("HERALD_OUTBOUND_PROVIDER is not set; choose ses or smtp (see .env.example)")
+		// No instance default: every sending domain must select a
+		// provider row (see /v1/providers), or sends fail permanently.
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("HERALD_OUTBOUND_PROVIDER %q: use ses or smtp", cfg.provider)
 	}
@@ -128,12 +130,18 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		return err
 	}
 	st := store.New(pool)
+	providerName := ""
+	if provider != nil {
+		providerName = provider.Name()
+	} else {
+		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
+	}
 	go outbox.NewWorker(st, provider, log, key).Run(ctx)
 	go webhook.NewDispatcher(st, log, key, webhookGuard).Run(ctx)
 	go retention.New(st, log).Run(ctx)
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: webhookGuard, OutboundProvider: provider.Name()}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: webhookGuard, OutboundProvider: providerName}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

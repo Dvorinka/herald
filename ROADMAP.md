@@ -377,7 +377,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 **Platform**
 - [ ] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
 - [ ] Multi-project management in API and UI
-- [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
+- [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [ ] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [ ] Rate limits per API key and per project (token bucket in Postgres)
 - [x] Retention settings + nightly sweeper per §4.8
@@ -523,7 +523,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
 | **Templates** | Code editor with live preview (desktop/mobile, light/dark), variables panel, versions, test send | v0.2 |
-| **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health | v0.2 → v0.5 |
+| **Providers** | Outbound provider rows (credentials write-only), per-domain selection on Domains; inbound sources, setup snippets, health later | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |

@@ -1,4 +1,4 @@
-import { Globe, Inbox, LayoutDashboard, ScrollText, Send, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
+import { Globe, Inbox, LayoutDashboard, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -20,7 +20,13 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
       { key: "inbound", label: "Inbound", path: "inbound", icon: Inbox, hotkey: "i" },
     ],
   },
-  { label: "Deliverability", items: [{ key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" }] },
+  {
+    label: "Deliverability",
+    items: [
+      { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
+      { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "p" },
+    ],
+  },
   {
     label: "Developers",
     items: [
@@ -39,5 +45,6 @@ export function routeForId(id: string): string | null {
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
   if (/^we_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks/${id}`;
   if (/^dom_[A-Za-z0-9]{4,}$/.test(id)) return `domains/${id}`;
+  if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
   return null;
 }

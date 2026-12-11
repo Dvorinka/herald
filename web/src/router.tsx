@@ -11,6 +11,7 @@ const EmailDetail = lazy(() => import("@/routes/email"));
 const Inbound = lazy(() => import("@/routes/inbound"));
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
 const Domains = lazy(() => import("@/routes/domains"));
+const Providers = lazy(() => import("@/routes/providers"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
 const Settings = lazy(() => import("@/routes/settings"));
 const EventLog = lazy(() => import("@/routes/events"));
@@ -65,6 +66,8 @@ export const router = createBrowserRouter([
           { path: "inbound/:id", element: <InboundMessage /> },
           { path: "domains", element: <Domains /> },
           { path: "domains/:id", element: <Domains /> },
+          { path: "providers", element: <Providers /> },
+          { path: "providers/:id", element: <Providers /> },
           { path: "webhooks", element: <Webhooks /> },
           { path: "webhooks/:id", element: <Webhooks /> },
           { path: "settings", element: <Settings /> },

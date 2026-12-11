@@ -82,6 +82,8 @@ func startSMTPSinkWithOptions(t *testing.T, rejectData, rejectRecipient string) 
 					switch {
 					case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
 						write("250-sink.test\r\n250 OK")
+					case strings.HasPrefix(upper, "AUTH"):
+						write("235 OK")
 					case strings.HasPrefix(upper, "MAIL FROM:"):
 						write("250 OK")
 					case strings.HasPrefix(upper, "RCPT TO:"):
@@ -513,7 +515,7 @@ func TestDomainPrivateKeySignsDKIM(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicKey := base64.StdEncoding.EncodeToString(pubDER)
-	if _, err := st.CreateDomain(ctx, projectID, "example.com", nil, nil, sealed, &publicKey); err != nil {
+	if _, err := st.CreateDomain(ctx, projectID, "example.com", nil, nil, nil, sealed, &publicKey); err != nil {
 		t.Fatal(err)
 	}
 	text := "signed"
@@ -571,7 +573,7 @@ func TestSESProviderDoesNotSignWithLegacyHeraldKey(t *testing.T) {
 	// their provider is SES. The effective provider, not the row's history,
 	// decides whether herald signs.
 	sesProvider := "ses"
-	if _, err := st.CreateDomain(ctx, projectID, "example.com", &sesProvider, nil, sealed, &publicKey); err != nil {
+	if _, err := st.CreateDomain(ctx, projectID, "example.com", &sesProvider, nil, nil, sealed, &publicKey); err != nil {
 		t.Fatal(err)
 	}
 	text := "ses signs"
