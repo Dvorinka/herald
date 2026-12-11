@@ -537,7 +537,15 @@ feedback.
   24 h
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
 - `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
+- `GET /v1/webhook-deliveries/:id` — one delivery by id (attempts, request
+  body, last response); an unknown or foreign-project id is `404 not_found`
+  (v0.2)
 - `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
+- `POST /v1/webhook-endpoints/:id/replay` — replay deliveries matching
+  `{after, before, status}` (`after` inclusive, `before` exclusive, on the
+  delivery's `created_at`) oldest first, at most 100 per call; the response
+  carries `matched`, `replayed` and `truncated`, and `dry_run: true`
+  previews the count without replaying (v0.2)
 
 Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed
@@ -856,4 +864,4 @@ shown once), rename, open, and delete with the protections below.
 
 ## Retention settings
 
-`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.

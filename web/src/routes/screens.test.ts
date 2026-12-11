@@ -125,6 +125,9 @@ describe("inboundSources", () => {
     const bound = { ...push, domain_id: "dom_9" };
     const pushForm = { ...emptyInboundSourceForm, name: bound.name, type: "push" as const, enabled: bound.enabled };
     expect(updateInboundSourceBody(bound, pushForm)).toEqual({ domain_id: "" });
+  });
+});
+
 describe("templates", () => {
   it("lists variables in first-use order across subject, html and text", () => {
     expect(templateVariableNames(["Hi {{name}}", "{{amount}} and {{ name }}", "{{{link}}} {{amount}}"])).toEqual(["name", "amount", "link"]);

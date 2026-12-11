@@ -598,6 +598,8 @@ function seedInboundSources(store: ProjectStore) {
     },
   );
   store.inboundSourceCreds.set(IMAP_SOURCE_ID, { password: "mock-mailbox-password" });
+}
+
 // ---------- API keys ----------
 function seedApiKeys(store: ProjectStore) {
   store.apiKeys.push(

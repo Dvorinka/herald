@@ -131,6 +131,10 @@ function DomainProvider({ d }: { d: Domain }) {
         </p>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
       </div>
+    </section>
+  );
+}
+
 /** Delete domain behind a typed confirmation (ui.md 2.7 and 3.5). */
 function DeleteDomain({ d }: { d: Domain }) {
   const project = useProject();
