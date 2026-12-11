@@ -38,6 +38,10 @@ const usage = `usage:
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once`
 
+// version is stamped at build time (-ldflags "-X main.version=..."); the
+// Docker and GoReleaser builds pass it, plain `go build` leaves "dev".
+var version = "dev"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -111,7 +115,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	go webhook.NewDispatcher(st, log, key, webhookGuard).Run(ctx)
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: webhookGuard, OutboundProvider: provider.Name()}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: webhookGuard, OutboundProvider: provider.Name(), Version: version, WorkersRunning: 2, WorkersTotal: 2}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

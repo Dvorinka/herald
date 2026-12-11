@@ -31,6 +31,13 @@ type Deps struct {
 	WebhookGuard     *netguard.Guard
 	OutboundProvider string
 	LookupTXT        func(context.Context, string) ([]string, error)
+	// Version and the worker counts describe this process for
+	// GET /v1/instance/health; cmd/herald fills them from its build version
+	// and the background loops it started. Zero values report "dev" and
+	// no workers.
+	Version        string
+	WorkersRunning int
+	WorkersTotal   int
 }
 
 type handlers struct {
@@ -41,6 +48,9 @@ type handlers struct {
 	webhookGuard     *netguard.Guard
 	outboundProvider string
 	lookupTXT        func(context.Context, string) ([]string, error)
+	version          string
+	workersRunning   int
+	workersTotal     int
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -73,8 +83,9 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
 	h.registerEmailRoutes(v1)
+	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerInboundRoutes(v1)
 	h.registerSuppressionRoutes(v1)

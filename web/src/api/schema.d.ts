@@ -28,7 +28,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Workers, queue depth and version of this herald instance */
+        /**
+         * Workers, queue depth and version of this herald instance
+         * @description `workers` and `version` describe this process: how many of the
+         *     background loops it started (outbox drain, webhook dispatcher) are
+         *     running out of how many, and the binary version. `queue_depth` and
+         *     `oldest_job_seconds` are scoped to the caller's project and count
+         *     only due work — queued or due-scheduled emails plus pending or
+         *     retrying webhook deliveries whose attempt time has arrived;
+         *     `oldest_job_seconds` is the age of the oldest due job, or 0 when
+         *     nothing is due. `status` follows the workers: `healthy` when all
+         *     are running, `degraded` when some are, `down` when none are.
+         */
         get: operations["getInstanceHealth"];
         put?: never;
         post?: never;
