@@ -213,6 +213,8 @@ test("email detail shows the Sending step, a late-event note, all fields and the
   await expect(page.locator("aside")).toContainText("Idempotency key");
   await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
   await expect(page.locator("aside")).toContainText("Attempts");
+  await expect(page.locator("aside")).toContainText("Bounce");
+  await expect(page.locator("aside")).toContainText("550 5.1.1");
   await page.getByTestId("tab-preview").click();
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
   await page.getByTestId("remote-images-toggle").click();

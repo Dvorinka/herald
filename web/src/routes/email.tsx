@@ -385,8 +385,8 @@ export default function EmailDetail() {
                   <>
                     <dt>Bounce</dt>
                     <dd>
-                      <span className="trunc">{e.bounce.type}{e.bounce.smtp_code ? ` · ${e.bounce.smtp_code}` : ""}{e.bounce.suppressed ? " · suppressed" : ""}</span>
-                      {e.bounce.diagnostic && <span className="subtle trunc">{e.bounce.diagnostic}</span>}
+                      <span className="block trunc">{e.bounce.type}{e.bounce.smtp_code ? ` · ${e.bounce.smtp_code}` : ""}{e.bounce.suppressed ? " · suppressed" : ""}</span>
+                      {e.bounce.diagnostic && <span className="subtle block trunc">{e.bounce.diagnostic}</span>}
                     </dd>
                   </>
                 )}
