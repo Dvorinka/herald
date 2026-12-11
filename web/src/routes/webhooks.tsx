@@ -1,14 +1,16 @@
-import { Clock, RotateCw, Send } from "lucide-react";
+import { Clock, KeyRound, RotateCw, Send, Trash2 } from "lucide-react";
 import { Fragment, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeliveries, useReplayDelivery, useTestWebhook, useWebhookEndpoints } from "@/api/queries";
+import { useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookEndpoints } from "@/api/queries";
 import { Swatch, TickStrip } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { formatCountdown, formatHour, formatPercent, formatTime } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -211,11 +213,100 @@ function Inspector({ d }: { d: Delivery }) {
   );
 }
 
+const EVENT_PRESETS = ["email.*", "inbound.*", "webhook.test"];
+
+/** Create/edit form for a webhook endpoint. Event filters are preset globs, one per line of the catalog. */
+function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret?: string) => void }) {
+  const create = useCreateWebhook();
+  const update = useUpdateWebhook();
+  const [url, setUrl] = useState(initial?.url ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [events, setEvents] = useState<string[]>(initial?.events ?? ["email.*"]);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = (e: string) => setEvents((cur) => (cur.includes(e) ? cur.filter((x) => x !== e) : [...cur, e]));
+  const submit = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setError(null);
+    if (!/^https?:\/\//.test(url.trim())) return setError("Enter a public http(s) URL.");
+    if (events.length === 0) return setError("Pick at least one event.");
+    const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : "The request failed.");
+    if (initial) {
+      update.mutate(
+        { id: initial.id, body: { url: url.trim(), description: description.trim(), events } },
+        { onSuccess: () => { toast.success("Endpoint updated"); onDone(); }, onError: fail },
+      );
+    } else {
+      create.mutate(
+        { url: url.trim(), description: description.trim(), events },
+        { onSuccess: (r) => { toast.success("Endpoint created"); onDone(r.secret); }, onError: fail },
+      );
+    }
+  };
+  const busy = create.isPending || update.isPending;
+  return (
+    <form onSubmit={submit} className="card grid gap-4 p-5" data-testid="endpoint-form">
+      <div className="grid gap-2">
+        <Label htmlFor="ep-url">URL</Label>
+        <Input id="ep-url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-app.example.com/herald/webhooks" data-testid="endpoint-url" />
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="ep-desc">Description <span className="subtle">(optional)</span></Label>
+        <Input id="ep-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1024} placeholder="Production events" data-testid="endpoint-description" />
+      </div>
+      <fieldset className="grid gap-2">
+        <legend className="text-sm font-medium">Events</legend>
+        {EVENT_PRESETS.map((e) => (
+          <label key={e} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={events.includes(e)} onChange={() => toggle(e)} data-testid={`endpoint-event-${e}`} />
+            <span className="mono">{e}</span>
+          </label>
+        ))}
+        {initial && initial.events.filter((e) => !EVENT_PRESETS.includes(e)).map((e) => (
+          <label key={e} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={events.includes(e)} onChange={() => toggle(e)} />
+            <span className="mono">{e}</span>
+          </label>
+        ))}
+      </fieldset>
+      {error && <p className="text-sm" role="alert" data-testid="endpoint-error">{error}</p>}
+      <div><Button type="submit" disabled={busy} data-testid="endpoint-save">{busy ? "Saving" : initial ? "Save changes" : "Create endpoint"}</Button></div>
+    </form>
+  );
+}
+
+/** A signing secret is shown exactly once, at creation or rotation. */
+function SecretNotice({ secret }: { secret: string }) {
+  return (
+    <div className="notice" role="alert" data-testid="secret-notice">
+      <div className="title"><KeyRound size={16} /> Signing secret — copy it now, it will not be shown again</div>
+      <pre className="code mt-2">{secret}</pre>
+      <p className="subtle mt-2">Verify Standard Webhooks signatures with this secret. After a rotation the old secret keeps verifying for 24 hours.</p>
+    </div>
+  );
+}
+
 function EndpointView({ ep }: { ep: Endpoint }) {
   const deliveries = useDeliveries(ep.id);
   const test = useTestWebhook();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<"all" | "failed">(ep.status === "failing" ? "failed" : "all");
+  const [editing, setEditing] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const rotate = useRotateWebhookSecret();
+  const remove = useDeleteWebhook();
+  const project = useProject();
+  const navigate = useNavigate();
+  const rotateSecret = () =>
+    rotate.mutate(ep.id, {
+      onSuccess: (r) => setSecret(r.secret),
+      onError: (err) => toast.error("Secret not rotated", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
+  const deleteEndpoint = () =>
+    remove.mutate(ep.id, {
+      onSuccess: () => { toast.success("Endpoint deleted"); void navigate(`/p/${project}/webhooks`); },
+      onError: (err) => toast.error("Not deleted", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
   const list = deliveries.data?.data ?? [];
   const rows = filter === "failed" ? list.filter((d) => d.status !== "delivered") : list;
   const selected = list.find((d) => d.id === params.get("d")) ?? rows[0];
@@ -255,9 +346,27 @@ function EndpointView({ ep }: { ep: Endpoint }) {
               <Send />
               {test.isPending ? "Sending" : "Send test event"}
             </Button>
+            <Button variant="secondary" onClick={() => setEditing((v) => !v)} aria-expanded={editing} data-testid="edit-endpoint">Edit</Button>
+            <Button variant="secondary" onClick={rotateSecret} disabled={rotate.isPending} data-testid="rotate-secret">
+              <KeyRound />
+              {rotate.isPending ? "Rotating" : "Rotate secret"}
+            </Button>
+            {confirmDelete ? (
+              <Button variant="danger" onClick={deleteEndpoint} disabled={remove.isPending} data-testid="confirm-delete-endpoint">
+                <Trash2 />
+                {remove.isPending ? "Deleting" : "Confirm delete"}
+              </Button>
+            ) : (
+              <Button variant="secondary" onClick={() => setConfirmDelete(true)} data-testid="delete-endpoint">
+                <Trash2 />
+                Delete
+              </Button>
+            )}
           </>
         }
       />
+      {secret && <SecretNotice secret={secret} />}
+      {editing && <EndpointForm initial={ep} onDone={() => setEditing(false)} />}
       {ep.status === "failing" && <Countdown ep={ep} />}
       {deliveries.isError ? (
         <ErrorState error={deliveries.error} retry={() => void deliveries.refetch()} />
@@ -319,6 +428,8 @@ export default function Webhooks() {
   const project = useProject();
   const navigate = useNavigate();
   const endpoints = useWebhookEndpoints();
+  const [creating, setCreating] = useState(false);
+  const [newSecret, setNewSecret] = useState<string | null>(null);
   const list = endpoints.data?.data ?? [];
   if (endpoints.isError) return <ErrorState error={endpoints.error} retry={() => void endpoints.refetch()} />;
   if (!endpoints.data) return <Loading rows={4} />;
@@ -326,9 +437,11 @@ export default function Webhooks() {
     return (
       <>
         <PageHead title="Webhooks" sub="Where herald tells your app what happened." />
+        {newSecret && <SecretNotice secret={newSecret} />}
         <Empty title="No webhook endpoints yet">
           herald posts signed events to the endpoints registered for this project, and none are registered yet. Deliveries and retries show up here once one is.
         </Empty>
+        <EndpointForm onDone={(s) => setNewSecret(s ?? null)} />
       </>
     );
   }
@@ -349,6 +462,11 @@ export default function Webhooks() {
           ))}
         </nav>
       )}
+      <div className="mb-4 flex justify-end">
+        <Button variant="secondary" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint">New endpoint</Button>
+      </div>
+      {newSecret && <SecretNotice secret={newSecret} />}
+      {creating && <EndpointForm onDone={(s) => { setCreating(false); if (s) setNewSecret(s); }} />}
       {ep ? <EndpointView key={ep.id} ep={ep} /> : <ErrorState error={new Error("This endpoint is not in this project.")} />}
     </>
   );
