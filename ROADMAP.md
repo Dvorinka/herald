@@ -396,13 +396,15 @@ test, 14-day Invico run on the tagged release).
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [x] Rate limits per API key and per project (token bucket in Postgres)
-- [x] Retention settings + nightly sweeper per §4.8
+- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too)
 
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
 - [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test`, with the dashboard Live/Test switch (`?mode=test`, hatched test band) and Sandbox screen against it (see §6)
+- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test` (the dashboard Live/Test switch and sandbox screen follow against this API, see §6)
+- [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
@@ -532,8 +534,8 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
-| **Emails** | Searchable log, filters (status/tag/domain/date), message detail with event timeline, rendered preview, raw headers, resend | v0.2 |
-| **Inbound** | Log, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), reprocess, route that matched | v0.2 → v0.4 |
+| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail whose timeline follows the same stream live, rendered preview, raw headers, resend | v0.2 |
+| **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |

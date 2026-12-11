@@ -1,14 +1,15 @@
-import { RotateCw, Search } from "lucide-react";
+import { ArrowUp, RotateCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useBulkReprocessInbound, useInboundList } from "@/api/queries";
+import { useBulkReprocessInbound, useInboundList, useLiveArrivals } from "@/api/queries";
 import { Kbd, Mark } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { splitArrivals } from "@/lib/arrivals";
 import { formatBytes, formatHour, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -40,6 +41,7 @@ export default function Inbound() {
     setDraft(q);
   }
   const list = useInboundList(status, q || undefined);
+  const streamState = useLiveArrivals("inbound");
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
@@ -62,6 +64,19 @@ export default function Inbound() {
       toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
     }
   };
+
+  // New arrivals wait behind a button so rows never move under the cursor,
+  // mirroring the Emails list. Both reset when the filter changes (adjusted
+  // during render, not in an effect).
+  const filterKey = `${status ?? ""}\0${q}`;
+  const [seen, setSeen] = useState(filterKey);
+  const [since, setSince] = useState<string | null>(null);
+  if (seen !== filterKey) {
+    setSeen(filterKey);
+    setSince(null);
+  }
+  if (since === null && rows[0] && !list.isPlaceholderData) setSince(rows[0].received_at);
+  const { fresh, shown } = splitArrivals(rows, (m) => m.received_at, since);
 
   return (
     <>
@@ -120,6 +135,7 @@ export default function Inbound() {
             </button>
           ))}
         </div>
+        <LiveIndicator state={streamState} testId="inbound-live" />
         {status && rows.length > 0 && (
           <Button variant="secondary" className="ms-auto" onClick={() => setConfirm(true)} data-testid="reprocess-all">
             <RotateCw />
@@ -127,6 +143,15 @@ export default function Inbound() {
           </Button>
         )}
       </div>
+
+      {fresh.length > 0 && (
+        <div className="newbar">
+          <Button variant="secondary" size="sm" onClick={() => setSince(rows[0]?.received_at ?? null)} data-testid="show-new-inbound">
+            <ArrowUp />
+            {fresh.length} new {fresh.length === 1 ? "message" : "messages"}
+          </Button>
+        </div>
+      )}
 
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
@@ -177,7 +202,7 @@ export default function Inbound() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((m) => (
+              {shown.map((m) => (
                 <tr key={m.id} onClick={() => open(m.id)} data-testid="inbound-row">
                   <td><Mark status={m.status} /></td>
                   <td>
@@ -197,7 +222,7 @@ export default function Inbound() {
           </table>
           <div className="list-foot">
             <span>
-              {rows.length} shown
+              {shown.length} shown
               {list.hasNextPage && (
                 <>
                   {" - "}
