@@ -391,10 +391,28 @@ func (h *handlers) verifyDomain(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"domain": h.domainJSON(d, found), "records": records, "instructions": domainInstructions(d, h.outboundProvider)})
 }
 
+func (h *handlers) deleteDomain(c *gin.Context) {
+	err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrInUse) {
+		fail(c, http.StatusConflict, "domain_in_use", "Mail from this domain is still scheduled, queued or sending. Wait for it to finish or cancel it, then delete the domain.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the domain. Try again shortly.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/domains", need(apikey.Admin), h.createDomain)
 	v1.PATCH("/domains/:id", need(apikey.Admin), h.updateDomain)
 	v1.GET("/domains", need(apikey.Read), h.listDomains)
+	v1.DELETE("/domains/:id", need(apikey.Admin), h.deleteDomain)
 	v1.GET("/domains/:id/records", need(apikey.Read), h.domainRecords)
 	v1.POST("/domains/:id/verify", need(apikey.Admin), h.verifyDomain)
 }

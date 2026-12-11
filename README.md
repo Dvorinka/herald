@@ -58,7 +58,7 @@ No port 25 needed, and port 25 if you want it. The design and the reasoning are 
   <img src="docs/web/screens/overview-light.webp" alt="The herald dashboard overview: messages sent in the last 24 hours, delivery, bounce and complaint rates, and what needs attention">
 </picture>
 
-Each screen leads with one picture of its state and keeps the raw data a click away. Everything you can click is a call to the public API, and the dashboard offers you that call as cURL. Status colour comes from heraldry: each tincture carries its own hatch, so a bounce still reads as a bounce in grayscale or to a colour-blind reader. The dashboard lives in [`web/`](web), and its API client is generated from [`api/openapi.yaml`](api/openapi.yaml).
+Each screen leads with one picture of its state and keeps the raw data a click away. Everything you can click is a call to the public API, and the dashboard offers you that call as cURL. Status colour comes from heraldry: each tincture carries its own hatch, so a bounce still reads as a bounce in grayscale or to a colour-blind reader. The dashboard lives in [`web/`](web), its API client is generated from [`api/openapi.yaml`](api/openapi.yaml), and the built app is embedded in the binary and served at `/` — one container is the whole product.
 
 <table>
   <tr>

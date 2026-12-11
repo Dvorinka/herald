@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -28,6 +29,7 @@ type smtpSink struct {
 	host            string
 	port            int
 	raw             chan string
+	mail            chan string
 	rcpt            chan string
 	rejectData      string
 	rejectRecipient string
@@ -59,7 +61,7 @@ func startSMTPSinkWithOptions(t *testing.T, rejectData, rejectRecipient string) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = ln.Close() })
-	s := smtpSink{raw: make(chan string, 1), rcpt: make(chan string, 20), rejectData: rejectData, rejectRecipient: rejectRecipient}
+	s := smtpSink{raw: make(chan string, 1), mail: make(chan string, 20), rcpt: make(chan string, 20), rejectData: rejectData, rejectRecipient: rejectRecipient}
 	fmt.Sscanf(ln.Addr().String(), "127.0.0.1:%d", &s.port)
 	s.host = "127.0.0.1"
 	go func() {
@@ -85,6 +87,7 @@ func startSMTPSinkWithOptions(t *testing.T, rejectData, rejectRecipient string) 
 					case strings.HasPrefix(upper, "AUTH"):
 						write("235 OK")
 					case strings.HasPrefix(upper, "MAIL FROM:"):
+						s.mail <- line
 						write("250 OK")
 					case strings.HasPrefix(upper, "RCPT TO:"):
 						s.rcpt <- line
@@ -150,7 +153,7 @@ func TestSendThroughRealSMTPListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -191,6 +194,85 @@ func TestSendThroughRealSMTPListener(t *testing.T) {
 	}
 }
 
+func TestSingleRecipientHandoffUsesRecipientBoundBounceSender(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "hello over smtp"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Bounce binding", Text: &text, To: []string{"customer@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSink(t)
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := secret.Key{7}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "bounces.example.com")
+	if processed, err := w.ProcessOnce(ctx); err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	want := "MAIL FROM:<" + bounce.Address(key, projectID, e.ID, "customer@example.com", "bounces.example.com") + ">"
+	select {
+	case mailFrom := <-sink.mail:
+		if !strings.HasPrefix(strings.TrimSpace(mailFrom), want) {
+			t.Fatalf("MAIL FROM = %q, want prefix %q", mailFrom, want)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("smtp sink received no MAIL FROM")
+	}
+}
+
+func TestMultiRecipientHandoffDoesNotUseUnboundBounceSender(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	text := "hello over smtp"
+	_, _, err = st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Bounce binding", Text: &text, To: []string{"one@example.com", "two@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sink := startSMTPSink(t)
+	p, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: sink.host, Port: sink.port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := secret.Key{7}
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "bounces.example.com")
+	if processed, err := w.ProcessOnce(ctx); err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	select {
+	case mailFrom := <-sink.mail:
+		if !strings.HasPrefix(strings.TrimSpace(mailFrom), "MAIL FROM:<sender@example.com>") {
+			t.Fatalf("multi-recipient MAIL FROM = %q, want ordinary sender", mailFrom)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("smtp sink received no MAIL FROM")
+	}
+}
+
 func TestTransientRetriesFollowScheduleThenFail(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)
@@ -215,7 +297,7 @@ func TestTransientRetriesFollowScheduleThenFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
 
 	delays := []float64{30, 120, 600, 1800, 7200, 21600}
 	for attempt := 1; attempt <= len(delays)+1; attempt++ {
@@ -309,7 +391,7 @@ func TestSuppressionIsEnforcedBeforeProviderHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -354,7 +436,7 @@ func TestProviderRejectionEventKeepsSMTPResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -394,7 +476,7 @@ func TestPermanentRecipientRejectionCreatesBounceSuppression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -475,7 +557,7 @@ func TestBounceSuppressionFailureStillFailsEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{})
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -529,7 +611,7 @@ func TestDomainPrivateKeySignsDKIM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}).ProcessOnce(ctx)
+	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -587,7 +669,7 @@ func TestSESProviderDoesNotSignWithLegacyHeraldKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}).ProcessOnce(ctx)
+	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
