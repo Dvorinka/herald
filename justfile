@@ -16,6 +16,12 @@ dev:
 first-send:
     go run ./scripts/first-send
 
+# Validate every Compose overlay (base, dev, mta) parses; starts nothing.
+mta-config:
+    docker compose -f docker-compose.yml config -q
+    docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile dev config -q
+    docker compose -f docker-compose.yml -f docker-compose.mta.yml --profile mta config -q
+
 # Apply pending migrations.
 migrate:
     go run ./cmd/herald migrate up
@@ -36,10 +42,15 @@ init slug name="":
 test:
     go test ./... -race -count=1
 
-# gofmt and go vet.
+# Conflict markers, gofmt and go vet.
 lint:
-    @test -z "$(gofmt -l cmd internal migrations scripts)" || (gofmt -l cmd internal migrations scripts; echo "run gofmt -w on the files above"; exit 1)
+    @! git grep -nE '^(<<<<<<<|>>>>>>>) ' || (echo "resolve the merge-conflict markers above"; exit 1)
+    @test -z "$(gofmt -l cmd internal migrations scripts web)" || (gofmt -l cmd internal migrations scripts web; echo "run gofmt -w on the files above"; exit 1)
     go vet ./...
+
+# Regenerate the TypeScript SDK types from api/openapi.yaml (same generator as the dashboard).
+sdk-generate:
+    cd web && pnpm exec openapi-typescript ../api/openapi.yaml -o ../sdk/ts/src/schema.d.ts
 
 # The backend gate, same as CI: format, vet, build, tests (migrations up/down included).
 check: lint
@@ -47,6 +58,10 @@ check: lint
     go test ./... -race -count=1
 
 # --- dashboard ------------------------------------------------------------
+
+# Build the dashboard into web/dist; the next `go build` embeds it at `/`.
+web-build:
+    cd web && pnpm build
 
 # Dashboard dev server; /v1 answered by the in-memory mock unless HERALD_API_URL is set.
 web-dev:

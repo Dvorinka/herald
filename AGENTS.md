@@ -28,13 +28,13 @@ Design: `docs/design/system.md` and `docs/design/ui.md`.
 | `api/openapi.yaml` | The contract. Backend and dashboard both follow it; change it first. |
 | `docs/transports.md` | Every way mail gets in and out. A new source or provider follows its checklist. |
 | `docs/competitors/` | What Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare do, and what herald learns from them (ideas only). |
-| `cmd/herald/` | The binary: `serve`, `migrate up\|down\|status`, `init <slug>`. Env config in `cmd/herald/config.go`. |
+| `cmd/herald/` | The binary: `serve [--no-worker]`, `worker` (background loops only), `migrate up\|down\|status`, `init <slug>`. Env config in `cmd/herald/config.go`. |
 | `internal/api/` | Gin. `internal/api/router.go` registers routes; `internal/api/middleware.go` has the error shape (`fail`), request ids, access log, recovery, API-key auth (`authenticate`, `need(scope)`, `keyOf(c).ProjectID`). One file per feature. |
 | `internal/store/` | pgx queries, handwritten, one file per entity. `ErrNotFound`, `ErrExists`. |
 | `internal/apikey/`, `internal/id/` | Key generation and hashing; prefixed, time-sorted ids (`id.New("em")`). |
 | `migrations/` | goose SQL, embedded, timestamped. The base migration holds the shared tables: `projects`, `api_keys`, `events`. |
 | `internal/testdb/` | `testdb.New(t)`: a scratch Postgres database per test, migrated, dropped after. |
-| `web/` | The dashboard. `web/mock/` answers `/v1` in dev until the server does. |
+| `web/` | The dashboard. `web/mock/` answers `/v1` in dev until the server does. `web/webui.go` embeds the built `web/dist/`; the API catch-all serves it at `/` (SPA fallback), leaving `/v1`, `/healthz`, `/readyz` untouched. |
 
 ## Adding an operation
 

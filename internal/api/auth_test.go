@@ -1,0 +1,358 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+func doJSON(t *testing.T, h http.Handler, method, path, body string, header map[string]string) (*httptest.ResponseRecorder, map[string]any, errorBody) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Header().Get("X-Request-Id") == "" {
+		t.Fatalf("%s %s: %d without X-Request-Id", method, path, rec.Code)
+	}
+	var out map[string]any
+	if rec.Code < 400 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s %s: %d with a non-JSON body: %s", method, path, rec.Code, rec.Body)
+		}
+	}
+	var eb errorBody
+	if rec.Code >= 400 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &eb); err != nil || eb.Error.Code == "" {
+			t.Fatalf("%s %s: %d with a body that is not herald's error shape: %s", method, path, rec.Code, rec.Body)
+		}
+	}
+	return rec, out, eb
+}
+
+func cookieNamed(t *testing.T, rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == name {
+			return c
+		}
+	}
+	return nil
+}
+
+func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if c := cookieNamed(t, rec, "herald_session"); c != nil {
+		return c.Value
+	}
+	return ""
+}
+
+func csrfCookie(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	if c := cookieNamed(t, rec, "herald_csrf"); c != nil {
+		return c.Value
+	}
+	return ""
+}
+
+// doSession sends a request with the given session and CSRF cookie values.
+// Pass csrf "" to simulate a client that never got the CSRF cookie.
+func doSession(t *testing.T, h http.Handler, method, path, session, csrf string, header map[string]string) (*httptest.ResponseRecorder, map[string]any, errorBody) {
+	t.Helper()
+	req := httptest.NewRequest(method, path, nil)
+	if session != "" {
+		req.AddCookie(&http.Cookie{Name: "herald_session", Value: session})
+	}
+	if csrf != "" {
+		req.AddCookie(&http.Cookie{Name: "herald_csrf", Value: csrf})
+	}
+	for k, v := range header {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var out map[string]any
+	if rec.Code < 400 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil && rec.Code != http.StatusNoContent {
+			t.Fatalf("%s %s: %d with a non-JSON body: %s", method, path, rec.Code, rec.Body)
+		}
+	}
+	var eb errorBody
+	if rec.Code >= 400 {
+		if err := json.Unmarshal(rec.Body.Bytes(), &eb); err != nil || eb.Error.Code == "" {
+			t.Fatalf("%s %s: %d with a body that is not herald's error shape: %s", method, path, rec.Code, rec.Body)
+		}
+	}
+	return rec, out, eb
+}
+
+const (
+	testBootstrapBody = `{"name":"Sam Ortiz","email":"Sam@Example.com","password":"correct horse battery"}`
+	testLoginBody     = `{"email":"sam@example.com","password":"correct horse battery"}`
+)
+
+func TestBootstrapLoginMeLogout(t *testing.T) {
+	r := New(deps(testdb.New(t)))
+
+	boot, me, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated || eb.Error.Code != "" {
+		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
+	}
+	cookie := sessionCookie(t, boot)
+	csrf := csrfCookie(t, boot)
+	if cookie == "" || csrf == "" {
+		t.Fatalf("bootstrap cookies: session %q csrf %q", cookie, csrf)
+	}
+	if cookieNamed(t, boot, "herald_session").Secure || cookieNamed(t, boot, "herald_csrf").Secure {
+		t.Fatal("plain-HTTP bootstrap unexpectedly marked cookies Secure")
+	}
+	user, _ := me["user"].(map[string]any)
+	if user["email"] != "sam@example.com" {
+		t.Fatalf("bootstrap user: %v", user)
+	}
+	if projects, _ := me["projects"].([]any); len(projects) != 0 {
+		t.Fatalf("bootstrap projects: %v", me["projects"])
+	}
+
+	if rec, got, _ := doSession(t, r, "GET", "/v1/me", cookie, csrf, nil); rec.Code != http.StatusOK || got["user"].(map[string]any)["id"] != user["id"] {
+		t.Fatalf("me after bootstrap: %d %s", rec.Code, rec.Body)
+	}
+
+	login, me2, eb := doJSON(t, r, "POST", "/v1/auth/login", testLoginBody, nil)
+	if login.Code != http.StatusOK || eb.Error.Code != "" {
+		t.Fatalf("login: %d %s", login.Code, login.Body)
+	}
+	loginCookie := sessionCookie(t, login)
+	loginCSRF := csrfCookie(t, login)
+	if loginCookie == "" || loginCookie == cookie || loginCSRF == "" || loginCSRF == csrf {
+		t.Fatalf("login cookies: session %q csrf %q", loginCookie, loginCSRF)
+	}
+	if me2["user"].(map[string]any)["id"] != user["id"] {
+		t.Fatalf("login me: %v", me2["user"])
+	}
+
+	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/login", `{"email":"sam@example.com","password":"wrong password here"}`, nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "invalid_credentials" {
+		t.Fatalf("bad login: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", `{"name":"Other","email":"other@example.com","password":"another long password"}`, nil); rec.Code != http.StatusConflict || eb.Error.Code != "bootstrap_complete" {
+		t.Fatalf("second bootstrap: %d %s", rec.Code, rec.Body)
+	}
+
+	// Logout is a mutating session call: no CSRF header, then a wrong one,
+	// then the right one.
+	if rec, _, eb := doSession(t, r, "POST", "/v1/auth/logout", loginCookie, loginCSRF, nil); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+		t.Fatalf("logout without CSRF header: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doSession(t, r, "POST", "/v1/auth/logout", loginCookie, loginCSRF, map[string]string{"X-Herald-CSRF": "not-the-token"}); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+		t.Fatalf("logout with wrong CSRF: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doSession(t, r, "POST", "/v1/auth/logout", loginCookie, loginCSRF, map[string]string{"X-Herald-CSRF": loginCSRF}); rec.Code != http.StatusNoContent || eb.Error.Code != "" {
+		t.Fatalf("logout: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doSession(t, r, "GET", "/v1/me", loginCookie, loginCSRF, nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+		t.Fatalf("me after logout: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSecureCookiesBehindHTTPSProxy(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.SecureCookies = true
+	r := New(d)
+
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated {
+		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
+	}
+	for _, name := range []string{"herald_session", "herald_csrf"} {
+		c := cookieNamed(t, boot, name)
+		if c == nil || !c.Secure {
+			t.Fatalf("bootstrap cookie %s is not Secure: %#v", name, c)
+		}
+	}
+
+	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
+	logout, _, _ := doSession(t, r, "POST", "/v1/auth/logout", cookie, csrf, map[string]string{"X-Herald-CSRF": csrf})
+	if logout.Code != http.StatusNoContent {
+		t.Fatalf("logout: %d %s", logout.Code, logout.Body)
+	}
+	for _, name := range []string{"herald_session", "herald_csrf"} {
+		c := cookieNamed(t, logout, name)
+		if c == nil || !c.Secure {
+			t.Fatalf("logout clearing cookie %s is not Secure: %#v", name, c)
+		}
+	}
+}
+
+func TestMeBootstrapRequired(t *testing.T) {
+	r := New(deps(testdb.New(t)))
+
+	// No users yet: first-run UI must offer bootstrap, not login.
+	if rec, _, eb := doSession(t, r, "GET", "/v1/me", "", "", nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "bootstrap_required" {
+		t.Fatalf("me on empty instance: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doSession(t, r, "GET", "/v1/me", "forged", "", nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "bootstrap_required" {
+		t.Fatalf("me with forged cookie on empty instance: %d %s", rec.Code, rec.Body)
+	}
+
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated {
+		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
+	}
+	// Users exist now: a missing session is the ordinary unauthorized.
+	if rec, _, eb := doSession(t, r, "GET", "/v1/me", "", "", nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+		t.Fatalf("me after bootstrap without session: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestBootstrapWithProjectsNeedsAdminKey(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	ctx := context.Background()
+
+	// A v0.1 deployment: a project and its admin key exist, but no users.
+	proj, _, adminKey, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, readerKey, err := d.Store.CreateAPIKey(ctx, proj.ID, "reader", []apikey.Scope{apikey.Read})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+		t.Fatalf("bootstrap without key: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, map[string]string{"Authorization": "Bearer hk_live_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+		t.Fatalf("bootstrap with unknown key: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, map[string]string{"Authorization": "Bearer " + readerKey}); rec.Code != http.StatusForbidden || eb.Error.Code != "forbidden" {
+		t.Fatalf("bootstrap with non-admin key: %d %s", rec.Code, rec.Body)
+	}
+
+	boot, me, eb := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, map[string]string{"Authorization": "Bearer " + adminKey})
+	if boot.Code != http.StatusCreated || eb.Error.Code != "" {
+		t.Fatalf("bootstrap with admin key: %d %s", boot.Code, boot.Body)
+	}
+	projects, _ := me["projects"].([]any)
+	if len(projects) != 1 {
+		t.Fatalf("bootstrap projects: %v", me["projects"])
+	}
+	p0, _ := projects[0].(map[string]any)
+	if p0["slug"] != "acme" || p0["role"] != "owner" {
+		t.Fatalf("bootstrap membership: %v", p0)
+	}
+}
+
+func TestLoginThrottled(t *testing.T) {
+	r := New(deps(testdb.New(t)))
+	body := `{"email":"nobody@example.com","password":"correct horse battery"}`
+	for i := 0; i < loginEmailLimit; i++ {
+		if rec, _, _ := doJSON(t, r, "POST", "/v1/auth/login", body, nil); rec.Code != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: %d %s", i+1, rec.Code, rec.Body)
+		}
+	}
+	rec, _, eb := doJSON(t, r, "POST", "/v1/auth/login", body, nil)
+	if rec.Code != http.StatusTooManyRequests || eb.Error.Code != "rate_limited" {
+		t.Fatalf("attempt %d: %d %s", loginEmailLimit+1, rec.Code, rec.Body)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Fatal("429 without Retry-After")
+	}
+}
+
+func TestSessionCSRFOnProjectRoutes(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	ctx := context.Background()
+
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
+	u, err := d.Store.UserByEmail(ctx, "sam@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acme, _, _, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.AddMembership(ctx, acme.ID, u.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+
+	// A mutating project call without the CSRF header is refused before the
+	// handler runs; the same call with it reaches validation instead.
+	if rec, _, eb := doSession(t, r, "POST", "/v1/emails", cookie, csrf, map[string]string{"Herald-Project": "acme"}); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+		t.Fatalf("session POST without CSRF: %d %s", rec.Code, rec.Body)
+	}
+	req := httptest.NewRequest("POST", "/v1/emails", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: "herald_session", Value: cookie})
+	req.AddCookie(&http.Cookie{Name: "herald_csrf", Value: csrf})
+	req.Header.Set("X-Herald-CSRF", csrf)
+	req.Header.Set("Herald-Project", "acme")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code == http.StatusForbidden {
+		t.Fatalf("session POST with CSRF still refused: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestSessionProjectAccess(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	r := New(d)
+	ctx := context.Background()
+
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	cookie, csrf := sessionCookie(t, boot), csrfCookie(t, boot)
+	u, err := d.Store.UserByEmail(ctx, "sam@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	acme, _, _, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	globex, _, _, err := d.Store.CreateProject(ctx, "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.AddMembership(ctx, acme.ID, u.ID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.AddMembership(ctx, globex.ID, u.ID, "viewer"); err != nil {
+		t.Fatal(err)
+	}
+
+	if rec, _, eb := doSession(t, r, "GET", "/v1/api-keys", cookie, csrf, nil); rec.Code != http.StatusBadRequest || eb.Error.Code != "project_required" {
+		t.Fatalf("no project header with two memberships: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doSession(t, r, "GET", "/v1/api-keys", cookie, csrf, map[string]string{"Herald-Project": "acme"}); rec.Code != http.StatusOK {
+		t.Fatalf("owner api-keys: %d %s", rec.Code, rec.Body)
+	} else if eb.Error.Code != "" {
+		t.Fatalf("owner api-keys error: %s", eb.Error.Code)
+	}
+	if rec, _, eb := doSession(t, r, "GET", "/v1/api-keys", cookie, csrf, map[string]string{"Herald-Project": "globex"}); rec.Code != http.StatusForbidden || eb.Error.Code != "forbidden" {
+		t.Fatalf("viewer api-keys: %d %s", rec.Code, rec.Body)
+	}
+	if rec, _, eb := doSession(t, r, "GET", "/v1/emails", cookie, csrf, map[string]string{"Herald-Project": "globex"}); rec.Code != http.StatusOK {
+		t.Fatalf("viewer emails: %d %s", rec.Code, rec.Body)
+	} else if eb.Error.Code != "" {
+		t.Fatalf("viewer emails error: %s", eb.Error.Code)
+	}
+	if rec, _, eb := doSession(t, r, "GET", "/v1/emails", cookie, csrf, map[string]string{"Herald-Project": "nope"}); rec.Code != http.StatusNotFound || eb.Error.Code != "project_not_found" {
+		t.Fatalf("foreign project: %d %s", rec.Code, rec.Body)
+	}
+}

@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+  import { addDomain, addEmail, addProject, attempt, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -63,6 +63,12 @@ function find<T extends { id: string }>(items: T[], id: string, what: string): T
   const x = items.find((i) => i.id === id);
   if (!x) throw new HttpError(404, "not_found", `No ${what} with id ${id}.`);
   return x;
+}
+
+/** The domain part of a stored sender, display name and all. */
+function senderDomain(from: string): string {
+  const at = from.lastIndexOf("@");
+  return at < 0 ? "" : from.slice(at + 1).replace(/>\s*$/, "").trim().toLowerCase();
 }
 
 function createdBound(url: URL, name: "after" | "before"): number | null {
@@ -224,6 +230,20 @@ function applyTemplate(s: ProjectStore, body: S["SendEmailRequest"]) {
 }
 
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
+const apiKeySecret = () => `hk_live_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
+
+function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid API key JSON.");
+  const name = field(v, "name");
+  const scopes = field(v, "scopes");
+  if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  const valid = ["send", "read", "inbound", "admin"];
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
+    throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
+  }
+  // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"] };
+}
 
 function validEventFilter(v: string) {
   if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
@@ -368,10 +388,43 @@ function versionNumber(body: unknown): number {
   return v;
 }
 
+/** Mirrors GET/PUT /v1/me/preferences: closed key set, partial merge. */
+const myPreferences: S["Preferences"] = { theme: "system", density: "comfortable", timezone: "" };
+
+function preferencesUpdate(body: unknown): S["Preferences"] {
+  if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
+  const theme = field(body, "theme");
+  const density = field(body, "density");
+  const timezone = field(body, "timezone");
+  if (theme !== undefined && theme !== "system" && theme !== "light" && theme !== "dark") {
+    throw new HttpError(400, "invalid_request", "theme must be system, light or dark.");
+  }
+  if (density !== undefined && density !== "comfortable" && density !== "compact") {
+    throw new HttpError(400, "invalid_request", "density must be comfortable or compact.");
+  }
+  if (timezone !== undefined) {
+    if (typeof timezone !== "string") throw new HttpError(400, "invalid_request", "timezone must be an IANA name such as Europe/Prague, or empty.");
+    if (timezone !== "") {
+      try {
+        const probe = new Intl.DateTimeFormat("en-US", { timeZone: timezone });
+        void probe;
+      } catch {
+        throw new HttpError(400, "invalid_request", "timezone must be an IANA name such as Europe/Prague, or empty.");
+      }
+    }
+    myPreferences.timezone = timezone;
+  }
+  if (theme === "system" || theme === "light" || theme === "dark") myPreferences.theme = theme;
+  if (density === "comfortable" || density === "compact") myPreferences.density = density;
+  return myPreferences;
+}
+
 type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
 
 const routes: Route[] = [
   ["GET", /^\/v1\/me$/, () => [200, me]],
+  ["GET", /^\/v1\/me\/preferences$/, () => [200, myPreferences]],
+  ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req))]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
@@ -402,7 +455,7 @@ const routes: Route[] = [
       .filter((e) => {
         if (!q) return true;
         const extra = s.extraRecipients.get(e.id);
-        return [e.from, e.subject, ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
+        return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
@@ -427,6 +480,18 @@ const routes: Route[] = [
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
+  ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const e = settle(s, find(s.emails, id, "email"));
+    if (e.status !== "scheduled") throw new HttpError(409, "email_not_cancellable", "Only a scheduled email can be canceled.");
+    e.status = "canceled";
+    const now = new Date().toISOString();
+    const evs = s.events.get(e.id) ?? [];
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
+    s.events.set(e.id, evs);
+    e.last_event_at = now;
+    return [200, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+  }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, settle(s, find(s.emails, id, "email"))];
@@ -441,10 +506,21 @@ const routes: Route[] = [
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const list = s.inbound
       .filter((m) => !status || m.status === status)
+      .filter((m) => !q || [m.id, m.from, m.subject, m.message_id, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(q)))
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
+  }],
+  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const type = url.searchParams.get("type");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const data = s.suppressions
+      .filter((x) => !type || x.type === type)
+      .filter((x) => !q || [x.address ?? "", x.domain ?? "", x.reason].some((v) => v.toLowerCase().includes(q)));
+    return [200, { data }];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
@@ -457,6 +533,7 @@ const routes: Route[] = [
     const m = reprocess(s, find(s.inbound, id, "inbound message"));
     return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
+  ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
     const s = storeFor(req);
     for (const d of s.domains) if (s.dnsClock.has(d.id)) checkDns(s, d);
@@ -546,6 +623,43 @@ const routes: Route[] = [
     const e = addEmail(s, parsed);
     return [202, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
   }],
+  ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = apiKeyFields(await readJson(req));
+    const secret = apiKeySecret();
+    const key: S["ApiKey"] = {
+      id: newId("key_"),
+      name: body.name,
+      prefix: secret.slice(0, 12),
+      scopes: body.scopes,
+      created_at: iso(Date.now()),
+      last_used_at: null,
+      revoked_at: null,
+    };
+    s.apiKeys.unshift(key);
+    return [201, { ...key, key: secret }];
+  }],
+  ["DELETE", /^\/v1\/api-keys\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const key = s.apiKeys.find((k) => k.id === id && k.revoked_at == null);
+    if (!key) throw new HttpError(404, "not_found", `No active API key with id ${id}.`);
+    key.revoked_at = iso(Date.now());
+    return [204, "", "text/plain"];
+  }],
+  ["DELETE", /^\/v1\/domains\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    const inFlight = s.emails.some(
+      (e) => (e.status === "scheduled" || e.status === "queued" || e.status === "sending") && senderDomain(e.from) === d.name,
+    );
+    if (inFlight) {
+      throw new HttpError(409, "domain_in_use", `Mail from ${d.name} is still scheduled, queued or sending. Wait for it to finish or cancel it, then delete the domain.`);
+    }
+    s.domains = s.domains.filter((x) => x.id !== id);
+    s.records.delete(id);
+    s.dnsClock.delete(id);
+    return [204, "", "text/plain"];
+  }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
     const s = storeFor(req);
@@ -594,6 +708,59 @@ const routes: Route[] = [
   ["POST", /^\/v1\/webhook-deliveries\/([\w-]+)\/replay$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, attempt(s, find(s.deliveries, id, "delivery"))];
+  }],
+  ["GET", /^\/v1\/projects$/, () => [200, { data: [...stores.values()].map(projectRecord) }]],
+  ["POST", /^\/v1\/projects$/, async (_m, req) => {
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const slug = field(body, "slug");
+    const name = field(body, "name");
+    const scopes = field(body, "scopes");
+    const validScopes = Array.isArray(scopes) && scopes.length > 0 && scopes.every((x) => ["send", "read", "inbound", "admin"].includes(String(x)));
+    if (scopes !== undefined && !validScopes) throw new HttpError(400, "invalid_request", "scopes must contain at least one valid scope.");
+    if (typeof slug !== "string" || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) || typeof name !== "string" || name.trim() === "" || [...name].length > 120) {
+      throw new HttpError(400, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.");
+    }
+    if (stores.has(slug)) throw new HttpError(409, "already_exists", "A project with that slug already exists.");
+    const s = addProject(slug, name.trim());
+    const plain = `hk_live_${newId("")}`;
+    const apiKey: S["CreateApiKeyResponse"] = {
+      id: newId("key_"),
+      name: "First key",
+      prefix: plain.slice(0, 12),
+      // SAFETY: validScopes checked every entry is a scope enum string.
+      scopes: validScopes ? (scopes as S["CreateApiKeyResponse"]["scopes"]) : ["admin"],
+      created_at: s.created_at,
+      last_used_at: null,
+      revoked_at: null,
+      key: plain,
+    };
+    return [201, { project: projectRecord(s), api_key: apiKey }];
+  }],
+  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""]) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, projectRecord(s)];
+  }],
+  ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const name = field(body, "name");
+    if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name is required.");
+    s.project.name = name.trim();
+    const mine = me.projects.find((p) => p.slug === slug);
+    if (mine) mine.name = s.project.name;
+    return [200, projectRecord(s)];
+  }],
+  ["DELETE", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], req) => {
+    const current = storeFor(req).project.slug;
+    if (slug === current) throw new HttpError(400, "cannot_delete_current_project", "Use a key from another project to delete this one.");
+    if (stores.size <= 1) throw new HttpError(400, "cannot_delete_last_project", "The instance's last project cannot be deleted.");
+    if (!stores.has(slug)) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    removeProject(slug);
+    return [204, "", "text/plain"];
   }],
 ];
 
