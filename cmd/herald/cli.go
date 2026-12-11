@@ -73,7 +73,7 @@ func configCheck(getenv func(string) string, stdout io.Writer) error {
 	}
 	switch cfg.provider {
 	case "":
-		problems = append(problems, "HERALD_OUTBOUND_PROVIDER is not set; choose ses or smtp (see .env.example)")
+		// No instance default: domains select provider rows, or sends fail per-domain.
 	case "ses":
 		if cfg.sesRegion == "" {
 			problems = append(problems, "HERALD_SES_REGION is not set (required for the ses provider)")
