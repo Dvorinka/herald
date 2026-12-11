@@ -263,6 +263,27 @@ type Route = [
 ];
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Mock TOTP fixtures: the confirm code and recovery codes the dialog flow expects. */
+const MOCK_TOTP_SECRET = "JBSWY3DPEHPK3PXQ";
+const MOCK_TOTP_CODE = "123456";
+const MOCK_RECOVERY_CODES = ["K7P2Q-9X4MR", "M3T8W-5K6JN", "P9X4M-R7K2Q", "W5K6J-N3T8M", "X4MRK-7P2Q9", "5K6JNM-3T8W", "7P2Q9K-4MRX4", "3T8WM5-K6JN9"];
+const mockTotpEnabled = (req: IncomingMessage) => cookieValue(req, "herald_mock_state") === "totp";
+// totpout is the pre-login twin of totp: the account has TOTP on but no session yet.
+const mockTotpAccount = (req: IncomingMessage) => mockTotpEnabled(req) || cookieValue(req, "herald_mock_state") === "totpout";
+const mockTotpCodeOK = (code: string) => code === MOCK_TOTP_CODE || MOCK_RECOVERY_CODES.includes(code.trim().toUpperCase());
+// The signed-in fixture carries no CSRF cookie; only enforce the echo once one exists.
+const mockCsrfOK = (req: IncomingMessage) => {
+  const cookie = cookieValue(req, "herald_csrf");
+  return !cookie || req.headers["x-herald-csrf"] === cookie;
+};
+const mockTotpStateHeaders = (enabled: boolean) => ({
+  "set-cookie": [
+    "herald_session=mock-session; Path=/; HttpOnly; SameSite=Lax",
+    "herald_csrf=mock-csrf; Path=/; SameSite=Strict",
+    enabled ? "herald_mock_state=totp; Path=/; SameSite=Lax" : "herald_mock_state=; Path=/; Max-Age=0",
+  ],
+});
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
 const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
@@ -273,7 +294,8 @@ const routes: Route[] = [
   ["GET", /^\/v1\/me$/, (_m, req) => {
     const state = cookieValue(req, "herald_mock_state");
     if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
-    if (state === "out") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+    if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+    if (state === "totp") return [200, { ...me, user: { ...me.user, totp_enabled: true } }];
     return [200, me];
   }],
   ["POST", /^\/v1\/auth\/bootstrap$/, async (_m, req) => {
@@ -289,7 +311,7 @@ const routes: Route[] = [
       throw new HttpError(400, "invalid_request", "name, a valid email and a password of 12 to 1024 characters are required.");
     }
     // The upgrade-guard admin key (Authorization header) is not checked by the mock.
-    return [201, authMe({ id: "usr_7Hq2", name, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    return [201, authMe({ id: "usr_7Hq2", name, email, totp_enabled: false }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
   ["POST", /^\/v1\/auth\/login$/, async (_m, req) => {
     const v = await readJson(req);
@@ -303,6 +325,13 @@ const routes: Route[] = [
     }
     // Mock fixture: this password always fails, so screens can show the error.
     if (password === "wrong-password") throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
+    // With herald_mock_state=totpout the fixture account has TOTP on: login then
+    // needs the mock code or a mock recovery code, like the real server.
+    if (mockTotpAccount(req)) {
+      const code = field(v, "totp_code");
+      if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
+      return [200, authMe({ ...me.user, email, totp_enabled: true }), undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    }
     return [200, authMe({ ...me.user, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
   ["POST", /^\/v1\/auth\/logout$/, (_m, req) => {
@@ -317,6 +346,35 @@ const routes: Route[] = [
         "herald_mock_state=out; Path=/; SameSite=Lax",
       ],
     }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/me\/totp$/, (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (mockTotpEnabled(req)) throw new HttpError(409, "totp_enabled", "Authenticator sign-in is already on for this account.");
+    return [200, { secret: MOCK_TOTP_SECRET, otpauth_url: `otpauth://totp/herald:${me.user.email}?secret=${MOCK_TOTP_SECRET}&issuer=herald&digits=6&period=30` }];
+  }],
+  ["POST", /^\/v1\/me\/totp\/confirm$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (mockTotpEnabled(req)) throw new HttpError(409, "totp_enabled", "Authenticator sign-in is already on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (code !== MOCK_TOTP_CODE) throw new HttpError(400, "invalid_totp_code", "That code is not right. Check the time on your authenticator app and try again.");
+    return [200, { recovery_codes: [...MOCK_RECOVERY_CODES] }, undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/me\/totp\/recovery-codes$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (!mockTotpEnabled(req)) throw new HttpError(409, "totp_not_enabled", "Authenticator sign-in is not on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(400, "invalid_totp_code", "That code is not right.");
+    return [200, { recovery_codes: [...MOCK_RECOVERY_CODES] }];
+  }],
+  ["DELETE", /^\/v1\/me\/totp$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (!mockTotpEnabled(req)) throw new HttpError(409, "totp_not_enabled", "Authenticator sign-in is not on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(400, "invalid_totp_code", "That code is not right.");
+    return [204, null, undefined, mockTotpStateHeaders(false)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {

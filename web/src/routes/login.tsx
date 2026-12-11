@@ -19,6 +19,7 @@ export default function Login() {
   const next = params.get("next");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [totpCode, setTotpCode] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   // Already signed in, or the instance has no users yet: go where the gate says.
@@ -33,7 +34,8 @@ export default function Login() {
     }
     setError(null);
     try {
-      await login.mutateAsync({ email: email.trim(), password });
+      const code = totpCode.trim();
+      await login.mutateAsync({ email: email.trim(), password, ...(code ? { totp_code: code } : {}) });
       void navigate(safeNext(next), { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-in failed.");
@@ -52,6 +54,11 @@ export default function Login() {
         <div className="grid gap-2">
           <Label htmlFor="login-password">Password</Label>
           <Input id="login-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" data-testid="login-password" />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="login-totp">Authenticator or recovery code</Label>
+          <Input id="login-totp" type="text" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder="123456 or a recovery code" data-testid="login-totp" />
+          <p className="text-sm text-fg-muted">Only needed if you turned on authenticator sign-in.</p>
         </div>
         {error && <p className="text-sm text-gules-text" role="alert" data-testid="login-error">{error}</p>}
         <Button type="submit" variant="primary" size="lg" disabled={login.isPending} data-testid="login-submit">

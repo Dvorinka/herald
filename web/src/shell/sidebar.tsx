@@ -1,9 +1,11 @@
-import { ChevronsUpDown, LogOut, Search } from "lucide-react";
+import { ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
+import { useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
 import { useHealth, useInboundList, useLogout, useMe, useWebhookEndpoints } from "@/api/queries";
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
+import { SecurityDialog } from "@/components/security-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -94,6 +96,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const { openPalette } = useShell();
   const user = me.data?.user;
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
+  const [securityOpen, setSecurityOpen] = useState(false);
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
     <nav className="sidebar h-full" aria-label="Main">
@@ -132,6 +135,16 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <Button
               variant="ghost"
               size="icon"
+              aria-label="Security settings"
+              title="Security settings"
+              data-testid="security-open"
+              onClick={() => setSecurityOpen(true)}
+            >
+              <KeyRound size={16} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
               aria-label="Sign out"
               title="Sign out"
               data-testid="sign-out"
@@ -143,6 +156,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         )}
       </div>
+      <SecurityDialog open={securityOpen} onOpenChange={setSecurityOpen} />
     </nav>
     </LayoutGroup>
   );

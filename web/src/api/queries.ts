@@ -53,6 +53,45 @@ export function useLogout() {
   });
 }
 
+export function useTotpEnroll() {
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/me/totp", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } } })),
+  });
+}
+
+export function useTotpConfirm() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      unwrap(api.POST("/v1/me/totp/confirm", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } }, body: { code } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
+
+export function useTotpRecoveryCodes() {
+  return useMutation({
+    mutationFn: (code: string) =>
+      unwrap(api.POST("/v1/me/totp/recovery-codes", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } }, body: { code } })),
+  });
+}
+
+export function useTotpDisable() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (code: string) => {
+      const { error, response } = await api.DELETE("/v1/me/totp", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+        body: { code },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not turn off authenticator sign-in.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
 function isAuthError(v: unknown): { code: string; message: string } | undefined {
   if (typeof v !== "object" || v === null || !("error" in v)) return undefined;
   const e = v.error;
