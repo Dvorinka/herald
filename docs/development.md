@@ -112,7 +112,10 @@ response carries `X-Request-Id`, and the access log line for the request has
 the same id; logs never include headers or bodies.
 
 **Auth.** `/v1` routes accept `Authorization: Bearer hk_...` or the
-`herald_session` cookie from the dashboard. Keys are stored as SHA-256 only
+`herald_session` cookie from the dashboard. Forwarded-client headers are
+ignored unless the direct peer is in `HERALD_TRUSTED_PROXIES` (comma-separated
+reverse-proxy IPs or CIDRs); that keeps login-attempt IP throttling from being
+spoofed on directly exposed instances. Keys are stored as SHA-256 only
 and shown once; scopes are `send`, `read`, `inbound` and `admin` (admin
 passes every check). `herald init` makes the first project and an admin key.
 Dashboard users sign in with `POST /v1/auth/bootstrap` (first account only)

@@ -47,6 +47,10 @@ type Deps struct {
 	// buckets in requests per minute; zero disables that bucket.
 	RateLimitKeyPerMinute     int
 	RateLimitProjectPerMinute int
+	// TrustedProxies lists reverse-proxy IPs/CIDRs whose forwarded-client
+	// headers are trusted. Nil trusts none; unlike gin's default, herald
+	// never trusts every peer because that makes client IPs spoofable.
+	TrustedProxies []string
 }
 
 type handlers struct {
@@ -69,6 +73,9 @@ const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
 func New(d Deps) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil {
+		panic(err) // cmd validates operator config; an invalid Deps value is a programmer error
+	}
 	r.HandleMethodNotAllowed = true
 	r.Use(requestID(), accessLog(d.Log), recovery(d.Log))
 	webFS := d.WebFS
@@ -116,7 +123,9 @@ func New(d Deps) *gin.Engine {
 	h.registerDomainRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
 	h.registerTemplateRoutes(v1)
+	h.registerProjectRateLimitRoutes(v1)
 	h.registerAuthRoutes(r)
+	h.registerMemberRoutes(r, v1)
 
 	// Provider feedback arrives signed, not keyed: the SNS signature and the
 	// configured topic ARN are the credentials.
