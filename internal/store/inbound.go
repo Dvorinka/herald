@@ -37,16 +37,25 @@ type InboundMessage struct {
 	ParseError         *string
 	ReceivedAt         time.Time
 	ProcessedAt        *time.Time
+	// PusherAPIKeyID is the key that pushed this message (null for session
+	// pushes, keyless transports and pre-migration rows).
+	// PusherAPIKeyName is resolved on detail reads only. PusherIP is the
+	// TCP peer herald accepted the push from.
+	PusherAPIKeyID   *string
+	PusherAPIKeyName *string
+	PusherIP         *string
 }
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
-	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at, blob_key`
+	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at, blob_key,
+	pusher_api_key_id, pusher_ip`
 
 func scanInbound(row pgx.Row) (InboundMessage, error) {
 	var m InboundMessage
 	var headersRaw []byte
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.To, &m.Cc, &m.Subject,
-		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt, &m.BlobKey)
+		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt, &m.BlobKey,
+		&m.PusherAPIKeyID, &m.PusherIP)
 	if err != nil {
 		return InboundMessage{}, err
 	}
@@ -72,8 +81,11 @@ func scanInbound(row pgx.Row) (InboundMessage, error) {
 // the source. The boolean reports a duplicate retry. Byte-identical retries
 // are not stored twice. A transport-shifted copy is stored as a duplicate row
 // when Message-ID and the end-to-end content fingerprint both match; distinct
-// content is always stored and processed as new mail.
-func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha, dedupeHash []byte, messageID *string) (InboundMessage, bool, error) {
+// content is always stored and processed as new mail. pusherAPIKeyID and
+// pusherIP name the caller that pushed this copy; both empty stores NULL
+// (session pushes, keyless transports). A byte-identical retry returns the
+// existing row, so its first pusher stands.
+func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha, dedupeHash []byte, messageID *string, pusherAPIKeyID, pusherIP string) (InboundMessage, bool, error) {
 	if existing, err := s.inboundExact(ctx, projectID, sha); err == nil {
 		return existing, true, nil
 	} else if !errors.Is(err, ErrNotFound) {
@@ -84,7 +96,7 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return InboundMessage{}, false, err
 	}
-	m := inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID)
+	m := inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID, pusherAPIKeyID, pusherIP)
 	if duplicateOf != "" {
 		m.Status = "duplicate"
 		m.DuplicateOf = &duplicateOf
@@ -111,7 +123,7 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 	if err != nil {
 		return InboundMessage{}, false, fmt.Errorf("store inbound raw: unique violation without a matching duplicate key: %w", err)
 	}
-	m = inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID)
+	m = inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID, pusherAPIKeyID, pusherIP)
 	m.Status = "duplicate"
 	m.DuplicateOf = &canonicalID
 	if err := s.insertInboundRaw(ctx, &m); err == nil {
@@ -126,9 +138,16 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 	}
 }
 
-func inboundRawMessage(projectID, source string, recipients []string, raw, sha, dedupeHash []byte, messageID *string) InboundMessage {
-	return InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients,
+func inboundRawMessage(projectID, source string, recipients []string, raw, sha, dedupeHash []byte, messageID *string, pusherAPIKeyID, pusherIP string) InboundMessage {
+	m := InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients,
 		MessageID: messageID, SizeBytes: len(raw), SHA256: sha, DedupeHash: dedupeHash, Raw: raw}
+	if pusherAPIKeyID != "" {
+		m.PusherAPIKeyID = &pusherAPIKeyID
+	}
+	if pusherIP != "" {
+		m.PusherIP = &pusherIP
+	}
+	return m
 }
 
 // inboundBlobKey is the object key for one inbound raw body.
@@ -167,9 +186,9 @@ func (s *Store) insertInboundRawRow(ctx context.Context, m *InboundMessage, rawP
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw, blob_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
-		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, rawParam, m.BlobKey,
+		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw, blob_key, pusher_api_key_id, pusher_ip)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, rawParam, m.BlobKey, m.PusherAPIKeyID, m.PusherIP,
 	).Scan(&m.ReceivedAt)
 	if err != nil {
 		return fmt.Errorf("store inbound raw: %w", err)
@@ -325,6 +344,15 @@ func (s *Store) GetInbound(ctx context.Context, projectID, messageID string) (In
 	if err != nil {
 		return InboundMessage{}, fmt.Errorf("read inbound: %w", err)
 	}
+	if m.PusherAPIKeyID != nil {
+		var keyName string
+		err = s.db.QueryRow(ctx, `SELECT name FROM api_keys WHERE project_id = $1 AND id = $2`, projectID, *m.PusherAPIKeyID).Scan(&keyName)
+		if err == nil {
+			m.PusherAPIKeyName = &keyName
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return InboundMessage{}, fmt.Errorf("read pusher api key name: %w", err)
+		}
+	}
 	return m, nil
 }
 
@@ -356,7 +384,7 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int) ([]InboundMessage, string, error) {
+func (s *Store) ListInbound(ctx context.Context, projectID, status, q, cursor string, limit int) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -365,6 +393,13 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor strin
 	if status != "" {
 		args = append(args, status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if q != "" {
+		args = append(args, likeContains(q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
+			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
+			n, n, n, n, n, n, n)
 	}
 	if cursor != "" {
 		var exists bool

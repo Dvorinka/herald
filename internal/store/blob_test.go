@@ -54,7 +54,7 @@ func TestInboundRawInObjectStorage(t *testing.T) {
 	raw := []byte("From: a@example.com\r\nSubject: hi\r\n\r\nbody")
 	sha := sha256.Sum256(raw)
 	mid := "msg-1@example.com"
-	m, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid)
+	m, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid, "", "")
 	if err != nil || duplicate {
 		t.Fatalf("store: duplicate=%v err=%v", duplicate, err)
 	}
@@ -71,7 +71,7 @@ func TestInboundRawInObjectStorage(t *testing.T) {
 		t.Fatalf("get raw: %q, %v", got, err)
 	}
 	// Exact retry dedupes without writing a second object.
-	if _, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid); err != nil || !duplicate {
+	if _, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid, "", ""); err != nil || !duplicate {
 		t.Fatalf("retry: duplicate=%v err=%v", duplicate, err)
 	}
 	if len(blobs.objects) != 1 {
@@ -132,7 +132,7 @@ func TestMigrateBlobsFromBytea(t *testing.T) {
 	raw := []byte("From: a@example.com\r\n\r\nhello")
 	sha := sha256.Sum256(raw)
 	mid := "msg-2@example.com"
-	m, _, err := pg.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid)
+	m, _, err := pg.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
