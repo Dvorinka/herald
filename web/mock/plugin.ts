@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, bulkReprocess, checkDns, domainInstructions, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
+import { addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, me, newId, projectRecord, removeProject, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -523,6 +523,59 @@ const routes: Route[] = [
   ["POST", /^\/v1\/webhook-deliveries\/([\w-]+)\/replay$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, attempt(s, find(s.deliveries, id, "delivery"))];
+  }],
+  ["GET", /^\/v1\/projects$/, () => [200, { data: [...stores.values()].map(projectRecord) }]],
+  ["POST", /^\/v1\/projects$/, async (_m, req) => {
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const slug = field(body, "slug");
+    const name = field(body, "name");
+    const scopes = field(body, "scopes");
+    const validScopes = Array.isArray(scopes) && scopes.length > 0 && scopes.every((x) => ["send", "read", "inbound", "admin"].includes(String(x)));
+    if (scopes !== undefined && !validScopes) throw new HttpError(400, "invalid_request", "scopes must contain at least one valid scope.");
+    if (typeof slug !== "string" || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(slug) || typeof name !== "string" || name.trim() === "" || [...name].length > 120) {
+      throw new HttpError(400, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.");
+    }
+    if (stores.has(slug)) throw new HttpError(409, "already_exists", "A project with that slug already exists.");
+    const s = addProject(slug, name.trim());
+    const plain = `hk_live_${newId("")}`;
+    const apiKey: S["CreateApiKeyResponse"] = {
+      id: newId("key_"),
+      name: "First key",
+      prefix: plain.slice(0, 12),
+      // SAFETY: validScopes checked every entry is a scope enum string.
+      scopes: validScopes ? (scopes as S["CreateApiKeyResponse"]["scopes"]) : ["admin"],
+      created_at: s.created_at,
+      last_used_at: null,
+      revoked_at: null,
+      key: plain,
+    };
+    return [201, { project: projectRecord(s), api_key: apiKey }];
+  }],
+  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""]) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, projectRecord(s)];
+  }],
+  ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const name = field(body, "name");
+    if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name is required.");
+    s.project.name = name.trim();
+    const mine = me.projects.find((p) => p.slug === slug);
+    if (mine) mine.name = s.project.name;
+    return [200, projectRecord(s)];
+  }],
+  ["DELETE", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], req) => {
+    const current = storeFor(req).project.slug;
+    if (slug === current) throw new HttpError(400, "cannot_delete_current_project", "Use a key from another project to delete this one.");
+    if (stores.size <= 1) throw new HttpError(400, "cannot_delete_last_project", "The instance's last project cannot be deleted.");
+    if (!stores.has(slug)) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    removeProject(slug);
+    return [204, "", "text/plain"];
   }],
 ];
 

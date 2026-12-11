@@ -473,7 +473,7 @@ passes every scope check and is required for key management.
   `404`. The key making the request cannot revoke itself
   (`400 cannot_revoke_current_key`). Requires `admin`.
 
-## Resend compatibility (proposed v0.2)
+## Resend compatibility (v0.2)
 
 `/resend/*` is a translation surface, not herald's native API. It accepts
 Resend's public request and response shapes so an existing Resend
@@ -495,7 +495,10 @@ Differences an integrator should know:
   is herald's stable error code (`not_found`, `unsupported_option`, …),
   not Resend's error names.
 - `POST /resend/emails` answers `200 { "id" }` like Resend, not herald's
-  `202`. `Idempotency-Key` keeps herald's canonical-payload semantics.
+  `202`. `Idempotency-Key` keeps herald's canonical-payload semantics; on
+  `/emails/batch` the key is derived per message position, so a retried
+  batch dedupes message-by-message. A batch validates every item before
+  queueing any — one bad message rejects the whole request.
 - List pagination matches Resend exactly: `after` takes the `id` of the
   last item (herald's cursor is the same value), `has_more` mirrors
   `next_cursor`, and `before` returns `400 unsupported_option` — herald
@@ -632,7 +635,9 @@ and an `email.canceled` event. Any other status returns
 ## Projects
 
 Projects are instance-level; an `admin` key in any project manages them.
-Scoped keys see only their own project through their routes.
+Scoped keys see only their own project through their routes. The dashboard's
+Projects screen (sidebar, Instance) is this API as a page: create (first key
+shown once), rename, open, and delete with the protections below.
 
 - `GET /v1/projects` — every project (`id`, `slug`, `name`, `created_at`). Requires `admin`.
 - `POST /v1/projects` — `{ "slug", "name", "scopes"? }` → `201` with

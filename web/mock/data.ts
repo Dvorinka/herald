@@ -32,6 +32,7 @@ export const newId = (prefix: string) => prefix + Array.from({ length: 12 }, () 
 
 export interface ProjectStore {
   project: S["Project"];
+  created_at: string;
   emails: S["Email"][];
   events: Map<string, S["Event"][]>;
   inbound: S["Inbound"][];
@@ -651,9 +652,10 @@ export function testDelivery(store: ProjectStore, ep: S["WebhookEndpoint"]) {
 }
 
 // ---------- Projects ----------
-function emptyStore(project: S["Project"]): ProjectStore {
+function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
   return {
     project,
+    created_at: createdAt,
     emails: [],
     events: new Map(),
     inbound: [],
@@ -672,7 +674,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
 }
 
 function seedAcme(): ProjectStore {
-  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 });
+  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
@@ -689,7 +691,29 @@ function seedAcme(): ProjectStore {
 }
 
 export const stores = new Map<string, ProjectStore>();
-for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 })]) {
+for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 }, iso(T0 - 30 * DAY))]) {
   stores.set(s.project.slug, s);
   me.projects.push(s.project);
+}
+
+// ---------- Project management (mirrors internal/api/projects.go) ----------
+export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
+  id: s.project.id,
+  slug: s.project.slug,
+  name: s.project.name,
+  created_at: s.created_at,
+});
+
+/** Creates the store and registers the project like POST /v1/projects. */
+export function addProject(slug: string, name: string): ProjectStore {
+  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0 }, iso(Date.now()));
+  stores.set(slug, s);
+  me.projects.push(s.project);
+  return s;
+}
+
+export function removeProject(slug: string) {
+  stores.delete(slug);
+  const i = me.projects.findIndex((p) => p.slug === slug);
+  if (i >= 0) me.projects.splice(i, 1);
 }

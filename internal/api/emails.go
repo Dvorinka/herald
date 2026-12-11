@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -168,20 +169,35 @@ func emailJSON(e store.Email) gin.H {
 	return out
 }
 
-func normalizeSendRequest(req *sendEmailRequest) (string, string) {
+// requestError is a rejection the caller maps onto its own error shape:
+// /v1 answers {error:{code,message}}, /resend/* answers Resend's envelope.
+type requestError struct {
+	status int
+	code   string
+	msg    string
+}
+
+func badRequest(code, msg string) *requestError {
+	return &requestError{status: http.StatusBadRequest, code: code, msg: msg}
+}
+
+// normalizeEmailRequest validates req and rewrites it into the canonical
+// form the idempotency hash and the store see: trimmed addresses, deduped
+// recipients, empty optional fields dropped.
+func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 	hasTemplate := req.TemplateID != ""
 	if hasTemplate {
 		if (req.HTML != nil && *req.HTML != "") || (req.Text != nil && *req.Text != "") {
-			return "invalid_request", "template_id provides html and text; omit them."
+			return badRequest("invalid_request", "template_id provides html and text; omit them.")
 		}
 		if req.TemplateVersion < 0 {
-			return "invalid_request", "template_version must be a positive version number."
+			return badRequest("invalid_request", "template_version must be a positive version number.")
 		}
 	} else if len(req.Variables) > 0 || req.TemplateVersion != 0 {
-		return "invalid_request", "variables and template_version require template_id."
+		return badRequest("invalid_request", "variables and template_version require template_id.")
 	}
 	if msg := validateVariables(req.Variables); msg != "" {
-		return "invalid_variables", msg
+		return badRequest("invalid_variables", msg)
 	}
 	req.From = strings.TrimSpace(req.From)
 	subjectOK := strings.TrimSpace(req.Subject) != "" || hasTemplate
@@ -190,36 +206,36 @@ func normalizeSendRequest(req *sendEmailRequest) (string, string) {
 		if hasTemplate {
 			msg = "from and one to fifty recipients are required."
 		}
-		return "invalid_request", msg
+		return badRequest("invalid_request", msg)
 	}
 	if strings.ContainsAny(req.Subject, "\r\n") {
-		return "invalid_subject", "subject must not contain newlines."
+		return badRequest("invalid_subject", "subject must not contain newlines.")
 	}
 	if _, err := mail.ParseAddress(req.From); err != nil {
-		return "invalid_sender", "from must be a valid RFC 5322 address."
+		return badRequest("invalid_sender", "from must be a valid RFC 5322 address.")
 	}
 	if req.ReplyTo != nil && *req.ReplyTo != "" {
 		if _, err := mail.ParseAddress(*req.ReplyTo); err != nil {
-			return "invalid_reply_to", "reply_to must be a valid RFC 5322 address."
+			return badRequest("invalid_reply_to", "reply_to must be a valid RFC 5322 address.")
 		}
 	}
 	for name, value := range req.Headers {
 		if !provider.ValidCustomHeader(name, value) {
-			return "invalid_header", "Custom headers must be valid RFC 5322 fields and must not replace herald-controlled headers."
+			return badRequest("invalid_header", "Custom headers must be valid RFC 5322 fields and must not replace herald-controlled headers.")
 		}
 	}
 	if !hasTemplate && (req.HTML == nil || *req.HTML == "") && (req.Text == nil || *req.Text == "") {
-		return "invalid_request", "Send html, text, or both."
+		return badRequest("invalid_request", "Send html, text, or both.")
 	}
 	var err error
 	if req.To, err = parseAddressList(req.To); err != nil {
-		return "invalid_recipient", err.Error()
+		return badRequest("invalid_recipient", err.Error())
 	}
 	if req.CC, err = parseAddressList(req.CC); err != nil {
-		return "invalid_recipient", err.Error()
+		return badRequest("invalid_recipient", err.Error())
 	}
 	if req.BCC, err = parseAddressList(req.BCC); err != nil {
-		return "invalid_recipient", err.Error()
+		return badRequest("invalid_recipient", err.Error())
 	}
 	if req.HTML != nil && *req.HTML == "" {
 		req.HTML = nil
@@ -240,73 +256,57 @@ func normalizeSendRequest(req *sendEmailRequest) (string, string) {
 		req.Variables = map[string]string{}
 	}
 	if _, code, msg := decodeAttachments(req.Attachments); code != "" {
-		return code, msg
+		return badRequest(code, msg)
 	}
-	return "", ""
+	return nil
 }
 
-func (h *handlers) sendEmail(c *gin.Context) {
-	var req sendEmailRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON for an email.")
-		return
+// queueEmail validates, dedupes and suppresses-filter req, then creates the
+// outbound row. It is the single send path for /v1/emails, template
+// test-sends and /resend/emails. With TemplateID set, the template supplies
+// the subject (unless the request overrides it) and the bodies, rendered
+// with Variables; the hash and the idempotency pre-check run on the
+// client's fields before rendering, so a replay never depends on the
+// template still existing.
+func (h *handlers) queueEmail(ctx context.Context, projectID string, req sendEmailRequest, idemKey string) (store.Email, bool, *requestError) {
+	if rerr := normalizeEmailRequest(&req); rerr != nil {
+		return store.Email{}, false, rerr
 	}
-	h.queueEmail(c, &req)
-}
-
-// queueEmail is the one send path: POST /v1/emails and template test-sends
-// both land here. With TemplateID set, the template supplies the subject
-// (unless the request overrides it) and the bodies, rendered with Variables;
-// the hash and the idempotency pre-check run on the client's fields before
-// rendering, so a replay never depends on the template still existing.
-func (h *handlers) queueEmail(c *gin.Context, req *sendEmailRequest) {
-	projectID := keyOf(c).ProjectID
-	hasTemplate := req.TemplateID != ""
-	if code, message := normalizeSendRequest(req); code != "" {
-		fail(c, http.StatusBadRequest, code, message)
-		return
+	if len(idemKey) > 255 {
+		return store.Email{}, false, badRequest("invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
 	}
-	hash := sha256.Sum256(canonicalBody(*req))
-	key := c.GetHeader("Idempotency-Key")
-	if len(key) > 255 {
-		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
-		return
-	}
-	if key != "" {
-		e, duplicate, err := h.store.FindIdempotentEmail(c.Request.Context(), projectID, key, hash[:])
+	hash := sha256.Sum256(canonicalBody(req))
+	if idemKey != "" {
+		e, duplicate, err := h.store.FindIdempotentEmail(ctx, projectID, idemKey, hash[:])
 		if errors.Is(err, store.ErrIdempotencyConflict) {
-			fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
-			return
+			return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
 		}
 		if err != nil {
-			h.log.ErrorContext(c.Request.Context(), "check idempotency key", "error", err)
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the idempotency key. Try again shortly.")
-			return
+			h.log.ErrorContext(ctx, "check idempotency key", "error", err)
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the idempotency key. Try again shortly."}
 		}
 		if duplicate {
-			c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
-			return
+			return e, true, nil
 		}
 	}
 	var templateIDPtr *string
 	var templateVersionPtr *int
-	if hasTemplate {
-		src, ok := h.templateSource(c, projectID, req.TemplateID, req.TemplateVersion)
-		if !ok {
-			return
+	if req.TemplateID != "" {
+		src, rerr := h.templateSourceCtx(ctx, projectID, req.TemplateID, req.TemplateVersion)
+		if rerr != nil {
+			return store.Email{}, false, rerr
 		}
 		subjectSrc := src.Subject
 		if strings.TrimSpace(req.Subject) != "" {
 			subjectSrc = req.Subject
 		}
 		rendered, err := render.Render(render.Input{Subject: subjectSrc, HTML: src.HTML, Text: src.Text}, req.Variables)
-		if h.failRender(c, err) {
-			return
+		if rerr := h.renderRequestError(ctx, err); rerr != nil {
+			return store.Email{}, false, rerr
 		}
 		// A variable value can smuggle newlines into the subject line.
 		if strings.ContainsAny(rendered.Subject, "\r\n") || len(rendered.Subject) > 998 {
-			fail(c, http.StatusBadRequest, "invalid_subject", "The rendered subject must be one line of at most 998 characters.")
-			return
+			return store.Email{}, false, badRequest("invalid_subject", "The rendered subject must be one line of at most 998 characters.")
 		}
 		req.Subject, req.HTML, req.Text = rendered.Subject, rendered.HTML, rendered.Text
 		version := src.Version
@@ -314,11 +314,10 @@ func (h *handlers) queueEmail(c *gin.Context, req *sendEmailRequest) {
 	}
 	attachments, _, _ := decodeAttachments(req.Attachments)
 	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
-	hits, err := h.store.SuppressedAddresses(c.Request.Context(), projectID, all)
+	hits, err := h.store.SuppressedAddresses(ctx, projectID, all)
 	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "check suppressions", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
-		return
+		h.log.ErrorContext(ctx, "check suppressions", "error", err)
+		return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check suppressions. Try again shortly."}
 	}
 	without := func(values []string) []string {
 		out := []string{}
@@ -331,19 +330,37 @@ func (h *handlers) queueEmail(c *gin.Context, req *sendEmailRequest) {
 	}
 	dropped := hits
 	req.To, req.CC, req.BCC = without(req.To), without(req.CC), without(req.BCC)
-	e, duplicate, err := h.store.CreateEmail(c.Request.Context(), store.CreateEmailInput{
+	e, duplicate, err := h.store.CreateEmail(ctx, store.CreateEmailInput{
 		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
-		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
+		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
 		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
-		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
-		return
+		return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
 	}
 	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "create email", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the email. Try again shortly.")
+		h.log.ErrorContext(ctx, "create email", "error", err)
+		return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not queue the email. Try again shortly."}
+	}
+	return e, duplicate, nil
+}
+
+func (h *handlers) sendEmail(c *gin.Context) {
+	var req sendEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON for an email.")
+		return
+	}
+	h.queueAndRespond(c, req, c.GetHeader("Idempotency-Key"))
+}
+
+// queueAndRespond runs the shared send path and writes the /v1 response:
+// POST /v1/emails and template test-sends both land here.
+func (h *handlers) queueAndRespond(c *gin.Context, req sendEmailRequest, idemKey string) {
+	e, duplicate, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, req, idemKey)
+	if rerr != nil {
+		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
 	status := http.StatusAccepted
@@ -398,8 +415,8 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 	var pending []int
 	for i := range req.Emails {
 		item := &req.Emails[i]
-		if code, message := normalizeSendRequest(&item.sendEmailRequest); code != "" {
-			results[i] = batchError(code, message)
+		if rerr := normalizeEmailRequest(&item.sendEmailRequest); rerr != nil {
+			results[i] = batchError(rerr.code, rerr.msg)
 			continue
 		}
 		if item.TemplateID != "" {

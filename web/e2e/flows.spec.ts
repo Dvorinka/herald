@@ -183,6 +183,26 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
 });
 
+test("create a project, rename it, then delete it", async ({ page }) => {
+  const slug = `temp-${Date.now().toString(36)}`;
+  await page.goto(`${P}/projects`);
+  await expect(page.getByTestId("projects-list")).toContainText("acme-billing");
+  await page.getByLabel("Name", { exact: true }).fill("Temp Co");
+  await page.getByTestId("project-slug").fill(slug);
+  await page.getByTestId("create-project").click();
+  // The first key is shown once, with its plaintext.
+  await expect(page.getByTestId("first-key")).toContainText("hk_live_");
+  await page.getByRole("button", { name: "Done" }).click();
+  const row = page.getByTestId("project-row").filter({ hasText: slug });
+  await expect(row).toBeVisible();
+  await row.getByLabel(`Name for ${slug}`).fill("Temp Company");
+  await row.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByText("Project renamed")).toBeVisible();
+  await row.getByTestId("delete-project").click();
+  await row.getByTestId("confirm-delete").click();
+  await expect(page.getByTestId("projects-list")).not.toContainText(slug);
+});
+
 test("delete a domain behind its typed confirmation", async ({ page }) => {
   const name = `delete-${Date.now().toString(36)}.example.com`;
   await page.goto(`${P}/setup`);
