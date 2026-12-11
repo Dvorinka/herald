@@ -113,6 +113,13 @@ test("suppression search and type facets filter the list", async ({ page }) => {
   await expect(page.getByTestId("suppression-row")).toHaveCount(1);
 });
 
+test("a bounced email notice links to its suppression", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await page.getByTestId("view-suppression").click();
+  await expect(page).toHaveURL(/suppressions\?q=jordan\.lee%40example\.com/);
+  await expect(page.getByTestId("suppression-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();

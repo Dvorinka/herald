@@ -1,6 +1,6 @@
 import { RotateCw } from "lucide-react";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
@@ -58,23 +58,36 @@ export function emailJourney(e: Email, events: Ev[]): JourneyStep[] {
   }
 }
 
-function Diagnosis({ e, events }: { e: Email; events: Ev[] }) {
+function Diagnosis({ e, events, project }: { e: Email; events: Ev[]; project: string }) {
   const to = e.to[0] ?? "the recipient";
   const host = to.split("@")[1] ?? "The receiving server";
   const last = (t: Ev["type"]) => events.filter((x) => x.type === t).at(-1);
+  // Removal stays on the Suppressions screen, where the complaint warning
+  // lives; the notice only carries the reader to the matching row.
+  const viewSuppression = (q: string) => (
+    <Link className="link" data-testid="view-suppression" to={`/p/${project}/suppressions?q=${encodeURIComponent(q)}`}>
+      View suppression
+    </Link>
+  );
   if (e.status === "bounced" && e.bounce) {
     const hard = e.bounce.type === "hard";
     return (
       <Notice tincture="gules" status="bounced" title={e.bounce.smtp_code.includes("5.1.1") ? "The mailbox does not exist" : hard ? "The receiving server refused it for good" : "The receiving server could not take it"}>
         {host} rejected {to} {hard ? "for good" : "for now"} ({e.bounce.smtp_code}).{" "}
-        {e.bounce.suppressed ? "herald suppressed the address, so later sends to it are skipped and your bounce rate stays clean." : "herald will not retry a hard bounce."}
+        {e.bounce.suppressed ? (
+          <>
+            herald suppressed the address, so later sends to it are skipped and your bounce rate stays clean. {viewSuppression(to)}
+          </>
+        ) : (
+          "herald will not retry a hard bounce."
+        )}
       </Notice>
     );
   }
   if (e.status === "complained") {
     return (
       <Notice tincture="purpure" status="complained" title={`${to} marked this as spam`}>
-        herald suppressed the address, so they will not hear from you again. Complaint rates above 0.1% put your sending at risk.
+        herald suppressed the address, so they will not hear from you again. Complaint rates above 0.1% put your sending at risk. {viewSuppression(to)}
       </Notice>
     );
   }
@@ -95,9 +108,12 @@ function Diagnosis({ e, events }: { e: Email; events: Ev[] }) {
     );
   }
   if (e.status === "suppressed") {
+    // The blocking rule may be the address or its domain; the domain query
+    // matches both kinds of row.
     return (
       <Notice tincture="argent" status="suppressed" title="herald did not send this">
-        {to} is on the suppression list, so herald stopped before the provider. Sending to it again would hurt your reputation.
+        {to} is on the suppression list, so herald stopped before the provider. Sending to it again would hurt your reputation.{" "}
+        {host !== "The receiving server" && viewSuppression(host)}
       </Notice>
     );
   }
@@ -240,6 +256,7 @@ function Recipients({ e }: { e: Email }) {
 
 export default function EmailDetail() {
   const { id = "" } = useParams();
+  const project = useProject();
   const email = useEmail(id);
   const events = useEvents(id);
   const play = useFirstTime(`journey-${id}`);
@@ -275,7 +292,7 @@ export default function EmailDetail() {
         }
       />
       {events.data && <Journey steps={emailJourney(e, evs)} play={play} />}
-      <div className="mb-10"><Diagnosis e={e} events={evs} /></div>
+      <div className="mb-10"><Diagnosis e={e} events={evs} project={project} /></div>
       <div className="grid-2">
         <div className="min-w-0">
           <Tabs
