@@ -9,6 +9,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["inbound message", `${P}/inbound/in_5Tg8wQ2nHk3c`, "notice"],
   ["domains", `${P}/domains`, "verify"],
   ["suppressions", `${P}/suppressions`, "suppressions-table"],
+  ["contacts", `${P}/contacts`, "contacts-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["setup", `${P}/setup`, "setup"],
   ["empty project", "/p/northwind/overview", "setup-checklist"],

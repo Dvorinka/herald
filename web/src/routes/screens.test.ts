@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { stores } from "../../mock/data";
 
+import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { verifyCopy } from "./domains";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
@@ -44,6 +45,16 @@ const domain = (name: string) => {
   if (!d) throw new Error(`${name} missing`);
   return { d, records: acme.records.get(d.id) ?? [] };
 };
+
+describe("contacts seed", () => {
+  it("seeds the pinned contact with properties the table can column", () => {
+    const jordan = acme.contacts.find((c) => c.email_address === "jordan.lee@example.com");
+    if (!jordan) throw new Error("pinned contact missing");
+    expect(propertiesOf(jordan)).toMatchObject({ name: "Jordan Lee", plan: "pro", customer: "cus_8812" });
+    expect(propertyColumns(acme.contacts)).toContain("plan");
+    expect(acme.events.get(jordan.id)?.map((e) => e.type)).toContain("contact.created");
+  });
+});
 
 describe("verifyCopy", () => {
   it("names the one missing record", () => {
