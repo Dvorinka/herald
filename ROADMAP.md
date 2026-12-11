@@ -410,9 +410,15 @@ test, 14-day Invico run on the tagged release).
 - [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
 
 **Packaging**
+<<<<<<< HEAD
+- [x] Multi-arch container image (amd64, arm64) on GHCR, signed
+- [x] Single static binary releases via GoReleaser
+- [ ] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd
+=======
 - [ ] Multi-arch container image (amd64, arm64) on GHCR, signed
 - [ ] Single static binary releases via GoReleaser
 - [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
+>>>>>>> origin/main
 
 **Exit criteria**
 - [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI

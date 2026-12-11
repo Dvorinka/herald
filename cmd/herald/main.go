@@ -37,10 +37,16 @@ import (
 	"github.com/Dvorinka/herald/migrations"
 )
 
+// version is stamped at release time via
+// -ldflags "-X main.version=<tag>" (GoReleaser and the container build);
+// see docs/packaging.md.
+var version = "dev"
+
 const usage = `usage:
   herald serve                    run the API
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
+  herald version                  print the binary version
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
   herald events tail [--subject ID] [--once]         follow the event log`
@@ -57,6 +63,10 @@ func main() {
 func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if args[0] == "version" {
+		_, err := fmt.Fprintf(stdout, "herald %s\n", version)
+		return err
 	}
 	// Operator commands that talk to a running server (or only validate
 	// config) must not require a database connection.
