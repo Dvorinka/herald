@@ -297,10 +297,19 @@ Differences an integrator should know:
   `next_cursor`, and `before` returns `400 unsupported_option` — herald
   pages forward only.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: `template`, `attachments`, `topic_id`, multi-value
+  than silently ignored: `template`, `topic_id`, multi-value
   `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
   `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
   `capabilities.receiving`), and `domain_id` on key creation.
+- `attachments` map onto herald's send attachments: Resend's `content`
+  (base64) is herald's `content`, and Resend's `path` (an http/https URL)
+  is herald's fetched `url` — fetched once at acceptance, SSRF-guarded and
+  capped exactly like a `/v1` url attachment, then stored with the email.
+  Exactly one of `content`/`path` per item, otherwise `400
+  invalid_attachment`; herald's limits apply (10 per email, 5 MiB each,
+  10 MiB total). `GET /resend/emails/:id` returns attachment metadata
+  (`filename`, `content_type`, `size_bytes`) only, never bytes or the
+  source URL.
 - `tags` travel as Resend's `[{name, value}]` array and map onto herald's
   `key=value` tag map. `last_event` maps herald statuses onto Resend's
   event names (`delayed` → `delivery_delayed`, `sending` → `queued`;

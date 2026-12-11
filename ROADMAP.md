@@ -355,7 +355,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
 
 **Resend compatibility**
-- [ ] `/resend/*` compatibility layer: Resend's public API shapes for emails, batch,
+- [x] `/resend/*` compatibility layer: Resend's public API shapes for emails, batch,
       domains, API keys — existing Resend SDKs work by changing base URL and key
 - [ ] Migration guide: Resend → herald, including DNS cut-over and webhook re-pointing
 - [ ] Importer: pull domains and audience list from a Resend account via its API
