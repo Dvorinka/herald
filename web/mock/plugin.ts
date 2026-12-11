@@ -385,7 +385,8 @@ const routes: Route[] = [
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    find(s.inbound, id, "inbound message");
+    const m = find(s.inbound, id, "inbound message");
+    if (m.raw_present === false) throw new HttpError(410, "raw_expired", "The raw message was removed by the retention sweeper.");
     return [200, s.raw.get(id) ?? "", "message/rfc822"];
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {

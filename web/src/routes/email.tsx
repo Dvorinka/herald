@@ -12,7 +12,7 @@ import { CurlButton, ErrorState, Loading, PageHead, Seg, Tabs } from "@/componen
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { addressOf, formatBytes, formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { addressOf, formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
 import { statusOf, type Tincture } from "@/lib/status";
@@ -124,6 +124,14 @@ function Preview({ e }: { e: Email }) {
   const [part, setPart] = useState<"html" | "text">(e.html ? "html" : "text");
   const [width, setWidth] = useState<"desktop" | "mobile">("desktop");
   const [remote, setRemote] = useState(false);
+  if (e.body_present === false) {
+    const days = e.body_retention_days;
+    return (
+      <p className="subtle py-6" data-testid="body-expired-notice">
+        Content removed{days != null && days > 0 ? ` after ${days} ${days === 1 ? "day" : "days"}` : ""} by the retention policy. Metadata and events are kept.
+      </p>
+    );
+  }
   // No scripts and no same origin either way; remote images stay off until
   // the reader asks, so simply opening the preview never phones home.
   const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${remote ? "https: " : ""}data:">`;
@@ -330,6 +338,8 @@ export default function EmailDetail() {
             <dd><span className="mono trunc">{e.id}</span><CopyButton value={e.id} label="Copy id" /></dd>
             <dt>Created</dt>
             <dd className="tabular">{formatDateTime(e.created_at)}</dd>
+            <dt>Body retention</dt>
+            <dd className="tabular">{formatRetention(e.body_retention_days, e.body_present)}</dd>
             {e.sent_at && (<><dt>Sent</dt><dd className="tabular">{formatDateTime(e.sent_at)}</dd></>)}
             {e.provider && (<><dt>Provider</dt><dd>{e.provider.toUpperCase()}</dd></>)}
             {e.api_key_id && (<><dt>API key</dt><dd>{e.api_key_name ? <span className="trunc">{e.api_key_name}</span> : <span className="mono trunc">{e.api_key_id}</span>}<CopyButton value={e.api_key_id} label="Copy API key id" /></dd></>)}

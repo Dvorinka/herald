@@ -166,6 +166,8 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
     size_bytes: html.length + text.length,
     api_key_id: "key_7Hq2mPx4K9",
     api_key_name: "Billing app",
+    body_retention_days: 30,
+    body_present: true,
   };
   return e;
 }
@@ -204,6 +206,13 @@ function seedEmails(store: ProjectStore) {
   store.emails.push(pinned);
   // Pinned scheduled email: the cancel action on its detail page.
   store.emails.push(makeEmail("em_2xK9fQ7mRw4l", "scheduled", T0 - 5 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0143 is ready", { invoice: "INV-2026-0143", customer: "cus_8812" }));
+  // Pinned swept email: bodies nulled by the retention sweeper after 30 days.
+  const swept = makeEmail("em_2xK9fQ7mRw4m", "delivered", T0 - 45 * DAY, "jordan.lee@example.com", "Your invoice INV-2026-0099 is ready", { invoice: "INV-2026-0099", customer: "cus_8812" });
+  swept.html = null;
+  swept.text = null;
+  swept.size_bytes = 0;
+  swept.body_present = false;
+  store.emails.push(swept);
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());
@@ -415,6 +424,8 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     parts,
     headers,
     route: kind === "ok" ? (to.startsWith("support") ? "support-desk" : "billing-replies") : null,
+    raw_retention_days: 90,
+    raw_present: true,
     error:
       kind === "broken"
         ? { code: "parse_failed", message: "Part 1.2 says it is base64 but contains characters base64 does not use, starting at byte 1,184.", part: "1.2" }
@@ -429,6 +440,10 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
 
 function seedInbound(store: ProjectStore) {
   makeInbound(store, "in_5Tg8wQ2nHk3c", T0 - 47 * MIN, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0139", "broken");
+  // Pinned swept inbound: raw nulled by the retention sweeper after 90 days.
+  makeInbound(store, "in_5Tg8wQ2nHk3d", T0 - 120 * DAY, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0101", "ok");
+  const sweptIn = store.inbound.find((m) => m.id === "in_5Tg8wQ2nHk3d");
+  if (sweptIn) sweptIn.raw_present = false;
   makeInbound(store, newId("in_"), T0 - 3 * HOUR - 12 * MIN, "Riley Chen <riley.chen@example.org>", "support@in.acme.test", "Can I change my billing email?", "route");
   const subjects = ["Re: Your invoice is ready", "Question about my plan", "Re: Payment received", "Update card details", "Re: Reset your password", "VAT number on invoices"];
   for (let k = 0; k < 34; k++) {

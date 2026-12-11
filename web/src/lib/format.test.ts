@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBytes, formatCountdown, formatPercent, formatRelative } from "./format";
+import { formatBytes, formatCountdown, formatPercent, formatRelative, formatRetention } from "./format";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const at = (seconds: number) => new Date(now + seconds * 1000).toISOString();
@@ -34,6 +34,16 @@ describe("formatPercent", () => {
     expect(formatPercent(0.0112)).toBe("1.1");
     expect(formatPercent(0.905)).toBe("90.5");
     expect(formatPercent(0.5)).toBe("50");
+  });
+});
+
+describe("formatRetention", () => {
+  it("reads the window while the body is stored, Removed after the sweep", () => {
+    expect(formatRetention(30, true)).toBe("30 days");
+    expect(formatRetention(1, true)).toBe("1 day");
+    expect(formatRetention(0, true)).toBe("0 days");
+    expect(formatRetention(30, false)).toBe("Removed");
+    expect(formatRetention(undefined, undefined)).toBe("—");
   });
 });
 

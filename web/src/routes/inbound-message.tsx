@@ -12,7 +12,7 @@ import { Mark, Status } from "@/components/brand/marks";
 import { CurlButton, ErrorState, Loading, PageHead, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
-import { formatBytes, formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
 import { mimeLines } from "@/lib/mime";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
@@ -305,6 +305,8 @@ export default function InboundMessage() {
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
             <dt>Route</dt>
             <dd>{m.route ?? <span className="subtle">none yet</span>}</dd>
+            <dt>Raw retention</dt>
+            <dd className="tabular">{formatRetention(m.raw_retention_days, m.raw_present)}</dd>
             <dt>Checks</dt>
             <dd>
               <Status status={m.auth.spf === "pass" && m.auth.dkim === "pass" && m.auth.dmarc === "pass" ? "pass" : "softfail"}>
