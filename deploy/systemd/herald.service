@@ -1,0 +1,22 @@
+[Unit]
+Description=Herald email platform
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=herald
+Group=herald
+EnvironmentFile=/etc/herald.env
+ExecStart=/usr/local/bin/herald serve
+ExecStartPre=/usr/local/bin/herald migrate up
+Restart=on-failure
+RestartSec=2s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=
+
+[Install]
+WantedBy=multi-user.target
