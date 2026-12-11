@@ -436,6 +436,98 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound sources in this project, without their secrets
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+         */
+        get: operations["listInboundSources"];
+        put?: never;
+        /**
+         * Create an inbound source
+         * @description Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         */
+        post: operations["createInboundSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One inbound source, without its secrets
+         * @description Requires the `read` scope. Unknown and foreign-project ids are `404`.
+         */
+        get: operations["getInboundSource"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an inbound source
+         * @description Requires the `admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
+         */
+        delete: operations["deleteInboundSource"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an inbound source
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets; sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         */
+        patch: operations["updateInboundSource"];
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace a push source's token
+         * @description Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+         */
+        post: operations["rotateInboundSourceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push a raw message through one push source
+         * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
+         */
+        post: operations["pushToInboundSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -668,6 +760,68 @@ export interface components {
         CreateApiKeyResponse: components["schemas"]["ApiKey"] & {
             /** @description Shown once */
             key: string;
+        };
+        /** @enum {string} */
+        InboundSourceType: "push" | "smtp" | "provider" | "imap";
+        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned. */
+        InboundSourceCredentials: {
+            password?: string;
+            api_key?: string;
+            signing_secret?: string;
+        };
+        InboundSource: {
+            id: string;
+            name: string;
+            type: components["schemas"]["InboundSourceType"];
+            domain_id?: string | null;
+            enabled: boolean;
+            host?: string | null;
+            port?: number | null;
+            username?: string | null;
+            credentials_set: boolean;
+            /** @description Display prefix of a push source's token; the token itself is never returned after creation or rotation */
+            token_prefix?: string | null;
+            /** @description The transport's resume position */
+            cursor: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InboundSourceList: {
+            data: components["schemas"]["InboundSource"][];
+        };
+        CreateInboundSourceRequest: {
+            name: string;
+            type: components["schemas"]["InboundSourceType"];
+            domain_id?: string;
+            enabled?: boolean;
+            host?: string;
+            port?: number;
+            username?: string;
+            credentials?: components["schemas"]["InboundSourceCredentials"];
+        };
+        CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
+            /** @description A push source's token */
+            token: string | null;
+        };
+        UpdateInboundSourceRequest: {
+            name?: string;
+            type?: components["schemas"]["InboundSourceType"];
+            /** @description Empty string unbinds the source from its domain */
+            domain_id?: string;
+            enabled?: boolean;
+            host?: string;
+            port?: number;
+            username?: string;
+            credentials?: components["schemas"]["InboundSourceCredentials"];
+        };
+        InboundSourceTokenResponse: {
+            /** @description Shown once */
+            token: string;
+            token_prefix: string;
         };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
@@ -1730,6 +1884,192 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listInboundSources: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSourceList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; a push source's `token` is shown only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateInboundSourceResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSource"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInboundSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSource"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rotateInboundSourceToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSourceTokenResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pushToInboundSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "message/rfc822": string;
+                "application/json": components["schemas"]["AcceptInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptInboundResponse"];
+                };
             };
             default: components["responses"]["Error"];
         };
