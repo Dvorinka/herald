@@ -367,7 +367,7 @@ below are post-merge verification (docs-only operator run, Resend swap
 test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
-- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA
+- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain)
 - [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
 - [x] React app embedded in the Go binary, served at `/`
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
@@ -550,7 +550,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Triggers** | Event → template rules, recent firings | v0.3 |
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
-| **Settings** | Project, members & roles, retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
+| **Settings** | Project, members & roles, account security (password, sessions with sign-in provenance), retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
 | **Sandbox** | Test-mode inbox showing what would have been sent, with clear (stored attachment objects included) | v0.2 |
 | **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |
 

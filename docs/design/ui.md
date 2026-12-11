@@ -687,7 +687,11 @@ follow the chart rules in system.md §3.4.
   delete project.
 - **Members** (v0.2): invite by email with a role, pending invites, change
   role, remove.
-- **Security** (v0.2): the user's password, TOTP 2FA, sessions with revoke;
+- **Security** (v0.2): the user's password (change, which signs out other
+  sessions), TOTP 2FA (enroll, confirm, recovery codes, disable), sessions
+  with revoke and their sign-in provenance (peer IP and user agent; the
+  provenance line is omitted for sessions that predate provenance) — all
+  shipped in the sidebar Security dialog until the Settings screen lands;
   SSO via OIDC in v1.0.
 - **Retention** (v0.2): raw inbound days, outbound body days, with what the
   sweeper will remove next.
