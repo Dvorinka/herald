@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 
@@ -62,6 +63,9 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 	out["duplicate_of"] = duplicateOf
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["source"] = m.Source
+	out["pusher_api_key_id"] = m.PusherAPIKeyID
+	out["pusher_api_key_name"] = m.PusherAPIKeyName
+	out["pusher_ip"] = m.PusherIP
 	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
 	partList := []gin.H{}
 	for _, p := range parts {
@@ -87,6 +91,27 @@ func parseRecipientsHeader(v string) []string {
 		}
 	}
 	return out
+}
+
+// pusherKeyID is the api_keys row id behind this push, or "" for a
+// dashboard session (whose synthetic key id is not a key row) — session
+// pushes store no API-key identity.
+func pusherKeyID(c *gin.Context) string {
+	if sessionOf(c).ID != "" {
+		return ""
+	}
+	return keyOf(c).ID
+}
+
+// pusherIP is the TCP peer this push arrived from. RemoteAddr is the
+// address herald accepted the connection from; forwarded headers are
+// never trusted for this fact, so behind a proxy it names the proxy.
+func pusherIP(c *gin.Context) string {
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err != nil || net.ParseIP(host) == nil {
+		return ""
+	}
+	return host
 }
 
 // acceptInbound is push transport v0.1. Its important property is invisible:
@@ -141,7 +166,7 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw)
+	m, duplicate, err := inbound.AcceptPushed(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw, pusherKeyID(c), pusherIP(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")

@@ -2500,6 +2500,27 @@ components:
               description: The canonical inbound message when this row is a stored shifted duplicate copy
             sha256: { type: string, description: Of the stored raw message }
             source: { type: string, description: "The inbound source that accepted the message (push for the HTTPS push transport)", examples: [push] }
+            pusher_api_key_id:
+              type: [string, "null"]
+              description: >-
+                Id of the API key that pushed this message, or null when the
+                push carried no API-key identity (a dashboard session, a
+                transport without a key, or a row stored before this field
+                existed). A byte-identical retry returns the existing row, so
+                the first pusher stands.
+            pusher_api_key_name:
+              type: [string, "null"]
+              description: >-
+                Display name of that API key, resolved at read time. Keys
+                are revoked, never deleted, so the name stays available
+                after revocation. Null whenever pusher_api_key_id is null.
+            pusher_ip:
+              type: [string, "null"]
+              description: >-
+                IP address of the TCP peer that pushed this message, as seen
+                by herald. Null for non-HTTP transports and rows stored
+                before this field existed. Behind a proxy this is the
+                proxy's address, not the original client's.
             auth:
               type: object
               required: [spf, dkim, dmarc]

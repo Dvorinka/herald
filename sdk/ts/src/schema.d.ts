@@ -1470,6 +1470,12 @@ export interface components {
              * @example push
              */
             source?: string;
+            /** @description Id of the API key that pushed this message, or null when the push carried no API-key identity (a dashboard session, a transport without a key, or a row stored before this field existed). A byte-identical retry returns the existing row, so the first pusher stands. */
+            pusher_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever pusher_api_key_id is null. */
+            pusher_api_key_name?: string | null;
+            /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
+            pusher_ip?: string | null;
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
