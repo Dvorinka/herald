@@ -1,0 +1,371 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/render"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+const maxTemplatePartBytes = 1 << 20 // 1 MiB per subject-adjacent body part
+
+type createTemplateRequest struct {
+	Name    string  `json:"name"`
+	Subject string  `json:"subject"`
+	HTML    *string `json:"html"`
+	Text    *string `json:"text"`
+}
+
+type updateTemplateRequest struct {
+	Subject *string `json:"subject"`
+	HTML    *string `json:"html"`
+	Text    *string `json:"text"`
+}
+
+type previewTemplateRequest struct {
+	Variables map[string]string `json:"variables"`
+	Version   int               `json:"version"`
+}
+
+type testSendTemplateRequest struct {
+	From      string            `json:"from"`
+	To        []string          `json:"to"`
+	CC        []string          `json:"cc"`
+	BCC       []string          `json:"bcc"`
+	ReplyTo   *string           `json:"reply_to"`
+	Headers   map[string]string `json:"headers"`
+	Tags      map[string]string `json:"tags"`
+	Variables map[string]string `json:"variables"`
+	Version   int               `json:"version"`
+}
+
+func templateVariablesJSON(names []string) []string {
+	if names == nil {
+		return []string{}
+	}
+	return names
+}
+
+func templateSummaryJSON(t store.Template) gin.H {
+	return gin.H{
+		"id": t.ID, "name": t.Name, "version": t.Version, "subject": t.Subject,
+		"variables":  templateVariablesJSON(t.Variables),
+		"created_at": t.CreatedAt, "updated_at": t.UpdatedAt,
+	}
+}
+
+func templateJSON(t store.Template) gin.H {
+	out := templateSummaryJSON(t)
+	out["html"] = t.HTML
+	out["text"] = t.Text
+	return out
+}
+
+func templateVersionJSON(v store.TemplateVersion) gin.H {
+	return gin.H{
+		"version": v.Version, "subject": v.Subject, "html": v.HTML, "text": v.Text,
+		"variables": templateVariablesJSON(v.Variables), "created_at": v.CreatedAt,
+	}
+}
+
+// validateVariables caps and shape-checks the client-supplied variable map.
+// It returns the error message, or "" when the map is usable.
+func validateVariables(vars map[string]string) string {
+	if len(vars) > 100 {
+		return "variables may have at most 100 entries."
+	}
+	for name := range vars {
+		if !render.Name(name) {
+			return "Variable names must match [A-Za-z_][A-Za-z0-9_]* and be at most 64 characters."
+		}
+	}
+	return ""
+}
+
+func validTemplateSubject(subject string) bool {
+	return strings.TrimSpace(subject) != "" && len(subject) <= 998 && !strings.ContainsAny(subject, "\r\n")
+}
+
+func templatePartTooLarge(parts ...*string) bool {
+	for _, p := range parts {
+		if p != nil && len(*p) > maxTemplatePartBytes {
+			return true
+		}
+	}
+	return false
+}
+
+func (h *handlers) createTemplate(c *gin.Context) {
+	var req createTemplateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid template JSON.")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if n := utf8.RuneCountInString(name); n < 1 || n > 120 {
+		fail(c, http.StatusBadRequest, "invalid_request", "name must be 1 to 120 characters.")
+		return
+	}
+	subject := strings.TrimSpace(req.Subject)
+	if !validTemplateSubject(subject) {
+		fail(c, http.StatusBadRequest, "invalid_request", "subject is required, one line, at most 998 characters.")
+		return
+	}
+	if (req.HTML == nil || *req.HTML == "") && (req.Text == nil || *req.Text == "") {
+		fail(c, http.StatusBadRequest, "invalid_template", "Send html, text, or both.")
+		return
+	}
+	if templatePartTooLarge(req.HTML, req.Text) {
+		fail(c, http.StatusBadRequest, "invalid_request", "html and text may each be at most 1 MiB.")
+		return
+	}
+	if err := render.Validate(&subject, req.HTML, req.Text); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.")
+		return
+	}
+	t, err := h.store.CreateTemplate(c.Request.Context(), keyOf(c).ProjectID, name, subject, req.HTML, req.Text)
+	if errors.Is(err, store.ErrExists) {
+		fail(c, http.StatusConflict, "template_exists", "A template with that name already exists in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "create template", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the template. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusCreated, templateJSON(t))
+}
+
+func (h *handlers) listTemplates(c *gin.Context) {
+	items, err := h.store.ListTemplates(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "list templates", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list templates. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, t := range items {
+		data = append(data, templateSummaryJSON(t))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+func (h *handlers) getTemplate(c *gin.Context) {
+	t, err := h.store.GetTemplate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get template", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the template. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, templateJSON(t))
+}
+
+func (h *handlers) updateTemplate(c *gin.Context) {
+	var req updateTemplateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid template JSON.")
+		return
+	}
+	if req.Subject == nil && req.HTML == nil && req.Text == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of subject, html or text.")
+		return
+	}
+	if req.Subject != nil {
+		trimmed := strings.TrimSpace(*req.Subject)
+		if !validTemplateSubject(trimmed) {
+			fail(c, http.StatusBadRequest, "invalid_request", "subject must be one line, at most 998 characters, and not empty.")
+			return
+		}
+		req.Subject = &trimmed
+	}
+	if templatePartTooLarge(req.HTML, req.Text) {
+		fail(c, http.StatusBadRequest, "invalid_request", "html and text may each be at most 1 MiB.")
+		return
+	}
+	if err := render.Validate(req.Subject, req.HTML, req.Text); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_template", "The subject or a body contains a malformed {{placeholder}}.")
+		return
+	}
+	t, err := h.store.UpdateTemplate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.Subject, req.HTML, req.Text)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrInvalidTemplate) {
+		fail(c, http.StatusBadRequest, "invalid_template", "The update would leave the template without a subject or any body. Send html, text, or both.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "update template", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the template. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, templateJSON(t))
+}
+
+func (h *handlers) deleteTemplate(c *gin.Context) {
+	err := h.store.DeleteTemplate(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "delete template", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the template. Try again shortly.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) listTemplateVersions(c *gin.Context) {
+	versions, err := h.store.ListTemplateVersions(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "list template versions", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list template versions. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, v := range versions {
+		data = append(data, templateVersionJSON(v))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+type templateSource struct {
+	Subject string
+	HTML    *string
+	Text    *string
+	Version int
+}
+
+// templateSource resolves the current version (version 0) or a pinned one,
+// writing the failure response itself. ok=false means stop.
+func (h *handlers) templateSource(c *gin.Context, projectID, templateID string, version int) (templateSource, bool) {
+	src, rerr := h.templateSourceCtx(c.Request.Context(), projectID, templateID, version)
+	if rerr != nil {
+		fail(c, rerr.status, rerr.code, rerr.msg)
+		return templateSource{}, false
+	}
+	return src, true
+}
+
+// templateSourceCtx is templateSource without an HTTP response: the shared
+// send path (emails.go queueEmail) serves both /v1 and /resend/*, so it
+// maps the returned requestError onto its own caller's error envelope.
+func (h *handlers) templateSourceCtx(ctx context.Context, projectID, templateID string, version int) (templateSource, *requestError) {
+	if version > 0 {
+		v, err := h.store.GetTemplateVersion(ctx, projectID, templateID, version)
+		if errors.Is(err, store.ErrNotFound) {
+			return templateSource{}, &requestError{status: http.StatusNotFound, code: "not_found", msg: "There is no such version of that template in this project."}
+		}
+		if err != nil {
+			h.log.ErrorContext(ctx, "get template version", "error", err)
+			return templateSource{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the template. Try again shortly."}
+		}
+		return templateSource{Subject: v.Subject, HTML: v.HTML, Text: v.Text, Version: v.Version}, nil
+	}
+	t, err := h.store.GetTemplate(ctx, projectID, templateID)
+	if errors.Is(err, store.ErrNotFound) {
+		return templateSource{}, &requestError{status: http.StatusNotFound, code: "not_found", msg: "There is no template with that id in this project."}
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "get template", "error", err)
+		return templateSource{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the template. Try again shortly."}
+	}
+	return templateSource{Subject: t.Subject, HTML: t.HTML, Text: t.Text, Version: t.Version}, nil
+}
+
+// renderRequestError maps a render error onto the caller's error envelope.
+// Nil means the render succeeded.
+func (h *handlers) renderRequestError(ctx context.Context, err error) *requestError {
+	if err == nil {
+		return nil
+	}
+	var missing *render.MissingError
+	if errors.As(err, &missing) {
+		return badRequest("missing_variables", "Send values for: "+strings.Join(missing.Names, ", ")+".")
+	}
+	if errors.Is(err, render.ErrMalformed) {
+		return badRequest("invalid_template", "The template contains a malformed {{placeholder}}.")
+	}
+	h.log.ErrorContext(ctx, "render template", "error", err)
+	return &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not render the template. Try again shortly."}
+}
+
+// failRender maps a render error to its client response. It reports whether
+// the caller should stop.
+func (h *handlers) failRender(c *gin.Context, err error) bool {
+	if rerr := h.renderRequestError(c.Request.Context(), err); rerr != nil {
+		fail(c, rerr.status, rerr.code, rerr.msg)
+		return true
+	}
+	return false
+}
+
+func (h *handlers) previewTemplate(c *gin.Context) {
+	var req previewTemplateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid preview JSON.")
+		return
+	}
+	if req.Version < 0 {
+		fail(c, http.StatusBadRequest, "invalid_request", "version must be a positive version number.")
+		return
+	}
+	if msg := validateVariables(req.Variables); msg != "" {
+		fail(c, http.StatusBadRequest, "invalid_variables", msg)
+		return
+	}
+	src, ok := h.templateSource(c, keyOf(c).ProjectID, c.Param("id"), req.Version)
+	if !ok {
+		return
+	}
+	rendered, err := render.Render(render.Input{Subject: src.Subject, HTML: src.HTML, Text: src.Text}, req.Variables)
+	if h.failRender(c, err) {
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"subject": rendered.Subject, "html": rendered.HTML, "text": rendered.Text,
+		"variables": templateVariablesJSON(rendered.Variables),
+	})
+}
+
+func (h *handlers) testSendTemplate(c *gin.Context) {
+	var body testSendTemplateRequest
+	if err := c.ShouldBindJSON(&body); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid test-send JSON.")
+		return
+	}
+	req := sendEmailRequest{
+		From: body.From, To: body.To, CC: body.CC, BCC: body.BCC,
+		ReplyTo: body.ReplyTo, Headers: body.Headers, Tags: body.Tags,
+		TemplateID: c.Param("id"), TemplateVersion: body.Version, Variables: body.Variables,
+	}
+	h.queueAndRespond(c, req, "")
+}
+
+func (h *handlers) registerTemplateRoutes(v1 *gin.RouterGroup) {
+	v1.POST("/templates", need(apikey.Admin), h.createTemplate)
+	v1.GET("/templates", need(apikey.Read), h.listTemplates)
+	v1.GET("/templates/:id", need(apikey.Read), h.getTemplate)
+	v1.PATCH("/templates/:id", need(apikey.Admin), h.updateTemplate)
+	v1.DELETE("/templates/:id", need(apikey.Admin), h.deleteTemplate)
+	v1.GET("/templates/:id/versions", need(apikey.Read), h.listTemplateVersions)
+	v1.POST("/templates/:id/preview", need(apikey.Read), h.previewTemplate)
+	v1.POST("/templates/:id/test-send", need(apikey.Send), h.testSendTemplate)
+}

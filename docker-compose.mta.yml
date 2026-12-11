@@ -1,0 +1,31 @@
+# Local MTA profile: herald hands signed mail to a bundled Postfix, which
+# delivers directly to recipient MX servers. See docs/local-mta.md.
+#   HERALD_MTA_HOSTNAME=mail.example.com docker compose -f docker-compose.yml -f docker-compose.mta.yml --profile mta up --build
+# Port 25 tcp/udp outbound must be reachable from the host; most cloud
+# providers block it by default (ask for it to be opened, or use SES).
+services:
+  mta:
+    build: ./deploy/mta
+    profiles: ["mta"]
+    hostname: ${HERALD_MTA_HOSTNAME:-mail.example.com}
+    environment:
+      HERALD_MTA_HOSTNAME: ${HERALD_MTA_HOSTNAME:-mail.example.com}
+    # Deliberately no host ports: only the api container may reach port 25,
+    # and only from the Compose network (see deploy/mta/main.cf.tmpl).
+    healthcheck:
+      test: ["CMD-SHELL", "postfix status >/dev/null 2>&1 || test -f /var/spool/postfix/pid/master.pid"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  api:
+    environment:
+      HERALD_OUTBOUND_PROVIDER: smtp
+      HERALD_SMTP_HOST: mta
+      HERALD_SMTP_PORT: "25"
+      HERALD_SMTP_SECURITY: none
+      HERALD_SMTP_USERNAME: ""
+      HERALD_SMTP_PASSWORD: ""
+    depends_on:
+      mta:
+        condition: service_started

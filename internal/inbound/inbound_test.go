@@ -22,7 +22,7 @@ func TestExactRetryCompletesUnprocessedStoredMessage(t *testing.T) {
 	raw := []byte("From: sender@example.com\r\nTo: recipient@example.com\r\nMessage-ID: <retry@example.com>\r\n\r\nbody\r\n")
 	parsed := Parse(raw)
 	sha := sha256.Sum256(raw)
-	stored, duplicate, err := st.StoreInboundRaw(ctx, project.ID, "push", []string{"recipient@example.com"}, raw, sha[:], DedupeHash(raw), parsed.MessageID)
+	stored, duplicate, err := st.StoreInboundRaw(ctx, project.ID, "push", []string{"recipient@example.com"}, raw, sha[:], DedupeHash(raw), parsed.MessageID, "", "")
 	if err != nil || duplicate || stored.Status != "received" {
 		t.Fatalf("stored message=%+v duplicate=%v err=%v", stored, duplicate, err)
 	}

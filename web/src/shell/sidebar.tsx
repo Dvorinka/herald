@@ -2,11 +2,12 @@ import { ChevronsUpDown, Search } from "lucide-react";
 import { LayoutGroup, motion } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
-import { useHealth, useInboundList, useMe, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys, useDomains, useHealth, useInboundList, useMe, useWebhookEndpoints } from "@/api/queries";
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { springLayout } from "@/lib/motion";
+import { setupSteps } from "@/lib/setup-checklist";
 import { useProject } from "@/lib/project";
 
 import { NAV } from "./nav";
@@ -66,6 +67,32 @@ function Counts({ k }: { k: string }) {
   return null;
 }
 
+// ui.md 4.1 step 4: while setup is unfinished, the Overview item carries the
+// number of steps left, derived with the same inputs as the Overview
+// checklist (#90). One component, so the four list queries mount once in the
+// shell (react-query dedupes them against the Overview's own hooks).
+function SetupCounter() {
+  const project = useProject();
+  const domains = useDomains();
+  const apiKeys = useApiKeys();
+  const endpoints = useWebhookEndpoints();
+  const inbound = useInboundList();
+  const steps = setupSteps(project, {
+    domains: domains.data?.data,
+    apiKeys: apiKeys.isError ? null : apiKeys.data?.data,
+    endpoints: endpoints.data?.data,
+    inboundReceived: inbound.data?.pages[0]?.data.length,
+  });
+  const left = steps?.filter((s) => !s.done).length ?? 0;
+  if (left === 0) return null;
+  return (
+    <span className="count" data-testid="setup-counter">
+      <Mark status="pending" label={`${left} setup ${left === 1 ? "step" : "steps"} left`} />
+      {left}
+    </span>
+  );
+}
+
 function Health() {
   const h = useHealth();
   if (!h.data) return <div className="health"><span className="subtle">Checking workers</span></div>;
@@ -111,7 +138,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
                     <it.icon size={17} strokeWidth={1.5} />
                     <span>{it.label}</span>
-                    <Counts k={it.key} />
+                    {it.key === "overview" ? <SetupCounter /> : <Counts k={it.key} />}
                   </>
                 )}
               </NavLink>

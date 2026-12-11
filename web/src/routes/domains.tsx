@@ -1,15 +1,18 @@
+import { useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
-import { useState } from "react";
-import { Link, Navigate, useNavigate, useParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDomainRecords, useDomains, useProviders, useUpdateDomainProvider } from "@/api/queries";
+import { useDeleteDomain, useDomainRecords, useDomains, useProviders, useUpdateDomainProvider } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { outstanding } from "@/lib/dns";
 import { useProject } from "@/lib/project";
 
@@ -128,6 +131,92 @@ function DomainProvider({ d }: { d: Domain }) {
         </p>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
       </div>
+/** Delete domain behind a typed confirmation (ui.md 2.7 and 3.5). */
+function DeleteDomain({ d }: { d: Domain }) {
+  const project = useProject();
+  const navigate = useNavigate();
+  const del = useDeleteDomain();
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await del.mutateAsync(d.id);
+      setOpen(false);
+      toast.success("Domain deleted", { description: d.name });
+      void navigate(`/p/${project}/domains`);
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+    }
+  };
+
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>Delete domain</h2>
+      </div>
+      <p className="subtle text-sm">
+        Removing {d.name} deletes its DNS verification state and herald DKIM key. Mail already sent from it keeps its
+        history.
+      </p>
+      <div className="mt-4">
+        <Button
+          variant="danger"
+          data-testid="delete-domain"
+          onClick={() => {
+            setTyped("");
+            setError(null);
+            setOpen(true);
+          }}
+        >
+          Delete domain
+        </Button>
+      </div>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-domain-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Delete {d.name}?</DialogTitle>
+            <DialogDescription>
+              This cannot be undone. The name can be added again afterwards, with a fresh DKIM key.
+            </DialogDescription>
+          </DialogHeader>
+          <form className="grid gap-4" id="delete-domain-form" onSubmit={(e) => void submit(e)}>
+            <div className="field">
+              <Label htmlFor="dd-confirm">Type {d.name} to confirm</Label>
+              <Input
+                id="dd-confirm"
+                autoComplete="off"
+                spellCheck={false}
+                value={typed}
+                onChange={(e) => setTyped(e.target.value)}
+                data-testid="delete-domain-confirm"
+              />
+            </div>
+            {error && (
+              <p className="text-sm text-gules-text" role="alert">
+                {error}
+              </p>
+            )}
+          </form>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              form="delete-domain-form"
+              variant="danger"
+              disabled={typed !== d.name || del.isPending}
+              data-testid="delete-domain-submit"
+            >
+              Delete domain
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
@@ -138,14 +227,24 @@ export default function Domains() {
   const navigate = useNavigate();
   const domains = useDomains();
   const records = useDomainRecords(id);
+  const [params, setParams] = useSearchParams();
+  const q = (params.get("q") ?? "").toLowerCase();
   const list = domains.data?.data ?? [];
+  const shown = q ? list.filter((d) => d.name.toLowerCase().includes(q)) : list;
   const setup = () => void navigate(`/p/${project}/setup`);
 
   if (domains.isError) return <ErrorState error={domains.error} retry={() => void domains.refetch()} />;
   if (!domains.data) return <Loading rows={4} />;
-  if (!id && list.length > 0) {
+  if (q && shown.length === 0 && !id) {
+    return (
+      <Empty title="No domains match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
+        Nothing matching “{params.get("q")}”. Widen the filter to see every domain in this project.
+      </Empty>
+    );
+  }
+  if (!id && shown.length > 0) {
     // Open the domain that needs attention first.
-    const first = list.find((d) => d.status !== "verified") ?? list[0];
+    const first = shown.find((d) => d.status !== "verified") ?? shown[0];
     if (first) return <Navigate to={first.id} replace />;
   }
   // The verify call keeps the list fresh; the records response carries the newest copy.
@@ -161,7 +260,7 @@ export default function Domains() {
       ) : (
         <>
           <nav className="switcher" aria-label="Domains">
-            {list.map((x) => (
+            {shown.map((x) => (
               <button key={x.id} type="button" className="chip" aria-pressed={x.id === id} onClick={() => void navigate(`/p/${project}/domains/${x.id}`, { replace: true })} data-testid="domain-chip">
                 <Mark status={x.status} label="" />
                 {x.name}
@@ -191,6 +290,7 @@ export default function Domains() {
                 </div>
                 <DnsRecords records={records.data.records} />
               </section>
+              <DeleteDomain d={d} />
             </>
           )}
         </>

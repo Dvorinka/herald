@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import { stores } from "../../mock/data";
+import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
+import { retentionBody, retentionInvalid } from "./settings";
+import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import {
@@ -15,7 +17,9 @@ import {
   updateInboundSourceBody,
   updateProviderBody,
 } from "./providers";
+import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
+import { eventTypeParam } from "./events";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -121,6 +125,71 @@ describe("inboundSources", () => {
     const bound = { ...push, domain_id: "dom_9" };
     const pushForm = { ...emptyInboundSourceForm, name: bound.name, type: "push" as const, enabled: bound.enabled };
     expect(updateInboundSourceBody(bound, pushForm)).toEqual({ domain_id: "" });
+describe("templates", () => {
+  it("lists variables in first-use order across subject, html and text", () => {
+    expect(templateVariableNames(["Hi {{name}}", "{{amount}} and {{ name }}", "{{{link}}} {{amount}}"])).toEqual(["name", "amount", "link"]);
+  });
+
+  it("escapes double braces in html, inserts triple braces and text parts raw", () => {
+    const out = renderTemplateParts(
+      { subject: "Hi {{name}}", html: "<p>{{name}} {{{html}}}</p>", text: "Hi {{name}} {{{html}}}" },
+      { name: "<Ada & Co>", html: "<b>raw</b>" },
+    );
+    expect(out.subject).toBe("Hi <Ada & Co>");
+    expect(out.html).toBe("<p>&lt;Ada &amp; Co&gt; <b>raw</b></p>");
+    expect(out.text).toBe("Hi <Ada & Co> <b>raw</b>");
+    expect(out.variables).toEqual(["name", "html"]);
+  });
+
+  it("names every missing variable", () => {
+    try {
+      renderTemplateParts({ subject: "{{a}}", html: "{{b}} {{a}}", text: null }, { a: "1" });
+      throw new Error("render should have failed");
+    } catch (e) {
+      expect(e).toBeInstanceOf(MissingVariables);
+      expect(e).toMatchObject({ names: ["b"] });
+    }
+  });
+
+  it("rejects stray braces as malformed", () => {
+    expect(malformedTemplate(["total: {{ amount"])).toBe(true);
+    expect(malformedTemplate(["{{{unclosed}}"])).toBe(true);
+    expect(malformedTemplate(["{{ fine }} and {{{raw}}}"])).toBe(false);
+  });
+
+  it("seeds the invoice template at version 2 with its variables", () => {
+    const t = acme.templates.find((x) => x.name === "invoice-ready");
+    if (!t) throw new Error("invoice template missing");
+    expect(t.versions.map((v) => v.version)).toEqual([2, 1]);
+    expect(t.versions[0]?.variables).toEqual(["invoice", "amount_due", "due_date"]);
+    const cur = t.versions[0];
+    if (!cur) throw new Error("current version missing");
+    const out = renderTemplateParts(cur, { invoice: "INV-2026-0142", amount_due: "1,240.00 EUR", due_date: "20 December 2026" });
+    expect(out.subject).toBe("Your invoice INV-2026-0142 is ready");
+    expect(out.html).toContain("1,240.00 EUR");
+  });
+});
+
+describe("projects", () => {
+  it("accepts the API slug shape and refuses the rest", () => {
+    expect(slugValid("northwind")).toBe(true);
+    expect(slugValid("a")).toBe(true);
+    expect(slugValid("Acme")).toBe(false);
+    expect(slugValid("-acme")).toBe(false);
+    expect(slugValid("acme-")).toBe(false);
+    expect(slugValid("acme_shop")).toBe(false);
+    expect(slugValid("")).toBe(false);
+  });
+  it("blocks deleting the current project and the last one", () => {
+    expect(deleteBlock("acme-billing", "acme-billing", 3)).toContain("project you are in");
+    expect(deleteBlock("northwind", "acme-billing", 1)).toContain("last project");
+    expect(deleteBlock("northwind", "acme-billing", 2)).toBeNull();
+  });
+  it("requires typing the exact project name to delete it (ui.md 2.7)", () => {
+    expect(confirmMatches("Temp Company", "Temp Company")).toBe(true);
+    expect(confirmMatches("temp company", "Temp Company")).toBe(false);
+    expect(confirmMatches("Temp Company ", "Temp Company")).toBe(false);
+    expect(confirmMatches("", "Temp Company")).toBe(false);
   });
 });
 
@@ -145,5 +214,33 @@ describe("webhook devices", () => {
     expect(ticks.at(-1)?.tincture).toBe("gules");
     expect(ticks.at(-2)?.tincture).toBe("vert");
     expect(ticks.at(-3)?.tincture).toBe("none");
+  });
+});
+
+describe("retentionBody", () => {
+  const cur = { inbound_days: 90, outbound_days: 30 };
+  it("sends only the field that changed", () => {
+    expect(retentionBody(cur, "90", "45")).toEqual({ outbound_days: 45 });
+    expect(retentionBody(cur, "7", "30")).toEqual({ inbound_days: 7 });
+    expect(retentionBody(cur, "0", "0")).toEqual({ inbound_days: 0, outbound_days: 0 });
+  });
+  it("is null when nothing changed or a value is not a whole day count in range", () => {
+    expect(retentionBody(cur, "90", "30")).toBeNull();
+    expect(retentionBody(cur, "90", "-1")).toBeNull();
+    expect(retentionBody(cur, "1.5", "30")).toBeNull();
+    expect(retentionBody(cur, "36501", "30")).toBeNull();
+    expect(retentionBody(cur, "", "30")).toBeNull();
+    expect(retentionInvalid("90", "30")).toBe(false);
+    expect(retentionInvalid("abc", "30")).toBe(true);
+  });
+});
+
+describe("eventTypeParam", () => {
+  it("keeps an offered facet and drops anything else to all events", () => {
+    expect(eventTypeParam("email.*")).toBe("email.*");
+    expect(eventTypeParam("")).toBe("");
+    expect(eventTypeParam(null)).toBe("");
+    expect(eventTypeParam("inbound.failed")).toBe("");
+    expect(eventTypeParam("bogus")).toBe("");
   });
 });

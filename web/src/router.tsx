@@ -12,7 +12,12 @@ const Inbound = lazy(() => import("@/routes/inbound"));
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Providers = lazy(() => import("@/routes/providers"));
+const Projects = lazy(() => import("@/routes/projects"));
+const ApiKeys = lazy(() => import("@/routes/api-keys"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
+const Settings = lazy(() => import("@/routes/settings"));
+const EventLog = lazy(() => import("@/routes/events"));
+const Templates = lazy(() => import("@/routes/templates"));
 const Setup = lazy(() => import("@/routes/setup"));
 
 /** "/" opens the first project the user can see. */
@@ -66,8 +71,15 @@ export const router = createBrowserRouter([
           { path: "domains/:id", element: <Domains /> },
           { path: "providers", element: <Providers /> },
           { path: "providers/:id", element: <Providers /> },
+          { path: "api-keys", element: <ApiKeys /> },
           { path: "webhooks", element: <Webhooks /> },
           { path: "webhooks/:id", element: <Webhooks /> },
+          { path: "settings", element: <Settings /> },
+          { path: "events", element: <EventLog /> },
+          { path: "projects", element: <Projects /> },
+          { path: "projects/:slug", element: <Projects /> },
+          { path: "templates", element: <Templates /> },
+          { path: "templates/:id", element: <Templates /> },
           { path: "*", element: <NotFound /> },
         ],
       },
