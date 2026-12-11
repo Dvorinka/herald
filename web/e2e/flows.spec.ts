@@ -40,6 +40,8 @@ test("the sandbox refuses to show test mail in Live mode", async ({ page }) => {
   await expect(page.getByTestId("sandbox-list")).toHaveCount(0);
   await page.getByRole("button", { name: "Switch to Test" }).click();
   await expect(page.getByTestId("sandbox-list")).toBeVisible();
+});
+
 test("create, edit and delete a provider; an in-use provider refuses to delete", async ({ page }) => {
   const name = `E2E relay ${Date.now().toString(36)}`;
   await page.goto(`${P}/providers`);

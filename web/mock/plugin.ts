@@ -252,10 +252,6 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (mode !== undefined && mode !== "live" && mode !== "test") throw new HttpError(400, "invalid_request", "mode must be live or test.");
   // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
   return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode: (mode as S["Mode"] | undefined) ?? "live" };
-  const modeRaw = field(v, "mode");
-  const mode: S["Mode"] = modeRaw === "test" ? "test" : "live";
-  // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
-  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode };
 }
 
 function validEventFilter(v: string) {
