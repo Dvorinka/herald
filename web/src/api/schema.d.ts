@@ -1884,6 +1884,12 @@ export interface components {
             delivered_count: number;
             bounced_count: number;
             complained_count: number;
+            /** @description Recipients who now hold an explicit unsubscribed row for any topic. */
+            unsubscribed_count: number;
+            /** @description Human (non-bot) email.opened events across this broadcast's sends. */
+            opened_count: number;
+            /** @description Human (non-bot) email.clicked events across this broadcast's sends. */
+            clicked_count: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */

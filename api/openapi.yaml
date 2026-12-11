@@ -3071,7 +3071,7 @@ components:
 
     Broadcast:
       type: object
-      required: [id, name, template_id, from, status, recipient_count, suppressed_count, failed_count, pending_count, sent_count, delivered_count, bounced_count, complained_count, created_at, updated_at]
+      required: [id, name, template_id, from, status, recipient_count, suppressed_count, failed_count, pending_count, sent_count, delivered_count, bounced_count, complained_count, unsubscribed_count, opened_count, clicked_count, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -3089,6 +3089,9 @@ components:
         delivered_count: { type: integer, minimum: 0 }
         bounced_count: { type: integer, minimum: 0 }
         complained_count: { type: integer, minimum: 0 }
+        unsubscribed_count: { type: integer, minimum: 0, description: Recipients who now hold an explicit unsubscribed row for any topic. }
+        opened_count: { type: integer, minimum: 0, description: Human (non-bot) email.opened events across this broadcast's sends. }
+        clicked_count: { type: integer, minimum: 0, description: Human (non-bot) email.clicked events across this broadcast's sends. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
