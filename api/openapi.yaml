@@ -1739,24 +1739,26 @@ components:
       properties:
         user:
           type: object
-          required: [id, name, email]
+          required: [id, name, email, created_at]
           properties:
             id: { type: string }
             name: { type: string }
             email: { type: string, format: email }
+            created_at: { type: string, format: date-time, description: When the account was created. }
         projects:
           type: array
           items: { $ref: "#/components/schemas/Project" }
 
     Project:
       type: object
-      required: [id, slug, name, role, domains]
+      required: [id, slug, name, role, domains, created_at]
       properties:
         id: { type: string }
         slug: { type: string }
         name: { type: string }
         role: { type: string, enum: [owner, admin, developer, viewer] }
         domains: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time, description: When the project was created. }
 
     InstanceHealth:
       type: object

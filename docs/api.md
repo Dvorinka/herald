@@ -56,6 +56,8 @@ no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
 ordinary `401 unauthorized`, so the first-run UI knows to offer account
 creation instead of login.
 
+`GET /v1/me` carries the stored `created_at` on the user and on each project membership.
+
 Successful bootstrap and login responses return the `GET /v1/me` shape and set
 two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
 (`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can

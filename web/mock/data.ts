@@ -52,7 +52,7 @@ export interface ProjectStore {
 }
 
 export const me: S["Me"] = {
-  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com" },
+  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com", created_at: "2026-05-20T12:00:00Z" },
   projects: [],
 };
 
@@ -738,7 +738,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
 }
 
 function seedAcme(): ProjectStore {
-  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 });
+  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: "2026-05-24T12:00:00Z" });
   seedEmails(s);
   seedInbound(s);
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
@@ -755,7 +755,7 @@ function seedAcme(): ProjectStore {
 }
 
 export const stores = new Map<string, ProjectStore>();
-for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 })]) {
+for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0, created_at: "2026-11-02T12:00:00Z" })]) {
   stores.set(s.project.slug, s);
   me.projects.push(s.project);
 }
