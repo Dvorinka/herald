@@ -19,6 +19,7 @@ type Domain struct {
 	Sending              bool
 	Receiving            bool
 	Provider             *string
+	ProviderID           *string
 	Region               *string
 	DKIMSelector         string
 	DKIMPrivateEncrypted []byte
@@ -29,21 +30,21 @@ type Domain struct {
 
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
-	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.Region,
+	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.ProviderID, &d.Region,
 		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.CreatedAt)
 	return d, err
 }
 
-const domainColumns = `id, project_id, name, status, sending, receiving, provider, region, dkim_selector,
+const domainColumns = `id, project_id, name, status, sending, receiving, provider, provider_id, region, dkim_selector,
 	dkim_private_encrypted, dkim_public_key, checked_at, created_at`
 
-func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
+func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
-		Provider: provider, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey}
+		Provider: provider, ProviderID: providerID, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO domains (id, project_id, name, provider, region, dkim_private_encrypted, dkim_public_key)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
-		RETURNING created_at`, d.ID, projectID, name, provider, region, privateEncrypted, publicKey,
+		INSERT INTO domains (id, project_id, name, provider, provider_id, region, dkim_private_encrypted, dkim_public_key)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING created_at`, d.ID, projectID, name, provider, providerID, region, privateEncrypted, publicKey,
 	).Scan(&d.CreatedAt)
 	if isUniqueViolation(err) {
 		return Domain{}, ErrExists
@@ -93,6 +94,63 @@ func (s *Store) DomainByName(ctx context.Context, projectID, name string) (Domai
 	return d, nil
 }
 
+// DeleteDomain removes a domain and its key material. Nothing references
+// domains by FK — emails carry the sender address and events keep the id as
+// history — so the only in-use guard is in-flight mail: deleting under a
+// queued, scheduled or sending message would silently drop its DKIM
+// signature (the worker signs by domain lookup at handoff).
+func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var name string
+	err = tx.QueryRow(ctx, `SELECT name FROM domains WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, domainID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock domain: %w", err)
+	}
+	var inFlight int
+	err = tx.QueryRow(ctx, `
+		SELECT count(*) FROM emails
+		WHERE project_id = $1 AND status IN ('scheduled', 'queued', 'sending')
+		  AND lower(regexp_replace(sender, '^.*@([^>@\s]+)>?\s*$', '\1')) = lower($2)`, projectID, name,
+	).Scan(&inFlight)
+	if err != nil {
+		return fmt.Errorf("count in-flight mail: %w", err)
+	}
+	if inFlight > 0 {
+		return ErrInUse
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM domains WHERE id = $1`, domainID); err != nil {
+		return fmt.Errorf("delete domain: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit domain delete: %w", err)
+	}
+	return nil
+}
+
+// ReceivingDomainByName resolves the project that owns inbound mail for an
+// MX recipient domain. If duplicate project rows name the same domain, the
+// oldest row wins deterministically; a later duplicate cannot redirect mail.
+func (s *Store) ReceivingDomainByName(ctx context.Context, name string) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `
+		SELECT `+domainColumns+` FROM domains
+		WHERE lower(name) = lower($1) AND receiving
+		ORDER BY created_at ASC, id ASC LIMIT 1`, name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("read receiving domain by name: %w", err)
+	}
+	return d, nil
+}
+
 func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -123,4 +181,30 @@ func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) 
 		return fmt.Errorf("commit domain check: %w", err)
 	}
 	return nil
+}
+
+// SetDomainProvider changes a domain's provider selection. provider is the
+// effective provider type after the change (the selected provider's type,
+// or the instance provider when clearing), kept in sync with provider_id
+// so record checks need no join. When privateEncrypted is non-nil the
+// domain gains that DKIM key (switching to an smtp provider); otherwise
+// stored key material is untouched. The domain returns to pending until
+// DNS is re-checked.
+func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID string, providerID, provider, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
+	query := `
+		UPDATE domains SET provider_id = $3, provider = $4, region = $5, status = 'pending', checked_at = NULL`
+	args := []any{projectID, domainID, providerID, provider, region}
+	if privateEncrypted != nil {
+		query += `, dkim_private_encrypted = $6, dkim_public_key = $7`
+		args = append(args, privateEncrypted, publicKey)
+	}
+	query += ` WHERE project_id = $1 AND id = $2 RETURNING ` + domainColumns
+	d, err := scanDomain(s.db.QueryRow(ctx, query, args...))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("set domain provider: %w", err)
+	}
+	return d, nil
 }

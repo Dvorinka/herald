@@ -160,12 +160,21 @@ func splitHeadBody(raw []byte) ([]byte, []byte) {
 // stored as a duplicate row when its end-to-end content matches, so its bytes
 // survive without a second logical inbound.received event.
 func Accept(ctx context.Context, st *store.Store, projectID, source string, recipients []string, raw []byte) (store.InboundMessage, bool, error) {
+	return AcceptPushed(ctx, st, projectID, source, recipients, raw, "", "")
+}
+
+// AcceptPushed is Accept with the pusher fact recorded: the API key id
+// behind the push ("" for a dashboard session or a keyless transport) and
+// the peer IP the push arrived from ("" when the transport has no peer).
+// Transports that call plain Accept keep working and simply store no
+// pusher fact until they plumb one.
+func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string, recipients []string, raw []byte, pusherAPIKeyID, pusherIP string) (store.InboundMessage, bool, error) {
 	if len(recipients) == 0 {
 		return store.InboundMessage{}, false, fmt.Errorf("at least one envelope recipient is required")
 	}
 	parsed := Parse(raw)
 	sha := sha256.Sum256(raw)
-	m, dup, err := st.StoreInboundRaw(ctx, projectID, source, recipients, raw, sha[:], DedupeHash(raw), parsed.MessageID)
+	m, dup, err := st.StoreInboundRaw(ctx, projectID, source, recipients, raw, sha[:], DedupeHash(raw), parsed.MessageID, pusherAPIKeyID, pusherIP)
 	if err != nil {
 		return m, dup, err
 	}

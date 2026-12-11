@@ -394,7 +394,7 @@ func TestInboundParseFailureEventContract(t *testing.T) {
 		}
 	}
 
-	rows, err := d.DB.Query(context.Background(), `SELECT type, data->>'source', COALESCE(data->>'response', '') FROM events WHERE subject_id = $1 ORDER BY id`, accepted.ID)
+	rows, err := d.DB.Query(context.Background(), `SELECT type, data->>'source', COALESCE(data->>'response', '') FROM events WHERE subject_id = $1 ORDER BY seq`, accepted.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
