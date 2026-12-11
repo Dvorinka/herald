@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -155,18 +156,21 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, cursor str
 	}
 	asc := subjectID != ""
 	if cursor != "" {
-		var ok bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&ok); err != nil {
-			return nil, "", err
-		}
-		if !ok {
+		// The cursor stays the public event id; paging compares seq, the
+		// insertion order, because ids minted in one millisecond sort randomly.
+		var seq int64
+		err := s.db.QueryRow(ctx, `SELECT seq FROM events WHERE project_id = $1 AND id = $2`, projectID, cursor).Scan(&seq)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		args = append(args, seq)
 		if asc {
-			where += fmt.Sprintf(" AND id > $%d", len(args))
+			where += fmt.Sprintf(" AND seq > $%d", len(args))
 		} else {
-			where += fmt.Sprintf(" AND id < $%d", len(args))
+			where += fmt.Sprintf(" AND seq < $%d", len(args))
 		}
 	}
 	dir := "DESC"
@@ -177,7 +181,7 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, cursor str
 	rows, err := s.db.Query(ctx, `
 		SELECT id, type, subject_type, subject_id, data, created_at
 		FROM events WHERE `+where+`
-		ORDER BY id `+dir+` LIMIT $`+fmt.Sprint(len(args)), args...)
+		ORDER BY seq `+dir+` LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list events: %w", err)
 	}
