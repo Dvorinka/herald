@@ -42,6 +42,7 @@ type Deps struct {
 	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
 	// certificate fetches and subscription confirmation; tests inject a fake.
 	FeedbackHTTPClient *http.Client
+<<<<<<< HEAD
 	// Version and the worker counts describe this process for
 	// GET /v1/instance/health; cmd/herald fills them from its build version
 	// and the background loops it started. Zero values report "dev" and
@@ -49,6 +50,12 @@ type Deps struct {
 	Version        string
 	WorkersRunning int
 	WorkersTotal   int
+=======
+	// RateLimitKeyPerMinute and RateLimitProjectPerMinute size the token
+	// buckets in requests per minute; zero disables that bucket.
+	RateLimitKeyPerMinute     int
+	RateLimitProjectPerMinute int
+>>>>>>> origin/main
 }
 
 type handlers struct {
@@ -94,7 +101,10 @@ func New(d Deps) *gin.Engine {
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
-	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
+	v1 := r.Group("/v1", authenticate(d.Log, d.Store, store.RateLimit{
+		KeyPerMinute:     d.RateLimitKeyPerMinute,
+		ProjectPerMinute: d.RateLimitProjectPerMinute,
+	}))
 	inboundMaxBytes := d.InboundMaxBytes
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes

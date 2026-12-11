@@ -29,6 +29,19 @@ A binary built from a tree where the dashboard was never built
 (`just web-build`, or the Docker build) serves a short notice page at `/`
 instead of the app; the API under `/v1` works either way.
 
+## Rate limits
+
+Every authenticated `/v1` request spends one token from the API key's bucket
+and one from the project's bucket (Postgres token buckets, refilled
+continuously). Bucket sizes are requests per minute — both the sustained
+rate and the burst — controlled by `HERALD_RATE_LIMIT_KEY_PER_MINUTE`
+(default 600) and `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` (default 3000);
+set either to `0` to disable that bucket. `/healthz` and `/readyz` are not
+limited.
+
+An empty bucket returns `429` with code `rate_limited` and a `Retry-After`
+header (whole seconds until a token is available). A rejected request
+consumes nothing from either bucket.
 ## Dashboard sessions (proposed v0.2)
 
 The draft session contract in `api/openapi.yaml` has three operations:

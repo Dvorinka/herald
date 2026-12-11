@@ -393,7 +393,7 @@ test, 14-day Invico run on the tagged release).
 - [ ] Multi-project management in API and UI
 - [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
-- [ ] Rate limits per API key and per project (token bucket in Postgres)
+- [x] Rate limits per API key and per project (token bucket in Postgres)
 - [ ] Retention settings + nightly sweeper per §4.8
 
 **Developer experience**
@@ -410,15 +410,9 @@ test, 14-day Invico run on the tagged release).
 - [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
 
 **Packaging**
-<<<<<<< HEAD
 - [x] Multi-arch container image (amd64, arm64) on GHCR, signed
 - [x] Single static binary releases via GoReleaser
-- [ ] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd
-=======
-- [ ] Multi-arch container image (amd64, arm64) on GHCR, signed
-- [ ] Single static binary releases via GoReleaser
 - [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
->>>>>>> origin/main
 
 **Exit criteria**
 - [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI
