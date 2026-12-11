@@ -39,7 +39,9 @@ type Deps struct {
 	WebFS               fs.FS
 	SESTopicARN         string
 	SoftBounceThreshold int
-	FeedbackHTTPClient  *http.Client
+	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
+	// certificate fetches and subscription confirmation; tests inject a fake.
+	FeedbackHTTPClient *http.Client
 	// Version and the worker counts describe this process for
 	// GET /v1/instance/health; cmd/herald fills them from its build version
 	// and the background loops it started. Zero values report "dev" and
