@@ -25,9 +25,46 @@ dashboard's TypeScript client is generated from it, never written by hand.
   "reply_to": "faktury@invico.org",
   "headers": { "In-Reply-To": "<...>" },
   "tags": { "invoice": "INV-2026-014" },
-  "scheduled_at": null
+  "scheduled_at": null,
+  "attachments": [
+    { "filename": "invoice.pdf", "content_type": "application/pdf", "content": "<base64>" }
+  ]
 }
 ```
+
+Attachments: at most 10 per email, each resolving to at most 5 MiB and
+10 MiB in total. Each attachment sends exactly one of `content` (base64) or
+`url`; sending both or neither is `400 invalid_attachment`. `content_type`
+defaults to `application/octet-stream` for base64 attachments. `filename`
+must be a bare printable-ASCII name (no path separators). Bytes are stored
+with the email row (in Postgres or the object store, see Body storage below)
+and sent as MIME parts through the configured provider.
+`GET /v1/emails/:id` returns attachment metadata (`filename`,
+`content_type`, `size_bytes`) only, never the content or the source URL.
+
+A `url` attachment is fetched once, at acceptance:
+
+```json
+{ "filename": "invoice.pdf", "url": "https://files.example.com/invoice.pdf" }
+```
+
+- http/https only, no credentials in the URL, at most 8192 characters,
+  10 second timeout, at most 5 redirects. The same SSRF guard as webhook
+  URLs applies (`internal/netguard`): hosts resolving to private, loopback,
+  link-local or metadata addresses are blocked unless the operator
+  allowlists them with `HERALD_WEBHOOK_PRIVATE_ALLOWLIST`, and every dial -
+  redirects included - is revalidated. A blocked or invalid URL is
+  `400 invalid_attachment_url`.
+- An origin error (non-2xx, timeout, unreachable) is
+  `502 attachment_fetch_failed` and creates no email, so the caller may
+  retry the same `Idempotency-Key` once the origin recovers.
+- The fetched bytes and size limits are the same as base64 attachments.
+  When `content_type` is omitted it is taken from the origin response
+  `Content-Type` header when that is a valid media type, otherwise
+  `application/octet-stream`; an explicit `content_type` wins.
+- Fetching happens at acceptance even for scheduled sends: the bytes are
+  stored with the email and never refetched. An idempotent replay returns
+  the original email without fetching, even if the origin URL is gone.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 
@@ -99,6 +136,25 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
+
+### Body storage (operator setting, no API change)
+
+Raw inbound bodies and outbound attachment bytes live either in Postgres
+`bytea` (the default) or in an S3-compatible object store — AWS S3, Cloudflare
+R2 or MinIO — selected with `HERALD_STORAGE=s3`, `HERALD_S3_BUCKET` and
+credentials (`HERALD_S3_ACCESS_KEY_ID` / `HERALD_S3_SECRET_ACCESS_KEY`, falling
+back to `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`). Set
+`HERALD_S3_ENDPOINT` for R2/MinIO/custom endpoints (path-style addressing),
+`HERALD_S3_REGION` and `HERALD_S3_PREFIX` as needed; see `.env.example`.
+
+With object storage on, new bodies are written to the store before their row
+commits (the durability rule above is unchanged) and Postgres keeps only the
+object key and hash. Reads verify the hash / size before returning bytes, and
+`GET /v1/inbound/:id/raw` is byte-identical either way. Existing `bytea` rows
+move over with `herald storage-migrate` (add `dry-run` to only count); each
+row is verified, copied, then pointed at its object, so the tool is safe to
+rerun and both storage modes can read a half-migrated database. A process
+without object storage configured answers `503` for object-backed bodies.
 
 ### `GET /v1/inbound?limit=&cursor=`
 

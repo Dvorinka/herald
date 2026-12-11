@@ -3,10 +3,14 @@ package api
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -14,6 +18,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -30,6 +35,167 @@ type sendEmailRequest struct {
 	Headers     map[string]string `json:"headers"`
 	Tags        map[string]string `json:"tags"`
 	ScheduledAt *time.Time        `json:"scheduled_at"`
+	Attachments []sendAttachment  `json:"attachments"`
+}
+
+type sendAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Content     string `json:"content"`
+	URL         string `json:"url"`
+}
+
+const (
+	maxAttachments      = 10
+	maxAttachmentBytes  = 5 << 20
+	maxAttachmentsTotal = 10 << 20
+	maxAttachmentURL    = 8192
+	// A caller-supplied URL is fetched synchronously at acceptance, so the
+	// timeout bounds the send request, not a background job.
+	attachmentFetchTimeout = 10 * time.Second
+	maxAttachmentRedirects = 5
+)
+
+// pendingAttachment is one validated attachment before any URL fetch: base64
+// ones already carry Content; URL ones carry URL and, when the caller omitted
+// content_type, an empty ContentType to fill from the origin response.
+type pendingAttachment struct {
+	att store.Attachment
+	url string
+}
+
+// prepareAttachments validates attachment shape and decodes base64 content.
+// URL bytes are fetched later (fetchAttachmentURLs), after the idempotency
+// check, so a replay never refetches.
+func prepareAttachments(in []sendAttachment) ([]pendingAttachment, string, string) {
+	if len(in) > maxAttachments {
+		return nil, "too_many_attachments", "At most 10 attachments per email."
+	}
+	var out []pendingAttachment
+	total := 0
+	for _, a := range in {
+		fn := strings.TrimSpace(a.Filename)
+		if fn == "" || len(fn) > 255 || strings.ContainsAny(fn, "/\\\r\n") || strings.ContainsRune(fn, '\x00') {
+			return nil, "invalid_attachment", "Attachment filename must be a bare name of at most 255 characters."
+		}
+		for _, r := range fn {
+			if r < 32 || r > 126 {
+				return nil, "invalid_attachment", "Attachment filename must be printable ASCII."
+			}
+		}
+		ct := strings.TrimSpace(a.ContentType)
+		if ct != "" {
+			if _, _, err := mime.ParseMediaType(ct); err != nil {
+				return nil, "invalid_attachment", "Attachment content_type must be a valid MIME type."
+			}
+		}
+		content := strings.TrimSpace(a.Content)
+		rawURL := strings.TrimSpace(a.URL)
+		if (content == "") == (rawURL == "") {
+			return nil, "invalid_attachment", "Each attachment must send exactly one of content or url."
+		}
+		if rawURL != "" {
+			if len(rawURL) > maxAttachmentURL {
+				return nil, "invalid_attachment_url", "Attachment url must be at most 8192 characters."
+			}
+			out = append(out, pendingAttachment{att: store.Attachment{Filename: fn, ContentType: ct}, url: rawURL})
+			continue
+		}
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		data, err := base64.StdEncoding.DecodeString(content)
+		if err != nil {
+			return nil, "invalid_attachment", "Attachment content must be base64."
+		}
+		if len(data) > maxAttachmentBytes {
+			return nil, "attachment_too_large", "Each attachment may decode to at most 5 MiB."
+		}
+		total += len(data)
+		if total > maxAttachmentsTotal {
+			return nil, "attachment_too_large", "Attachments together may decode to at most 10 MiB."
+		}
+		out = append(out, pendingAttachment{att: store.Attachment{Filename: fn, ContentType: ct, Content: data}})
+	}
+	return out, "", ""
+}
+
+// fetchAttachmentURLs resolves every URL attachment to bytes, enforcing the
+// same per-attachment and total caps as base64 ones. The guard validates the
+// initial URL and every dial (redirects and rebinding included). Any failure
+// returns before the email is created, so the same Idempotency-Key is safe
+// to retry.
+func (h *handlers) fetchAttachmentURLs(ctx context.Context, in []pendingAttachment) ([]store.Attachment, string, string, int) {
+	guard := h.attachmentGuard
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
+	client := guard.HTTPClient(attachmentFetchTimeout)
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxAttachmentRedirects {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	total := 0
+	for _, p := range in {
+		total += len(p.att.Content)
+	}
+	out := make([]store.Attachment, 0, len(in))
+	for _, p := range in {
+		att := p.att
+		if p.url != "" {
+			u, err := url.Parse(p.url)
+			if err != nil || u.User != nil {
+				return nil, "invalid_attachment_url", "Attachment url must be http or https with a host and no credentials.", http.StatusBadRequest
+			}
+			if err := guard.ValidateURL(ctx, p.url); err != nil {
+				return nil, "invalid_attachment_url", "Attachment url must be http or https and resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.", http.StatusBadRequest
+			}
+			data, contentType, code, msg, status := fetchAttachment(ctx, client, p.url)
+			if code != "" {
+				return nil, code, msg, status
+			}
+			if len(data) > maxAttachmentBytes {
+				return nil, "attachment_too_large", "Each attachment may fetch to at most 5 MiB.", http.StatusBadRequest
+			}
+			total += len(data)
+			if total > maxAttachmentsTotal {
+				return nil, "attachment_too_large", "Attachments together may fetch and decode to at most 10 MiB.", http.StatusBadRequest
+			}
+			att.Content = data
+			if att.ContentType == "" {
+				att.ContentType = contentType
+			}
+		}
+		out = append(out, att)
+	}
+	return out, "", "", http.StatusOK
+}
+
+func fetchAttachment(ctx context.Context, client *http.Client, rawURL string) ([]byte, string, string, string, int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", "invalid_attachment_url", "Attachment url must be http or https with a host and no credentials.", http.StatusBadRequest
+	}
+	req.Header.Set("User-Agent", "herald-attachment-fetch")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", "attachment_fetch_failed", "Could not fetch the attachment url. Try again shortly.", http.StatusBadGateway
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", "attachment_fetch_failed", "Could not fetch the attachment url. Try again shortly.", http.StatusBadGateway
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAttachmentBytes+1))
+	if err != nil {
+		return nil, "", "attachment_fetch_failed", "Could not fetch the attachment url. Try again shortly.", http.StatusBadGateway
+	}
+	contentType := "application/octet-stream"
+	if mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err == nil {
+		contentType = mt
+	}
+	return data, contentType, "", "", http.StatusOK
 }
 
 func parseAddressList(values []string) ([]string, error) {
@@ -94,6 +260,11 @@ func emailJSON(e store.Email) gin.H {
 	out["html"] = e.HTML
 	out["text"] = e.Text
 	out["bounce"] = nil
+	atts := []gin.H{}
+	for _, a := range e.Attachments {
+		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
+	}
+	out["attachments"] = atts
 	return out
 }
 
@@ -146,6 +317,12 @@ func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 	if req.BCC, err = parseAddressList(req.BCC); err != nil {
 		return badRequest("invalid_recipient", err.Error())
 	}
+	// Validate attachment shape here so batch pre-validation rejects the
+	// whole batch before anything is queued; URL bytes are not fetched
+	// until queueEmail, after the idempotency check.
+	if _, badCode, badMsg := prepareAttachments(req.Attachments); badCode != "" {
+		return badRequest(badCode, badMsg)
+	}
 	if req.HTML != nil && *req.HTML == "" {
 		req.HTML = nil
 	}
@@ -187,6 +364,17 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, req sendEma
 			return e, true, nil
 		}
 	}
+	// URL attachments fetch only now: an idempotent replay above returns the
+	// original without touching the origin, and a fetch failure below still
+	// creates no email, so the caller may retry with the same key.
+	pending, badCode, badMsg := prepareAttachments(req.Attachments)
+	if badCode != "" {
+		return store.Email{}, false, badRequest(badCode, badMsg)
+	}
+	attachments, badCode, badMsg, badStatus := h.fetchAttachmentURLs(ctx, pending)
+	if badCode != "" {
+		return store.Email{}, false, &requestError{status: badStatus, code: badCode, msg: badMsg}
+	}
 	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
 	hits, err := h.store.SuppressedAddresses(ctx, projectID, all)
 	if err != nil {
@@ -207,7 +395,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, req sendEma
 	e, duplicate, err := h.store.CreateEmail(ctx, store.CreateEmailInput{
 		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
-		ScheduledAt: req.ScheduledAt, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
+		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}

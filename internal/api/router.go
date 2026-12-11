@@ -23,12 +23,15 @@ import (
 )
 
 type Deps struct {
-	Log              *slog.Logger
-	DB               *pgxpool.Pool
-	Store            *store.Store
-	SecretKey        secret.Key
-	InboundMaxBytes  int64
-	WebhookGuard     *netguard.Guard
+	Log             *slog.Logger
+	DB              *pgxpool.Pool
+	Store           *store.Store
+	SecretKey       secret.Key
+	InboundMaxBytes int64
+	WebhookGuard    *netguard.Guard
+	// AttachmentGuard guards caller-supplied attachment URLs; nil falls back
+	// to WebhookGuard, so one operator allowlist covers both fetches.
+	AttachmentGuard  *netguard.Guard
 	OutboundProvider string
 	LookupTXT        func(context.Context, string) ([]string, error)
 }
@@ -39,6 +42,7 @@ type handlers struct {
 	secretKey        secret.Key
 	inboundMaxBytes  int64
 	webhookGuard     *netguard.Guard
+	attachmentGuard  *netguard.Guard
 	outboundProvider string
 	lookupTXT        func(context.Context, string) ([]string, error)
 }
@@ -73,7 +77,11 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
+	attachmentGuard := d.AttachmentGuard
+	if attachmentGuard == nil {
+		attachmentGuard = webhookGuard
+	}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
 	h.registerEmailRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerInboundRoutes(v1)

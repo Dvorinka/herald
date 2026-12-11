@@ -112,22 +112,47 @@ func BuildMIME(e store.Email, to, cc []string) ([]byte, error) {
 	if e.Text != nil {
 		text = *e.Text
 	}
-	if html != "" && text != "" {
-		boundary := "herald-" + e.ID
-		fmt.Fprintf(&buf, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
-		fmt.Fprintf(&buf, "--%s\r\n", boundary)
-		writePart(&buf, "text/plain", text)
-		fmt.Fprintf(&buf, "--%s\r\n", boundary)
-		writePart(&buf, "text/html", html)
-		fmt.Fprintf(&buf, "--%s--\r\n", boundary)
-	} else {
-		contentType, body := "text/plain", text
-		if html != "" {
-			contentType, body = "text/html", html
+	writeBody := func() {
+		if html != "" && text != "" {
+			boundary := "herald-alt-" + e.ID
+			fmt.Fprintf(&buf, "Content-Type: multipart/alternative; boundary=%q\r\n\r\n", boundary)
+			fmt.Fprintf(&buf, "--%s\r\n", boundary)
+			writePart(&buf, "text/plain", text)
+			fmt.Fprintf(&buf, "--%s\r\n", boundary)
+			writePart(&buf, "text/html", html)
+			fmt.Fprintf(&buf, "--%s--\r\n", boundary)
+		} else {
+			contentType, body := "text/plain", text
+			if html != "" {
+				contentType, body = "text/html", html
+			}
+			fmt.Fprintf(&buf, "Content-Type: %s; charset=utf-8\r\n", contentType)
+			buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
+			buf.WriteString(b64lines(base64.StdEncoding.EncodeToString([]byte(body))))
 		}
-		fmt.Fprintf(&buf, "Content-Type: %s; charset=utf-8\r\n", contentType)
-		buf.WriteString("Content-Transfer-Encoding: base64\r\n\r\n")
-		buf.WriteString(b64lines(base64.StdEncoding.EncodeToString([]byte(body))))
+	}
+	if len(e.Attachments) == 0 {
+		writeBody()
+	} else {
+		mixed := "herald-mixed-" + e.ID
+		fmt.Fprintf(&buf, "Content-Type: multipart/mixed; boundary=%q\r\n\r\n", mixed)
+		fmt.Fprintf(&buf, "--%s\r\n", mixed)
+		writeBody()
+		for _, a := range e.Attachments {
+			if !cleanHeader(a.Filename) || !cleanHeader(a.ContentType) {
+				return nil, fmt.Errorf("attachment header contains a newline")
+			}
+			ct := a.ContentType
+			if ct == "" {
+				ct = "application/octet-stream"
+			}
+			fmt.Fprintf(&buf, "--%s\r\n", mixed)
+			fmt.Fprintf(&buf, "Content-Type: %s; name=%q\r\n", ct, a.Filename)
+			buf.WriteString("Content-Transfer-Encoding: base64\r\n")
+			fmt.Fprintf(&buf, "Content-Disposition: attachment; filename=%q\r\n\r\n", a.Filename)
+			buf.WriteString(b64lines(base64.StdEncoding.EncodeToString(a.Content)))
+		}
+		fmt.Fprintf(&buf, "--%s--\r\n", mixed)
 	}
 	return buf.Bytes(), nil
 }
