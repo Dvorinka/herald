@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
+import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import { templateVariableNames } from "./templates";
@@ -91,6 +92,29 @@ describe("templates", () => {
     const out = renderTemplateParts(cur, { invoice: "INV-2026-0142", amount_due: "1,240.00 EUR", due_date: "20 December 2026" });
     expect(out.subject).toBe("Your invoice INV-2026-0142 is ready");
     expect(out.html).toContain("1,240.00 EUR");
+  });
+});
+
+describe("projects", () => {
+  it("accepts the API slug shape and refuses the rest", () => {
+    expect(slugValid("northwind")).toBe(true);
+    expect(slugValid("a")).toBe(true);
+    expect(slugValid("Acme")).toBe(false);
+    expect(slugValid("-acme")).toBe(false);
+    expect(slugValid("acme-")).toBe(false);
+    expect(slugValid("acme_shop")).toBe(false);
+    expect(slugValid("")).toBe(false);
+  });
+  it("blocks deleting the current project and the last one", () => {
+    expect(deleteBlock("acme-billing", "acme-billing", 3)).toContain("project you are in");
+    expect(deleteBlock("northwind", "acme-billing", 1)).toContain("last project");
+    expect(deleteBlock("northwind", "acme-billing", 2)).toBeNull();
+  });
+  it("requires typing the exact project name to delete it (ui.md 2.7)", () => {
+    expect(confirmMatches("Temp Company", "Temp Company")).toBe(true);
+    expect(confirmMatches("temp company", "Temp Company")).toBe(false);
+    expect(confirmMatches("Temp Company ", "Temp Company")).toBe(false);
+    expect(confirmMatches("", "Temp Company")).toBe(false);
   });
 });
 
