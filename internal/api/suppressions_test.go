@@ -113,6 +113,72 @@ func TestSuppressionValidationNormalizationAndProjectScope(t *testing.T) {
 	}
 }
 
+func TestSuppressionImportSkipsExistingAndReportsInvalid(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"address": "already@example.com", "reason": "existing entry",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("seed suppression: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions/import", key, map[string]any{
+		"entries": []any{
+			map[string]any{"address": "New <One@Example.COM>", "reason": "imported"},
+			map[string]any{"address": "ALREADY@example.com", "reason": "duplicate"},
+			map[string]any{"domain": "bad_domain.example", "reason": "bad"},
+			map[string]any{"type": "bounce", "domain": "Mail.Example.NET", "reason": "remote 550"},
+			map[string]any{"address": "one@example.com", "reason": "same-batch duplicate"},
+		},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body)
+	}
+	var result struct {
+		Created  int `json:"created"`
+		Existing int `json:"existing"`
+		Invalid  []struct {
+			Index   int    `json:"index"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"invalid"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("import response json: %v", err)
+	}
+	if result.Created != 2 || result.Existing != 2 || len(result.Invalid) != 1 ||
+		result.Invalid[0].Index != 2 || result.Invalid[0].Code != "invalid_request" {
+		t.Fatalf("import result %+v", result)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions", key, nil, nil)
+	var list struct {
+		Data []struct {
+			Address *string `json:"address"`
+			Domain  *string `json:"domain"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 3 {
+		t.Fatalf("imported suppressions %q", rec.Body)
+	}
+
+	for _, body := range []map[string]any{
+		{"entries": []any{}},
+		{"entries": nil},
+	} {
+		rec = jsonRequest(t, r, "POST", "/v1/suppressions/import", key, body, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("empty import %+v: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestSendDropsOnlySuppressedRecipientsAndRecordsThem(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
