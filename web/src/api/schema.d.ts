@@ -934,6 +934,10 @@ export interface operations {
         parameters: {
             query?: {
                 range?: components["schemas"]["StatsRange"];
+                /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND. */
+                domain?: string;
+                /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
+                tag?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

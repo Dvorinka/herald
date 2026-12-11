@@ -79,6 +79,14 @@ paths:
         - name: range
           in: query
           schema: { $ref: "#/components/schemas/StatsRange" }
+        - name: domain
+          in: query
+          description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND.
+          schema: { type: string, minLength: 1, maxLength: 253 }
+        - name: tag
+          in: query
+          description: Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set.
+          schema: { type: string, minLength: 3, maxLength: 400, pattern: '^[^=]+=.+' }
       responses:
         "200":
           description: OK
