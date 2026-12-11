@@ -127,6 +127,13 @@ was missed, oldest first; an id unknown to the project answers
 `400 invalid_cursor` before the stream starts. `type` (including
 `prefix.*`) and `subject_id` filter exactly like the paged list.
 
+### `GET /v1/events/:id`
+
+One event row by id (`read` scope), the same JSON a list row carries. For
+deep links past the newest list page — the dashboard command palette jumps
+an `ev_` id straight to the Event log inspector. An event id unknown to
+the project returns `404`.
+
 ### `GET /v1/events/:id/deliveries`
 
 The webhook deliveries one event caused, across every endpoint it fanned out

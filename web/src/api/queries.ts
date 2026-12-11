@@ -490,6 +490,19 @@ export function useWebhookDelivery(id: string, enabled: boolean) {
   });
 }
 
+/** One event by id, for deep links (`?sel=`) that fall outside the loaded pages. No retry: an unknown id is a dead link, not a transient failure. */
+export function useEvent(id: string, enabled: boolean) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "event", id],
+    enabled: enabled && id !== "",
+    retry: false,
+    queryFn: () =>
+      unwrap(api.GET("/v1/events/{id}", { params: { header: scoped(p), path: { id } } })),
+    refetchInterval: LIVE,
+  });
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();

@@ -67,6 +67,57 @@ test("the palette opens an id", async ({ page }) => {
   await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
 });
 
+test("the palette opens a provider by id", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type("pv_3SmtpRelay9Qw");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${P}/providers/pv_3SmtpRelay9Qw`);
+  await expect(page.getByTestId("provider-row").filter({ hasText: "Local relay" })).toBeVisible();
+});
+
+test("the palette opens an event by id", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  await page.getByTestId("event-table").locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const json = await page.getByTestId("event-json").innerText();
+  const evId = /"id":\s*"(ev_[^"]+)"/.exec(json)?.[1];
+  if (!evId) throw new Error(`no event id in inspector JSON: ${json}`);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("event-json")).toBeHidden();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type(evId);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`events\\?sel=${evId}$`));
+  await expect(page.getByTestId("event-json")).toContainText(evId);
+});
+
+test("the palette opens a webhook delivery by id", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  await page.getByTestId("event-table").locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const href = await page.locator("[data-testid='event-deliveries'] a").first().getAttribute("href");
+  const wdId = /[?&]d=(wd_[^&]+)/.exec(href ?? "")?.[1];
+  if (!wdId) throw new Error(`no delivery in inspector link: ${href}`);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type(wdId);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/webhooks/we_[^?]+\\?d=${wdId}$`));
+  await expect(page.getByTestId("inspector")).toBeVisible();
+});
+
+test("the palette adds a webhook endpoint", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type("add webhook");
+  await page.getByRole("option", { name: /Add a webhook endpoint/ }).click();
+  await expect(page).toHaveURL(`${P}/webhooks?new=1`);
+  await expect(page.getByTestId("endpoint-url")).toBeVisible();
+});
+
 test("the raw message is byte-identical to what was stored", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await page.getByTestId("tab-raw").click();

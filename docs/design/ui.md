@@ -115,10 +115,10 @@ prototype shows Test with `?mode=test`.
 does three things:
 
 1. **Jump by id.** A pasted id is recognised by prefix and opens directly:
-   `em_` email, `in_` inbound message, `evt_` event, `whk_` webhook endpoint,
-   `msg_` webhook message id, `dom_` domain, `con_` contact (v0.3), `bc_`
-   broadcast (v0.3). Provider message ids and RFC 5322 `Message-ID` values
-   also resolve.
+   `em_` email, `in_` inbound message, `ev_` event, `we_` webhook endpoint,
+   `wd_` webhook delivery, `dom_` domain, `pv_` provider, `con_` contact
+   (v0.3), `bc_` broadcast (v0.3). Provider message ids and RFC 5322
+   `Message-ID` values also resolve.
 2. **Search by address, subject or domain.** Results are grouped (Emails,
    Inbound, Suppressions, Contacts, Domains), five per group, with status
    marks, so typing `jordan.lee@` shows their last emails *and* the fact that
