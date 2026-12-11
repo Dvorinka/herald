@@ -1110,6 +1110,18 @@ export interface components {
             /** @example ses */
             provider?: string | null;
             provider_message_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When this email row last changed (status, attempts, provider handoff, or event bookkeeping); the stored updated_at.
+             */
+            updated_at?: string;
+            /**
+             * Format: date-time
+             * @description When the worker next attempts (or last scheduled) this email's provider handoff; the stored outbox due time, refreshed on each retryable failure.
+             */
+            next_attempt_at?: string;
+            /** @description The stored provider handoff error: set when the most recent attempt failed (retryable or terminal), cleared on a successful handoff. Null until the worker first claims the email, and after a successful send. */
+            last_error?: string | null;
             /** @description Headers as sent, in order. */
             headers?: components["schemas"]["Header"][];
             html?: string | null;
@@ -1329,6 +1341,8 @@ export interface components {
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
+            /** @enum {string} */
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -1388,6 +1402,11 @@ export interface components {
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
             in_reply_to: string;
+            /**
+             * Format: date-time
+             * @description When the parser finished structuring this message (header and MIME extraction). Null until processed; duplicates are never processed.
+             */
+            processed_at?: string | null;
             /** @description The canonical inbound message when this row is a stored shifted duplicate copy */
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
@@ -1526,6 +1545,11 @@ export interface components {
             next_attempt_at?: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description When this delivery row last changed (attempt recorded, retry scheduled, or replay); the stored updated_at.
+             */
+            updated_at: string;
             /** @description The JSON body as signed and sent */
             request_body: string;
             /** @description The last response */
@@ -2309,6 +2333,8 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
+                /** @description Exact event type filter (for example `email.bounced`); unknown values are a 400 `invalid_filter`. */
+                type?: components["schemas"]["EventType"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

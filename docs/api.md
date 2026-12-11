@@ -252,10 +252,13 @@ List with parsed metadata (`from`, structured `to` and `cc` address lists,
 
 ## Events
 
-### `GET /v1/events?subject_id=&limit=&cursor=`
+### `GET /v1/events?subject_id=&type=&limit=&cursor=`
 
 Project-scoped event log, cursor-paginated. With `subject_id` events return
-oldest first for that subject; without it they return newest first. The public
+oldest first for that subject; without it they return newest first. `type=<event type>`
+narrows to one exact type from the catalog (unknown values are a 400
+`invalid_filter`). Each row carries its stored `subject_type` (`email`,
+`inbound`, `domain` or `webhook_endpoint`) alongside `subject_id`. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields, actor included (shape under Webhooks).
 Each row also carries `actor_api_key_id`

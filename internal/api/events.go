@@ -10,8 +10,19 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 )
 
+var eventTypes = map[string]bool{
+	"email.scheduled": true, "email.queued": true, "email.attempted": true,
+	"email.suppression_checked": true, "email.sent": true, "email.delayed": true,
+	"email.delivered": true, "email.bounced": true, "email.complained": true,
+	"email.failed": true, "email.suppressed": true, "email.canceled": true,
+	"inbound.received": true, "inbound.stored": true, "inbound.duplicate": true,
+	"inbound.failed": true, "inbound.routed": true, "inbound.route_failed": true,
+	"domain.verified": true, "domain.failed": true, "domain.degraded": true,
+	"webhook.test": true, "webhook.endpoint_disabled": true,
+}
+
 func eventJSON(e store.Event) gin.H {
-	out := gin.H{"id": e.ID, "type": e.Type, "subject_id": e.SubjectID, "created_at": e.CreatedAt}
+	out := gin.H{"id": e.ID, "type": e.Type, "subject_type": e.SubjectType, "subject_id": e.SubjectID, "created_at": e.CreatedAt}
 	if v, ok := e.Data["detail"].(string); ok {
 		out["detail"] = v
 	} else {
@@ -30,7 +41,11 @@ func eventJSON(e store.Event) gin.H {
 }
 
 func (h *handlers) listEvents(c *gin.Context) {
-	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("cursor"), pageLimit(c))
+	if t := c.Query("type"); t != "" && !eventTypes[t] {
+		fail(c, http.StatusBadRequest, "invalid_filter", "That event type is not in the catalog.")
+		return
+	}
+	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

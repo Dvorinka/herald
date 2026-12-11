@@ -71,6 +71,7 @@ function emailEvents(e: S["Email"], created: number): S["Event"][] {
   const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null, withActor = false): S["Event"] => ({
     id: newId("ev_"),
     type,
+    subject_type: "email",
     subject_id: e.id,
     created_at: iso(created + dt),
     detail,
@@ -231,6 +232,7 @@ function seedEmails(store: ProjectStore) {
       evs.push({
         id: newId("ev_"),
         type: "email.delivered",
+        subject_type: "email",
         subject_id: e.id,
         created_at: iso(new Date(e.created_at).getTime() + 3600_000),
         detail: "Late delivery confirmation from the provider",
@@ -392,7 +394,7 @@ function rawMessage(m: { from: string; to: string; subject: string; date: number
 function inboundEvents(m: S["Inbound"]): S["Event"][] {
   const t = new Date(m.received_at).getTime();
   const ev = (type: S["EventType"], dt: number, detail: string): S["Event"] => ({
-    id: newId("ev_"), type, subject_id: m.id, created_at: iso(t + dt), detail, response: null,
+    id: newId("ev_"), type, subject_type: "inbound", subject_id: m.id, created_at: iso(t + dt), detail, response: null,
   });
   const out = [ev("inbound.stored", 0, "Raw message stored before the 202 was sent")];
   if (m.error?.code === "parse_failed") out.push(ev("inbound.failed", 120, m.error.message));
@@ -469,7 +471,7 @@ function seedInbound(store: ProjectStore) {
 export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   const now = Date.now();
   const ev = (type: S["EventType"], dt: number, detail: string): S["Event"] => ({
-    id: newId("ev_"), type, subject_id: m.id, created_at: iso(now + dt), detail, response: null,
+    id: newId("ev_"), type, subject_type: "inbound", subject_id: m.id, created_at: iso(now + dt), detail, response: null,
   });
   const list = store.events.get(m.id) ?? [];
   if (m.error?.code === "parse_failed") {

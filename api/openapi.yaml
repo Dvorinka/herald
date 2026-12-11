@@ -423,6 +423,10 @@ paths:
         - name: subject_id
           in: query
           schema: { type: string }
+        - name: type
+          in: query
+          description: Exact event type filter (for example `email.bounced`); unknown values are a 400 `invalid_filter`.
+          schema: { $ref: "#/components/schemas/EventType" }
       responses:
         "200":
           description: OK, oldest first when `subject_id` is set, newest first otherwise
@@ -2234,10 +2238,13 @@ components:
 
     Event:
       type: object
-      required: [id, type, subject_id, created_at]
+      required: [id, type, subject_type, subject_id, created_at]
       properties:
         id: { type: string }
         type: { $ref: "#/components/schemas/EventType" }
+        subject_type:
+          type: string
+          enum: [email, inbound, domain, webhook_endpoint]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:

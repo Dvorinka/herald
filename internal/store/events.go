@@ -207,7 +207,8 @@ func scanEvent(row pgx.Row) (Event, error) {
 }
 
 // ListEvents pages newest first, or oldest first when subjectID is set.
-func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, cursor string, limit int) ([]Event, string, error) {
+// eventType is an exact match when non-empty.
+func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, eventType, cursor string, limit int) ([]Event, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -216,6 +217,10 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, cursor str
 	if subjectID != "" {
 		args = append(args, subjectID)
 		where += fmt.Sprintf(" AND e.subject_id = $%d", len(args))
+	}
+	if eventType != "" {
+		args = append(args, eventType)
+		where += fmt.Sprintf(" AND e.type = $%d", len(args))
 	}
 	asc := subjectID != ""
 	if cursor != "" {

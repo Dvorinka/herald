@@ -1341,6 +1341,8 @@ export interface components {
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
+            /** @enum {string} */
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -2331,6 +2333,8 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
+                /** @description Exact event type filter (for example `email.bounced`); unknown values are a 400 `invalid_filter`. */
+                type?: components["schemas"]["EventType"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
