@@ -186,10 +186,12 @@ sends whatever credentials it has in cleartext.
   herald signing DKIM. For these domains herald generates an RSA key, stores
   the private key encrypted, advertises the public TXT record, and signs before
   handoff. v0.2 ships a Compose profile (`docker-compose.mta.yml`, `deploy/mta/`) and a guide for this: [docs/local-mta.md](local-mta.md).
-- **Feedback:** bounces come back as DSNs to a VERP return path on
-  `bounces.<your domain>`, which reaches herald through any inbound source
-  (v0.2). A provider's own event webhook can be added when its HTTP adapter
-  lands.
+- **Feedback:** bounces come back as DSNs to the recipient-bound VERP return
+  path on the configured `HERALD_BOUNCE_DOMAIN`, which reaches herald through
+  any inbound source (v0.2). The return path is generated for
+  single-recipient handoffs; multi-recipient DSNs are stored but not applied
+  until per-recipient handoffs exist. A provider's own event webhook can be
+  added when its HTTP adapter lands.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
