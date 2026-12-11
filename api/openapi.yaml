@@ -198,7 +198,7 @@ paths:
       tags: [stats]
       operationId: getStats
       summary: Sending outcomes over a range, aggregated from events
-      x-herald-since: proposed
+      x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
         - name: range
