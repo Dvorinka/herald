@@ -13,6 +13,25 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
+test("create an API key, store it once, then revoke it", async ({ page }) => {
+  const name = `E2E sender ${Date.now().toString(36)}`;
+  await page.goto(`${P}/api-keys`);
+  await page.getByTestId("open-create-key").click();
+  await page.getByTestId("key-name").fill(name);
+  await page.getByTestId("scope-read").check();
+  await page.getByTestId("create-key-submit").click();
+  await expect(page.getByTestId("created-key-value")).toContainText("hk_live_");
+  await expect(page.getByTestId("done-create-key")).toBeDisabled();
+  await page.getByTestId("stored-key").check();
+  await page.getByTestId("done-create-key").click();
+  const row = page.getByTestId("api-key-row").filter({ hasText: name });
+  await expect(row).toContainText("send");
+  await expect(row).toContainText("read");
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await page.getByTestId("confirm-revoke-key").click();
+  await expect(row).toContainText("Revoked");
+});
+
 test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
   await page.goto("/p/northwind/overview");
   const checklist = page.getByTestId("setup-checklist");
