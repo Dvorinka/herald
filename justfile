@@ -47,6 +47,10 @@ lint:
     @test -z "$(gofmt -l cmd internal migrations scripts)" || (gofmt -l cmd internal migrations scripts; echo "run gofmt -w on the files above"; exit 1)
     go vet ./...
 
+# Regenerate the TypeScript SDK types from api/openapi.yaml (same generator as the dashboard).
+sdk-generate:
+    cd web && pnpm exec openapi-typescript ../api/openapi.yaml -o ../sdk/ts/src/schema.d.ts
+
 # The backend gate, same as CI: format, vet, build, tests (migrations up/down included).
 check: lint
     go build ./...
