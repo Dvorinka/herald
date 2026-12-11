@@ -129,6 +129,12 @@ move over with `herald storage-migrate` (add `dry-run` to only count); each
 row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
+Best-effort object deletes (create rollback, sandbox clear, retention
+sweep) can fail silently and leave an object no row references;
+`herald storage-gc` lists the bucket, reads the referenced keys from
+Postgres, and deletes unreferenced objects older than `--grace` (default
+`24h`, covering a create that stored its object before committing its row).
+Add `dry-run` to only count candidates; the tool is safe to rerun.
 
 ### `GET /v1/inbound?limit=&cursor=`
 

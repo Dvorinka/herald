@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -39,7 +40,8 @@ const usage = `usage:
   herald serve                    run the API
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
-  herald storage-migrate [dry-run] move bytea bodies (inbound raw, attachments) to the S3 store`
+  herald storage-migrate [dry-run] move bytea bodies (inbound raw, attachments) to the S3 store
+  herald storage-gc [dry-run] [--grace 24h] delete stored objects no row references`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -75,6 +77,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return initProject(ctx, args[1:], pool, stdout, cfg)
 	case "storage-migrate":
 		return storageMigrate(ctx, cfg, args[1:], pool, stdout)
+	case "storage-gc":
+		return storageGC(ctx, cfg, args[1:], pool, stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
@@ -132,6 +136,56 @@ func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpoo
 		verb = "would migrate"
 	}
 	fmt.Fprintf(stdout, "%s %d inbound raw bodies and %d attachment bodies to object storage (%d skipped)\n", verb, res.Inbound, res.Attachments, res.Skipped)
+	return nil
+}
+
+func storageGC(ctx context.Context, cfg config, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	dryRun := false
+	grace := 24 * time.Hour
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "dry-run":
+			dryRun = true
+		case a == "--grace":
+			i++
+			if i >= len(args) {
+				return fmt.Errorf("storage-gc --grace needs a duration\n%s", usage)
+			}
+			d, err := time.ParseDuration(args[i])
+			if err != nil {
+				return fmt.Errorf("storage-gc --grace %q: %w", args[i], err)
+			}
+			grace = d
+		case strings.HasPrefix(a, "--grace="):
+			d, err := time.ParseDuration(strings.TrimPrefix(a, "--grace="))
+			if err != nil {
+				return fmt.Errorf("storage-gc %s: %w", a, err)
+			}
+			grace = d
+		default:
+			return fmt.Errorf("unknown storage-gc argument %q\n%s", a, usage)
+		}
+	}
+	blobs, err := blobStore(cfg)
+	if err != nil {
+		return err
+	}
+	if blobs == nil {
+		return errors.New("HERALD_STORAGE=s3 (with bucket and credentials) is required to sweep orphan objects")
+	}
+	res, err := store.New(pool, store.WithBlobStore(blobs)).SweepOrphanObjects(ctx, grace, dryRun)
+	if err != nil {
+		return err
+	}
+	verb, n := "deleted", res.Deleted
+	if dryRun {
+		verb, n = "would delete", res.Candidates
+	}
+	fmt.Fprintf(stdout, "%s %d orphan objects (%d listed, %d failed)\n", verb, n, res.Listed, res.Failed)
+	if res.Failed > 0 {
+		return fmt.Errorf("%d object deletes failed", res.Failed)
+	}
 	return nil
 }
 

@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/blobstore"
@@ -13,12 +15,20 @@ import (
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
-type memBlobs struct{ objects map[string][]byte }
+type memBlobs struct {
+	objects  map[string][]byte
+	modified map[string]time.Time
+}
 
-func newMemBlobs() *memBlobs { return &memBlobs{objects: map[string][]byte{}} }
+func newMemBlobs() *memBlobs {
+	return &memBlobs{objects: map[string][]byte{}, modified: map[string]time.Time{}}
+}
 
 func (m *memBlobs) Put(_ context.Context, key string, data []byte) error {
 	m.objects[key] = append([]byte(nil), data...)
+	if _, ok := m.modified[key]; !ok {
+		m.modified[key] = time.Now().UTC()
+	}
 	return nil
 }
 
@@ -32,7 +42,18 @@ func (m *memBlobs) Get(_ context.Context, key string) ([]byte, error) {
 
 func (m *memBlobs) Delete(_ context.Context, key string) error {
 	delete(m.objects, key)
+	delete(m.modified, key)
 	return nil
+}
+
+func (m *memBlobs) List(_ context.Context, prefix string) ([]blobstore.Object, error) {
+	var out []blobstore.Object
+	for key, data := range m.objects {
+		if strings.HasPrefix(key, prefix) {
+			out = append(out, blobstore.Object{Key: key, LastModified: m.modified[key], Size: int64(len(data))})
+		}
+	}
+	return out, nil
 }
 
 func blobProject(t *testing.T, s *store.Store) string {
@@ -179,5 +200,72 @@ func TestMigrateBlobsFromBytea(t *testing.T) {
 	}
 	if rawCol != nil {
 		t.Fatal("raw column not nulled after migration")
+	}
+}
+
+func TestSweepOrphanObjects(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	blobs := newMemBlobs()
+	s := store.New(pool, store.WithBlobStore(blobs))
+	projectID := blobProject(t, s)
+
+	raw := []byte("From: a@example.com\r\n\r\nkeep me")
+	sha := sha256.Sum256(raw)
+	mid := "msg-gc@example.com"
+	if _, _, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid); err != nil {
+		t.Fatal(err)
+	}
+	text := "body"
+	e, _, err := s.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "billing@example.com", Subject: "s", Text: &text,
+		To:          []string{"customer@example.com"},
+		Attachments: []store.Attachment{{Filename: "a.txt", ContentType: "text/plain", Content: []byte("file")}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blobs.objects) != 2 {
+		t.Fatalf("seeded objects = %d, want referenced inbound + attachment", len(blobs.objects))
+	}
+	_ = e
+	old := time.Now().UTC().Add(-48 * time.Hour)
+	for key := range blobs.objects {
+		blobs.modified[key] = old
+	}
+	blobs.objects["orphan/old"] = []byte("stale")
+	blobs.modified["orphan/old"] = old
+	blobs.objects["orphan/young"] = []byte("fresh")
+	blobs.modified["orphan/young"] = time.Now().UTC()
+
+	if _, err := store.New(pool).SweepOrphanObjects(ctx, time.Hour, false); !errors.Is(err, store.ErrBlobUnavailable) {
+		t.Fatalf("pg-mode sweep err = %v, want ErrBlobUnavailable", err)
+	}
+	if _, err := s.SweepOrphanObjects(ctx, -time.Second, false); err == nil {
+		t.Fatal("negative grace accepted")
+	}
+	res, err := s.SweepOrphanObjects(ctx, time.Hour, true)
+	if err != nil || res.Listed != 4 || res.Candidates != 1 || res.Deleted != 0 {
+		t.Fatalf("dry-run: %+v, %v; want listed 4 candidates 1 deleted 0", res, err)
+	}
+	if _, ok := blobs.objects["orphan/old"]; !ok {
+		t.Fatal("dry-run deleted the orphan")
+	}
+	res, err = s.SweepOrphanObjects(ctx, time.Hour, false)
+	if err != nil || res.Listed != 4 || res.Candidates != 1 || res.Deleted != 1 || res.Failed != 0 {
+		t.Fatalf("sweep: %+v, %v; want listed 4 candidates 1 deleted 1", res, err)
+	}
+	if _, ok := blobs.objects["orphan/old"]; ok {
+		t.Fatal("old orphan survived the sweep")
+	}
+	if _, ok := blobs.objects["orphan/young"]; !ok {
+		t.Fatal("young orphan inside grace was deleted")
+	}
+	if len(blobs.objects) != 3 {
+		t.Fatalf("objects after sweep = %d, want 3 (2 referenced + young)", len(blobs.objects))
+	}
+	res, err = s.SweepOrphanObjects(ctx, time.Hour, false)
+	if err != nil || res.Candidates != 0 || res.Deleted != 0 {
+		t.Fatalf("rerun: %+v, %v; want no candidates", res, err)
 	}
 }

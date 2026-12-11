@@ -279,6 +279,9 @@ instance-wide domain block (later) → project exact-domain block → exact addr
 
 Retention is per project: raw inbound default 90 days, outbound bodies 30
 days, metadata and events kept until deleted. A nightly sweeper enforces it.
+Objects left behind by a failed best-effort delete are collected by
+`herald storage-gc`, which deletes unreferenced objects past a grace
+window (default 24 h) and supports `dry-run`.
 
 ### 4.9 Background work
 
@@ -380,7 +383,7 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 - [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [ ] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [ ] Rate limits per API key and per project (token bucket in Postgres)
-- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too)
+- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too; orphaned objects swept by `herald storage-gc`)
 
 **Developer experience**
 - [ ] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
