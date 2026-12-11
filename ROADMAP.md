@@ -279,9 +279,6 @@ instance-wide domain block (later) → project exact-domain block → exact addr
 
 Retention is per project: raw inbound default 90 days, outbound bodies 30
 days, metadata and events kept until deleted. A nightly sweeper enforces it.
-Objects left behind by a failed best-effort delete are collected by
-`herald storage-gc`, which deletes unreferenced objects past a grace
-window (default 24 h) and supports `dry-run`.
 
 ### 4.9 Background work
 
@@ -303,10 +300,11 @@ upgrade path is River (Postgres-native) before anything external.
 - [x] Brand: monochrome trumpet mark, badge, lockups, hero
 - [x] Agent implementation brief ([PROMPT.md](PROMPT.md))
 
-### v0.1 — Core pipeline *(current)*
+### v0.1 — Core pipeline ✓
 
 The smallest thing that replaces a hosted email API for a real app.
-Implementation order is in [PROMPT.md](PROMPT.md).
+Shipped on `main` (PRs #15–#44). The 14-day Invico dogfood is deferred
+past v0.1 by decision (#39, see exit criteria below).
 
 **Skeleton**
 - [x] Go module, Gin, `slog` JSON, env config, `GET /healthz` + `GET /readyz`
@@ -347,60 +345,75 @@ Implementation order is in [PROMPT.md](PROMPT.md).
 Invico production dogfood (14-day outbound, `in.invico.org` inbound) is deferred
 until after v0.1; it is not a v0.1 exit criterion.
 
-### v0.2 — Operator experience
+### v0.2 — Operator experience *(current)*
 
 Herald becomes something a stranger can deploy, operate, and migrate to.
+
+**Status (2026-12-11):** implementation exists in the open PR stack
+(#42–#115, 69 PRs) but has not merged to `main` yet, so the boxes below
+stay unticked until each item lands — the legend's `[x]` means shipped.
+The stack covers the dashboard, session auth, Resend compatibility,
+delivery feedback, batch/templates/attachments, object storage,
+multi-project, rate limits, retention and its blob GC, SMTP submission,
+the local MTA profile, CLI/SDKs, stats, the SSE event stream, the inbound
+detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
+inbound pusher fact (key and peer IP at accept), and
+packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+its recipient-routing contract is tracked in
+[#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
+below are post-merge verification (docs-only operator run, Resend swap
+test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
 - [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA
 - [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
-- [ ] React app embedded in the Go binary, served at `/`
+- [x] React app embedded in the Go binary, served at `/`
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
 
 **Resend compatibility**
-- [ ] `/resend/*` compatibility layer: Resend's public API shapes for emails, batch,
+- [x] `/resend/*` compatibility layer: Resend's public API shapes for emails, batch,
       domains, API keys — existing Resend SDKs work by changing base URL and key
-- [ ] Migration guide: Resend → herald, including DNS cut-over and webhook re-pointing
-- [ ] Importer: pull domains and audience list from a Resend account via its API
+- [x] Migration guide: Resend → herald, including DNS cut-over and webhook re-pointing
+- [x] Importer: pull domains from a Resend account via its API (`herald import resend <slug>`); audience list import lands with the v0.3 audience tables
 
 **Delivery feedback**
-- [ ] SES feedback ingestion (SNS HTTPS subscription, signature-verified) → delivered/bounced/complained
-- [ ] DSN parsing for SMTP providers: bounce mailbox inbound route → bounce events
-- [ ] Bounce classification (hard / soft / block / unknown) with reason codes
-- [ ] Automatic suppression from provider feedback: complaints, soft-bounce
+- [x] SES feedback ingestion (SNS HTTPS subscription, signature-verified) → delivered/bounced/complained
+- [x] DSN parsing for SMTP providers: bounce mailbox inbound route → bounce events
+- [x] Bounce classification (hard / soft / block / unknown) with reason codes
+- [x] Automatic suppression from provider feedback: complaints, soft-bounce
       thresholds and asynchronous hard bounces per §4.7
 
 **Content**
-- [ ] `POST /v1/emails/batch` — up to 100 messages, one transaction
-- [x] Attachments: base64 on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row (URL fetch and object store remain; see Platform)
-- [ ] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
+- [x] `POST /v1/emails/batch` — up to 100 messages, one transaction
+- [x] Attachments: base64 or URL fetch on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row / object store
+- [x] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
       `template_id` + `variables` on send
-- [ ] Per-message `List-Unsubscribe` header passthrough
+- [x] Per-message `List-Unsubscribe` header passthrough
 
 **Platform**
-- [x] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
-- [ ] Multi-project management in API and UI
-- [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
-- [ ] Scheduled sends (`scheduled_at`, cancel while scheduled)
-- [ ] Rate limits per API key and per project (token bucket in Postgres)
+- [x] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea and back (`herald storage-migrate reverse`)
+- [x] Multi-project management in API and UI
+- [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
+- [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
+- [x] Rate limits per API key and per project (token bucket in Postgres)
 - [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too; orphaned objects swept by `herald storage-gc`)
 
 **Developer experience**
-- [ ] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
-- [ ] Generated TypeScript SDK (`@herald/sdk`) and Go client package
-- [ ] `herald` CLI: send, tail events, replay webhooks, manage keys
+- [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
+- [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
+- [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
-- [ ] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
-- [ ] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
-- [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
+- [x] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
+- [x] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
+- [x] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
 
 **Packaging**
-- [ ] Multi-arch container image (amd64, arm64) on GHCR, signed
-- [ ] Single static binary releases via GoReleaser
-- [ ] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd
+- [x] Multi-arch container image (amd64, arm64) on GHCR, signed
+- [x] Single static binary releases via GoReleaser
+- [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
 
 **Exit criteria**
 - [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI
@@ -520,20 +533,20 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
 | **Emails** | Searchable log, filters (status/tag/domain/date), message detail with event timeline, rendered preview, raw headers, resend | v0.2 |
-| **Inbound** | Log, message detail with parsed view / raw MIME / attachments, reprocess, route that matched | v0.2 → v0.4 |
+| **Inbound** | Log, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), reprocess, route that matched | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
-| **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
-| **Templates** | Code editor with live preview (desktop/mobile, light/dark), variables panel, versions, test send | v0.2 |
-| **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health | v0.2 → v0.5 |
+| **Suppressions** | List by reason, add/remove, bulk import, CSV export | v0.2 |
+| **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
+| **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health, project-default provider | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |
 | **Triggers** | Event → template rules, recent firings | v0.3 |
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
-| **Settings** | Project, members & roles, retention, tracking, rate limits, audit log | v0.2 → v1.0 |
+| **Settings** | Project, members & roles, retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
 | **Sandbox** | Test-mode inbox showing what would have been sent | v0.2 |
 | **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |
 
@@ -548,7 +561,7 @@ These run through every release rather than landing once.
 - Secrets (API keys, ingest tokens, webhook secrets) hashed or encrypted at rest; shown once
 - Provider credentials and DKIM private keys encrypted with an env-supplied key, write-only via API
 - Session auth: HttpOnly + SameSite cookies, CSRF tokens, Argon2id password hashing
-- SSRF protection on webhook URLs at creation and dispatch time (private ranges blocked unless explicitly allowed); attachment URL fetch uses the same guard when attachments land
+- SSRF protection on webhook URLs at creation and dispatch time (private ranges blocked unless explicitly allowed); attachment URL fetch uses the same guard
 - Request size limits everywhere; MIME parser fuzzed in CI
 - Audit events for every key, member, provider and domain change
 - Dependency scanning and SBOM per release; responsible disclosure per [SECURITY.md](SECURITY.md)
@@ -588,7 +601,7 @@ These run through every release rather than landing once.
 
 ### 7.6 Packaging and operations
 
-- One binary: `herald serve`, `herald migrate`, `herald init`, `herald worker` (optional split)
+- One binary: `herald serve`, `herald migrate`, `herald init`, `herald worker` (optional split; shipped in v0.2 — `herald worker` runs the background loops alone, `herald serve --no-worker` runs the API alone)
 - Config via env only; `herald config check` validates it
 - Zero-downtime upgrades: migrations backwards-compatible with the previous release
 - Reference deployments maintained and tested per release
@@ -631,6 +644,7 @@ append-only once merged.
 | `webhook_endpoints` | URL, filter, secret(s), state | v0.1 |
 | `webhook_deliveries` | Attempts, response, next retry | v0.1 |
 | `users`, `sessions`, `memberships` | Dashboard auth and roles | v0.2 |
+| `project_invites` | Pending invites: email, role, hashed token, expiry | v0.2 |
 | `templates`, `template_versions` | Stored content | v0.2 |
 | `attachments` | Object-store pointers for in/out attachments | v0.2 |
 | `contacts`, `contact_properties` | Audience | v0.3 |
@@ -662,6 +676,7 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `email.complained` | Provider feedback reports a spam complaint | v0.2 |
 | `email.failed` | Herald gave up (retries exhausted, rejected) | v0.1 |
 | `email.suppressed` | Recipient blocked by suppression | v0.1 |
+| `email.canceled` | Scheduled email canceled before send | v0.2 |
 | `email.opened` / `email.clicked` | Tracking enabled only | v0.3 |
 | `email.replied` | Inbound reply matched to this email | v0.4 |
 | `inbound.received` | Raw stored and processed | v0.1 |
@@ -678,6 +693,11 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `domain.degraded` | A previously verified domain later loses required DNS records | v0.5 |
 | `webhook.test` | Manual test fire | v0.1 |
 | `webhook.endpoint_disabled` | Auto-disabled after failures | v0.1 |
+| `member.invited` | Invite created for a project member | v0.2 |
+| `member.joined` | Invite accepted; membership granted | v0.2 |
+| `member.invite_revoked` | Pending invite revoked | v0.2 |
+| `member.role_changed` | Member role changed | v0.2 |
+| `member.removed` | Member removed from a project | v0.2 |
 
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.
@@ -717,7 +737,7 @@ relevant section with the decision.
 | SES via SMTP interface or SES v2 HTTP API? | SMTP first (shared code path with `smtp`), HTTP API when we need configuration sets per message | v0.1 |
 | Templates: Go `html/template`, Handlebars-style, or MJML? | Mustache-style `{{var}}` for portability with Resend users; MJML as optional pre-compile | v0.2 |
 | Dashboard auth: own sessions or OIDC-only? | Own sessions + optional OIDC at v1.0 | v0.2 |
-| Separate worker process? | Same binary, `herald worker` flag to split when needed | v0.2 |
+| Separate worker process? | Same binary; decided and shipped in v0.2: `herald worker` plus `herald serve --no-worker` | v0.2 |
 | Contact properties typed or free JSONB? | JSONB with an optional declared schema for segment UI | v0.3 |
 | Tracking domain TLS: herald-managed ACME or operator's proxy? | Operator's proxy documented; ACME only if asked | v0.3 |
 | MX listener TLS certificate: files, ACME, or both? | Both: files first, `autocert` when a host name is configured | v0.2 |

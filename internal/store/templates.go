@@ -1,0 +1,234 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+	"github.com/Dvorinka/herald/internal/render"
+)
+
+// ErrInvalidTemplate means the merged template content has no subject or no
+// body part. Handlers validate first; this guards concurrent updates.
+var ErrInvalidTemplate = errors.New("invalid template")
+
+type Template struct {
+	ID        string
+	ProjectID string
+	Name      string
+	Version   int
+	Subject   string
+	HTML      *string
+	Text      *string
+	// Variables are the placeholder names the current version uses.
+	Variables []string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type TemplateVersion struct {
+	TemplateID string
+	Version    int
+	Subject    string
+	HTML       *string
+	Text       *string
+	Variables  []string
+	CreatedAt  time.Time
+}
+
+const templateColumns = `t.id, t.project_id, t.name, v.version, v.subject, v.html, v.text, v.variables, t.created_at, t.updated_at`
+const templateFrom = `FROM templates t JOIN template_versions v ON v.template_id = t.id AND v.version = t.current_version`
+
+func scanTemplate(row pgx.Row) (Template, error) {
+	var t Template
+	if err := row.Scan(&t.ID, &t.ProjectID, &t.Name, &t.Version, &t.Subject, &t.HTML, &t.Text, &t.Variables, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		return Template{}, err
+	}
+	if t.Variables == nil {
+		t.Variables = []string{}
+	}
+	return t, nil
+}
+
+// CreateTemplate inserts a template and its version 1 in one transaction.
+// Empty html/text parts are stored as NULL.
+func (s *Store) CreateTemplate(ctx context.Context, projectID, name, subject string, html, text *string) (Template, error) {
+	t := Template{ID: id.New("tp"), ProjectID: projectID, Name: name, Version: 1, Subject: subject, HTML: emptyToNil(html), Text: emptyToNil(text)}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Template{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO templates (id, project_id, name) VALUES ($1, $2, $3)
+		RETURNING created_at, updated_at`, t.ID, projectID, name).Scan(&t.CreatedAt, &t.UpdatedAt); err != nil {
+		if isUniqueViolation(err) {
+			return Template{}, ErrExists
+		}
+		return Template{}, fmt.Errorf("create template: %w", err)
+	}
+	t.Variables = render.Variables(&t.Subject, t.HTML, t.Text)
+	var created time.Time
+	if err := tx.QueryRow(ctx, `
+		INSERT INTO template_versions (template_id, project_id, version, subject, html, text, variables)
+		VALUES ($1, $2, 1, $3, $4, $5, $6) RETURNING created_at`,
+		t.ID, projectID, subject, t.HTML, t.Text, t.Variables).Scan(&created); err != nil {
+		return Template{}, fmt.Errorf("create template version: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Template{}, fmt.Errorf("commit template: %w", err)
+	}
+	return t, nil
+}
+
+func (s *Store) GetTemplate(ctx context.Context, projectID, templateID string) (Template, error) {
+	t, err := scanTemplate(s.db.QueryRow(ctx, `SELECT `+templateColumns+` `+templateFrom+` WHERE t.project_id = $1 AND t.id = $2`, projectID, templateID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Template{}, ErrNotFound
+	}
+	if err != nil {
+		return Template{}, fmt.Errorf("read template: %w", err)
+	}
+	return t, nil
+}
+
+// GetTemplateVersion returns one pinned version. An unknown template and an
+// unknown version are both ErrNotFound; the API answers 404 for either.
+func (s *Store) GetTemplateVersion(ctx context.Context, projectID, templateID string, version int) (TemplateVersion, error) {
+	var v TemplateVersion
+	err := s.db.QueryRow(ctx, `
+		SELECT template_id, version, subject, html, text, variables, created_at FROM template_versions
+		WHERE project_id = $1 AND template_id = $2 AND version = $3`, projectID, templateID, version,
+	).Scan(&v.TemplateID, &v.Version, &v.Subject, &v.HTML, &v.Text, &v.Variables, &v.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TemplateVersion{}, ErrNotFound
+	}
+	if err != nil {
+		return TemplateVersion{}, fmt.Errorf("read template version: %w", err)
+	}
+	if v.Variables == nil {
+		v.Variables = []string{}
+	}
+	return v, nil
+}
+
+// ListTemplates returns summaries newest first. Bodies are selected as NULL
+// so a long list never ships every template's HTML; GetTemplate has them.
+func (s *Store) ListTemplates(ctx context.Context, projectID string) ([]Template, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT t.id, t.project_id, t.name, v.version, v.subject, NULL::text, NULL::text, v.variables, t.created_at, t.updated_at
+		`+templateFrom+`
+		WHERE t.project_id = $1 ORDER BY t.created_at DESC, t.id DESC`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list templates: %w", err)
+	}
+	defer rows.Close()
+	var out []Template
+	for rows.Next() {
+		t, err := scanTemplate(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan template: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// ListTemplateVersions returns every version newest first, with content.
+func (s *Store) ListTemplateVersions(ctx context.Context, projectID, templateID string) ([]TemplateVersion, error) {
+	var exists bool
+	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM templates WHERE project_id = $1 AND id = $2)`, projectID, templateID).Scan(&exists); err != nil {
+		return nil, err
+	}
+	if !exists {
+		return nil, ErrNotFound
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT template_id, version, subject, html, text, variables, created_at FROM template_versions
+		WHERE project_id = $1 AND template_id = $2 ORDER BY version DESC`, projectID, templateID)
+	if err != nil {
+		return nil, fmt.Errorf("list template versions: %w", err)
+	}
+	defer rows.Close()
+	var out []TemplateVersion
+	for rows.Next() {
+		var v TemplateVersion
+		if err := rows.Scan(&v.TemplateID, &v.Version, &v.Subject, &v.HTML, &v.Text, &v.Variables, &v.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan template version: %w", err)
+		}
+		if v.Variables == nil {
+			v.Variables = []string{}
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// UpdateTemplate appends a new version. A nil field keeps the current
+// version's value; a non-nil empty html/text clears that part. The templates
+// row lock serializes concurrent updates so version numbers never collide.
+func (s *Store) UpdateTemplate(ctx context.Context, projectID, templateID string, subject, html, text *string) (Template, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Template{}, err
+	}
+	defer tx.Rollback(ctx)
+	var t Template
+	if err := tx.QueryRow(ctx, `SELECT `+templateColumns+` `+templateFrom+` WHERE t.project_id = $1 AND t.id = $2 FOR UPDATE OF t`, projectID, templateID).Scan(
+		&t.ID, &t.ProjectID, &t.Name, &t.Version, &t.Subject, &t.HTML, &t.Text, &t.Variables, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Template{}, ErrNotFound
+		}
+		return Template{}, fmt.Errorf("read template: %w", err)
+	}
+	if subject != nil {
+		t.Subject = *subject
+	}
+	if html != nil {
+		t.HTML = emptyToNil(html)
+	}
+	if text != nil {
+		t.Text = emptyToNil(text)
+	}
+	if strings.TrimSpace(t.Subject) == "" || ((t.HTML == nil || *t.HTML == "") && (t.Text == nil || *t.Text == "")) {
+		return Template{}, ErrInvalidTemplate
+	}
+	next := t.Version + 1
+	t.Variables = render.Variables(&t.Subject, t.HTML, t.Text)
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO template_versions (template_id, project_id, version, subject, html, text, variables)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`, t.ID, projectID, next, t.Subject, t.HTML, t.Text, t.Variables); err != nil {
+		return Template{}, fmt.Errorf("create template version: %w", err)
+	}
+	if err := tx.QueryRow(ctx, `UPDATE templates SET current_version = $2, updated_at = now() WHERE id = $1 RETURNING updated_at`, t.ID, next).Scan(&t.UpdatedAt); err != nil {
+		return Template{}, fmt.Errorf("advance template version: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Template{}, fmt.Errorf("commit template update: %w", err)
+	}
+	t.Version = next
+	return t, nil
+}
+
+func (s *Store) DeleteTemplate(ctx context.Context, projectID, templateID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM templates WHERE project_id = $1 AND id = $2`, projectID, templateID)
+	if err != nil {
+		return fmt.Errorf("delete template: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func emptyToNil(s *string) *string {
+	if s == nil || *s == "" {
+		return nil
+	}
+	return s
+}
