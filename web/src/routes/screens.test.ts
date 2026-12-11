@@ -7,6 +7,16 @@ import { retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
+import {
+  createInboundSourceBody,
+  createProviderBody,
+  emptyInboundSourceForm,
+  emptyProviderForm,
+  inboundSummary,
+  routingSummary,
+  updateInboundSourceBody,
+  updateProviderBody,
+} from "./providers";
 import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { eventTypeParam } from "./events";
@@ -63,6 +73,72 @@ describe("verifyCopy", () => {
   it("says verified when nothing is outstanding", () => {
     const { d, records } = domain("mail.acme.test");
     expect(verifyCopy(d, records).title).toBe("mail.acme.test is verified");
+  });
+});
+
+describe("providers", () => {
+  const ses = acme.providers.find((p) => p.type === "ses");
+  const smtp = acme.providers.find((p) => p.type === "smtp");
+
+  it("summarizes routing as the SES region or host:port (security)", () => {
+    if (!ses || !smtp) throw new Error("pinned providers missing");
+    expect(routingSummary(ses)).toBe("eu-west-1");
+    expect(routingSummary(smtp)).toBe("relay.example.net:587 (starttls)");
+  });
+
+  it("builds an smtp create body, omitting empty optional credentials", () => {
+    const body = createProviderBody({ ...emptyProviderForm, name: " Relay ", type: "smtp", host: " relay2.example.net ", port: "2525", security: "tls" });
+    expect(body).toMatchObject({ name: "Relay", type: "smtp", host: "relay2.example.net", port: 2525, security: "tls" });
+    expect(body).not.toHaveProperty("username");
+    expect(body).not.toHaveProperty("password");
+    expect(body).not.toHaveProperty("helo");
+  });
+
+  it("builds partial updates: changed fields only, blank credentials keep the stored ones", () => {
+    if (!smtp) throw new Error("pinned smtp provider missing");
+    const form = { ...emptyProviderForm, name: smtp.name, type: "smtp" as const, host: "new-relay.example.net", port: "587", security: smtp.security ?? "starttls" };
+    expect(updateProviderBody(smtp, form)).toEqual({ host: "new-relay.example.net" });
+    expect(updateProviderBody(smtp, { ...form, host: smtp.host ?? "" })).toEqual({});
+  });
+});
+
+describe("inboundSources", () => {
+  const push = acme.inboundSources.find((s) => s.type === "push");
+  const imap = acme.inboundSources.find((s) => s.type === "imap");
+
+  it("summarizes a push source by token prefix and others by host:port", () => {
+    if (!push || !imap) throw new Error("pinned inbound sources missing");
+    expect(inboundSummary(push)).toBe("Push token ins_Ab3d...");
+    expect(inboundSummary(imap)).toBe("imap.example.net:993");
+  });
+
+  it("builds a push create body with no routing or credentials", () => {
+    const body = createInboundSourceBody({ ...emptyInboundSourceForm, name: " Worker push ", host: "ignored.example.net", password: "ignored" });
+    expect(body).toEqual({ name: "Worker push", type: "push", enabled: true });
+  });
+
+  it("builds an imap create body with trimmed routing and only the filled credential", () => {
+    const body = createInboundSourceBody({
+      ...emptyInboundSourceForm, name: "Mailbox", type: "imap", domainId: "dom_1",
+      host: " imap2.example.net ", port: "993", username: " support@acme.test ", password: "secret",
+    });
+    expect(body).toEqual({
+      name: "Mailbox", type: "imap", enabled: true, domain_id: "dom_1",
+      host: "imap2.example.net", port: 993, username: "support@acme.test",
+      credentials: { password: "secret" },
+    });
+  });
+
+  it("builds partial updates: domain unbinds with an empty string, blank credentials keep the stored ones", () => {
+    if (!imap) throw new Error("pinned imap source missing");
+    const form = { ...emptyInboundSourceForm, name: imap.name, type: "imap" as const, host: imap.host ?? "", port: "993", username: imap.username ?? "" };
+    expect(updateInboundSourceBody(imap, form)).toEqual({});
+    expect(updateInboundSourceBody(imap, { ...form, domainId: "dom_9" })).toEqual({ domain_id: "dom_9" });
+    expect(updateInboundSourceBody(imap, { ...form, password: "new-secret" })).toEqual({ credentials: { password: "new-secret" } });
+    if (!push) throw new Error("pinned push source missing");
+    const bound = { ...push, domain_id: "dom_9" };
+    const pushForm = { ...emptyInboundSourceForm, name: bound.name, type: "push" as const, enabled: bound.enabled };
+    expect(updateInboundSourceBody(bound, pushForm)).toEqual({ domain_id: "" });
   });
 });
 

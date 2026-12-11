@@ -396,13 +396,15 @@ test, 14-day Invico run on the tagged release).
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [x] Rate limits per API key and per project (token bucket in Postgres)
-- [x] Retention settings + nightly sweeper per §4.8
+- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too)
 
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
 - [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test`, with the dashboard Live/Test switch (`?mode=test`, hatched test band) and Sandbox screen against it (see §6)
+- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test` (the dashboard Live/Test switch and sandbox screen follow against this API, see §6)
+- [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata

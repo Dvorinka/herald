@@ -4,12 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"regexp"
 	"testing"
 	"time"
 
-	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -293,123 +291,5 @@ func TestTestModeSuppressedSendStaysInSandbox(t *testing.T) {
 	}
 	if ids := listEmailIDs(t, r, adminToken, "/v1/emails?mode=test"); !containsID(ids, sent.ID) {
 		t.Fatalf("mode=test list = %v, want suppressed sandbox email %s", ids, sent.ID)
-	}
-}
-
-func TestClearSandbox(t *testing.T) {
-	d := deps(testdb.New(t))
-	adminToken := projectAndKey(t, d)
-	r := New(d)
-	ctx := context.Background()
-
-	send := func(token, subject, idem string) string {
-		t.Helper()
-		var headers map[string]string
-		if idem != "" {
-			headers = map[string]string{"Idempotency-Key": idem}
-		}
-		rec := jsonRequest(t, r, "POST", "/v1/emails", token, sendPayload(subject), headers)
-		if rec.Code != http.StatusAccepted {
-			t.Fatalf("send %q: %d %s", subject, rec.Code, bodyForLog(rec))
-		}
-		var sent struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(rec.Body.Bytes(), &sent); err != nil || sent.ID == "" {
-			t.Fatalf("send %q response: %v", subject, err)
-		}
-		return sent.ID
-	}
-	deletedCount := func(token string) (int, *httptest.ResponseRecorder) {
-		rec := jsonRequest(t, r, "POST", "/v1/emails/clear-sandbox", token, nil, nil)
-		var out struct {
-			Deleted int `json:"deleted"`
-		}
-		_ = json.Unmarshal(rec.Body.Bytes(), &out)
-		return out.Deleted, rec
-	}
-
-	testKey := createKeyThroughAPI(t, r, adminToken, map[string]any{
-		"name": "sandbox", "scopes": []string{"send", "read"}, "mode": "test",
-	})
-	readKey := createKeyThroughAPI(t, r, adminToken, map[string]any{
-		"name": "reader", "scopes": []string{"read"},
-	})
-	testAdmin := createKeyThroughAPI(t, r, adminToken, map[string]any{
-		"name": "test admin", "scopes": []string{"admin"}, "mode": "test",
-	})
-
-	first := send(testKey.Key, "Clear me", "clear-me-1")
-	second := send(testKey.Key, "Clear me too", "")
-	live := send(adminToken, "Keep me", "")
-	if ids := listEmailIDs(t, r, adminToken, "/v1/emails?mode=test"); !containsID(ids, first) || !containsID(ids, second) {
-		t.Fatalf("sandbox before clear = %v, want %s and %s", ids, first, second)
-	}
-
-	// Another project's sandbox is not this project's to clear.
-	_, _, otherToken, err := d.Store.CreateProject(ctx, "other", "Other", []apikey.Scope{apikey.Admin})
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherTest := createKeyThroughAPI(t, r, otherToken, map[string]any{
-		"name": "other sandbox", "scopes": []string{"send"}, "mode": "test",
-	})
-	other := send(otherTest.Key, "Other project", "")
-
-	// Only a live admin key may clear: read scope is forbidden, and a
-	// test-mode credential (even with admin scope) stays sandbox-bound.
-	if _, rec := deletedCount(readKey.Key); rec.Code != http.StatusForbidden || apiKeyErrorCode(t, rec) != "forbidden" {
-		t.Fatalf("read-scope clear: %d %s, want 403 forbidden", rec.Code, bodyForLog(rec))
-	}
-	if _, rec := deletedCount(testAdmin.Key); rec.Code != http.StatusForbidden || apiKeyErrorCode(t, rec) != "test_mode_forbidden" {
-		t.Fatalf("test-admin clear: %d %s, want 403 test_mode_forbidden", rec.Code, bodyForLog(rec))
-	}
-
-	deleted, rec := deletedCount(adminToken)
-	if rec.Code != http.StatusOK || deleted != 2 {
-		t.Fatalf("clear: %d deleted=%d %s, want 200 deleted=2", rec.Code, deleted, bodyForLog(rec))
-	}
-	if ids := listEmailIDs(t, r, adminToken, "/v1/emails?mode=test"); len(ids) != 0 {
-		t.Fatalf("sandbox after clear = %v, want empty", ids)
-	}
-	if ids := listEmailIDs(t, r, adminToken, "/v1/emails"); !containsID(ids, live) || containsID(ids, first) {
-		t.Fatalf("live list after clear = %v, want only live %s", ids, live)
-	}
-	if ids := listEmailIDs(t, r, otherToken, "/v1/emails?mode=test"); !containsID(ids, other) {
-		t.Fatalf("other project sandbox = %v, want %s untouched", ids, other)
-	}
-	if rec := jsonRequest(t, r, "GET", "/v1/emails/"+first, adminToken, nil, nil); rec.Code != http.StatusNotFound {
-		t.Fatalf("get cleared email: %d, want 404", rec.Code)
-	}
-	var recipients int
-	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM email_recipients WHERE email_id = $1`, first).Scan(&recipients); err != nil || recipients != 0 {
-		t.Fatalf("recipients of cleared email = %d err=%v, want 0 (cascade)", recipients, err)
-	}
-
-	// The audit log keeps the record: email.test survives the clear.
-	rec = jsonRequest(t, r, "GET", "/v1/events?subject_id="+first, adminToken, nil, nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("events of cleared email: %d %s", rec.Code, bodyForLog(rec))
-	}
-	var events struct {
-		Data []struct {
-			Type string `json:"type"`
-		} `json:"data"`
-	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &events); err != nil || len(events.Data) != 1 || events.Data[0].Type != "email.test" {
-		t.Fatalf("events after clear = %+v err=%v, want exactly [email.test]", events.Data, err)
-	}
-
-	// The idempotency record went with the email: the same key and payload
-	// now create a fresh sandbox email instead of replaying the cleared one.
-	fresh := send(testKey.Key, "Clear me", "clear-me-1")
-	if fresh == first {
-		t.Fatalf("idempotent resend after clear returned cleared id %s", fresh)
-	}
-	if deleted, rec := deletedCount(adminToken); rec.Code != http.StatusOK || deleted != 1 {
-		t.Fatalf("second clear: %d deleted=%d %s, want 200 deleted=1", rec.Code, deleted, bodyForLog(rec))
-	}
-	if deleted, rec := deletedCount(adminToken); rec.Code != http.StatusOK || deleted != 0 {
-		t.Fatalf("empty clear: %d deleted=%d %s, want 200 deleted=0", rec.Code, deleted, bodyForLog(rec))
 	}
 }

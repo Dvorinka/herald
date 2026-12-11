@@ -174,6 +174,11 @@ Against a running server, with `HERALD_API_URL` (default
 ```bash
 herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
 herald events tail [--subject <email-or-inbound-id>] [--type <email.*>] [--once] [--interval 2s]
+herald keys list
+herald keys create --name ci --scopes send,read   # prints the key once; store it now
+herald keys revoke <id>
+herald replay <webhook-delivery-id>
+herald webhooks replay <endpoint-id> --status failed [--after <RFC3339>] [--before <RFC3339>] [--dry-run]
 ```
 
 `send` prints `<id> <status>`; `events tail` prints the newest
@@ -184,6 +189,10 @@ A dropped stream reconnects with `after` set to the last frame id;
 `--interval` is that reconnect delay (it doubles up to 30 s on repeated
 drops). `--once` prints the page and exits without opening the stream.
 Tailing (not `--once`) needs a server with the v0.2 event stream.
+`webhooks replay` prints `matched=N replayed=N truncated=B` for the oldest
+100 deliveries matching `--status` and the `created_at` window (`after`
+inclusive, `before` exclusive); `--dry-run` only previews the counts.
+`replay` re-queues one delivery and prints `<new-id> <status>`.
 
 ## Dashboard (`web/`)
 
@@ -218,6 +227,13 @@ obviously fictional data (`example.com`, `acme.test`) so the dashboard runs
 without the Go server. It behaves like the API: projects scoped by the
 `Herald-Project` header, cursor pagination, `Idempotency-Key` on sends, DNS
 records that appear over a few seconds, a webhook endpoint that keeps failing.
+It mirrors provider rows too: create, edit and delete in memory, credentials
+never returned, and a delete refused while a domain still selects the row.
+Inbound source rows follow the same rule, with a mock push token shown once
+on create and rotation.
+It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
+production bundle never contains it. Web-only switches live in the same
+`.env`: `HERALD_API_URL`, `HERALD_MOCK` and `SITE_BASE` (see `.env.example`).
 It mirrors credential lifecycle too: API keys can be created, shown once,
 listed and revoked in memory. It exists only in `vite dev` and in `vite preview`
 with `HERALD_MOCK=1`; the production bundle never contains it. Web-only
