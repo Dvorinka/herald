@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Schemas } from "@/api/client";
 
-import { formatDelta, lateNotes } from "./timeline";
+import { actorLabel, formatDelta, lateNotes } from "./timeline";
 
 type Ev = Schemas["Event"];
 
@@ -57,5 +57,18 @@ describe("lateNotes", () => {
       ev("email.delivered", "a3", "em_a"),
     ]);
     expect([...notes.keys()]).toEqual(["a3"]);
+  });
+});
+
+describe("actorLabel", () => {
+  it("names the API key, then the user, else nothing", () => {
+    expect(actorLabel({ ...ev("email.queued", "ev_0"), actor_api_key_name: "Billing app" })).toBe("by API key Billing app");
+    expect(actorLabel({ ...ev("email.queued", "ev_0"), actor_user_name: "Sam Ortiz" })).toBe("by Sam Ortiz");
+    expect(actorLabel(ev("email.attempted", "ev_1"))).toBeNull();
+  });
+
+  it("falls back to the id when the name is gone", () => {
+    expect(actorLabel({ ...ev("email.canceled", "ev_0"), actor_api_key_id: "key_1" })).toBe("by API key key_1");
+    expect(actorLabel({ ...ev("email.canceled", "ev_0"), actor_user_id: "usr_1" })).toBe("by usr_1");
   });
 });

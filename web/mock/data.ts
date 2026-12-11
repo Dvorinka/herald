@@ -60,20 +60,27 @@ const recipient = () => `${pick(FIRST)}@${pick(HOSTS)}`;
 
 // ---------- Emails ----------
 function emailEvents(e: S["Email"], created: number): S["Event"][] {
-  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null): S["Event"] => ({
+  const actor = {
+    actor_api_key_id: e.api_key_id ?? null,
+    actor_api_key_name: e.api_key_name ?? null,
+    actor_user_id: null,
+    actor_user_name: null,
+  };
+  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null, withActor = false): S["Event"] => ({
     id: newId("ev_"),
     type,
     subject_id: e.id,
     created_at: iso(created + dt),
     detail,
     response,
+    ...(withActor ? actor : { actor_api_key_id: null, actor_api_key_name: null, actor_user_id: null, actor_user_name: null }),
   });
   const to = e.to[0] ?? "";
   const host = to.split("@")[1] ?? "example.com";
-  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API")];
-  const out = [ev("email.queued", 0, "Accepted by the API")];
+  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API", null, true)];
+  const out = [ev("email.queued", 0, "Accepted by the API", null, true)];
   if (e.status === "suppressed") {
-    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`));
+    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`, null, true));
     return out;
   }
   if (e.status !== "queued") {

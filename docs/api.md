@@ -230,7 +230,13 @@ List with parsed metadata (`from`, structured `to` and `cc` address lists,
 Project-scoped event log, cursor-paginated. With `subject_id` events return
 oldest first for that subject; without it they return newest first. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
-payloads carry the full event fields.
+payloads carry the full event fields. Each row also carries `actor_api_key_id`
+and `actor_api_key_name`, or `actor_user_id` and `actor_user_name`, naming who
+performed the action the event records: the identity is snapshotted onto the
+event when it is written (email acceptance, suppression drops at acceptance
+and scheduled-email cancellation), the names resolve at read time and survive
+key revocation, and system events — worker claims and outcomes, provider
+feedback — carry nulls rather than an identity derived from the subject.
 
 ## Stats
 

@@ -113,6 +113,13 @@ export function lateNotes(events: Ev[]): Map<string, string> {
   return notes;
 }
 
+/** Who performed the action, snapshotted on the event at insert time. */
+export function actorLabel(ev: Ev): string | null {
+  if (ev.actor_api_key_id || ev.actor_api_key_name) return `by API key ${ev.actor_api_key_name ?? ev.actor_api_key_id}`;
+  if (ev.actor_user_id || ev.actor_user_name) return `by ${ev.actor_user_name ?? ev.actor_user_id}`;
+  return null;
+}
+
 export function Timeline({ events }: { events: Ev[] }) {
   const late = lateNotes(events);
   return (
@@ -130,6 +137,7 @@ export function Timeline({ events }: { events: Ev[] }) {
                 <span className="type">{ev.type}</span>
               </div>
               {ev.detail && <div className="detail">{ev.detail}</div>}
+              {actorLabel(ev) && <div className="actor">{actorLabel(ev)}</div>}
               {ev.response && <div className="resp">{ev.response}</div>}
               {note && <span className="note">{note}</span>}
             </div>
