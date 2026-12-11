@@ -451,7 +451,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -1093,12 +1093,31 @@ export interface components {
              * @description ISO 8601 instant; maps to herald's `scheduled_at`.
              */
             scheduled_at?: string;
-            /** @description Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice. */
-            attachments?: Record<string, never>[];
+            /** @description Resend attachment shapes. Each item sends exactly one of `content` (base64 bytes, stored as-is) or `path` (an http/https URL herald fetches once at acceptance and then stores; the origin is SSRF-guarded exactly like herald's own `url` attachments). At most 10 attachments, 5 MiB each and 10 MiB combined after decoding or fetching. */
+            attachments?: components["schemas"]["ResendAttachment"][];
             /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
             tags?: components["schemas"]["ResendTag"][];
             /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
             topic_id?: string;
+        };
+        ResendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+             */
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them. */
+            path?: string;
+        };
+        ResendAttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         ResendSendEmailResponse: {
             id: string;
@@ -1132,6 +1151,8 @@ export interface components {
             last_event: components["schemas"]["ResendLastEvent"];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Attachment metadata only; bytes are never returned here. */
+            attachments?: components["schemas"]["ResendAttachmentInfo"][];
             tags?: components["schemas"]["ResendTag"][];
         };
         ResendListEmailsItem: {
