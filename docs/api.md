@@ -308,7 +308,24 @@ than 100 items is rejected wholesale with `400 invalid_request`.
 
 ### `GET /v1/emails/:id`
 
-`{ "id", "status", "last_event", "created_at", "sent_at", ... }`
+The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
+`provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
+`template_id`/`template_version`/`variables` when the send used a template,
+`attachments` metadata (filename, content type, size — never the content),
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null), and
+`recipients`: the envelope recipients herald holds for this email, each
+`{ kind: "to" | "cc" | "bcc", address, status }` with a per-recipient status
+(`queued` until the provider accepts the message, then `sent`, following
+provider feedback to `delivered`, `bounced` or `complained`; `suppressed`
+when the address was dropped before handoff). Addresses dropped as suppressed
+at acceptance are not listed — the `email.suppressed` events returned by
+`GET /v1/events?subject_id=` say which ones and why. `attempts` counts the
+provider handoff attempts claimed so far, `idempotency_key` is the key the
+send carried (null when none, or once it has expired), and `size_bytes` is
+the stored body size (html + text + attachment sizes). `api_key_id` and
+`api_key_name` name the API key that sent the email (the name resolves at
+read time and survives revocation); both are null for dashboard-session
+sends and for rows stored before the fields existed.
 
 Status enum: `queued → sent → delivered | bounced | complained | failed`, plus
 `scheduled`, `sending`, `suppressed`, `canceled`, and `test` (test-mode sends
@@ -517,7 +534,13 @@ oldest first for that subject; without it they return newest first. `type`
 keeps one event type, or every type under a `prefix.*` filter (for example
 `email.*`), matching the webhook endpoint event filters. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
-payloads carry the full event fields.
+payloads carry the full event fields. Each row also carries `actor_api_key_id`
+and `actor_api_key_name`, or `actor_user_id` and `actor_user_name`, naming who
+performed the action the event records: the identity is snapshotted onto the
+event when it is written (email acceptance, suppression drops at acceptance
+and scheduled-email cancellation), the names resolve at read time and survive
+key revocation, and system events — worker claims and outcomes, provider
+feedback — carry nulls rather than an identity derived from the subject.
 
 ### `GET /v1/events/stream?type=&subject_id=&after=`
 

@@ -1825,6 +1825,32 @@ export interface components {
             /** @description Attachment metadata (content is never returned). */
             attachments?: components["schemas"]["AttachmentInfo"][];
             bounce?: components["schemas"]["Bounce"] | null;
+            /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
+            recipients?: components["schemas"]["EmailRecipient"][];
+            /** @description Provider handoff attempts claimed so far (0 until the worker first claims the email). */
+            attempts?: number;
+            /** @description The Idempotency-Key this email was created with, or null when the send carried none (or the key has expired). */
+            idempotency_key?: string | null;
+            /**
+             * Format: int64
+             * @description Stored body size in bytes — html and text parts plus attachment sizes.
+             */
+            size_bytes?: number;
+            /** @description Id of the API key that sent this email, or null when the send carried no API-key identity (a dashboard session, or a row stored before this field existed). */
+            api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever api_key_id is null. */
+            api_key_name?: string | null;
+        };
+        EmailRecipient: {
+            /** @enum {string} */
+            kind: "to" | "cc" | "bcc";
+            /** Format: email */
+            address: string;
+            /**
+             * @description Per-recipient outcome: `queued` until the provider accepts the message (`sent`), then following provider feedback. `suppressed` when the address was dropped before handoff.
+             * @enum {string}
+             */
+            status: "queued" | "sent" | "delivered" | "bounced" | "complained" | "suppressed";
         };
         Bounce: {
             /** @enum {string} */
@@ -2129,6 +2155,14 @@ export interface components {
             detail?: string | null;
             /** @description The provider or remote server response, verbatim. */
             response?: string | null;
+            /** @description Id of the API key that performed the action this event records, snapshotted when the event was written, or null for system events (worker claims and outcomes, provider feedback) and rows stored before this field existed. */
+            actor_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time; it survives revocation. Null whenever actor_api_key_id is null. */
+            actor_api_key_name?: string | null;
+            /** @description Id of the dashboard user that performed the action this event records, snapshotted when the event was written; null for API-key and system events. */
+            actor_user_id?: string | null;
+            /** @description Display name of that user, resolved at read time. Null whenever actor_user_id is null. */
+            actor_user_name?: string | null;
         };
         EventList: {
             data: components["schemas"]["Event"][];

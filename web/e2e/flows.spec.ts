@@ -416,11 +416,21 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
 
-test("settings: project info is read-only and the audit log filters by type", async ({ page }) => {
+test("settings: project info is read-only, retention and audit mirror their API calls, and the audit log filters by type with actors", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-write", "clipboard-read"]);
   await page.goto(`${P}/settings`);
   await expect(page.getByTestId("project-info")).toContainText("Acme Billing");
   await expect(page.getByTestId("project-info")).toContainText("prj_1");
   await expect(page.getByTestId("project-info")).toContainText("owner");
+  const curl = page.getByRole("button", { name: "Copy as cURL" });
+  await expect(curl).toHaveCount(0);
+  await page.getByRole("tab", { name: "Retention" }).click();
+  await expect(curl).toHaveCount(1);
+  const inbound = page.getByTestId("retention-inbound");
+  await inbound.fill(String(Number(await inbound.inputValue()) + 1));
+  await expect(curl).toHaveCount(2);
+  await curl.last().click();
+  await expect(page.getByText("PATCH /v1/settings/retention", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByTestId("audit-table");
   await expect(audit).toBeVisible();
@@ -428,6 +438,11 @@ test("settings: project info is read-only and the audit log filters by type", as
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
   await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
+  await curl.click();
+  await expect(page.getByText("GET /v1/events?limit=50&type=inbound.*", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await expect(audit.getByText("by API key Billing app").first()).toBeVisible();
   await page.getByRole("button", { name: "Domains", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("domain.");
 });
@@ -440,6 +455,7 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(table.locator("tbody tr").first()).toContainText("inbound.");
   await expect(table.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
 
   const live = page.getByTestId("event-live");
   await expect(live).toHaveAttribute("aria-pressed", "false");
@@ -477,6 +493,14 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByTestId("event-subject").press("Enter");
   await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);
   await expect(table.locator("tbody tr").first()).toContainText("in_5Tg8wQ2nHk3c");
+
+  await page.getByTestId("event-subject").fill("em_2xK9fQ7mRw4k");
+  await page.getByTestId("event-subject").press("Enter");
+  await expect(page).toHaveURL(/subject=em_2xK9fQ7mRw4k/);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("by API key Billing app");
+  await table.locator("tbody tr").first().getByRole("button", { name: "Inspect" }).click();
+  await expect(page.getByTestId("event-json")).toContainText("Billing app");
 });
 
 test("event log inspector links to the deliveries an event caused", async ({ page }) => {
@@ -571,6 +595,44 @@ test("settings: retention saves against the API and sticks", async ({ page }) =>
   await page.reload();
   await expect(page.getByTestId("retention-outbound")).toHaveValue("45");
   await expect(inbound).toHaveValue("90");
+});
+
+test("email detail shows recipients and cancels a scheduled send", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.locator(".timeline .delta").first()).toContainText("+");
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Bounced");
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4l`);
+  await expect(page.getByTestId("cancel-send")).toBeVisible();
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Queued");
+  await page.getByTestId("cancel-send").click();
+  await expect(page.getByTestId("cancel-send-dialog")).toBeVisible();
+  await page.getByTestId("cancel-send-confirm").click();
+  await expect(page.getByText("Scheduled email canceled")).toBeVisible();
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+});
+
+test("email detail shows the Sending step, a late-event note, all fields and the remote-image toggle", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.getByTestId("journey")).toContainText("Sending");
+  await expect(page.getByTestId("journey")).toContainText("attempt 1");
+  await expect(page.getByTestId("timeline")).toContainText("Arrived after a final status. Recorded; status stays Bounced.");
+  await expect(page.getByTestId("timeline")).toContainText("by API key Billing app");
+  await expect(page.locator("aside")).toContainText("API key");
+  await expect(page.locator("aside")).toContainText("Billing app");
+  await page.getByTestId("all-fields-toggle").click();
+  await expect(page.locator("aside")).toContainText("Idempotency key");
+  await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
+  await expect(page.locator("aside")).toContainText("Attempts");
+  await page.getByTestId("tab-preview").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
+  await page.getByTestId("remote-images-toggle").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src https:/);
 });
 
 test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
