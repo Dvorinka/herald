@@ -158,7 +158,7 @@ The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
 `provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
 `template_id`/`template_version`/`variables` when the send used a template,
 `attachments` metadata (filename, content type, size — never the content),
-`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null),
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null; derived at read time from the latest `email.bounced` event, `suppressed` when a bounce suppression names that recipient),
 `body_retention_days` (the project's outbound retention window at read time)
 and `body_present` (`false` once the retention sweeper has nulled html and
 text; metadata, recipients and events are kept), and

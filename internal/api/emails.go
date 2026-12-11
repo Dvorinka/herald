@@ -186,7 +186,11 @@ func emailJSON(e store.Email) gin.H {
 	out["api_key_name"] = e.APIKeyName
 	out["body_retention_days"] = e.BodyRetentionDays
 	out["body_present"] = e.BodyPresent
-	out["bounce"] = nil
+	var bounce any
+	if e.Bounce != nil {
+		bounce = gin.H{"type": e.Bounce.Type, "smtp_code": e.Bounce.SMTPCode, "diagnostic": e.Bounce.Diagnostic, "suppressed": e.Bounce.Suppressed}
+	}
+	out["bounce"] = bounce
 	return out
 }
 

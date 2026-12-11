@@ -1086,6 +1086,7 @@ export interface components {
             variables?: components["schemas"]["TemplateVariables"];
             /** @description Attachment metadata (content is never returned). */
             attachments?: components["schemas"]["AttachmentInfo"][];
+            /** @description The most recent bounce fact for this email, derived at read time from the latest `email.bounced` event. Null when the email never bounced (or the event class and SMTP status say neither hard nor soft). */
             bounce?: components["schemas"]["Bounce"] | null;
             /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
             recipients?: components["schemas"]["EmailRecipient"][];

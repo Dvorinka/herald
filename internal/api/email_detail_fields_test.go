@@ -184,4 +184,86 @@ func TestGetEmailReturnsSendingAPIKey(t *testing.T) {
 	}
 }
 
+func TestGetEmailDerivesBounceFromLatestBounceEvent(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	project, _, plain, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	getBounce := func(t *testing.T, id string) *struct {
+		Type       string `json:"type"`
+		SMTPCode   string `json:"smtp_code"`
+		Diagnostic string `json:"diagnostic"`
+		Suppressed bool   `json:"suppressed"`
+	} {
+		t.Helper()
+		rec := jsonRequest(t, r, "GET", "/v1/emails/"+id, plain, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get %s: %d %s", id, rec.Code, rec.Body)
+		}
+		var out struct {
+			Bounce *struct {
+				Type       string `json:"type"`
+				SMTPCode   string `json:"smtp_code"`
+				Diagnostic string `json:"diagnostic"`
+				Suppressed bool   `json:"suppressed"`
+			} `json:"bounce"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("get response: %v", err)
+		}
+		return out.Bounce
+	}
+
+	e, _, err := d.Store.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: project.ID, Sender: "Billing <billing@example.com>", Subject: "Bounce",
+		Text: strptr("body"), To: []string{"gone@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b := getBounce(t, e.ID); b != nil {
+		t.Fatalf("bounce before feedback: got %+v, want null", *b)
+	}
+
+	if _, err := d.Store.RecordDelivery(ctx, e.ID, store.DeliveryInput{
+		Kind: "bounced", Class: "hard", Recipient: "gone@example.com",
+		Data: map[string]any{"smtp_status": "5.1.1", "diagnostic": "smtp;550 user unknown"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	addr := "gone@example.com"
+	if _, err := d.Store.CreateSuppression(ctx, project.ID, "bounce", &addr, nil, "Hard bounce", nil); err != nil {
+		t.Fatal(err)
+	}
+	b := getBounce(t, e.ID)
+	if b == nil {
+		t.Fatal("bounce after feedback: got null, want hard bounce")
+	}
+	if b.Type != "hard" || b.SMTPCode != "5.1.1" || b.Diagnostic != "smtp;550 user unknown" || !b.Suppressed {
+		t.Errorf("bounce: got %+v, want hard/5.1.1/diagnostic/suppressed", *b)
+	}
+
+	// A soft bounce with no suppression reports suppressed=false.
+	e2, _, err := d.Store.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: project.ID, Sender: "Billing <billing@example.com>", Subject: "Soft",
+		Text: strptr("body"), To: []string{"flaky@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.RecordDelivery(ctx, e2.ID, store.DeliveryInput{
+		Kind: "bounced", Class: "soft", Recipient: "flaky@example.com",
+		Data: map[string]any{"dsn_status": "4.2.2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b = getBounce(t, e2.ID)
+	if b == nil || b.Type != "soft" || b.SMTPCode != "4.2.2" || b.Suppressed {
+		t.Errorf("soft bounce: got %+v, want soft/4.2.2/not suppressed", b)
+	}
+}
+
 func strptr(s string) *string { return &s }

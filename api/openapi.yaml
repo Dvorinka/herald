@@ -1798,6 +1798,11 @@ components:
               description: Attachment metadata (content is never returned).
               items: { $ref: "#/components/schemas/AttachmentInfo" }
             bounce:
+              description: >-
+                The most recent bounce fact for this email, derived at read
+                time from the latest `email.bounced` event. Null when the
+                email never bounced (or the event class and SMTP status say
+                neither hard nor soft).
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
                 - type: "null"
