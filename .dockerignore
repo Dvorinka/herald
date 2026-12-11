@@ -19,4 +19,6 @@ web/playwright-report/
 !cmd/
 !internal/
 !migrations/
+!web/
+!web/webui.go
 **/*_test.go

@@ -1,6 +1,9 @@
 // Command herald is the herald email control plane.
 //
-//	herald serve                    run the API
+//	herald serve [--no-worker]      run the API, plus the background workers
+//	                                unless --no-worker is given
+//	herald worker                   run only the background workers (outbox
+//	                                drain + webhook dispatcher), no HTTP listener
 //	herald migrate up|down|status   manage the database schema
 //	herald init <slug> [name]       create the first project and print its API key once
 //	herald config check             validate env config (no database needed)
@@ -37,10 +40,17 @@ import (
 	"github.com/Dvorinka/herald/migrations"
 )
 
+// version is stamped at release time via
+// -ldflags "-X main.version=<tag>" (GoReleaser and the container build);
+// see docs/packaging.md.
+var version = "dev"
+
 const usage = `usage:
-  herald serve                    run the API
+  herald serve [--no-worker]      run the API (and background workers, unless --no-worker)
+  herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
+  herald version                  print the binary version
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
   herald events tail [--subject ID] [--once]         follow the event log`
@@ -57,6 +67,10 @@ func main() {
 func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if args[0] == "version" {
+		_, err := fmt.Fprintf(stdout, "herald %s\n", version)
+		return err
 	}
 	// Operator commands that talk to a running server (or only validate
 	// config) must not require a database connection.
@@ -85,7 +99,16 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 
 	switch args[0] {
 	case "serve":
-		return serve(ctx, cfg, log, pool)
+		noWorker, err := serveFlags(args[1:])
+		if err != nil {
+			return err
+		}
+		return serve(ctx, cfg, log, pool, noWorker)
+	case "worker":
+		if len(args) > 1 {
+			return fmt.Errorf("unknown worker argument %q\n%s", args[1], usage)
+		}
+		return worker(ctx, cfg, log, pool)
 	case "migrate":
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
@@ -110,28 +133,88 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 	}
 }
 
-func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
-	if pending, err := migrations.Pending(ctx, pool); err == nil && pending {
-		log.Warn("database needs migrating; /readyz stays 503 until `herald migrate up` runs")
+// serveFlags parses `herald serve` arguments. The only flag is --no-worker:
+// API only, for deployments that run `herald worker` as its own process.
+func serveFlags(args []string) (noWorker bool, err error) {
+	for _, a := range args {
+		if a != "--no-worker" {
+			return false, fmt.Errorf("unknown serve argument %q\n%s", a, usage)
+		}
+		noWorker = true
 	}
+	return noWorker, nil
+}
+
+func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
+	if pending, err := migrations.Pending(ctx, pool); err == nil && pending {
+		log.Warn("database needs migrating; run `herald migrate up`")
+	}
+}
+
+// background is everything the worker loops need from the config: the store,
+// the decryption key, the outbound provider and the webhook SSRF guard. Both
+// `serve` and `worker` build it the same way, so a split deployment behaves
+// exactly like the all-in-one one.
+type background struct {
+	store    *store.Store
+	secret   secret.Key
+	provider mailprovider.Provider
+	guard    *netguard.Guard
+}
+
+func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	key, err := secret.ParseKey(cfg.secretKey)
 	if err != nil {
-		return err
+		return background{}, err
 	}
 	provider, err := outboundProvider(cfg)
 	if err != nil {
-		return err
+		return background{}, err
 	}
-	webhookGuard, err := netguard.New(cfg.webhookPrivateAllowlist)
+	guard, err := netguard.New(cfg.webhookPrivateAllowlist)
+	if err != nil {
+		return background{}, err
+	}
+	return background{store: store.New(pool), secret: key, provider: provider, guard: guard}, nil
+}
+
+func (b background) start(ctx context.Context, log *slog.Logger) {
+	go outbox.NewWorker(b.store, b.provider, log, b.secret).Run(ctx)
+	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
+}
+
+// worker runs only the background loops — outbox drain and webhook
+// dispatcher — with no HTTP listener. Claims use FOR UPDATE SKIP LOCKED, so
+// it is safe next to a `serve` that still runs its own loops; the intended
+// split is `serve --no-worker` here and `worker` there.
+func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
+	warnPending(ctx, log, pool)
+	b, err := setupBackground(cfg, pool)
 	if err != nil {
 		return err
 	}
-	st := store.New(pool)
-	go outbox.NewWorker(st, provider, log, key).Run(ctx)
-	go webhook.NewDispatcher(st, log, key, webhookGuard).Run(ctx)
+	b.start(ctx, log)
+	log.Info("worker running", "jobs", "outbox + webhook dispatcher", "http", "disabled")
+	<-ctx.Done()
+	log.Info("worker shutting down")
+	return nil
+}
+
+func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool) error {
+	// /readyz stays 503 while migrations are pending, in both modes.
+	warnPending(ctx, log, pool)
+	b, err := setupBackground(cfg, pool)
+	if err != nil {
+		return err
+	}
+	if noWorker {
+		log.Info("API only (--no-worker): background workers are off; run `herald worker` separately")
+	} else {
+		b.start(ctx, log)
+	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: st, SecretKey: key, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: webhookGuard, OutboundProvider: provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

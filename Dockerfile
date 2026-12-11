@@ -19,7 +19,8 @@ COPY internal internal
 COPY migrations migrations
 COPY web/webui.go ./web/webui.go
 COPY --from=web /web/dist ./web/dist
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/herald ./cmd/herald
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" -o /out/herald ./cmd/herald
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/herald /herald
