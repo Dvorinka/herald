@@ -1,11 +1,11 @@
-import { RotateCw } from "lucide-react";
+import { RotateCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useBulkReprocessInbound, useInboundList } from "@/api/queries";
-import { Mark } from "@/components/brand/marks";
+import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -32,7 +32,14 @@ export default function Inbound() {
   const [params, setParams] = useSearchParams();
   const statusParam = params.get("status");
   const status = isStatus(statusParam) ? statusParam : undefined;
-  const list = useInboundList(status);
+  const q = params.get("q") ?? "";
+  const [draft, setDraft] = useState(q);
+  const [seenQ, setSeenQ] = useState(q);
+  if (seenQ !== q) {
+    setSeenQ(q);
+    setDraft(q);
+  }
+  const list = useInboundList(status, q || undefined);
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
@@ -61,17 +68,51 @@ export default function Inbound() {
       <PageHead
         title="Inbound"
         sub="Every message pushed to herald. Each is stored byte for byte before the sender gets its 202."
-        actions={<CurlButton path={`/v1/inbound?limit=50${status ? `&status=${status}` : ""}`} />}
+        actions={<CurlButton path={`/v1/inbound?limit=50${status ? `&status=${status}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`} />}
       />
       <div className="filterbar">
-        <div className="facets" role="group" aria-label="Status">
+        <form
+          className="input search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const next = new URLSearchParams(params);
+            if (draft.trim()) next.set("q", draft.trim());
+            else next.delete("q");
+            setParams(next, { replace: true });
+          }}
+        >
+          <Search size={18} className="text-fg-subtle" />
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => {
+              if (draft.trim() === q) return;
+              const next = new URLSearchParams(params);
+              if (draft.trim()) next.set("q", draft.trim());
+              else next.delete("q");
+              setParams(next, { replace: true });
+            }}
+            placeholder="Search by sender, recipient, subject or Message-ID"
+            aria-label="Search inbound messages"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="inbound-search"
+          />
+          <Kbd>/</Kbd>
+        </form>
+        <div className="facets basis-full" role="group" aria-label="Status">
           {FACETS.map((f) => (
             <button
               key={f.label}
               type="button"
               className="chip"
               aria-pressed={(status ?? "") === f.value}
-              onClick={() => setParams(f.value ? { status: f.value } : {}, { replace: true })}
+              onClick={() => {
+                const next = new URLSearchParams(params);
+                if (f.value) next.set("status", f.value);
+                else next.delete("status");
+                setParams(next, { replace: true });
+              }}
               data-testid={`facet-${f.value || "all"}`}
             >
               {f.value && <Mark status={f.value} label="" />}
@@ -107,9 +148,9 @@ export default function Inbound() {
       ) : !list.data ? (
         <Loading rows={6} />
       ) : rows.length === 0 ? (
-        status ? (
-          <Empty title={status === "failed" ? "Nothing failed" : `No ${status} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
-            {status === "failed" ? "Every message herald received was parsed and routed." : "Widen the filter to see every message herald received."}
+        status || q ? (
+          <Empty title={q ? "No inbound matches" : status === "failed" ? "Nothing failed" : `No ${status} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
+            {q ? `Nothing matching “${q}”. herald keeps every message it received, so widen the filter to see more.` : status === "failed" ? "Every message herald received was parsed and routed." : "Widen the filter to see every message herald received."}
           </Empty>
         ) : (
           <Empty title="No inbound mail yet">
