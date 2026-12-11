@@ -48,6 +48,15 @@ export interface ProjectStore {
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
+  templates: S["TemplateSummary"][];
+  contacts: S["Contact"][];
+  subscriptions: S["Subscription"][];
+  topics: S["Topic"][];
+  segments: S["Segment"][];
+  broadcasts: S["Broadcast"][];
+  /** One row per contact a broadcast has reached; email_id is null for suppressed/failed sends. */
+  broadcastSends: { broadcast_id: string; contact_id: string; email_id: string | null; status: "suppressed" | "failed" | "queued" }[];
+  triggers: S["Trigger"][];
 }
 
 export const me: S["Me"] = {
@@ -697,6 +706,286 @@ function seedSuppressions(store: ProjectStore) {
   );
 }
 
+// ---------- Audience (v0.3) ----------
+
+function deepEq(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => deepEq(v, b[i]));
+  }
+  const ak = Object.keys(a).sort();
+  const bk = Object.keys(b).sort();
+  return ak.length === bk.length && ak.every((k, i) => k === bk[i] && deepEq(Reflect.get(a, k), Reflect.get(b, k)));
+}
+
+/** Segment matching, mirroring segmentWhere in internal/store/audience.go. */
+export function matchesSegment(store: ProjectStore, contact: S["Contact"], def: S["SegmentDefinition"]): boolean {
+  if (def.email_contains && !contact.email_address.toLowerCase().includes(def.email_contains.toLowerCase())) return false;
+  for (const [key, cond] of Object.entries(def.properties ?? {})) {
+    const has = key in contact.properties;
+    if ("equals" in cond && cond.equals !== undefined) {
+      if (!has || !deepEq(contact.properties[key], cond.equals)) return false;
+    } else if (cond.exists !== undefined) {
+      if (cond.exists !== has) return false;
+    }
+  }
+  if (def.topic) {
+    const sub = store.subscriptions.find((s) => s.contact_id === contact.id && s.topic_id === def.topic?.topic_id);
+    if (!sub || sub.status !== def.topic.status) return false;
+  }
+  return true;
+}
+
+export function segmentMatches(store: ProjectStore, def: S["SegmentDefinition"]): S["Contact"][] {
+  return store.contacts.filter((c) => matchesSegment(store, c, def)).sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+}
+
+export function segmentOut(store: ProjectStore, seg: S["Segment"]): S["Segment"] {
+  return { ...seg, contact_count: segmentMatches(store, seg.definition).length };
+}
+
+export interface BroadcastStats {
+  recipient_count: number;
+  suppressed_count: number;
+  failed_count: number;
+  pending_count: number;
+  sent_count: number;
+  delivered_count: number;
+  bounced_count: number;
+  complained_count: number;
+}
+
+/** Live stats derived from the broadcast's sends and their emails, as in broadcastStats. */
+export function broadcastStatsOf(store: ProjectStore, broadcastId: string): BroadcastStats {
+  const st: BroadcastStats = { recipient_count: 0, suppressed_count: 0, failed_count: 0, pending_count: 0, sent_count: 0, delivered_count: 0, bounced_count: 0, complained_count: 0 };
+  for (const send of store.broadcastSends.filter((s) => s.broadcast_id === broadcastId)) {
+    st.recipient_count += 1;
+    if (send.status === "suppressed") st.suppressed_count += 1;
+    else if (send.status === "failed") st.failed_count += 1;
+    else {
+      const e = send.email_id ? store.emails.find((x) => x.id === send.email_id) : undefined;
+      const status = e ? settle(store, e).status : "queued";
+      if (status === "sent") st.sent_count += 1;
+      else if (status === "delivered") st.delivered_count += 1;
+      else if (status === "bounced") st.bounced_count += 1;
+      else if (status === "complained") st.complained_count += 1;
+      else st.pending_count += 1;
+    }
+  }
+  return st;
+}
+
+export function broadcastOut(store: ProjectStore, b: S["Broadcast"]): S["Broadcast"] {
+  return { ...b, ...broadcastStatsOf(store, b.id) };
+}
+
+/** Segment conditions intersected with an explicit topic subscription. */
+export function broadcastAudience(store: ProjectStore, segmentId: string | null | undefined, topicId: string | null | undefined): S["Contact"][] {
+  const seg = segmentId ? store.segments.find((s) => s.id === segmentId) : undefined;
+  return store.contacts.filter((c) => {
+    if (seg && !matchesSegment(store, c, seg.definition)) return false;
+    if (topicId && !store.subscriptions.some((s) => s.contact_id === c.id && s.topic_id === topicId && s.status === "subscribed")) return false;
+    return true;
+  });
+}
+
+function isSuppressed(store: ProjectStore, email: string): boolean {
+  const domain = email.split("@")[1] ?? "";
+  return store.suppressions.some((s) => s.address === email || s.domain === domain);
+}
+
+/** Fan-out on start: suppressed and unrenderable contacts are recorded without an email; the rest get a queued send. */
+export function fanOut(store: ProjectStore, b: S["Broadcast"]) {
+  const tpl = store.templates.find((t) => t.id === b.template_id);
+  for (const c of broadcastAudience(store, b.segment_id, b.topic_id)) {
+    if (store.broadcastSends.some((s) => s.broadcast_id === b.id && s.contact_id === c.id)) continue;
+    if (isSuppressed(store, c.email_address)) {
+      store.broadcastSends.push({ broadcast_id: b.id, contact_id: c.id, email_id: null, status: "suppressed" });
+      continue;
+    }
+    const vars = Object.fromEntries([...Object.entries(c.properties), ["email", c.email_address] as const]);
+    if (!tpl || tpl.variables.some((v) => !(v in vars))) {
+      store.broadcastSends.push({ broadcast_id: b.id, contact_id: c.id, email_id: null, status: "failed" });
+      continue;
+    }
+    const e = addEmail(store, {
+      from: b.from,
+      to: [c.email_address],
+      subject: tpl.subject,
+      text: `${tpl.subject}\n\nHello ${String(vars["first_name"] ?? "")}, one from Acme.`,
+      html: `<p>${tpl.subject}</p>`,
+      template_id: tpl.id,
+      variables: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])),
+      tags: { broadcast: b.id },
+    });
+    store.broadcastSends.push({ broadcast_id: b.id, contact_id: c.id, email_id: e.id, status: "queued" });
+  }
+}
+
+function seedTemplates(store: ProjectStore) {
+  store.templates.push(
+    { id: "tp_2xK9fQ7mRw4k", name: "Welcome email", version: 2, subject: "Welcome to Acme", variables: ["first_name"], created_at: iso(T0 - 200 * DAY), updated_at: iso(T0 - 30 * DAY) },
+    { id: "tp_2xK9fQ7mRw4l", name: "Invoice reminder", version: 1, subject: "Your invoice is overdue", variables: ["first_name", "invoice"], created_at: iso(T0 - 90 * DAY), updated_at: iso(T0 - 90 * DAY) },
+    { id: "tp_2xK9fQ7mRw4m", name: "Product news", version: 3, subject: "What is new this month", variables: ["first_name"], created_at: iso(T0 - 60 * DAY), updated_at: iso(T0 - 6 * DAY) },
+  );
+}
+
+function seedAudience(store: ProjectStore) {
+  const productNews: S["Topic"] = { id: "top_2xK9fQ7mRw4k", name: "Product news", created_at: iso(T0 - 200 * DAY) };
+  const billingUpdates: S["Topic"] = { id: "top_2xK9fQ7mRw4l", name: "Billing updates", created_at: iso(T0 - 150 * DAY) };
+  store.topics.push(productNews, billingUpdates);
+
+  // [email, properties, days ago, {topic suffix: status}] — rowan.price has no first_name, so renders for the welcome/product templates fail for him.
+  const rows: [string, Record<string, string>, number, Record<string, S["SubscriptionStatus"]>][] = [
+    ["jordan.lee@example.com", { first_name: "Jordan", plan: "pro", region: "eu" }, 120, { k: "subscribed", l: "subscribed" }],
+    ["morgan.diaz@example.net", { first_name: "Morgan", plan: "free", region: "us" }, 110, { k: "subscribed" }],
+    ["alex.kim@example.org", { first_name: "Alex", plan: "pro", region: "us" }, 100, { k: "unsubscribed" }],
+    ["riley.chen@example.com", { first_name: "Riley", plan: "team", region: "eu" }, 95, { l: "subscribed" }],
+    ["casey.nguyen@example.net", { first_name: "Casey", plan: "free", region: "us" }, 90, { k: "subscribed" }],
+    ["jamie.patel@example.com", { first_name: "Jamie", plan: "pro", region: "eu" }, 80, { k: "subscribed" }],
+    ["taylor.brooks@example.org", { first_name: "Taylor", plan: "free", region: "eu" }, 70, {}],
+    ["drew.santos@example.com", { first_name: "Drew", plan: "team", region: "us" }, 60, { l: "unsubscribed" }],
+    ["quinn.harper@example.net", { first_name: "Quinn", plan: "pro", region: "apac" }, 50, { k: "subscribed" }],
+    ["avery.cole@example.com", { first_name: "Avery", plan: "free", region: "eu" }, 40, { k: "unsubscribed" }],
+    ["rowan.price@example.org", { plan: "free", company: "Example Ltd" }, 30, { k: "subscribed" }],
+    ["sky.martin@example.com", { first_name: "Sky", plan: "pro", region: "us" }, 20, { k: "subscribed", l: "subscribed" }],
+  ];
+  for (const [email, properties, days, subs] of rows) {
+    // SAFETY: the generated Contact.properties type is Record<string, never> for a free-form object; the seed values are scalars.
+    const c: S["Contact"] = { id: newId("con_"), email_address: email, properties: properties as S["Contact"]["properties"], created_at: iso(T0 - days * DAY), updated_at: iso(T0 - days * DAY) };
+    store.contacts.push(c);
+    for (const [suffix, status] of Object.entries(subs)) {
+      store.subscriptions.push({ contact_id: c.id, topic_id: suffix === "k" ? productNews.id : billingUpdates.id, status, updated_at: c.created_at });
+    }
+  }
+
+  const seg = (name: string, definition: S["SegmentDefinition"], days: number): S["Segment"] => ({
+    id: newId("sg_"),
+    name,
+    definition,
+    contact_count: 0,
+    created_at: iso(T0 - days * DAY),
+    updated_at: iso(T0 - days * DAY),
+  });
+  store.segments.push(
+    seg("Everyone", {}, 100),
+    seg("Pro plan", { properties: { plan: { equals: "pro" } } }, 80),
+    seg("example.com addresses", { email_contains: "example.com" }, 60),
+    seg("Product news subscribers", { topic: { topic_id: productNews.id, status: "subscribed" } }, 40),
+  );
+  store.segments.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  // SAFETY: the generated Trigger.filter type is Record<string, never> for a free-form object; the seed filter is a plain object.
+  const welcome: S["Trigger"] = {
+    id: "trg_2xK9fQ7mRw4k",
+    name: "Welcome new signups",
+    event_name: "user.signed_up",
+    filter: {} as S["Trigger"]["filter"],
+    template_id: "tp_2xK9fQ7mRw4k",
+    from: "billing@mail.acme.test",
+    topic_id: null,
+    delay_seconds: 0,
+    enabled: true,
+    created_at: iso(T0 - 45 * DAY),
+    updated_at: iso(T0 - 45 * DAY),
+  };
+  // SAFETY: same generated free-form filter type as above.
+  const overdue: S["Trigger"] = {
+    id: newId("trg_"),
+    name: "Overdue invoice reminder",
+    event_name: "invoice.overdue",
+    filter: Object.fromEntries([["plan", "pro"]]) as S["Trigger"]["filter"],
+    template_id: "tp_2xK9fQ7mRw4l",
+    from: "billing@mail.acme.test",
+    topic_id: billingUpdates.id,
+    delay_seconds: 86_400,
+    enabled: false,
+    created_at: iso(T0 - 20 * DAY),
+    updated_at: iso(T0 - 20 * DAY),
+  };
+  store.triggers.push(welcome, overdue);
+
+  // Firings of the welcome trigger: real emails carrying the trigger tag.
+  const fired = (contactEmail: string, status: S["EmailStatus"], daysAgo: number, subject: string) => {
+    const at = T0 - daysAgo * DAY;
+    const e = makeEmail(newId("em_"), status, at, contactEmail, subject, { trigger: welcome.id });
+    e.from = welcome.from;
+    e.template_id = welcome.template_id;
+    e.template_version = 2;
+    e.variables = { first_name: contactEmail.split("@")[0] ?? "" };
+    e.html = `<p>${subject}</p>`;
+    e.text = subject;
+    store.outcomes.delete(e.id);
+    store.emails.push(e);
+    store.events.set(e.id, emailEvents(e, at));
+    e.last_event_at = store.events.get(e.id)?.at(-1)?.created_at ?? null;
+  };
+  fired("sky.martin@example.com", "delivered", 2, "Welcome to Acme");
+  fired("rowan.price@example.org", "delivered", 9, "Welcome to Acme");
+  fired("avery.cole@example.com", "sent", 16, "Welcome to Acme");
+  store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  // A completed broadcast with a spread of outcomes, and a draft waiting on its segment.
+  const done: S["Broadcast"] = {
+    id: "bc_2xK9fQ7mRw4k",
+    name: "December product news",
+    template_id: "tp_2xK9fQ7mRw4m",
+    from: "billing@mail.acme.test",
+    segment_id: null,
+    topic_id: productNews.id,
+    status: "completed",
+    scheduled_at: null,
+    recipient_count: 0,
+    suppressed_count: 0,
+    failed_count: 0,
+    pending_count: 0,
+    sent_count: 0,
+    delivered_count: 0,
+    bounced_count: 0,
+    complained_count: 0,
+    created_at: iso(T0 - 3 * DAY),
+    updated_at: iso(T0 - 3 * DAY),
+  };
+  store.broadcasts.push(done);
+  fanOut(store, done);
+  // Give the completed send a realistic outcome spread instead of all-delivered.
+  const sent = store.broadcastSends.filter((s) => s.broadcast_id === done.id && s.email_id);
+  const flip = (send: { email_id: string | null }, status: S["EmailStatus"]) => {
+    const e = store.emails.find((x) => x.id === send.email_id);
+    if (!e) return;
+    e.status = status;
+    store.outcomes.delete(e.id);
+    store.events.set(e.id, emailEvents(e, new Date(e.created_at).getTime()));
+    e.last_event_at = store.events.get(e.id)?.at(-1)?.created_at ?? null;
+    for (const r of e.recipients ?? []) r.status = recipientStatus(status);
+  };
+  if (sent[0]) flip(sent[0], "bounced");
+  if (sent[1]) flip(sent[1], "complained");
+  if (sent[2]) flip(sent[2], "sent");
+
+  store.broadcasts.push({
+    id: newId("bc_"),
+    name: "January billing update",
+    template_id: "tp_2xK9fQ7mRw4l",
+    from: "billing@mail.acme.test",
+    segment_id: store.segments.find((s) => s.name === "Pro plan")?.id ?? null,
+    topic_id: null,
+    status: "draft",
+    scheduled_at: null,
+    recipient_count: 0,
+    suppressed_count: 0,
+    failed_count: 0,
+    pending_count: 0,
+    sent_count: 0,
+    delivered_count: 0,
+    bounced_count: 0,
+    complained_count: 0,
+    created_at: iso(T0 - 1 * DAY),
+    updated_at: iso(T0 - 1 * DAY),
+  });
+}
+
 // ---------- Projects ----------
 function emptyStore(project: S["Project"]): ProjectStore {
   return {
@@ -715,6 +1004,14 @@ function emptyStore(project: S["Project"]): ProjectStore {
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
+    templates: [],
+    contacts: [],
+    subscriptions: [],
+    topics: [],
+    segments: [],
+    broadcasts: [],
+    broadcastSends: [],
+    triggers: [],
   };
 }
 
@@ -732,6 +1029,8 @@ function seedAcme(): ProjectStore {
     { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
   );
   seedSuppressions(s);
+  seedTemplates(s);
+  seedAudience(s);
   return s;
 }
 
