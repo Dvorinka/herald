@@ -42,7 +42,10 @@ type Deps struct {
 	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
 	// certificate fetches and subscription confirmation; tests inject a fake.
 	FeedbackHTTPClient *http.Client
-<<<<<<< HEAD
+	// RateLimitKeyPerMinute and RateLimitProjectPerMinute size the token
+	// buckets in requests per minute; zero disables that bucket.
+	RateLimitKeyPerMinute     int
+	RateLimitProjectPerMinute int
 	// Version and the worker counts describe this process for
 	// GET /v1/instance/health; cmd/herald fills them from its build version
 	// and the background loops it started. Zero values report "dev" and
@@ -50,12 +53,6 @@ type Deps struct {
 	Version        string
 	WorkersRunning int
 	WorkersTotal   int
-=======
-	// RateLimitKeyPerMinute and RateLimitProjectPerMinute size the token
-	// buckets in requests per minute; zero disables that bucket.
-	RateLimitKeyPerMinute     int
-	RateLimitProjectPerMinute int
->>>>>>> origin/main
 }
 
 type handlers struct {
