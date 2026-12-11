@@ -345,7 +345,9 @@ paths:
       description: >-
         Returns every session for the signed-in user that has not expired or
         been revoked, newest first. The session making the request is marked
-        `current`. Session tokens are never part of the response.
+        `current`, and each row carries the provenance recorded when it
+        signed in (peer IP and user agent; null for sessions created before
+        provenance was recorded). Session tokens are never part of the response.
       x-herald-since: v0.2
       security:
         - session: []
@@ -1909,6 +1911,8 @@ components:
         last_seen_at: { type: [string, "null"], format: date-time, description: Last authenticated request, once known }
         expires_at: { type: string, format: date-time }
         current: { type: boolean, description: True for the session making the request }
+        ip_address: { type: [string, "null"], description: "TCP peer IP the session signed in from (a proxy's address when herald sits behind one); null for sessions created before provenance was recorded or with an unparseable peer address" }
+        user_agent: { type: [string, "null"], maxLength: 512, description: User-Agent header recorded at sign-in, truncated to 512 characters; null when the sign-in sent none or predates provenance }
 
     SessionListResponse:
       type: object

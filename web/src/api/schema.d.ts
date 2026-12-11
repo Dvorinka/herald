@@ -157,7 +157,7 @@ export interface paths {
         };
         /**
          * List the signed-in user's live dashboard sessions
-         * @description Returns every session for the signed-in user that has not expired or been revoked, newest first. The session making the request is marked `current`. Session tokens are never part of the response.
+         * @description Returns every session for the signed-in user that has not expired or been revoked, newest first. The session making the request is marked `current`, and each row carries the provenance recorded when it signed in (peer IP and user agent; null for sessions created before provenance was recorded). Session tokens are never part of the response.
          */
         get: operations["listMySessions"];
         put?: never;
@@ -1120,6 +1120,10 @@ export interface components {
             expires_at: string;
             /** @description True for the session making the request */
             current: boolean;
+            /** @description TCP peer IP the session signed in from (a proxy's address when herald sits behind one); null for sessions created before provenance was recorded or with an unparseable peer address */
+            ip_address?: string | null;
+            /** @description User-Agent header recorded at sign-in */
+            user_agent?: string | null;
         };
         SessionListResponse: {
             sessions: components["schemas"]["SessionInfo"][];
