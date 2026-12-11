@@ -131,6 +131,83 @@ func TestKeysCLIAndReplay(t *testing.T) {
 	}
 }
 
+func TestBulkWebhookReplayCLI(t *testing.T) {
+	var calls []string
+	var lastPayload map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		if r.Header.Get("Authorization") != "Bearer hk_live_admin" {
+			t.Errorf("auth=%q", r.Header.Get("Authorization"))
+		}
+		var p map[string]any
+		json.NewDecoder(r.Body).Decode(&p)
+		lastPayload = p
+		switch {
+		case r.URL.Path == "/v1/webhook-endpoints/we_unknown/replay":
+			w.WriteHeader(404)
+			json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": "not_found", "message": "no such endpoint"}})
+		case p["dry_run"] == true:
+			json.NewEncoder(w).Encode(map[string]any{"matched": 150, "replayed": 0, "truncated": true})
+		default:
+			w.WriteHeader(202)
+			json.NewEncoder(w).Encode(map[string]any{"matched": 2, "replayed": 2, "truncated": false})
+		}
+	}))
+	defer srv.Close()
+	env := map[string]string{"HERALD_API_URL": srv.URL, "HERALD_API_KEY": "hk_live_admin"}
+	getenv := func(k string) string { return env[k] }
+	var out bytes.Buffer
+	err := webhooksCLI(context.Background(), []string{"replay", "we_1", "--status", "failed", "--after=2026-01-01T00:00:00Z", "--before", "2026-02-01T00:00:00Z"}, getenv, &out, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "matched=2 replayed=2 truncated=false\n" {
+		t.Fatalf("out=%q", out.String())
+	}
+	if lastPayload["status"] != "failed" || lastPayload["after"] != "2026-01-01T00:00:00Z" || lastPayload["before"] != "2026-02-01T00:00:00Z" || lastPayload["dry_run"] != nil {
+		t.Fatalf("payload=%v", lastPayload)
+	}
+	out.Reset()
+	if err := webhooksCLI(context.Background(), []string{"replay", "we_1", "--status", "delivered", "--dry-run"}, getenv, &out, nil); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "matched=150 replayed=0 truncated=true (dry run)\n" {
+		t.Fatalf("dry-run out=%q", out.String())
+	}
+	if lastPayload["dry_run"] != true || lastPayload["after"] != nil {
+		t.Fatalf("dry-run payload=%v", lastPayload)
+	}
+	// Top-level dispatch reaches the same command without a database.
+	out.Reset()
+	if err := run(context.Background(), []string{"webhooks", "replay", "we_1"}, getenv, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.String() != "matched=2 replayed=2 truncated=false\n" {
+		t.Fatalf("dispatch out=%q", out.String())
+	}
+	if err := webhooksCLI(context.Background(), []string{"replay", "we_unknown"}, getenv, &out, nil); err == nil || !strings.Contains(err.Error(), "not_found:") {
+		t.Fatalf("unknown endpoint err=%v", err)
+	}
+	for _, tc := range [][]string{
+		nil,
+		{"list"},
+		{"replay"},
+		{"replay", "--status", "failed"},
+		{"replay", "we_1", "--bogus"},
+		{"replay", "we_1", "--status"},
+		{"replay", "we_1", "--dry-run=true"},
+		{"replay", "we_1", "extra"},
+	} {
+		if err := webhooksCLI(context.Background(), tc, getenv, &out, nil); err == nil {
+			t.Fatalf("args=%v: want usage error", tc)
+		}
+	}
+	want := "POST /v1/webhook-endpoints/we_1/replay|POST /v1/webhook-endpoints/we_1/replay|POST /v1/webhook-endpoints/we_1/replay|POST /v1/webhook-endpoints/we_unknown/replay"
+	if got := strings.Join(calls, "|"); got != want {
+		t.Fatalf("calls=%s want %s", got, want)
+	}
+}
+
 func TestEventsTailOnceAndDedupeOrder(t *testing.T) {
 	var streamHits atomic.Int32
 	mux := http.NewServeMux()
