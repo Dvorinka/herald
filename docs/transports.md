@@ -281,6 +281,12 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
+- **Providers shipped (v0.2):** `POST/GET/PATCH/DELETE /v1/providers` manage
+  project-scoped `ses`/`smtp` rows with AES-GCM-encrypted, write-only
+  credentials; a domain selects one with `provider_id` (create or
+  `PATCH /v1/domains/:id`) and sends through it, falling back to the env
+  instance provider. Inbound sources stay env/push-only until their v0.4
+  adapters.
 
 ## Building a transport
 

@@ -33,6 +33,7 @@ tags:
   - name: events
   - name: inbound
   - name: domains
+  - name: providers
   - name: webhooks
   - name: suppressions
   - name: api keys
@@ -399,9 +400,12 @@ paths:
       operationId: createDomain
       summary: Add a sending domain
       description: >-
-        `provider` and `region` describe the instance's single v0.1 outbound
-        provider. A request naming another provider is a 422
-        `provider_mismatch`; per-domain providers arrive in v0.2. SES domains
+        `provider_id` selects a provider row in this project (v0.2); its type
+        becomes the domain's provider and its credentials deliver the domain's
+        mail, whatever the instance default is. Without it, a `provider` naming
+        anything but the instance's configured outbound provider is a 422
+        `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no
+        provider in this project is a 400 `invalid_provider_id`. SES domains
         use provider-managed DKIM, so herald stores no DKIM key for them.
       x-herald-since: v0.1
       parameters:
@@ -417,6 +421,132 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Domain" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/domains/{id}:
+    patch:
+      tags: [domains]
+      operationId: updateDomain
+      summary: Change a domain's outbound provider selection
+      description: >-
+        Requires the `admin` scope. `provider_id` selects a provider row in
+        this project; `null` clears the selection so the domain falls back to
+        the instance provider. Selecting an `smtp` provider for a domain that
+        has no herald DKIM key generates one; switching away from a verified
+        provider resets the domain to `pending` until DNS is re-checked.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateDomainRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Domain" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers:
+    get:
+      tags: [providers]
+      operationId: listProviders
+      summary: Outbound providers configured in this project, without credentials
+      description: Requires the `read` scope. Credentials are write-only and never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [providers]
+      operationId: createProvider
+      summary: Configure an outbound provider with encrypted credentials
+      description: >-
+        Requires the `admin` scope. For `ses`, `region`, `access_key_id` and
+        `secret_access_key` are required. For `smtp`, `host` is required and
+        `port` (default 587), `username`, `password`, `security` (default
+        `starttls`) and `helo` are optional. Secret fields are encrypted at
+        rest with the instance key and are never returned afterwards.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProviderRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers/{id}:
+    get:
+      tags: [providers]
+      operationId: getProvider
+      summary: One provider, without credentials
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [providers]
+      operationId: updateProvider
+      summary: Update a provider's name, routing fields or credentials
+      description: >-
+        Requires the `admin` scope. Partial update: omitted fields keep their
+        values. Credential fields are write-only; an explicitly empty
+        `password` clears it. The provider `type` cannot be changed.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateProviderRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [providers]
+      operationId: deleteProvider
+      summary: Delete a provider no domain selects
+      description: >-
+        Requires the `admin` scope. A provider still selected by a domain
+        cannot be deleted (`409 provider_in_use`).
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}/records:
@@ -1385,6 +1515,7 @@ components:
         sending: { type: boolean }
         receiving: { type: boolean }
         provider: { type: [string, "null"], examples: [ses] }
+        provider_id: { type: [string, "null"], description: The selected provider row, or null when the domain uses the instance provider }
         region: { type: [string, "null"], examples: [eu-west-1] }
         records_required: { type: integer }
         records_found: { type: integer }
@@ -1408,11 +1539,112 @@ components:
         provider:
           type: string
           enum: [ses, smtp]
-          description: Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+          description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
+        provider_id:
+          type: string
+          description: A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider.
         region:
           type: string
           maxLength: 64
           description: The provider region, when the provider has one (for SES, the AWS region).
+
+    UpdateDomainRequest:
+      type: object
+      required: [provider_id]
+      properties:
+        provider_id:
+          type: [string, "null"]
+          description: Provider row to select, or null to fall back to the instance provider.
+
+    ProviderType:
+      type: string
+      enum: [ses, smtp]
+
+    Provider:
+      type: object
+      required: [id, name, type, credentials_set, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [pv_01JE6Z] }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/ProviderType" }
+        region: { type: [string, "null"], examples: [eu-west-1], description: SES region, when the provider has one }
+        host: { type: [string, "null"], description: SMTP relay host }
+        port: { type: [integer, "null"], minimum: 1, maximum: 65535 }
+        security: { type: [string, "null"], enum: [starttls, tls, none, null], description: SMTP transport security }
+        helo: { type: [string, "null"] }
+        credentials_set:
+          type: boolean
+          description: Whether secret credentials are stored. The credentials themselves are write-only and never returned.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ProviderList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Provider" } }
+
+    CreateProviderRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/ProviderType" }
+        region:
+          type: string
+          maxLength: 64
+          description: Required for `ses` (the AWS region). Ignored for `smtp`.
+        access_key_id:
+          type: string
+          maxLength: 512
+          description: Required for `ses`. Write-only; stored encrypted, never returned.
+        secret_access_key:
+          type: string
+          maxLength: 512
+          description: Required for `ses`. Write-only; stored encrypted, never returned.
+        host:
+          type: string
+          maxLength: 253
+          description: Required for `smtp` (the relay host). Ignored for `ses`.
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 587
+          description: SMTP only.
+        username:
+          type: string
+          maxLength: 512
+          description: SMTP only. Write-only; stored encrypted, never returned.
+        password:
+          type: string
+          maxLength: 512
+          description: SMTP only. Write-only; stored encrypted, never returned.
+        security:
+          type: string
+          enum: [starttls, tls, none]
+          default: starttls
+          description: SMTP only.
+        helo:
+          type: string
+          maxLength: 255
+          description: SMTP only.
+
+    UpdateProviderRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/ProviderType", description: Must equal the existing type; a provider's type cannot be changed }
+        region: { type: string, maxLength: 64 }
+        access_key_id: { type: string, maxLength: 512, description: Write-only replacement }
+        secret_access_key: { type: string, maxLength: 512, description: Write-only replacement }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512, description: Write-only replacement; an empty value clears it }
+        password: { type: string, maxLength: 512, description: Write-only replacement; an empty value clears it }
+        security: { type: string, enum: [starttls, tls, none] }
+        helo: { type: string, maxLength: 255 }
 
     DnsRecord:
       type: object
