@@ -37,7 +37,7 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint or manual.")
 		return
 	}
-	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ)
+	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, c.Query("q"))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
 		return
