@@ -49,6 +49,17 @@ type Deps struct {
 	// SecureCookies marks dashboard cookies Secure even when the plain-HTTP
 	// listener sits behind a reverse proxy whose public URL is HTTPS.
 	SecureCookies bool
+	// Version and the worker counts describe this process for
+	// GET /v1/instance/health; cmd/herald fills them from its build version
+	// and the background loops it started. Zero values report "dev" and
+	// no workers.
+	Version        string
+	WorkersRunning int
+	WorkersTotal   int
+	// TrustedProxies lists reverse-proxy IPs/CIDRs whose forwarded-client
+	// headers are trusted. Nil trusts none; unlike gin's default, herald
+	// never trusts every peer because that makes client IPs spoofable.
+	TrustedProxies []string
 }
 
 type handlers struct {
@@ -64,6 +75,9 @@ type handlers struct {
 	softBounceThreshold int
 	feedbackClient      *http.Client
 	secureCookies       bool
+	version             string
+	workersRunning      int
+	workersTotal        int
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -71,6 +85,9 @@ const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
 func New(d Deps) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil {
+		panic(err) // cmd validates operator config; an invalid Deps value is a programmer error
+	}
 	r.HandleMethodNotAllowed = true
 	r.Use(requestID(), accessLog(d.Log), recovery(d.Log))
 	webFS := d.WebFS
@@ -108,8 +125,9 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
 	h.registerEmailRoutes(v1)
+	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerStatsRoutes(v1)
 	h.registerInboundRoutes(v1)
@@ -118,7 +136,9 @@ func New(d Deps) *gin.Engine {
 	h.registerDomainRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
 	h.registerTemplateRoutes(v1)
+	h.registerProjectRateLimitRoutes(v1)
 	h.registerAuthRoutes(r)
+	h.registerMemberRoutes(r, v1)
 
 	// Provider feedback arrives signed, not keyed: the SNS signature and the
 	// configured topic ARN are the credentials.

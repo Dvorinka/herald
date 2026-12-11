@@ -444,4 +444,6 @@ func (h *handlers) registerAuthRoutes(r *gin.Engine) {
 	r.POST("/v1/auth/login", h.login)
 	r.POST("/v1/auth/logout", session, h.logout)
 	r.GET("/v1/me", sessionMe, h.me)
+	r.GET("/v1/me/preferences", session, h.getPreferences)
+	r.PUT("/v1/me/preferences", session, h.updatePreferences)
 }

@@ -5,8 +5,9 @@ import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router"
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { setDisplayTimeZone } from "@/lib/format";
 import { ProjectContext } from "@/lib/project";
-import { useTheme } from "@/lib/theme";
+import { hydratePreferences, useTheme } from "@/lib/theme";
 
 import { ALL_NAV } from "./nav";
 import { ShellContext } from "./shell-context";
@@ -49,6 +50,11 @@ export function AppShell() {
   const [sendTest, setSendTest] = useState(false);
   const [menu, setMenu] = useState(false);
   const { toggle, resolved } = useTheme();
+
+  // Apply the signed-in user's server preferences (theme + time zone) once.
+  useEffect(() => {
+    void hydratePreferences().then(setDisplayTimeZone);
+  }, []);
   const navigate = useNavigate();
   const location = useLocation();
 

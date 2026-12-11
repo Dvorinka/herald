@@ -101,7 +101,11 @@ rule as everywhere else: herald listens on plain HTTP on `HERALD_ADDR`
 reverse proxy of choice (Caddy, nginx, …). When the proxy's public URL is
 HTTPS, set `HERALD_SECURE_COOKIES=true` so dashboard session and CSRF cookies
 are marked `Secure`; herald deliberately does not infer this from the
-client-controlled `X-Forwarded-Proto` header.
+client-controlled `X-Forwarded-Proto` header. Herald ignores forwarded-client
+headers by default so callers cannot spoof the IP used by login throttling;
+when the reverse proxy is the only way traffic reaches herald, set
+`HERALD_TRUSTED_PROXIES` to its exact IP or CIDR (for example `127.0.0.1`
+on the same VM) so the real client IP is used instead.
 
 ## Upgrades and rollback
 

@@ -42,6 +42,22 @@ limited.
 An empty bucket returns `429` with code `rate_limited` and a `Retry-After`
 header (whole seconds until a token is available). A rejected request
 consumes nothing from either bucket.
+
+A project may override either size without an instance restart. Both calls
+require the `admin` scope; an unknown slug is `404 not_found`:
+
+- `GET /v1/projects/{slug}/rate-limits` — the project's stored overrides.
+  Each field is `null` when no override is stored (the instance default
+  applies), `0` when that bucket is disabled for the project, or the
+  positive per-minute size that replaces the instance default.
+- `PUT /v1/projects/{slug}/rate-limits` — full replace of both overrides.
+  Send `key_per_minute` and/or `project_per_minute` as a non-negative
+  integer, or `null` (or omit the field) to clear that override back to the
+  instance default. A negative value is `400 invalid_request`.
+
+Overrides take effect on the next request; tokens already spent stay spent,
+and a bucket that was empty under the old size simply refills at the new
+rate. Dashboard sessions are not rate limited and never spend tokens.
 ## Dashboard sessions (proposed v0.2)
 
 The draft session contract in `api/openapi.yaml` has three operations:
@@ -67,8 +83,61 @@ mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
 token bound to that session. Passwords are stored only as Argon2id hashes. The
 login request already reserves `totp_code` for accounts with TOTP enabled;
-TOTP enrollment and invite-management operations are separate proposed v0.2
-slices.
+TOTP enrollment is a separate proposed v0.2 slice. Invite management is
+implemented, next.
+
+### Members and invites (v0.2)
+
+Project membership is managed from a signed-in dashboard session only —
+an API key is rejected with `403 forbidden` even when it carries the
+admin scope. The project comes from the `Herald-Project` header (or the
+user's only membership), like every other session call, and mutating
+calls need the CSRF pair. Listing members is open to any member role;
+everything else needs admin or owner, and granting or changing the
+`owner` role is reserved to owners.
+
+- `GET /v1/members` — members with id, name, email, role, `created_at`.
+- `PATCH /v1/members/{userId}` `{role}` — change a role. You cannot
+  change your own role (`400 cannot_change_own_role`); the last owner
+  cannot be demoted (`409 last_owner`).
+- `DELETE /v1/members/{userId}` — remove the membership (the account and
+  its other projects are untouched). You cannot remove yourself
+  (`400 cannot_remove_self`); the last owner cannot be removed.
+- `POST /v1/invites` `{email, role}` — create a pending invite that
+  expires after 7 days. The response carries the invite `token` once:
+  only its SHA-256 hash is stored, so deliver it to the invitee outside
+  this API. An email that is already a member answers
+  `409 already_member`; a still-valid pending invite for the same email
+  answers `409 invite_exists` (revoke it, or wait for it to expire —
+  creating over an expired invite replaces it).
+- `GET /v1/invites` — pending invites only; tokens are never returned.
+- `DELETE /v1/invites/{id}` — revoke a pending invite (`204`), so its
+  token stops working.
+- `POST /v1/invites/accept` `{token, name?, password?}` — settle an
+  invite. Unknown, accepted, revoked and expired tokens all answer the
+  same `400 invalid_invite`. When the invite email has no account yet,
+  `name` and `password` (the bootstrap rules) create one and the caller
+  is signed in (`201`). When the account already exists, accept it
+  signed in as that same user with CSRF (`200`); without that session
+  the answer is `409 email_taken`, and a session for a different email
+  is `403 invite_email_mismatch`.
+
+Every change records an audit event in the project event log, in the
+same transaction as the change: `member.invited`, `member.joined`,
+`member.invite_revoked`, `member.role_changed`, `member.removed` —
+email and role only, never a token.
+
+`GET /v1/me/preferences` and `PUT /v1/me/preferences` (v0.2) store the
+signed-in user's personal dashboard preferences - a closed key set:
+`theme` (`system` | `light` | `dark`), `density` (`comfortable` |
+`compact`) and `timezone` (an IANA name such as `Europe/Prague`, or empty
+for the browser's zone). They are session-cookie operations only (API keys
+get `401`), `PUT` also needs the CSRF header, and `PUT` merges the fields
+it is given - omitted fields keep their values - then returns the full
+object. A user who has never set preferences reads the defaults (`system`,
+`comfortable`, empty). The dashboard applies the server theme and time zone
+on load and saves theme changes back here; `localStorage` remains only the
+pre-paint cache.
 
 ## Outbound
 
@@ -171,7 +240,7 @@ Cursor-paginated list, newest first. Filters combine with AND:
 - `after` / `before` — `created_at` bounds; `after` is inclusive, `before`
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
-- `q` — simple substring match over recipient, sender, subject or tag value
+- `q` — simple substring match over recipient, sender, subject, tag value, herald id or provider message id
 
 Malformed filters return `400` with code `invalid_filter`; an unknown cursor
 returns `invalid_cursor`.
@@ -200,14 +269,37 @@ message. Distinct content under the same Message-ID is accepted and processed as
 Messages are limited to 40 MiB by default. Operators can tune the byte limit
 with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
+### `GET /v1/inbound/:id`
+
+Detail: the summary fields plus `message_id`, `in_reply_to`, `duplicate_of`
+(the canonical message for a stored shifted copy, else `null`), `sha256`,
+`source` (the transport that accepted the message, `push` for HTTPS push),
+`pusher_api_key_id` and its read-time resolved `pusher_api_key_name` (the
+key that pushed the message; `null` for a dashboard-session push, a
+transport without a key identity, or a row stored before the field
+existed), and `pusher_ip` (the TCP peer herald accepted the push from —
+behind a proxy, the proxy's address; forwarded headers are never trusted
+for it, and it is `null` for non-HTTP transports and older rows). A
+byte-identical retry returns the existing row, so the first pusher stands.
+Detail also carries
+auth results, all parsed `headers`, and `parts` — the MIME tree derived
+from the stored raw bytes on every read. Each part carries `path`
+(`""` for the root, `1.1` for the second child of the first), `content_type`,
+`charset` (the Content-Type charset parameter, else `null`), `filename`,
+`size_bytes`, `depth` and `error` (why that part failed to parse — for
+example invalid base64 — else `null`). A part error marks the tree; it does
+not change the message's own status.
+
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
 
-### `GET /v1/inbound?limit=&cursor=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
+`q` is a simple substring match over sender, any To or Cc address, envelope
+recipient, subject, herald id or the RFC 5322 Message-ID.
 
 ## Events
 
@@ -218,6 +310,27 @@ oldest first for that subject; without it they return newest first. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
 
+## Instance
+
+### `GET /v1/instance/health`
+
+Requires the `read` scope — the same gate as the dashboard callers. `version`
+is the serving binary's build version (`dev` for a plain `go build`;
+release builds stamp it via `-ldflags "-X main.version=..."`). `workers`
+counts the background loops the serving process started — the outbox drain
+and the webhook dispatcher — as `running` of `total`; a process started
+without workers (such as a split `serve --no-worker`, once that lands)
+reports `0` of `2`. `status` follows the workers: `healthy` when all are
+running, `degraded` when some are, `down` when none are.
+
+`queue_depth` and `oldest_job_seconds` are scoped to the caller's project
+and count only due work, mirroring the worker claim queries: queued emails
+whose next attempt is due, scheduled emails whose time has arrived, and
+pending or retrying webhook deliveries that are due. Future-scheduled
+sends, backoff waits and in-flight rows are not queued jobs yet.
+`oldest_job_seconds` is the age of the oldest due job since its creation,
+or 0 when nothing is due. The sidebar footer shows it as "N of M workers
+running. K jobs queued, oldest S s."
 ## Stats
 
 ### `GET /v1/stats?range=24h|7d|30d`
@@ -235,7 +348,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Suppressions
 
-- `GET /v1/suppressions?type=bounce|complaint|manual`
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
@@ -391,12 +504,14 @@ events:
 - **SES over SNS** — `POST /feedback/ses` is the HTTPS subscription target
   for the SES event topic (`HERALD_SES_SNS_TOPIC_ARN` names the accepted
   topic). It takes no API key: SNS `SignatureVersion` 1 and 2 signatures
-  are verified against the certificate at `SigningCertURL`, only
-  `*.amazonaws.com` hosts are fetched, and `SubscriptionConfirmation`
-  messages are confirmed automatically. SES `Delivery`, `Bounce` and
-  `Complaint` notifications map onto the events above; the email is matched
-  by the RFC `Message-ID` in `mail.commonHeaders` (which herald sets to the
-  email id), falling back to the provider message id.
+  are verified against the certificate at `SigningCertURL`, only PEM URLs
+  on the regional SNS hosts (`sns.<region>.amazonaws.com`, or
+  `.amazonaws.com.cn` in China) are fetched, and `SubscriptionConfirmation`
+  messages are confirmed automatically. SES
+  `Delivery`, `Bounce` and `Complaint` notifications map onto the events
+  above; the email is matched by the RFC `Message-ID` in
+  `mail.commonHeaders` (which herald sets to the email id), falling back to
+  the provider message id.
 - **DSNs through inbound** — a `multipart/report; report-type=delivery-status`
   message accepted by any inbound source is parsed for `Final-Recipient`,
   `Action`, `Status` and `Diagnostic-Code`, and the original `Message-ID`
