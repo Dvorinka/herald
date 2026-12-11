@@ -349,18 +349,14 @@ until after v0.1; it is not a v0.1 exit criterion.
 
 Herald becomes something a stranger can deploy, operate, and migrate to.
 
-**Status (2026-12-11):** implementation exists in the open PR stack
-(#42–#115, 69 PRs) but has not merged to `main` yet, so the boxes below
-stay unticked until each item lands — the legend's `[x]` means shipped.
-The stack covers the dashboard, session auth, Resend compatibility,
-delivery feedback, batch/templates/attachments, object storage,
-multi-project, rate limits, retention and its blob GC, SMTP submission,
-the local MTA profile, CLI/SDKs, stats, the SSE event stream, and
-packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
-its recipient-routing contract is tracked in
-[#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
-below are post-merge verification (docs-only operator run, Resend swap
-test, 14-day Invico run on the tagged release).
+**Status (2026-12-11):** v0.2 is partially merged, and the remaining
+implementation lanes are covered by open PRs, including the SMTP MX
+listener. The boxes below stay unticked until each item lands on `main`;
+the legend's `[x]` means shipped. The stack is large and moves quickly,
+so treat this note as a snapshot: before starting work, check recent
+merges and the full open-PR list rather than relying on the lanes named
+here. Exit criteria below are post-merge verification (docs-only operator
+run, Resend swap test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
 - [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA

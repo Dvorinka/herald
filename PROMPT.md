@@ -90,10 +90,10 @@ it in the PR description, and keep moving.
 ## Current release: v0.2 operator experience
 
 v0.1 is shipped on `main` (all tracks below are implemented; the 14-day
-Invico dogfood is deferred past v0.1). v0.2 implementation is in the open
-PR stack (#42–#115); check it and `ROADMAP.md` for what is already
-covered before starting new work — the remaining v0.2 lane is the SMTP
-MX listener (recipient-routing contract: issue #110).
+Invico dogfood is deferred past v0.1). v0.2 is partially merged, with the
+remaining implementation lanes covered by open PRs at the time of writing.
+Check recent merges, the full open-PR list, and `ROADMAP.md` for what is
+already covered before starting new work.
 
 The v0.1 tracks, for reference, were implemented in this order, each as
 its own small PR or PR stack:
