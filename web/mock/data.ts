@@ -409,6 +409,14 @@ export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   return m;
 }
 
+export function bulkReprocess(store: ProjectStore, status: S["InboundStatus"]) {
+  const matching = store.inbound
+    .filter((m) => m.status === status)
+    .toSorted((a, b) => a.received_at.localeCompare(b.received_at));
+  const results = matching.slice(0, 100).map((m) => reprocess(store, m));
+  return { matched: matching.length, results };
+}
+
 // ---------- Domains ----------
 function recordsFor(name: string, receiving: boolean): S["DnsRecord"][] {
   if (receiving) {

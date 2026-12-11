@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, attempt, checkDns, domainInstructions, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
+import { addDomain, addEmail, attempt, bulkReprocess, checkDns, domainInstructions, iso, me, newId, reprocess, settle, stats, stores, testDelivery, type ProjectStore } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -308,6 +308,19 @@ const routes: Route[] = [
     const s = storeFor(req);
     find(s.inbound, id, "inbound message");
     return [200, s.raw.get(id) ?? "", "message/rfc822"];
+  }],
+  ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const rawStatus = isObj(body) ? field(body, "status") : undefined;
+    const status = typeof rawStatus === "string" && rawStatus !== "" ? rawStatus : "failed";
+    if (!["received", "parsed", "duplicate", "routed", "failed"].includes(status)) {
+      throw new HttpError(400, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.");
+    }
+    // SAFETY: status was checked against the InboundStatus enum values above.
+    const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
+    const summaries = results.map((m) => ({ id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
+    return [202, { matched, reprocessed: summaries.length, results: summaries }];
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
     const s = storeFor(req);

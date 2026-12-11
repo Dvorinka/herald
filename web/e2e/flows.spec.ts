@@ -38,6 +38,14 @@ test("reprocessing malformed bytes says it still fails", async ({ page }) => {
   await expect(page.getByText("Reprocessed, still failing")).toBeVisible();
 });
 
+test("bulk reprocess from the failed filter reports the count", async ({ page }) => {
+  await page.goto(`${P}/inbound?status=failed`);
+  await page.getByTestId("reprocess-all").click();
+  await page.getByTestId("bulk-reprocess-confirm").click();
+  await expect(page.getByText(/Reprocessed \d+ of \d+ failed messages/)).toBeVisible();
+  await expect(page.getByTestId("inbound-row").first()).toBeVisible();
+});
+
 test("replaying a delivery to a failing endpoint reports the failure", async ({ page }) => {
   await page.goto(`${P}/webhooks`);
   await expect(page.getByTestId("fuse-notice")).toBeVisible();

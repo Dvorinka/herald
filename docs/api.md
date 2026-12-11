@@ -105,6 +105,18 @@ Returns the stored RFC822 verbatim (`message/rfc822`).
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 
+### `POST /v1/inbound/:id/reprocess` and `POST /v1/inbound/reprocess`
+
+Reparse a stored message from its raw bytes. The single-message form returns
+the updated summary with `202`. The bulk form takes `{ "status"? }` (default
+`failed`, one of `received|parsed|duplicate|routed|failed`) and reparses the
+oldest matching messages in the project, at most 100 per call, returning
+`202` with `{ "matched", "reprocessed", "results" }`: `matched` is the total
+matching the filter when the call started, `results` the reparsed summaries
+oldest first. Repeat the call to continue once a parser fix changes outcomes.
+Both forms require the `admin` scope; a message whose bytes still fail to
+parse stays `failed`.
+
 ## Events
 
 ### `GET /v1/events?subject_id=&limit=&cursor=`
