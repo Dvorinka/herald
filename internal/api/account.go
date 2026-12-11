@@ -46,7 +46,7 @@ func (h *handlers) revokeMySession(c *gin.Context) {
 		return
 	}
 	if sessionID == sessionOf(c).ID {
-		clearSessionCookie(c)
+		clearSessionCookie(c, h.useSecureCookies(c))
 	}
 	c.Status(http.StatusNoContent)
 }

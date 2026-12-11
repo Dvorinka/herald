@@ -51,7 +51,7 @@ func TestSessionProvenance(t *testing.T) {
 
 	currentRow := func(cookie string) map[string]any {
 		t.Helper()
-		rec, listed, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie, "")
+		rec, listed, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", cookie, "", "", nil)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("list sessions: %d %s", rec.Code, rec.Body)
 		}
@@ -104,11 +104,11 @@ func TestAccountSessionsAndPassword(t *testing.T) {
 	}
 
 	// Unauthenticated listing is refused.
-	if rec, _, eb := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", "", ""); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+	if rec, _, eb := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", "", "", nil); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
 		t.Fatalf("sessions without a session: %d %s", rec.Code, eb.Error.Code)
 	}
 
-	rec, listed, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie1, csrf1)
+	rec, listed, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", cookie1, csrf1, "", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list sessions: %d %s", rec.Code, rec.Body)
 	}
@@ -131,16 +131,16 @@ func TestAccountSessionsAndPassword(t *testing.T) {
 	}
 
 	// Unknown ids are 404, and revoking needs the CSRF header.
-	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/ses_nope", "", cookie1, ""); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/ses_nope", cookie1, "", "", nil); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
 		t.Fatalf("revoke without CSRF: %d %s", rec.Code, eb.Error.Code)
 	}
-	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/ses_nope", "", cookie1, csrf1); rec.Code != http.StatusNotFound || eb.Error.Code != "not_found" {
+	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/ses_nope", cookie1, csrf1, "", nil); rec.Code != http.StatusNotFound || eb.Error.Code != "not_found" {
 		t.Fatalf("revoke unknown session: %d %s", rec.Code, eb.Error.Code)
 	}
 
 	// Revoke the second session by id; its cookies stop working. Its id is
 	// the one that lists itself as current.
-	_, asSecond, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie2, "")
+	_, asSecond, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", cookie2, "", "", nil)
 	other := ""
 	for _, item := range asSecond["sessions"].([]any) {
 		row := item.(map[string]any)
@@ -152,26 +152,26 @@ func TestAccountSessionsAndPassword(t *testing.T) {
 	if other == "" {
 		t.Fatalf("second session does not list itself current: %v", asSecond)
 	}
-	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/"+other, "", cookie1, csrf1); rec.Code != http.StatusNoContent {
+	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/"+other, cookie1, csrf1, "", nil); rec.Code != http.StatusNoContent {
 		t.Fatalf("revoke other session: %d %s", rec.Code, eb.Error.Code)
 	}
-	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie2, ""); rec.Code != http.StatusUnauthorized {
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", cookie2, "", "", nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("revoked session still authenticates: %d", rec.Code)
 	}
-	_, listed, _ = doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie1, csrf1)
+	_, listed, _ = doSessionJSON(t, r, "GET", "/v1/me/sessions", cookie1, csrf1, "", nil)
 	if ids := sessionIDs(t, listed); len(ids) != 2 {
 		t.Fatalf("sessions after one revoke = %v, want 2", ids)
 	}
 
 	// Revoke-others needs CSRF, then revokes the remaining other session.
-	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/sessions/revoke-others", "", cookie1, ""); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/sessions/revoke-others", cookie1, "", "", nil); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
 		t.Fatalf("revoke-others without CSRF: %d %s", rec.Code, eb.Error.Code)
 	}
-	rec, out, _ := doSessionJSON(t, r, "POST", "/v1/me/sessions/revoke-others", "", cookie1, csrf1)
+	rec, out, _ := doSessionJSON(t, r, "POST", "/v1/me/sessions/revoke-others", cookie1, csrf1, "", nil)
 	if rec.Code != http.StatusOK || out["revoked"] != float64(1) {
 		t.Fatalf("revoke-others: %d %v", rec.Code, out)
 	}
-	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie3, ""); rec.Code != http.StatusUnauthorized {
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", cookie3, "", "", nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("third session survived revoke-others: %d", rec.Code)
 	}
 
@@ -182,7 +182,7 @@ func TestAccountSessionsAndPassword(t *testing.T) {
 	}
 	change := func(current, next, csrf string) (int, errorBody) {
 		body := fmt.Sprintf(`{"current_password":%q,"new_password":%q}`, current, next)
-		rec, _, eb := doSessionJSON(t, r, "PUT", "/v1/me/password", body, cookie1, csrf)
+		rec, _, eb := doSessionJSON(t, r, "PUT", "/v1/me/password", cookie1, csrf, body, nil)
 		return rec.Code, eb
 	}
 	if code, eb := change("correct horse battery", "a brand new password", ""); code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
@@ -198,10 +198,10 @@ func TestAccountSessionsAndPassword(t *testing.T) {
 		t.Fatalf("change password: %d %s", code, eb.Error.Code)
 	}
 	// Other sessions were revoked by the change; this one still works.
-	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie4, ""); rec.Code != http.StatusUnauthorized {
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", cookie4, "", "", nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("session survived password change: %d", rec.Code)
 	}
-	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie1, ""); rec.Code != http.StatusOK {
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", cookie1, "", "", nil); rec.Code != http.StatusOK {
 		t.Fatalf("current session died on password change: %d", rec.Code)
 	}
 	if _, _, code := login(testLoginBody); code != http.StatusUnauthorized {
@@ -212,16 +212,16 @@ func TestAccountSessionsAndPassword(t *testing.T) {
 	}
 
 	// Revoking the current session clears it, like logout.
-	_, listed, _ = doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie1, csrf1)
+	_, listed, _ = doSessionJSON(t, r, "GET", "/v1/me/sessions", cookie1, csrf1, "", nil)
 	for _, item := range listed["sessions"].([]any) {
 		row := item.(map[string]any)
 		if row["current"] == true {
-			if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/"+row["id"].(string), "", cookie1, csrf1); rec.Code != http.StatusNoContent {
+			if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/"+row["id"].(string), cookie1, csrf1, "", nil); rec.Code != http.StatusNoContent {
 				t.Fatalf("revoke current session: %d %s", rec.Code, eb.Error.Code)
 			}
 		}
 	}
-	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie1, ""); rec.Code != http.StatusUnauthorized {
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", cookie1, "", "", nil); rec.Code != http.StatusUnauthorized {
 		t.Fatalf("current session survived its own revoke: %d", rec.Code)
 	}
 }

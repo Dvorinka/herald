@@ -12,8 +12,9 @@ import (
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
-// doSessionJSON is doSession with a JSON body, for the TOTP endpoints.
-func doSessionJSON(t *testing.T, h http.Handler, method, path, body, session, csrf string) (*httptest.ResponseRecorder, map[string]any, errorBody) {
+// doTotpSessionJSON is doSession with a JSON body, for the TOTP endpoints.
+// Named distinctly from members_test.go doSessionJSON, whose argument order differs.
+func doTotpSessionJSON(t *testing.T, h http.Handler, method, path, body, session, csrf string) (*httptest.ResponseRecorder, map[string]any, errorBody) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -83,19 +84,19 @@ func TestTotpEnrollConfirmLoginDisable(t *testing.T) {
 	}
 
 	// Nothing to disable or confirm before enrollment starts.
-	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/totp", `{"code":"123456"}`, cookie, csrf); rec.Code != http.StatusConflict || eb.Error.Code != "totp_not_enabled" {
+	if rec, _, eb := doTotpSessionJSON(t, r, "DELETE", "/v1/me/totp", `{"code":"123456"}`, cookie, csrf); rec.Code != http.StatusConflict || eb.Error.Code != "totp_not_enabled" {
 		t.Fatalf("disable before enroll: %d %s", rec.Code, eb.Error.Code)
 	}
-	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/totp/confirm", `{"code":"123456"}`, cookie, csrf); rec.Code != http.StatusConflict || eb.Error.Code != "totp_not_enrolling" {
+	if rec, _, eb := doTotpSessionJSON(t, r, "POST", "/v1/me/totp/confirm", `{"code":"123456"}`, cookie, csrf); rec.Code != http.StatusConflict || eb.Error.Code != "totp_not_enrolling" {
 		t.Fatalf("confirm before enroll: %d %s", rec.Code, eb.Error.Code)
 	}
 
 	// Enrollment is a mutating session call: the CSRF header is required.
-	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/totp", "", cookie, ""); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+	if rec, _, eb := doTotpSessionJSON(t, r, "POST", "/v1/me/totp", "", cookie, ""); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
 		t.Fatalf("enroll without CSRF: %d %s", rec.Code, eb.Error.Code)
 	}
 
-	rec, enrolled, _ := doSessionJSON(t, r, "POST", "/v1/me/totp", "", cookie, csrf)
+	rec, enrolled, _ := doTotpSessionJSON(t, r, "POST", "/v1/me/totp", "", cookie, csrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("enroll: %d %s", rec.Code, rec.Body)
 	}
@@ -109,10 +110,10 @@ func TestTotpEnrollConfirmLoginDisable(t *testing.T) {
 	}
 	goodCode := currentTotpCode(raw, totpStepAt(time.Now()))
 
-	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/totp/confirm", fmt.Sprintf(`{"code":%q}`, wrongCode(raw)), cookie, csrf); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_totp_code" {
+	if rec, _, eb := doTotpSessionJSON(t, r, "POST", "/v1/me/totp/confirm", fmt.Sprintf(`{"code":%q}`, wrongCode(raw)), cookie, csrf); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_totp_code" {
 		t.Fatalf("confirm wrong code: %d %s", rec.Code, eb.Error.Code)
 	}
-	rec, confirmed, _ := doSessionJSON(t, r, "POST", "/v1/me/totp/confirm", fmt.Sprintf(`{"code":%q}`, goodCode), cookie, csrf)
+	rec, confirmed, _ := doTotpSessionJSON(t, r, "POST", "/v1/me/totp/confirm", fmt.Sprintf(`{"code":%q}`, goodCode), cookie, csrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
 	}
@@ -125,7 +126,7 @@ func TestTotpEnrollConfirmLoginDisable(t *testing.T) {
 	if rec, me, _ := doSession(t, r, "GET", "/v1/me", cookie, csrf, nil); rec.Code != http.StatusOK || me["user"].(map[string]any)["totp_enabled"] != true {
 		t.Fatalf("me after confirm: %d %s", rec.Code, rec.Body)
 	}
-	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/totp", "", cookie, csrf); rec.Code != http.StatusConflict || eb.Error.Code != "totp_enabled" {
+	if rec, _, eb := doTotpSessionJSON(t, r, "POST", "/v1/me/totp", "", cookie, csrf); rec.Code != http.StatusConflict || eb.Error.Code != "totp_enabled" {
 		t.Fatalf("re-enroll while enabled: %d %s", rec.Code, eb.Error.Code)
 	}
 
@@ -153,10 +154,10 @@ func TestTotpEnrollConfirmLoginDisable(t *testing.T) {
 	}
 
 	// Regenerating recovery codes needs a valid code and retires the old set.
-	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/totp/recovery-codes", `{"code":"nope"}`, cookie, csrf); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_totp_code" {
+	if rec, _, eb := doTotpSessionJSON(t, r, "POST", "/v1/me/totp/recovery-codes", `{"code":"nope"}`, cookie, csrf); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_totp_code" {
 		t.Fatalf("regen bad code: %d %s", rec.Code, eb.Error.Code)
 	}
-	rec, regenerated, _ := doSessionJSON(t, r, "POST", "/v1/me/totp/recovery-codes", fmt.Sprintf(`{"code":%q}`, recoveryCode(1)), cookie, csrf)
+	rec, regenerated, _ := doTotpSessionJSON(t, r, "POST", "/v1/me/totp/recovery-codes", fmt.Sprintf(`{"code":%q}`, recoveryCode(1)), cookie, csrf)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("regen: %d %s", rec.Code, rec.Body)
 	}
@@ -169,11 +170,11 @@ func TestTotpEnrollConfirmLoginDisable(t *testing.T) {
 	}
 
 	// Disabling needs a valid code too, then plain password login works.
-	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/totp", `{"code":"nope"}`, cookie, csrf); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_totp_code" {
+	if rec, _, eb := doTotpSessionJSON(t, r, "DELETE", "/v1/me/totp", `{"code":"nope"}`, cookie, csrf); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_totp_code" {
 		t.Fatalf("disable bad code: %d %s", rec.Code, eb.Error.Code)
 	}
 	newFirst, _ := newRecovery[0].(string)
-	if rec, _, _ := doSessionJSON(t, r, "DELETE", "/v1/me/totp", fmt.Sprintf(`{"code":%q}`, newFirst), cookie, csrf); rec.Code != http.StatusNoContent {
+	if rec, _, _ := doTotpSessionJSON(t, r, "DELETE", "/v1/me/totp", fmt.Sprintf(`{"code":%q}`, newFirst), cookie, csrf); rec.Code != http.StatusNoContent {
 		t.Fatalf("disable: %d %s", rec.Code, rec.Body)
 	}
 	if rec, eb := loginWith(""); rec.Code != http.StatusOK {

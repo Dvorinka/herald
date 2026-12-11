@@ -32,15 +32,16 @@ export function csrfToken(): string | undefined {
   return undefined;
 }
 
-// Session-authenticated mutations must echo the herald_csrf cookie in
-// X-Herald-CSRF (the server binds the token to the session). One middleware
-// covers every mutation; safe methods and the unauthenticated auth calls
-// carry no cookie yet, so they pass through untouched.
+// Session mutations must echo the herald_csrf cookie as X-Herald-CSRF (the
+// contract's double-submit rule); API-key calls never carry the header
+// because the cookie is absent outside a dashboard session.
 api.use({
   onRequest({ request }) {
-    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return request;
-    const token = csrfToken();
-    if (token) request.headers.set("X-Herald-CSRF", token);
+    if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") {
+      const csrf = csrfToken();
+      if (csrf) request.headers.set("X-Herald-CSRF", csrf);
+    }
+
     return request;
   },
 });
@@ -62,6 +63,10 @@ export async function unwrap<T, E>(
     throw new ApiError(0, "network_error", e instanceof Error ? e.message : "The request did not reach herald.");
   }
   const { data, error, response } = res;
+  if (response.status === 204 && error === undefined && data === undefined) {
+    // SAFETY: openapi-fetch represents a successful no-content response as undefined; 204 callers use void.
+    return undefined as T;
+  }
   if (error !== undefined || data === undefined) {
     const rid = response.headers.get("x-request-id") ?? undefined;
     if (isErrorBody(error)) {
