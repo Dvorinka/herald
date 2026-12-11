@@ -861,6 +861,10 @@ function seedAcme(): ProjectStore {
     { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
   );
   seedWebhooks(s);
+  s.apiKeys.push(
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+  );
   seedTemplates(s);
   seedApiKeys(s);
   return s;
