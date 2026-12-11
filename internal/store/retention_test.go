@@ -30,7 +30,7 @@ func TestRetentionSweepNullsExpiredBodiesKeepsMetadata(t *testing.T) {
 
 	raw := []byte("Subject: hi\r\n\r\nbody")
 	sha := sha256.Sum256(raw)
-	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil)
+	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestRetentionSweepDeletesInboundObjects(t *testing.T) {
 
 	raw := []byte("Subject: stored\r\n\r\nbody")
 	sha := sha256.Sum256(raw)
-	obj, _, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil)
+	obj, _, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestRetentionSweepDeletesInboundObjects(t *testing.T) {
 	// A bytea-backed row in the same project expires in the same sweep.
 	raw2 := []byte("Subject: bytea\r\n\r\nbody")
 	sha2 := sha256.Sum256(raw2)
-	pg, _, err := store.New(pool).StoreInboundRaw(ctx, projectID, "push", []string{"in@x.test"}, raw2, sha2[:], sha2[:], nil)
+	pg, _, err := store.New(pool).StoreInboundRaw(ctx, projectID, "push", []string{"in@x.test"}, raw2, sha2[:], sha2[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

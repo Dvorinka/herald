@@ -40,7 +40,7 @@ func TestScheduledClaimWritesQueuedBeforeAttempt(t *testing.T) {
 		t.Fatalf("claimed %+v, want first sending attempt for %s", claimed, e.ID)
 	}
 
-	rows, err := pool.Query(ctx, `SELECT type FROM events WHERE subject_id = $1 AND project_id = $2 ORDER BY id`, e.ID, p.ID)
+	rows, err := pool.Query(ctx, `SELECT type FROM events WHERE subject_id = $1 AND project_id = $2 ORDER BY seq`, e.ID, p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
