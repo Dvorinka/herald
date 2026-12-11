@@ -384,7 +384,7 @@ test, 14-day Invico run on the tagged release).
 **Content**
 - [x] `POST /v1/emails/batch` — up to 100 messages, one transaction
 - [ ] Attachments: base64 or URL fetch, size limits, stored in object store
-- [ ] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
+- [x] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
       `template_id` + `variables` on send
 - [ ] Per-message `List-Unsubscribe` header passthrough
 

@@ -40,6 +40,9 @@ type Email struct {
 	SentAt            *time.Time
 	LastEventAt       *time.Time
 	Recipients        []Recipient
+	TemplateID        *string
+	TemplateVersion   *int
+	Variables         map[string]string
 }
 
 type CreateEmailInput struct {
@@ -58,21 +61,28 @@ type CreateEmailInput struct {
 	IdempotencyKey string
 	BodyHash       []byte
 	Dropped        map[string]Suppression
+	// Template snapshot: the rendered content above already carries the
+	// result; these record where it came from. No FK by design.
+	TemplateID      *string
+	TemplateVersion *int
+	Variables       map[string]string
 }
 
 func scanEmail(row pgx.Row) (Email, error) {
 	var e Email
-	var headersRaw, tagsRaw []byte
+	var headersRaw, tagsRaw, varsRaw []byte
 	err := row.Scan(
 		&e.ID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
 		&headersRaw, &tagsRaw, &e.Provider, &e.ProviderMessageID, &e.Attempts, &e.NextAttemptAt,
 		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt,
+		&e.TemplateID, &e.TemplateVersion, &varsRaw,
 	)
 	if err != nil {
 		return Email{}, err
 	}
 	e.Headers = map[string]string{}
 	e.Tags = map[string]string{}
+	e.Variables = map[string]string{}
 	if len(headersRaw) > 0 {
 		if err := json.Unmarshal(headersRaw, &e.Headers); err != nil {
 			return Email{}, fmt.Errorf("email headers json: %w", err)
@@ -83,12 +93,17 @@ func scanEmail(row pgx.Row) (Email, error) {
 			return Email{}, fmt.Errorf("email tags json: %w", err)
 		}
 	}
+	if len(varsRaw) > 0 {
+		if err := json.Unmarshal(varsRaw, &e.Variables); err != nil {
+			return Email{}, fmt.Errorf("email variables json: %w", err)
+		}
+	}
 	return e, nil
 }
 
 const emailColumns = `id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
-	created_at, updated_at, sent_at, last_event_at`
+	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables`
 
 func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipient, error) {
 	rows, err := s.db.Query(ctx, `
@@ -217,13 +232,18 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if e.Tags == nil {
 		e.Tags = map[string]string{}
 	}
+	e.TemplateID, e.TemplateVersion, e.Variables = in.TemplateID, in.TemplateVersion, in.Variables
+	if e.Variables == nil {
+		e.Variables = map[string]string{}
+	}
 	headersRaw, _ := json.Marshal(e.Headers)
 	tagsRaw, _ := json.Marshal(e.Tags)
+	varsRaw, _ := json.Marshal(e.Variables)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt,
+		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw),
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)

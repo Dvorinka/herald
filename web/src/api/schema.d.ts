@@ -133,7 +133,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -724,6 +724,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Templates in this project, newest first
+         * @description Requires the `read` scope.
+         */
+        get: operations["listTemplates"];
+        put?: never;
+        /**
+         * Create a template at version 1
+         * @description Requires the `admin` scope, like other project configuration. `name` is unique per project.
+         */
+        post: operations["createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One template at its current version, with content
+         * @description Requires the `read` scope.
+         */
+        get: operations["getTemplate"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a template and its versions
+         * @description Requires the `admin` scope. Emails already sent keep their rendered content, `template_id` and resolved `template_version`; only future sends lose the template.
+         */
+        delete: operations["deleteTemplate"];
+        options?: never;
+        head?: never;
+        /**
+         * Append a new template version
+         * @description Requires the `admin` scope. Omitted fields inherit the current version; the update always creates `version + 1` and never rewrites earlier versions.
+         */
+        patch: operations["updateTemplate"];
+        trace?: never;
+    };
+    "/v1/templates/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every version of a template, newest first, with content
+         * @description Requires the `read` scope.
+         */
+        get: operations["listTemplateVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render a template without sending
+         * @description Requires the `read` scope. Creates no email and writes no event; a missing variable is a `400 missing_variables` naming the variables to supply.
+         */
+        post: operations["previewTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}/test-send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render a template and queue a real email
+         * @description Requires the `send` scope. Runs the normal send path, suppression checks included.
+         */
+        post: operations["testSendTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -850,6 +962,11 @@ export interface components {
             headers?: components["schemas"]["Header"][];
             html?: string | null;
             text?: string | null;
+            /** @description Template this email was rendered from */
+            template_id?: string | null;
+            /** @description Resolved template version used for this email */
+            template_version?: number | null;
+            variables?: components["schemas"]["TemplateVariables"];
             bounce?: components["schemas"]["Bounce"] | null;
         };
         Bounce: {
@@ -869,10 +986,11 @@ export interface components {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
         };
+        /** @description `subject` is required unless `template_id` names a template whose subject is used. With `template_id`, `html` and `text` must be omitted (the template provides them, rendered with `variables`); a `subject` given alongside `template_id` is itself rendered with `variables` and overrides the template subject. `variables` without `template_id` is a `400 invalid_request`. */
         SendEmailRequest: {
             from: string;
             to: string[];
-            subject: string;
+            subject?: string;
             html?: string;
             text?: string;
             reply_to?: string;
@@ -882,6 +1000,11 @@ export interface components {
             bcc?: string[];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
+            template_id?: string;
+            /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
+            template_version?: number;
+            variables?: components["schemas"]["TemplateVariables"];
         };
         SendEmailResponse: {
             id: string;
@@ -1433,6 +1556,82 @@ export interface components {
             id: string;
             /** @enum {boolean} */
             deleted: true;
+        };
+        /** @description Flat string values for `{{variable}}` placeholders. Names match `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in the subject and text body both forms insert the raw value. There are no loops, conditionals or nested lookups. */
+        TemplateVariables: {
+            [key: string]: string;
+        };
+        TemplateSummary: {
+            /** @example tp_01JE6X2M8Q */
+            id: string;
+            name: string;
+            /** @description Current version number." */
+            version: number;
+            subject: string;
+            /** @description Variable names the current version uses, in first-use order. */
+            variables: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        Template: components["schemas"]["TemplateSummary"] & {
+            html?: string | null;
+            text?: string | null;
+        };
+        TemplateList: {
+            data: components["schemas"]["TemplateSummary"][];
+        };
+        TemplateVersion: {
+            version: number;
+            subject: string;
+            html?: string | null;
+            text?: string | null;
+            /** @description Variable names this version uses, in first-use order. */
+            variables: string[];
+            /** Format: date-time */
+            created_at: string;
+        };
+        TemplateVersionList: {
+            data: components["schemas"]["TemplateVersion"][];
+        };
+        /** @description At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time. */
+        CreateTemplateRequest: {
+            /** @description Unique per project; reusing a live template's name is a `409 template_exists`. */
+            name: string;
+            subject: string;
+            html?: string;
+            text?: string;
+        };
+        /** @description Omitted fields keep the current version's values; an empty `html` or `text` clears that part. Every successful update appends a new version — earlier versions stay readable and sendable by pinning `template_version`. */
+        UpdateTemplateRequest: {
+            subject?: string;
+            html?: string;
+            text?: string;
+        };
+        PreviewTemplateRequest: {
+            variables?: components["schemas"]["TemplateVariables"];
+            /** @description Version to render. Omitted means the current version." */
+            version?: number;
+        };
+        RenderedTemplate: {
+            subject: string;
+            html?: string | null;
+            text?: string | null;
+            /** @description Variable names the rendered version uses. */
+            variables: string[];
+        };
+        /** @description Renders the template (current version unless `version` pins one) and queues a real email through the normal send path: suppression checks run, the email is stored with its `template_id`, resolved version and `variables`, and the worker delivers it like any other send. */
+        TestSendTemplateRequest: {
+            from: string;
+            to: string[];
+            cc?: string[];
+            bcc?: string[];
+            reply_to?: string;
+            headers?: components["schemas"]["Headers"];
+            tags?: components["schemas"]["Tags"];
+            variables?: components["schemas"]["TemplateVariables"];
+            version?: number;
         };
     };
     responses: {
@@ -2827,6 +3026,233 @@ export interface operations {
                 };
             };
             default: components["responses"]["ResendError"];
+        };
+    };
+    listTemplates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            /** @description A template with that name already exists in this project (`template_exists`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK, the template at its new current version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTemplateVersions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderedTemplate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testSendTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestSendTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
         };
     };
 }
