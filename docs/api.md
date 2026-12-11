@@ -116,7 +116,7 @@ payloads carry the full event fields.
 
 ## Stats
 
-### `GET /v1/stats?range=24h|7d|30d&domain=&tag=`
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag`
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -138,6 +138,17 @@ Two optional filters narrow the aggregation and combine with AND:
 - `tag` — one exact tag pair `key=value` on the email subjects. Only email
   counts carry tags, so `received` is zero while a tag filter is set. A value
   without an `=` separating a non-empty key and value is `400 invalid_filter`.
+
+`group_by` breaks the range totals down into per-key `groups` (sorted by
+`key`; `buckets` always stay ungrouped). Each group carries its own `totals`
+and `received`. `group_by=domain` keys email counts by sender domain and
+`received` by inbound envelope sender domain, like the `domain` filter.
+`group_by=tag` keys by exact tag pair `key=value`; an email with several
+tags counts in each of its groups — also when a `tag` filter narrows the
+subjects first — and `received` is zero in tag groups. An email whose sender
+has no domain, or an inbound message with an empty envelope sender, counts
+in the totals but in no group. Any other `group_by` value is
+`400 invalid_filter`.
 
 ## Suppressions
 

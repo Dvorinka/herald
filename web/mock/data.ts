@@ -242,7 +242,9 @@ const STAT_FIELDS: Partial<Record<S["EventType"], "sent" | "delivered" | "bounce
   "email.suppressed": "suppressed",
 };
 
-export function stats(store: ProjectStore, range: S["StatsRange"], domain?: string, tag?: string): S["Stats"] {
+const emptyCounts = () => ({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
+
+export function stats(store: ProjectStore, range: S["StatsRange"], domain?: string, tag?: string, groupBy?: "domain" | "tag"): S["Stats"] {
   const empty = store.emails.length === 0;
   const buckets: S["Stats"]["buckets"] = [];
   const thisHour = Math.floor(T0 / HOUR) * HOUR;
@@ -251,7 +253,16 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
   const count = range === "24h" ? 24 : range === "7d" ? 7 : 30;
   const starts = Array.from({ length: count }, (_, i) => (range === "24h" ? thisHour - (23 - i) * HOUR : today - (count - 1 - i) * DAY));
   let received: number;
-  if (domain === undefined && tag === undefined) {
+  const groupsByKey = new Map<string, S["StatsGroup"]>();
+  const groupFor = (key: string): S["StatsGroup"] => {
+    let g = groupsByKey.get(key);
+    if (!g) {
+      g = { key, totals: emptyCounts(), received: 0 };
+      groupsByKey.set(key, g);
+    }
+    return g;
+  };
+  if (domain === undefined && tag === undefined && groupBy === undefined) {
     // Unfiltered mock volume is synthetic set dressing, as before; a domain/tag
     // filter instead aggregates the seeded emails exactly like the server.
     if (range === "24h") {
@@ -285,18 +296,35 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
       if (domain !== undefined && domainOf(e.from) !== domain) continue;
       if (tag !== undefined && e.tags[tagKey] !== tagValue) continue;
       settle(store, e);
+      // Group keys mirror the server: sender domain, or one group per tag
+      // pair an email carries. Domain-less senders land in no domain group.
+      const keys: string[] = [];
+      if (groupBy === "domain" && mailboxOf(e.from).includes("@")) keys.push(domainOf(e.from));
+      if (groupBy === "tag") for (const [k, v] of Object.entries(e.tags)) keys.push(`${k}=${v}`);
       for (const ev of store.events.get(e.id) ?? []) {
         const field = STAT_FIELDS[ev.type];
         if (!field) continue;
         const idx = Math.floor((new Date(ev.created_at).getTime() - windowStart) / bucketMs);
         const bucket = buckets[idx];
         if (bucket) bucket[field] += 1;
+        if (bucket) for (const key of keys) groupFor(key).totals[field] += 1;
       }
     }
     received =
       tag !== undefined || domain === undefined
         ? 0
         : store.inbound.filter((m) => domainOf(m.from) === domain && new Date(m.received_at).getTime() >= windowStart && new Date(m.received_at).getTime() < windowEnd).length;
+    // Received groups follow the envelope sender domain, like the server;
+    // the mock keeps only the header From, as its domain filter already does.
+    if (groupBy === "domain" && tag === undefined) {
+      for (const m of store.inbound) {
+        const at = new Date(m.received_at).getTime();
+        if (at < windowStart || at >= windowEnd) continue;
+        if (domain !== undefined && domainOf(m.from) !== domain) continue;
+        if (!mailboxOf(m.from).includes("@")) continue;
+        groupFor(domainOf(m.from)).received += 1;
+      }
+    }
   }
   const totals = { sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 };
   for (const b of buckets) {
@@ -313,6 +341,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
     received,
     thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
     buckets,
+    ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].sort((a, b) => a.key.localeCompare(b.key)) }),
   };
 }
 

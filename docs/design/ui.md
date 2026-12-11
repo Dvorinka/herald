@@ -873,7 +873,7 @@ client.
 | DNS check results | `GET /v1/domains/:id/records` returning `found` values and per-record state | Domains, onboarding |
 | Domain edit and delete | `PATCH/DELETE /v1/domains/:id` | Domains |
 | Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` | Suppressions |
-| Grouped stats | `group_by=` on `GET /v1/stats` (range plus `domain=`/`tag=` filters exist) | Overview, analytics |
+| Stats | `GET /v1/stats?range=&group_by=&domain=&tag=` (aggregated from events) | Overview, analytics |
 | Search | `GET /v1/search?q=` across resources, with id-prefix detection | Palette |
 | Instance health | `GET /v1/instance/health` (workers, queue depth, oldest job, version) | Sidebar footer, overview |
 | Session and projects | `GET /v1/me`, `GET/POST /v1/projects`, members and invites | Shell, switcher, settings |
