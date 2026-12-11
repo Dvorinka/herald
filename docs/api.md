@@ -220,6 +220,12 @@ routing fields plus `credentials_set`, never the secrets.
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects is `409 provider_in_use`
 
+Dashboard: Deliverability → Providers is a plain client of these endpoints —
+it creates and edits provider rows (blank credential fields on edit keep the
+stored ones), shows which domains select each row, and refuses deletes the
+API refuses. A domain's selection itself is changed on its Domains screen,
+which PATCHes `provider_id` (or `null` for the instance provider).
+
 An `smtp` provider may point at an internal relay (for example a local MTA
 on loopback): provider configuration is admin-only operator configuration,
 like the env SMTP settings it replaces per domain, so no SSRF destination
