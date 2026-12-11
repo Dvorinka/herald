@@ -140,6 +140,8 @@ without the Go server. It behaves like the API: projects scoped by the
 records that appear over a few seconds, a webhook endpoint that keeps failing.
 It mirrors provider rows too: create, edit and delete in memory, credentials
 never returned, and a delete refused while a domain still selects the row.
+Inbound source rows follow the same rule, with a mock push token shown once
+on create and rotation.
 It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
 production bundle never contains it. Web-only switches live in the same
 `.env`: `HERALD_API_URL`, `HERALD_MOCK` and `SITE_BASE` (see `.env.example`).

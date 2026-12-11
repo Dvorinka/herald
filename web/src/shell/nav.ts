@@ -32,12 +32,13 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
 
-/** Ids open their detail page: em_ -> emails, in_ -> inbound. */
+/** Ids open their detail page: em_ -> emails, in_ -> inbound, src_ -> providers (Inbound tab). */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
   if (/^we_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks/${id}`;
   if (/^dom_[A-Za-z0-9]{4,}$/.test(id)) return `domains/${id}`;
   if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
+  if (/^src_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}?tab=inbound`;
   return null;
 }

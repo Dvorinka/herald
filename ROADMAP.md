@@ -523,7 +523,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
 | **Templates** | Code editor with live preview (desktop/mobile, light/dark), variables panel, versions, test send | v0.2 |
-| **Providers** | Outbound provider rows (credentials write-only), per-domain selection on Domains; inbound sources, setup snippets, health later | v0.2 → v0.5 |
+| **Providers** | Outbound provider rows and inbound sources (credentials write-only) under Outbound/Inbound tabs, per-domain selection on Domains; setup snippets, health later | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |

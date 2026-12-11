@@ -139,6 +139,11 @@ and names the generic `push` source. `smtp`, `provider` and `imap` rows
 hold the encrypted configuration their transports consume; a source's
 `cursor` is its transport's resume position.
 
+Dashboard: Deliverability → Providers → Inbound tab is a plain client of
+these endpoints — it creates and edits source rows (blank credential fields
+on edit keep the stored ones), shows a push source's token once in a dialog
+on create and on rotate, and deletes through the same admin endpoints.
+
 ## Events
 
 ### `GET /v1/events?subject_id=&limit=&cursor=`

@@ -46,6 +46,35 @@ test("create, edit and delete a provider; an in-use provider refuses to delete",
   await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
 });
 
+test("create, rotate and delete a push inbound source from the Inbound tab", async ({ page }) => {
+  const name = `E2E push ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers?tab=inbound`);
+  await expect(page.getByTestId("inbound-sources-table")).toContainText("Cloudflare Worker push");
+
+  await page.getByTestId("open-create-inbound-source").click();
+  await page.getByTestId("inbound-source-name").fill(name);
+  await page.getByTestId("create-inbound-source-submit").click();
+
+  // A push source's token is shown once, in a dialog that stays until dismissed.
+  const tokenDialog = page.getByTestId("inbound-token-dialog");
+  await expect(tokenDialog).toBeVisible();
+  await expect(page.getByTestId("inbound-token-value")).toContainText("ins_");
+  await page.getByTestId("inbound-token-done").click();
+
+  const row = page.getByTestId("inbound-source-row").filter({ hasText: name });
+  await expect(row).toContainText("PUSH");
+  await expect(row).toContainText("Whole project");
+
+  await row.getByRole("button", { name: /Rotate token/ }).click();
+  await expect(page.getByTestId("inbound-token-dialog")).toBeVisible();
+  await expect(page.getByTestId("inbound-token-value")).toContainText("ins_");
+  await page.getByTestId("inbound-token-done").click();
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-inbound-source").click();
+  await expect(page.getByTestId("inbound-source-row").filter({ hasText: name })).toHaveCount(0);
+});
+
 test("a domain selects and clears its provider row", async ({ page }) => {
   // acme.test is touched by no other test; mail.acme.test keeps its SES row so
   // the provider test above stays deterministic under fullyParallel mock sharing.

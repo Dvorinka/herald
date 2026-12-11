@@ -45,6 +45,9 @@ export interface ProjectStore {
   providers: S["Provider"][];
   /** Mock-only credential store: the API never returns these, only credentials_set. */
   providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string }>;
+  inboundSources: S["InboundSource"][];
+  /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
+  inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
@@ -530,6 +533,48 @@ function seedProviders(store: ProjectStore) {
   store.providerCreds.set(SMTP_PROVIDER_ID, { username: "relay-user", password: "mock-password" });
 }
 
+// ---------- Inbound sources ----------
+export const PUSH_SOURCE_ID = "src_7PushAcme01xY";
+export const IMAP_SOURCE_ID = "src_5ImapBox9Qw2";
+
+function seedInboundSources(store: ProjectStore) {
+  store.inboundSources.push(
+    {
+      id: PUSH_SOURCE_ID,
+      name: "Cloudflare Worker push",
+      type: "push",
+      domain_id: null,
+      enabled: true,
+      host: null,
+      port: null,
+      username: null,
+      credentials_set: false,
+      token_prefix: "ins_Ab3d",
+      cursor: "",
+      last_used_at: iso(T0 - 2 * HOUR),
+      created_at: iso(T0 - 90 * DAY),
+      updated_at: iso(T0 - 2 * HOUR),
+    },
+    {
+      id: IMAP_SOURCE_ID,
+      name: "Support mailbox",
+      type: "imap",
+      domain_id: null,
+      enabled: true,
+      host: "imap.example.net",
+      port: 993,
+      username: "support@acme.test",
+      credentials_set: true,
+      token_prefix: null,
+      cursor: "uid:4182",
+      last_used_at: iso(T0 - DAY),
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - DAY),
+    },
+  );
+  store.inboundSourceCreds.set(IMAP_SOURCE_ID, { password: "mock-mailbox-password" });
+}
+
 // ---------- Webhooks ----------
 function seedWebhooks(store: ProjectStore) {
   const failingSince = T0 - 2 * HOUR - 14 * MIN;
@@ -645,6 +690,8 @@ function emptyStore(project: S["Project"]): ProjectStore {
     deliveries: [],
     providers: [],
     providerCreds: new Map(),
+    inboundSources: [],
+    inboundSourceCreds: new Map(),
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
@@ -656,6 +703,7 @@ function seedAcme(): ProjectStore {
   seedEmails(s);
   seedInbound(s);
   seedProviders(s);
+  seedInboundSources(s);
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
