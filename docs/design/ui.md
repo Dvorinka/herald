@@ -356,7 +356,7 @@ footer (instance health), not on the overview.
 email*. Every number links to the filtered list behind it.
 
 **API.** `GET /v1/stats` (gap), `GET /v1/emails?status=…`, `GET
-/v1/instance/health` (gap).
+/v1/instance/health`.
 
 [screens/overview-light.png](screens/overview-light.png) ·
 [dark](screens/overview-dark.png)
@@ -879,8 +879,8 @@ client.
 | Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` | Suppressions |
 | Grouped/filtered stats | `group_by=&domain=&tag=` on `GET /v1/stats` (the basic range endpoint exists) | Overview, analytics |
 | Search | `GET /v1/search?q=` across resources, with id-prefix detection | Palette |
-| Instance health | `GET /v1/instance/health` (workers, queue depth, oldest job, version) | Sidebar footer, overview |
-| Session and projects | `GET /v1/me`, `GET/POST /v1/projects`, members and invites | Shell, switcher, settings |
+| Instance health | `GET /v1/instance/health` exists (workers, queue depth, oldest job, version) | Sidebar footer, overview |
+| Session and projects | `GET /v1/me`, `GET/POST /v1/projects`; members and invites shipped in v0.2 as `GET/PATCH/DELETE /v1/members`, `GET/POST/DELETE /v1/invites`, `POST /v1/invites/accept` | Shell, switcher, settings |
 
 Two inconsistencies in api.md worth fixing at the same time:
 

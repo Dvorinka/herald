@@ -108,6 +108,119 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the members of the caller's project
+         * @description Lists every user with a membership in the project the session is scoped to (the `Herald-Project` header, or the user's only membership), with their role. Any member role may read the list. These are dashboard-session calls: an API key is rejected even with the admin scope, because membership is a property of people, not of machine credentials.
+         */
+        get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a member from the project
+         * @description Removes a member's access to the project; their account and other memberships are untouched. Admins and owners may remove members; removing an owner is reserved to owners. A member cannot remove themselves (`400 cannot_remove_self` here; use another member to remove you), and the last owner cannot be removed (`409 last_owner`).
+         */
+        delete: operations["removeMember"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a member's role
+         * @description Changes the role of a project member. Admins and owners may do this; granting the `owner` role, or changing an owner's role, is reserved to owners. A member cannot change their own role (`400 cannot_change_own_role`), and the last owner cannot be demoted (`409 last_owner`).
+         */
+        patch: operations["updateMemberRole"];
+        trace?: never;
+    };
+    "/v1/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List pending invites for the caller's project
+         * @description Lists invites that can still be accepted: not accepted, not revoked and not expired. Tokens are never returned here. Admins and owners only.
+         */
+        get: operations["listInvites"];
+        put?: never;
+        /**
+         * Invite a person to the caller's project by email
+         * @description Creates a pending invite for the given email and role and returns the invite token once — only its SHA-256 hash is stored, so the token cannot be recovered later; deliver it to the invitee outside this API (a future mail transport will send it). Invites expire after 7 days. Granting the `owner` role is reserved to owners. Re-inviting an email that is already a member is `409 already_member`; a still-valid pending invite for the same email is `409 invite_exists` (revoke it first, or let it expire).
+         */
+        post: operations["createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a pending invite
+         * @description Revokes a pending invite so its token no longer accepts. Unknown, already accepted, already revoked or expired invites are all `404 invite_not_found`. Admins and owners only.
+         */
+        delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invite with its token
+         * @description Accepts a pending invite. The token is the credential: unknown, accepted, revoked and expired tokens all answer the same `400 invalid_invite`, so the response is not an oracle. When the invite email has no account yet, `name` and `password` create one (password rules match bootstrap) and the caller is signed in with the usual session cookies (`201`). When the invite email already has an account, the caller must instead be signed in as that same user — a valid session plus CSRF joins the existing account to the project (`200`); without that session the answer is `409 email_taken`, telling the invitee to sign in first. A session for a different email is `403 invite_email_mismatch`.
+         */
+        post: operations["acceptInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance/health": {
         parameters: {
             query?: never;
@@ -115,7 +228,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Workers, queue depth and version of this herald instance */
+        /**
+         * Workers, queue depth and version of this herald instance
+         * @description `workers` and `version` describe this process: how many of the
+         *     background loops it started (outbox drain, webhook dispatcher) are
+         *     running out of how many, and the binary version. `queue_depth` and
+         *     `oldest_job_seconds` are scoped to the caller's project and count
+         *     only due work — queued or due-scheduled emails plus pending or
+         *     retrying webhook deliveries whose attempt time has arrived;
+         *     `oldest_job_seconds` is the age of the oldest due job, or 0 when
+         *     nothing is due. `status` follows the workers: `healthy` when all
+         *     are running, `degraded` when some are, `down` when none are.
+         */
         get: operations["getInstanceHealth"];
         put?: never;
         post?: never;
@@ -920,6 +1044,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{slug}/rate-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project's rate-limit overrides
+         * @description Requires the `admin` scope. Returns the project's stored overrides: `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE` or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that bucket for the project; a positive value replaces the instance default.
+         */
+        get: operations["getProjectRateLimits"];
+        /**
+         * Replace a project's rate-limit overrides
+         * @description Requires the `admin` scope. Full replace: an absent or `null` field clears that override back to the instance default, `0` disables that bucket for the project, and a positive value sets it. Takes effect on the next request; tokens already spent stay spent.
+         */
+        put: operations["setProjectRateLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -973,22 +1121,6 @@ export interface components {
             };
             projects: components["schemas"]["Project"][];
         };
-        Preferences: {
-            /** @enum {string} */
-            theme: "system" | "light" | "dark";
-            /** @enum {string} */
-            density: "comfortable" | "compact";
-            /** @description IANA time zone name, or empty for the browser's zone */
-            timezone: string;
-        };
-        PreferencesUpdate: {
-            /** @enum {string} */
-            theme?: "system" | "light" | "dark";
-            /** @enum {string} */
-            density?: "comfortable" | "compact";
-            /** @description IANA time zone name, or empty for the browser's zone */
-            timezone?: string;
-        };
         Project: {
             id: string;
             slug: string;
@@ -996,6 +1128,57 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+        };
+        Member: {
+            /** @description User id (`usr_...`) */
+            id: string;
+            name: string;
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+            /** Format: date-time */
+            created_at: string;
+        };
+        MemberList: {
+            data: components["schemas"]["Member"][];
+        };
+        Invite: {
+            /** @description Invite id (`inv_...`) */
+            id: string;
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The invite token. Returned only by invite creation, shown once; only its SHA-256 hash is stored. */
+            token?: string;
+        };
+        InviteList: {
+            data: components["schemas"]["Invite"][];
+        };
+        CreateInviteRequest: {
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+        };
+        UpdateMemberRoleRequest: {
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+        };
+        AcceptInviteRequest: {
+            token: string;
+            /** @description Required when the invite email has no account yet; ignored when accepting as a signed-in user. */
+            name?: string;
+            /**
+             * Format: password
+             * @description Required when the invite email has no account yet; ignored when accepting as a signed-in user.
+             */
+            password?: string;
         };
         InstanceHealth: {
             /** @enum {string} */
@@ -1294,6 +1477,8 @@ export interface components {
             size_bytes: number;
             depth: number;
             filename?: string | null;
+            /** @description The charset parameter of the part's Content-Type */
+            charset?: string | null;
             /** @description Why this part failed to parse */
             error?: string | null;
         };
@@ -1304,6 +1489,11 @@ export interface components {
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
             sha256: string;
+            /**
+             * @description The inbound source that accepted the message (push for the HTTPS push transport)
+             * @example push
+             */
+            source?: string;
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
@@ -1774,6 +1964,34 @@ export interface components {
             attachments?: components["schemas"]["SendAttachment"][];
             version?: number;
         };
+        ProjectRateLimits: {
+            slug: string;
+            /** @description Stored per-key override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            key_per_minute: number | null;
+            /** @description Stored per-project override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            project_per_minute: number | null;
+        };
+        /** @description Full replace of a project's overrides. An absent or null field clears that override back to the instance default. */
+        ProjectRateLimitsUpdate: {
+            key_per_minute?: number | null;
+            project_per_minute?: number | null;
+        };
+        Preferences: {
+            /** @enum {string} */
+            theme: "system" | "light" | "dark";
+            /** @enum {string} */
+            density: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone: string;
+        };
+        PreferencesUpdate: {
+            /** @enum {string} */
+            theme?: "system" | "light" | "dark";
+            /** @enum {string} */
+            density?: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone?: string;
+        };
     };
     responses: {
         /** @description Error. Any authenticated operation may also return 429 with code `rate_limited` and a `Retry-After` header (seconds) when the API key's or project's token bucket is empty; see docs/api.md. */
@@ -1801,6 +2019,7 @@ export interface components {
         /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
         CSRF: string;
         Id: string;
+        Slug: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
         Cursor: string;
@@ -2039,6 +2258,361 @@ export interface operations {
             };
         };
     };
+    listMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not a signed-in member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeMember: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller tried to remove themselves (`cannot_remove_self`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller lacks the admin or owner role this removal needs (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such member in this project (`member_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The removal would leave the project without an owner (`last_owner`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateMemberRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            /** @description Unknown role (`invalid_request`), or the caller tried to change their own role (`cannot_change_own_role`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller lacks the admin or owner role this change needs (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such member in this project (`member_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The change would leave the project without an owner (`last_owner`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Invite created; the `token` field is shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invite"];
+                };
+            };
+            /** @description Invalid email or role (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The email is already a member (`already_member`) or already has a pending invite (`invite_exists`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    revokeInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Invite revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No pending invite with this id in this project (`invite_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    acceptInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Existing account joined the project; the `Me` shape */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Account created, membership granted and session started; the `Me` shape */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The token is not a pending, unexpired invite (`invalid_invite`), or the new-account fields are missing or invalid (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The signed-in user is not the invitee (`invite_email_mismatch`), or the CSRF token does not match this session (`invalid_csrf`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description An account with the invite email already exists; sign in as that account and accept again (`email_taken`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many invite-accept attempts from this client; wait and retry */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getInstanceHealth: {
         parameters: {
             query?: never;
@@ -2101,7 +2675,7 @@ export interface operations {
                 after?: string;
                 /** @description Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
                 before?: string;
-                /** @description Matches recipient, sender, subject or tag value. */
+                /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
             };
             header?: {
@@ -2308,6 +2882,8 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Proposed filter. */
                 status?: components["schemas"]["InboundStatus"];
+                /** @description Matches sender, any To or Cc address, envelope recipient, subject, herald id or the RFC 5322 Message-ID. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -2442,6 +3018,8 @@ export interface operations {
         parameters: {
             query?: {
                 type?: components["schemas"]["SuppressionType"];
+                /** @description Matches the suppressed address, domain or reason. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -3545,6 +4123,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRateLimitsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
                 };
             };
             default: components["responses"]["Error"];

@@ -162,6 +162,20 @@ function canonicalSend(body: S["SendEmailRequest"]): string {
 }
 
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
+const apiKeySecret = () => `hk_live_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
+
+function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid API key JSON.");
+  const name = field(v, "name");
+  const scopes = field(v, "scopes");
+  if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  const valid = ["send", "read", "inbound", "admin"];
+  if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
+    throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
+  }
+  // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"] };
+}
 
 function validEventFilter(v: string) {
   if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
@@ -299,7 +313,7 @@ const routes: Route[] = [
       .filter((e) => {
         if (!q) return true;
         const extra = s.extraRecipients.get(e.id);
-        return [e.from, e.subject, ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
+        return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
@@ -349,10 +363,21 @@ const routes: Route[] = [
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const list = s.inbound
       .filter((m) => !status || m.status === status)
+      .filter((m) => !q || [m.id, m.from, m.subject, m.message_id, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(q)))
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
+  }],
+  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const type = url.searchParams.get("type");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const data = s.suppressions
+      .filter((x) => !type || x.type === type)
+      .filter((x) => !q || [x.address ?? "", x.domain ?? "", x.reason].some((v) => v.toLowerCase().includes(q)));
+    return [200, { data }];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
@@ -399,6 +424,29 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = apiKeyFields(await readJson(req));
+    const secret = apiKeySecret();
+    const key: S["ApiKey"] = {
+      id: newId("key_"),
+      name: body.name,
+      prefix: secret.slice(0, 12),
+      scopes: body.scopes,
+      created_at: iso(Date.now()),
+      last_used_at: null,
+      revoked_at: null,
+    };
+    s.apiKeys.unshift(key);
+    return [201, { ...key, key: secret }];
+  }],
+  ["DELETE", /^\/v1\/api-keys\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const key = s.apiKeys.find((k) => k.id === id && k.revoked_at == null);
+    if (!key) throw new HttpError(404, "not_found", `No active API key with id ${id}.`);
+    key.revoked_at = iso(Date.now());
+    return [204, "", "text/plain"];
   }],
   ["DELETE", /^\/v1\/domains\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);

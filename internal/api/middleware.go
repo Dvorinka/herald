@@ -136,8 +136,17 @@ func authenticate(log *slog.Logger, st *store.Store, lim store.RateLimit) gin.Ha
 				return
 			}
 			c.Set(ctxKey, key)
-			if lim.Enabled() {
-				allowed, wait, err := st.AllowRate(c.Request.Context(), key.ProjectID, key.ID, lim)
+			// shortcut: one projects PK lookup per key request resolves
+			// per-project overrides over the env sizes; upgrade to a cache
+			// only if authenticate profiling shows it.
+			eff, err := st.EffectiveRateLimit(c.Request.Context(), key.ProjectID, lim)
+			if err != nil {
+				log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
+				return
+			}
+			if eff.Enabled() {
+				allowed, wait, err := st.AllowRate(c.Request.Context(), key.ProjectID, key.ID, eff)
 				if err != nil {
 					log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
 					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")

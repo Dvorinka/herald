@@ -112,7 +112,10 @@ response carries `X-Request-Id`, and the access log line for the request has
 the same id; logs never include headers or bodies.
 
 **Auth.** `/v1` routes accept `Authorization: Bearer hk_...` or the
-`herald_session` cookie from the dashboard. Keys are stored as SHA-256 only
+`herald_session` cookie from the dashboard. Forwarded-client headers are
+ignored unless the direct peer is in `HERALD_TRUSTED_PROXIES` (comma-separated
+reverse-proxy IPs or CIDRs); that keeps login-attempt IP throttling from being
+spoofed on directly exposed instances. Keys are stored as SHA-256 only
 and shown once; scopes are `send`, `read`, `inbound` and `admin` (admin
 passes every check). `herald init` makes the first project and an admin key.
 Dashboard users sign in with `POST /v1/auth/bootstrap` (first account only)
@@ -193,9 +196,11 @@ obviously fictional data (`example.com`, `acme.test`) so the dashboard runs
 without the Go server. It behaves like the API: projects scoped by the
 `Herald-Project` header, cursor pagination, `Idempotency-Key` on sends, DNS
 records that appear over a few seconds, a webhook endpoint that keeps failing.
-It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
-production bundle never contains it. Web-only switches live in the same
-`.env`: `HERALD_API_URL`, `HERALD_MOCK` and `SITE_BASE` (see `.env.example`).
+It mirrors credential lifecycle too: API keys can be created, shown once,
+listed and revoked in memory. It exists only in `vite dev` and in `vite preview`
+with `HERALD_MOCK=1`; the production bundle never contains it. Web-only
+switches live in the same `.env`: `HERALD_API_URL`, `HERALD_MOCK` and
+`SITE_BASE` (see `.env.example`).
 
 **Tests.** `pnpm test` runs vitest on the pure logic (formatting, MIME part
 numbering, zone files, journeys, the dither field). `pnpm e2e` builds, serves

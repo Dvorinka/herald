@@ -96,13 +96,13 @@ export function useSendEmail() {
   });
 }
 
-export function useInboundList(status?: Schemas["InboundStatus"]) {
+export function useInboundList(status?: Schemas["InboundStatus"], q?: string) {
   const p = useProject();
   return useInfiniteQuery({
-    queryKey: [p, "inbound", status ?? "all"],
+    queryKey: [p, "inbound", status ?? "all", q ?? ""],
     queryFn: ({ pageParam }) =>
       unwrap(
-        api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 50, cursor: pageParam, status } } }),
+        api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 50, cursor: pageParam, status, q: q || undefined } } }),
       ),
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
     initialPageParam: undefined as string | undefined,
@@ -162,6 +162,34 @@ export function useReprocessInbound() {
   });
 }
 
+/** Palette live search: five newest matches for a free-text term, one page each. */
+export function useEmailMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "emails", "matches", q],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/emails", { params: { header: scoped(p), query: { limit: 5, q } } })),
+  });
+}
+
+export function useInboundMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound", "matches", q],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 5, q } } })),
+  });
+}
+
+export function useSuppressionMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "suppressions", "matches", q],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/suppressions", { params: { header: scoped(p), query: { q } } })),
+  });
+}
+
 /** Admin scope only; callers must handle the 403 (the setup checklist does). */
 export function useApiKeys() {
   const p = useProject();
@@ -210,6 +238,26 @@ export function useVerifyDomain() {
       qc.setQueryData([p, "domain-records", id], data);
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
     },
+  });
+}
+
+export function useCreateApiKey() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateApiKeyRequest"]) =>
+      unwrap(api.POST("/v1/api-keys", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "api-keys"] }),
+  });
+}
+
+export function useRevokeApiKey() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/api-keys/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "api-keys"] }),
   });
 }
 

@@ -10,9 +10,9 @@ import (
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
-// doSessionJSON is doSession with a JSON body and an optional CSRF header
+// doPreferencesJSON is doSession with a JSON body and an optional CSRF header
 // value (pass "" to omit it, "csrf" to echo the cookie, anything else raw).
-func doSessionJSON(t *testing.T, h http.Handler, method, path, session, csrf, csrfHeader, body string) (*httptest.ResponseRecorder, map[string]any, errorBody) {
+func doPreferencesJSON(t *testing.T, h http.Handler, method, path, session, csrf, csrfHeader, body string) (*httptest.ResponseRecorder, map[string]any, errorBody) {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -63,7 +63,7 @@ func TestUserPreferences(t *testing.T) {
 	csrf := csrfCookie(t, boot)
 
 	// Defaults before anything is set.
-	rec, got, _ := doSessionJSON(t, r, "GET", "/v1/me/preferences", cookie, csrf, "", "")
+	rec, got, _ := doPreferencesJSON(t, r, "GET", "/v1/me/preferences", cookie, csrf, "", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get defaults: %d %s", rec.Code, rec.Body)
 	}
@@ -72,15 +72,15 @@ func TestUserPreferences(t *testing.T) {
 	}
 
 	// PUT is a mutating session call: no CSRF header, then a wrong one.
-	if rec, _, eb := doSessionJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "", `{"theme":"dark"}`); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+	if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "", `{"theme":"dark"}`); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
 		t.Fatalf("put without csrf: %d %s", rec.Code, rec.Body)
 	}
-	if rec, _, eb := doSessionJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "not-the-token", `{"theme":"dark"}`); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+	if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "not-the-token", `{"theme":"dark"}`); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
 		t.Fatalf("put with wrong csrf: %d %s", rec.Code, rec.Body)
 	}
 
 	// Partial update merges: theme and timezone set, density stays default.
-	rec, got, _ = doSessionJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"theme":"dark","timezone":"Europe/Prague"}`)
+	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"theme":"dark","timezone":"Europe/Prague"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put theme+timezone: %d %s", rec.Code, rec.Body)
 	}
@@ -89,7 +89,7 @@ func TestUserPreferences(t *testing.T) {
 	}
 
 	// A second partial update keeps the earlier fields.
-	rec, got, _ = doSessionJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"density":"compact"}`)
+	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"density":"compact"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put density: %d %s", rec.Code, rec.Body)
 	}
@@ -98,7 +98,7 @@ func TestUserPreferences(t *testing.T) {
 	}
 
 	// GET now returns the stored row.
-	rec, got, _ = doSessionJSON(t, r, "GET", "/v1/me/preferences", cookie, csrf, "", "")
+	rec, got, _ = doPreferencesJSON(t, r, "GET", "/v1/me/preferences", cookie, csrf, "", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get stored: %d %s", rec.Code, rec.Body)
 	}
@@ -107,7 +107,7 @@ func TestUserPreferences(t *testing.T) {
 	}
 
 	// Empty timezone clears back to the browser zone.
-	rec, got, _ = doSessionJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"timezone":""}`)
+	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"timezone":""}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("put clear timezone: %d %s", rec.Code, rec.Body)
 	}
@@ -117,17 +117,17 @@ func TestUserPreferences(t *testing.T) {
 
 	// Closed key set: bad values are 400 invalid_request and change nothing.
 	for _, body := range []string{`{"theme":"purple"}`, `{"density":"cozy"}`, `{"timezone":"Mars/Olympus_Mons"}`} {
-		if rec, _, eb := doSessionJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", body); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {
+		if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", body); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {
 			t.Fatalf("put %s: %d %s", body, rec.Code, rec.Body)
 		}
 	}
-	rec, got, _ = doSessionJSON(t, r, "GET", "/v1/me/preferences", cookie, csrf, "", "")
+	rec, got, _ = doPreferencesJSON(t, r, "GET", "/v1/me/preferences", cookie, csrf, "", "")
 	if theme, density, tz := prefsOf(t, got); theme != "dark" || density != "compact" || tz != "" {
 		t.Fatalf("after rejected puts: got %q %q %q", theme, density, tz)
 	}
 
 	// No session at all.
-	if rec, _, eb := doSessionJSON(t, r, "GET", "/v1/me/preferences", "", "", "", ""); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+	if rec, _, eb := doPreferencesJSON(t, r, "GET", "/v1/me/preferences", "", "", "", ""); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
 		t.Fatalf("get without session: %d %s", rec.Code, rec.Body)
 	}
 }
