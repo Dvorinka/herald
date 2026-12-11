@@ -162,6 +162,16 @@ export function useReprocessInbound() {
   });
 }
 
+/** Admin scope only; callers must handle the 403 (the setup checklist does). */
+export function useApiKeys() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "api-keys"],
+    queryFn: () => unwrap(api.GET("/v1/api-keys", { params: { header: scoped(p) } })),
+    refetchInterval: LIVE,
+  });
+}
+
 export function useDomains() {
   const p = useProject();
   return useQuery({
