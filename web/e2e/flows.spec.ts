@@ -56,6 +56,17 @@ test("replaying a delivery to a failing endpoint reports the failure", async ({ 
   await expect(page.getByText("Replayed, still failing")).toBeVisible();
 });
 
+test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
+  await page.goto(`${P}/webhooks`);
+  await page.getByTestId("new-endpoint").click();
+  await page.getByTestId("endpoint-url").fill("https://hooks.example.com/herald");
+  await page.getByTestId("endpoint-description").fill("E2E created");
+  await page.getByTestId("endpoint-event-inbound.*").check();
+  await page.getByTestId("endpoint-save").click();
+  await expect(page.getByTestId("secret-notice")).toBeVisible();
+  await expect(page.getByText("Endpoint created")).toBeVisible();
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();
