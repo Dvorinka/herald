@@ -84,6 +84,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in user's personal preferences
+         * @description Returns the session user's theme, density and time zone preferences, with defaults (`system`, `comfortable`, browser zone) for fields the user has never set. Session cookie only; API keys are not accepted.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Update the signed-in user's personal preferences
+         * @description Merges the given fields into the user's preferences and returns the full resulting object. Omitted fields keep their current values. `timezone` is an IANA name such as `Europe/Prague`, or empty to mean the browser's zone. Session cookie plus CSRF header only; API keys are not accepted.
+         */
+        put: operations["updateMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the members of the caller's project
+         * @description Lists every user with a membership in the project the session is scoped to (the `Herald-Project` header, or the user's only membership), with their role. Any member role may read the list. These are dashboard-session calls: an API key is rejected even with the admin scope, because membership is a property of people, not of machine credentials.
+         */
+        get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a member from the project
+         * @description Removes a member's access to the project; their account and other memberships are untouched. Admins and owners may remove members; removing an owner is reserved to owners. A member cannot remove themselves (`400 cannot_remove_self` here; use another member to remove you), and the last owner cannot be removed (`409 last_owner`).
+         */
+        delete: operations["removeMember"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a member's role
+         * @description Changes the role of a project member. Admins and owners may do this; granting the `owner` role, or changing an owner's role, is reserved to owners. A member cannot change their own role (`400 cannot_change_own_role`), and the last owner cannot be demoted (`409 last_owner`).
+         */
+        patch: operations["updateMemberRole"];
+        trace?: never;
+    };
+    "/v1/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List pending invites for the caller's project
+         * @description Lists invites that can still be accepted: not accepted, not revoked and not expired. Tokens are never returned here. Admins and owners only.
+         */
+        get: operations["listInvites"];
+        put?: never;
+        /**
+         * Invite a person to the caller's project by email
+         * @description Creates a pending invite for the given email and role and returns the invite token once — only its SHA-256 hash is stored, so the token cannot be recovered later; deliver it to the invitee outside this API (a future mail transport will send it). Invites expire after 7 days. Granting the `owner` role is reserved to owners. Re-inviting an email that is already a member is `409 already_member`; a still-valid pending invite for the same email is `409 invite_exists` (revoke it first, or let it expire).
+         */
+        post: operations["createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a pending invite
+         * @description Revokes a pending invite so its token no longer accepts. Unknown, already accepted, already revoked or expired invites are all `404 invite_not_found`. Admins and owners only.
+         */
+        delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invite with its token
+         * @description Accepts a pending invite. The token is the credential: unknown, accepted, revoked and expired tokens all answer the same `400 invalid_invite`, so the response is not an oracle. When the invite email has no account yet, `name` and `password` create one (password rules match bootstrap) and the caller is signed in with the usual session cookies (`201`). When the invite email already has an account, the caller must instead be signed in as that same user — a valid session plus CSRF joins the existing account to the project (`200`); without that session the answer is `409 email_taken`, telling the invitee to sign in first. A session for a different email is `403 invite_email_mismatch`.
+         */
+        post: operations["acceptInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance/health": {
         parameters: {
             query?: never;
@@ -91,7 +228,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Workers, queue depth and version of this herald instance */
+        /**
+         * Workers, queue depth and version of this herald instance
+         * @description `workers` and `version` describe this process: how many of the
+         *     background loops it started (outbox drain, webhook dispatcher) are
+         *     running out of how many, and the binary version. `queue_depth` and
+         *     `oldest_job_seconds` are scoped to the caller's project and count
+         *     only due work — queued or due-scheduled emails plus pending or
+         *     retrying webhook deliveries whose attempt time has arrived;
+         *     `oldest_job_seconds` is the age of the oldest due job, or 0 when
+         *     nothing is due. `status` follows the workers: `healthy` when all
+         *     are running, `degraded` when some are, `down` when none are.
+         */
         get: operations["getInstanceHealth"];
         put?: never;
         post?: never;
@@ -133,7 +281,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -237,6 +385,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound/reprocess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reprocess every message matching a status filter, oldest first, up to 100 per call
+         * @description The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+         */
+        post: operations["bulkReprocessInbound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound/{id}": {
         parameters: {
             query?: never;
@@ -295,7 +463,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Suppression list entries */
+        /**
+         * Suppression list entries
+         * @description Without `format`, returns the project's suppressions as JSON, newest first. With `format=csv`, returns the same entries (the `type` filter still applies) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
+         */
         get: operations["listSuppressions"];
         put?: never;
         /**
@@ -358,7 +529,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain
-         * @description `provider` and `region` describe the instance's single v0.1 outbound provider. A request naming another provider is a 422 `provider_mismatch`; per-domain providers arrive in v0.2. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
+         * @description `provider_id` selects a provider row in this project (v0.2); its type becomes the domain's provider and its credentials deliver the domain's mail, whatever the instance default is. Without it, a `provider` naming anything but the instance's configured outbound provider is a 422 `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no provider in this project is a 400 `invalid_provider_id`. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
          */
         post: operations["createDomain"];
         delete?: never;
@@ -384,7 +555,63 @@ export interface paths {
         delete: operations["deleteDomain"];
         options?: never;
         head?: never;
+        /**
+         * Change a domain's outbound provider selection
+         * @description Requires the `admin` scope. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked.
+         */
+        patch: operations["updateDomain"];
+        trace?: never;
+    };
+    "/v1/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Outbound providers configured in this project, without credentials
+         * @description Requires the `read` scope. Credentials are write-only and never returned.
+         */
+        get: operations["listProviders"];
+        put?: never;
+        /**
+         * Configure an outbound provider with encrypted credentials
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         */
+        post: operations["createProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One provider, without credentials
+         * @description Requires the `read` scope.
+         */
+        get: operations["getProvider"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a provider no domain selects
+         * @description Requires the `admin` scope. A provider still selected by a domain cannot be deleted (`409 provider_in_use`).
+         */
+        delete: operations["deleteProvider"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a provider's name, routing fields or credentials
+         * @description Requires the `admin` scope. Partial update: omitted fields keep their values. Credential fields are write-only; an explicitly empty `password` clears it. The provider `type` cannot be changed.
+         */
+        patch: operations["updateProvider"];
         trace?: never;
     };
     "/v1/domains/{id}/records": {
@@ -623,7 +850,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -896,6 +1123,82 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{slug}/rate-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project's rate-limit overrides
+         * @description Requires the `admin` scope. Returns the project's stored overrides: `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE` or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that bucket for the project; a positive value replaces the instance default.
+         */
+        get: operations["getProjectRateLimits"];
+        /**
+         * Replace a project's rate-limit overrides
+         * @description Requires the `admin` scope. Full replace: an absent or `null` field clears that override back to the instance default, `0` disables that bucket for the project, and a positive value sets it. Takes effect on the next request; tokens already spent stay spent.
+         */
+        put: operations["setProjectRateLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every project on this instance
+         * @description Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create a project with its first API key
+         * @description Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project by slug
+         * @description Requires the `admin` scope.
+         */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project and everything in it
+         * @description Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+         */
+        delete: operations["deleteProject"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a project
+         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. At least one of `name` or `default_provider_id` must be present.
+         */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
     "/v1/settings/retention": {
         parameters: {
             query?: never;
@@ -983,6 +1286,22 @@ export interface components {
             };
             projects: components["schemas"]["Project"][];
         };
+        Preferences: {
+            /** @enum {string} */
+            theme: "system" | "light" | "dark";
+            /** @enum {string} */
+            density: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone: string;
+        };
+        PreferencesUpdate: {
+            /** @enum {string} */
+            theme?: "system" | "light" | "dark";
+            /** @enum {string} */
+            density?: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone?: string;
+        };
         Project: {
             id: string;
             slug: string;
@@ -990,6 +1309,57 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+        };
+        Member: {
+            /** @description User id (`usr_...`) */
+            id: string;
+            name: string;
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+            /** Format: date-time */
+            created_at: string;
+        };
+        MemberList: {
+            data: components["schemas"]["Member"][];
+        };
+        Invite: {
+            /** @description Invite id (`inv_...`) */
+            id: string;
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The invite token. Returned only by invite creation, shown once; only its SHA-256 hash is stored. */
+            token?: string;
+        };
+        InviteList: {
+            data: components["schemas"]["Invite"][];
+        };
+        CreateInviteRequest: {
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+        };
+        UpdateMemberRoleRequest: {
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+        };
+        AcceptInviteRequest: {
+            token: string;
+            /** @description Required when the invite email has no account yet; ignored when accepting as a signed-in user. */
+            name?: string;
+            /**
+             * Format: password
+             * @description Required when the invite email has no account yet; ignored when accepting as a signed-in user.
+             */
+            password?: string;
         };
         InstanceHealth: {
             /** @enum {string} */
@@ -1125,11 +1495,32 @@ export interface components {
             bcc?: string[];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
+            attachments?: components["schemas"]["SendAttachment"][];
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
             /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
             template_version?: number;
             variables?: components["schemas"]["TemplateVariables"];
+        };
+        SendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes. Exactly one of `content` or `url` must be sent
+             */
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent */
+            url?: string;
+        };
+        AttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         SendEmailResponse: {
             id: string;
@@ -1264,6 +1655,33 @@ export interface components {
             /** @description Shown once */
             key: string;
         };
+        ProjectRecord: {
+            id: string;
+            slug: string;
+            name: string;
+            /** @description The project's default provider row */
+            default_provider_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ProjectList: {
+            data: components["schemas"]["ProjectRecord"][];
+        };
+        CreateProjectRequest: {
+            slug: string;
+            name: string;
+            /** @description Scopes for the first key. Defaults to `[admin]`. */
+            scopes?: ("send" | "read" | "inbound" | "admin")[];
+        };
+        CreateProjectResponse: {
+            project: components["schemas"]["ProjectRecord"];
+            api_key: components["schemas"]["CreateApiKeyResponse"];
+        };
+        UpdateProjectRequest: {
+            name?: string;
+            /** @description Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged. */
+            default_provider_id?: string | null;
+        };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
@@ -1322,6 +1740,8 @@ export interface components {
             size_bytes: number;
             depth: number;
             filename?: string | null;
+            /** @description The charset parameter of the part's Content-Type */
+            charset?: string | null;
             /** @description Why this part failed to parse */
             error?: string | null;
         };
@@ -1332,6 +1752,17 @@ export interface components {
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
             sha256: string;
+            /**
+             * @description The inbound source that accepted the message (push for the HTTPS push transport)
+             * @example push
+             */
+            source?: string;
+            /** @description Id of the API key that pushed this message, or null when the push carried no API-key identity (a dashboard session, a transport without a key, or a row stored before this field existed). A byte-identical retry returns the existing row, so the first pusher stands. */
+            pusher_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever pusher_api_key_id is null. */
+            pusher_api_key_name?: string | null;
+            /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
+            pusher_ip?: string | null;
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
@@ -1351,6 +1782,17 @@ export interface components {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
         };
+        BulkReprocessInboundRequest: {
+            /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
+            status?: components["schemas"]["InboundStatus"];
+        };
+        BulkReprocessInboundResponse: {
+            /** @description Messages in this project matching the filter when the call started */
+            matched: number;
+            /** @description Messages reparsed by this call (at most 100 */
+            reprocessed: number;
+            results: components["schemas"]["InboundSummary"][];
+        };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";
         Domain: {
@@ -1362,6 +1804,8 @@ export interface components {
             receiving: boolean;
             /** @example ses */
             provider?: string | null;
+            /** @description The selected provider row */
+            provider_id?: string | null;
             /** @example eu-west-1 */
             region?: string | null;
             records_required: number;
@@ -1377,12 +1821,97 @@ export interface components {
         CreateDomainRequest: {
             name: string;
             /**
-             * @description Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+             * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
             provider?: "ses" | "smtp";
+            /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
+            provider_id?: string;
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
+        };
+        UpdateDomainRequest: {
+            /** @description Provider row to select, or null to fall back to the instance provider. */
+            provider_id: string | null;
+        };
+        /** @enum {string} */
+        ProviderType: "ses" | "smtp";
+        Provider: {
+            /** @example pv_01JE6Z */
+            id: string;
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            /**
+             * @description SES region
+             * @example eu-west-1
+             */
+            region?: string | null;
+            /** @description SMTP relay host */
+            host?: string | null;
+            port?: number | null;
+            /**
+             * @description SMTP transport security
+             * @enum {string|null}
+             */
+            security?: "starttls" | "tls" | "none" | null;
+            helo?: string | null;
+            /** @description Whether secret credentials are stored. The credentials themselves are write-only and never returned. */
+            credentials_set: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ProviderList: {
+            data: components["schemas"]["Provider"][];
+        };
+        CreateProviderRequest: {
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            /** @description Required for `ses` (the AWS region). Ignored for `smtp`. */
+            region?: string;
+            /** @description Required for `ses`. Write-only; stored encrypted, never returned. */
+            access_key_id?: string;
+            /** @description Required for `ses`. Write-only; stored encrypted, never returned. */
+            secret_access_key?: string;
+            /** @description Required for `smtp` (the relay host). Ignored for `ses`. */
+            host?: string;
+            /**
+             * @description SMTP only.
+             * @default 587
+             */
+            port: number;
+            /** @description SMTP only. Write-only; stored encrypted, never returned. */
+            username?: string;
+            /** @description SMTP only. Write-only; stored encrypted, never returned. */
+            password?: string;
+            /**
+             * @description SMTP only.
+             * @default starttls
+             * @enum {string}
+             */
+            security: "starttls" | "tls" | "none";
+            /** @description SMTP only. */
+            helo?: string;
+        };
+        UpdateProviderRequest: {
+            name?: string;
+            /** @description Must equal the existing type; a provider's type cannot be changed */
+            type?: components["schemas"]["ProviderType"];
+            region?: string;
+            /** @description Write-only replacement */
+            access_key_id?: string;
+            /** @description Write-only replacement */
+            secret_access_key?: string;
+            host?: string;
+            port?: number;
+            /** @description Write-only replacement; an empty value clears it */
+            username?: string;
+            /** @description Write-only replacement; an empty value clears it */
+            password?: string;
+            /** @enum {string} */
+            security?: "starttls" | "tls" | "none";
+            helo?: string;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -1497,12 +2026,31 @@ export interface components {
              * @description ISO 8601 instant; maps to herald's `scheduled_at`.
              */
             scheduled_at?: string;
-            /** @description Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice. */
-            attachments?: Record<string, never>[];
+            /** @description Resend attachment shapes. Each item sends exactly one of `content` (base64 bytes, stored as-is) or `path` (an http/https URL herald fetches once at acceptance and then stores; the origin is SSRF-guarded exactly like herald's own `url` attachments). At most 10 attachments, 5 MiB each and 10 MiB combined after decoding or fetching. */
+            attachments?: components["schemas"]["ResendAttachment"][];
             /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
             tags?: components["schemas"]["ResendTag"][];
             /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
             topic_id?: string;
+        };
+        ResendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+             */
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them. */
+            path?: string;
+        };
+        ResendAttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         ResendSendEmailResponse: {
             id: string;
@@ -1536,6 +2084,8 @@ export interface components {
             last_event: components["schemas"]["ResendLastEvent"];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Attachment metadata only; bytes are never returned here. */
+            attachments?: components["schemas"]["ResendAttachmentInfo"][];
             tags?: components["schemas"]["ResendTag"][];
         };
         ResendListEmailsItem: {
@@ -1707,23 +2257,6 @@ export interface components {
             /** @enum {boolean} */
             deleted: true;
         };
-        SendAttachment: {
-            /** @description Display name only; path separators are rejected */
-            filename: string;
-            /** @description MIME type */
-            content_type?: string;
-            /**
-             * Format: byte
-             * @description Base64-encoded file bytes
-             */
-            content: string;
-        };
-        AttachmentInfo: {
-            filename: string;
-            content_type: string;
-            /** Format: int64 */
-            size_bytes: number;
-        };
         /** @description Flat string values for `{{variable}}` placeholders. Names match `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in the subject and text body both forms insert the raw value. There are no loops, conditionals or nested lookups. */
         TemplateVariables: {
             [key: string]: string;
@@ -1802,6 +2335,18 @@ export interface components {
             attachments?: components["schemas"]["SendAttachment"][];
             version?: number;
         };
+        ProjectRateLimits: {
+            slug: string;
+            /** @description Stored per-key override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            key_per_minute: number | null;
+            /** @description Stored per-project override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            project_per_minute: number | null;
+        };
+        /** @description Full replace of a project's overrides. An absent or null field clears that override back to the instance default. */
+        ProjectRateLimitsUpdate: {
+            key_per_minute?: number | null;
+            project_per_minute?: number | null;
+        };
     };
     responses: {
         /** @description Error. Any authenticated operation may also return 429 with code `rate_limited` and a `Retry-After` header (seconds) when the API key's or project's token bucket is empty; see docs/api.md. */
@@ -1828,7 +2373,9 @@ export interface components {
         Project: string;
         /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
         CSRF: string;
+        ProjectSlug: string;
         Id: string;
+        Slug: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
         Cursor: string;
@@ -2000,6 +2547,428 @@ export interface operations {
             };
         };
     };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    updateMyPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description Unknown theme or density, or timezone is not an IANA name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not a signed-in member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeMember: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller tried to remove themselves (`cannot_remove_self`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller lacks the admin or owner role this removal needs (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such member in this project (`member_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The removal would leave the project without an owner (`last_owner`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateMemberRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            /** @description Unknown role (`invalid_request`), or the caller tried to change their own role (`cannot_change_own_role`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller lacks the admin or owner role this change needs (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such member in this project (`member_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The change would leave the project without an owner (`last_owner`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Invite created; the `token` field is shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invite"];
+                };
+            };
+            /** @description Invalid email or role (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The email is already a member (`already_member`) or already has a pending invite (`invite_exists`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    revokeInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Invite revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No pending invite with this id in this project (`invite_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    acceptInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Existing account joined the project; the `Me` shape */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Account created, membership granted and session started; the `Me` shape */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The token is not a pending, unexpired invite (`invalid_invite`), or the new-account fields are missing or invalid (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The signed-in user is not the invitee (`invite_email_mismatch`), or the CSRF token does not match this session (`invalid_csrf`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description An account with the invite email already exists; sign in as that account and accept again (`email_taken`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many invite-accept attempts from this client; wait and retry */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getInstanceHealth: {
         parameters: {
             query?: never;
@@ -2062,7 +3031,7 @@ export interface operations {
                 after?: string;
                 /** @description Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
                 before?: string;
-                /** @description Matches recipient, sender, subject or tag value. */
+                /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
             };
             header?: {
@@ -2271,6 +3240,8 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Proposed filter. */
                 status?: components["schemas"]["InboundStatus"];
+                /** @description Matches sender, any To or Cc address, envelope recipient, subject, herald id or the RFC 5322 Message-ID. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -2318,6 +3289,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AcceptInboundResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    bulkReprocessInbound: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkReprocessInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkReprocessInboundResponse"];
                 };
             };
             default: components["responses"]["Error"];
@@ -2414,6 +3413,10 @@ export interface operations {
         parameters: {
             query?: {
                 type?: components["schemas"]["SuppressionType"];
+                /** @description `csv` returns the list as a CSV download; omit it for JSON. */
+                format?: "csv";
+                /** @description Matches the suppressed address, domain or reason. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -2431,6 +3434,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuppressionList"];
+                    "text/csv": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -2588,6 +3592,168 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Domain"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -3517,6 +4683,179 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRateLimitsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `api_key.key` is shown only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
                 };
             };
             default: components["responses"]["Error"];

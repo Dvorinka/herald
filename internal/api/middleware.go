@@ -104,6 +104,10 @@ func recovery(log *slog.Logger) gin.HandlerFunc {
 	}
 }
 
+// failFunc writes an error response; /v1 uses fail, /resend/* uses
+// resendFail so both surfaces keep their own error envelope.
+type failFunc func(c *gin.Context, status int, code, message string)
+
 // authenticate resolves a caller to a project. `Authorization: Bearer
 // hk_...` is an API key; the `herald_session` cookie is a dashboard session
 // that picks its project with Herald-Project (or its only membership). The
@@ -112,35 +116,56 @@ func recovery(log *slog.Logger) gin.HandlerFunc {
 // rate-limit bucket; an empty bucket is a 429 with Retry-After, and
 // consumes nothing. Session-authenticated calls are not rate limited.
 func authenticate(log *slog.Logger, st *store.Store, lim store.RateLimit) gin.HandlerFunc {
+	return authenticateWith(log, st, lim, fail, true)
+}
+
+// authenticateWith is authenticate with a caller-chosen error envelope.
+// allowSession=false (/resend/*) accepts API keys only: dashboard sessions
+// are never accepted there and the hint in the unauthorized message is
+// dropped with them.
+func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, failFn failFunc, allowSession bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if auth := c.GetHeader("Authorization"); auth != "" {
 			token, ok := strings.CutPrefix(auth, "Bearer ")
 			if !ok || !apikey.Plausible(token) {
 				c.Header("WWW-Authenticate", `Bearer realm="herald"`)
-				fail(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard.")
+				msg := "Send an API key as `Authorization: Bearer hk_...`."
+				if allowSession {
+					msg = "Send an API key as `Authorization: Bearer hk_...`, or sign in to the dashboard."
+				}
+				failFn(c, http.StatusUnauthorized, "unauthorized", msg)
 				return
 			}
 			key, err := st.Authenticate(c.Request.Context(), apikey.Hash(token))
 			if errors.Is(err, store.ErrNotFound) {
 				c.Header("WWW-Authenticate", `Bearer realm="herald", error="invalid_token"`)
-				fail(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+				failFn(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
 				return
 			}
 			if err != nil {
 				log.ErrorContext(c.Request.Context(), "authenticate", "error", err, "request_id", c.GetString(ctxRequestID))
-				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
+				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
 				return
 			}
 			if p := c.GetHeader("Herald-Project"); p != "" && p != key.ProjectSlug {
-				fail(c, http.StatusForbidden, "project_mismatch", "This API key belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
+				failFn(c, http.StatusForbidden, "project_mismatch", "This API key belongs to project "+key.ProjectSlug+", not the one in Herald-Project.")
 				return
 			}
 			c.Set(ctxKey, key)
-			if lim.Enabled() {
-				allowed, wait, err := st.AllowRate(c.Request.Context(), key.ProjectID, key.ID, lim)
+			// shortcut: one projects PK lookup per key request resolves
+			// per-project overrides over the env sizes; upgrade to a cache
+			// only if authenticate profiling shows it.
+			eff, err := st.EffectiveRateLimit(c.Request.Context(), key.ProjectID, lim)
+			if err != nil {
+				log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
+				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
+				return
+			}
+			if eff.Enabled() {
+				allowed, wait, err := st.AllowRate(c.Request.Context(), key.ProjectID, key.ID, eff)
 				if err != nil {
 					log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
-					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
+					failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
 					return
 				}
 				if !allowed {
@@ -149,11 +174,16 @@ func authenticate(log *slog.Logger, st *store.Store, lim store.RateLimit) gin.Ha
 						secs = 1
 					}
 					c.Header("Retry-After", strconv.FormatInt(secs, 10))
-					fail(c, http.StatusTooManyRequests, "rate_limited", "Rate limit exceeded. Wait for the interval in the Retry-After header, then retry.")
+					failFn(c, http.StatusTooManyRequests, "rate_limited", "Rate limit exceeded. Wait for the interval in the Retry-After header, then retry.")
 					return
 				}
 			}
 			c.Next()
+			return
+		}
+		if !allowSession {
+			c.Header("WWW-Authenticate", `Bearer realm="herald"`)
+			failFn(c, http.StatusUnauthorized, "unauthorized", "Send an API key as `Authorization: Bearer hk_...`.")
 			return
 		}
 		if _, err := c.Cookie(sessionCookieName); err != nil {
@@ -321,9 +351,13 @@ func sessionOf(c *gin.Context) store.Session {
 
 // need stops requests whose key lacks scope s. Use it on every /v1 route.
 func need(s apikey.Scope) gin.HandlerFunc {
+	return needWith(s, fail)
+}
+
+func needWith(s apikey.Scope, failFn failFunc) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !apikey.Allows(keyOf(c).Scopes, s) {
-			fail(c, http.StatusForbidden, "forbidden", "This API key does not have the "+string(s)+" scope.")
+			failFn(c, http.StatusForbidden, "forbidden", "This API key does not have the "+string(s)+" scope.")
 			return
 		}
 		c.Next()
