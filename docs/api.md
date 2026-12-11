@@ -7,9 +7,52 @@ errors as `{ "error": { "code": "...", "message": "..." } }` · all timestamps
 RFC 3339.
 
 The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
-(OpenAPI 3.1). It also carries the endpoints the dashboard needs beyond v0.1;
+(OpenAPI 3.1). A running herald serves the same contract unauthenticated at
+`/openapi.json`. It also carries the endpoints the dashboard needs beyond v0.1;
 each operation says which with `x-herald-since: v0.1` or `proposed`. The
 dashboard's TypeScript client is generated from it, never written by hand.
+Like `/healthz` and `/readyz`, the dashboard itself is not an operation in
+the spec (see below).
+
+## Dashboard
+
+The same binary serves the dashboard at `/` from the assets embedded at
+build time (`web/dist`, via `web/webui.go`); the Docker image builds them
+in. Extensionless `GET` paths (`/`, `/p/<project>/emails`, ...) answer
+`index.html` so the SPA router owns deep links, hashed files under
+`/assets/` are cached as immutable, and everything else is untouched:
+`/v1/*`, `/resend/*`, `/healthz` and `/readyz` keep their JSON behaviour,
+unknown API paths and missing asset files answer `404 not_found` in the
+error shape above, and only `GET`/`HEAD` are served.
+
+A binary built from a tree where the dashboard was never built
+(`just web-build`, or the Docker build) serves a short notice page at `/`
+instead of the app; the API under `/v1` works either way.
+
+## Dashboard sessions (proposed v0.2)
+
+The draft session contract in `api/openapi.yaml` has three operations:
+`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
+Bootstrap is the only user-creating call that can run without a session, and
+only while the instance has no users. A fresh instance with no projects needs no
+credential. When a v0.1 deployment already has a project, the call must carry
+that project's admin API key as `Authorization: Bearer hk_...`; the first user
+then becomes its owner. That keeps a public upgrade deployment from handing the
+existing project to whoever reaches the setup form first. On an instance with
+no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
+ordinary `401 unauthorized`, so the first-run UI knows to offer account
+creation instead of login.
+
+Successful bootstrap and login responses return the `GET /v1/me` shape and set
+two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
+(`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
+read it). Both are `Secure` when herald is served over HTTPS. A
+mutating session-authenticated call sends the CSRF cookie's value back in the
+`X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
+token bound to that session. Passwords are stored only as Argon2id hashes. The
+login request already reserves `totp_code` for accounts with TOTP enabled;
+TOTP enrollment and invite-management operations are separate proposed v0.2
+slices.
 
 ## Outbound
 
@@ -43,6 +86,15 @@ replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`,
 `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`,
 `Content-Transfer-Encoding`, `DKIM-Signature`).
 
+Per-message `List-Unsubscribe` passes through verbatim to the provider handoff:
+send it as a header, e.g. `"List-Unsubscribe": "<https://app.example/unsubscribe?u=42>"`
+(RFC 2369 — a comma-separated list of `<absolute-uri>` values). The RFC 8058
+one-click companion `"List-Unsubscribe-Post": "List-Unsubscribe=One"` passes
+through the same way. Malformed values for either header are rejected with
+`400 invalid_header`; herald never generates or rewrites them. Unsubscribes
+arriving at those URLs are the caller's to handle until the v0.3 audience
+layer owns them.
+
 `Idempotency-Key` is unique per project for 24 hours. Comparison uses the
 canonical effective payload rather than raw JSON bytes: recipient order,
 recipient-address case and duplicate recipient entries do not matter; omitted
@@ -50,6 +102,31 @@ and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text`
 or `reply_to` is the same as omitted. Repeating that payload returns the
 original email id and its current status; no duplicate is created. A changed
 effective payload returns `409 idempotency_conflict`.
+
+### `POST /v1/emails/batch`
+
+Up to 100 emails in one transaction, each item following the single-send
+rules above:
+
+```json
+{
+  "emails": [
+    { "from": "…", "to": ["…"], "subject": "…", "text": "…", "idempotency_key": "…" },
+    { "from": "…", "to": ["…"], "subject": "…", "html": "…" }
+  ]
+}
+```
+
+`202 Accepted` → `{ "data": [ … ] }` with one result per requested email, in
+request order. A created (or idempotent-duplicate) item is
+`{ "id": "em_…", "status": "queued" }`; a fully suppressed item reports
+status `suppressed`, exactly as in single sends. A rejected item is
+`{ "error": { "code": "…", "message": "…" } }` carrying the single-send
+error code (`invalid_subject`, `idempotency_conflict`, …) and never blocks
+its neighbours: valid items commit, invalid ones create nothing. Per-item
+idempotency uses the item's `idempotency_key` field with the same
+canonical-payload comparison as the header. An empty batch or one with more
+than 100 items is rejected wholesale with `400 invalid_request`.
 
 ### `GET /v1/emails/:id`
 
@@ -114,11 +191,30 @@ oldest first for that subject; without it they return newest first. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
 
+## Stats
+
+### `GET /v1/stats?range=24h|7d|30d`
+
+Project-scoped sending outcomes aggregated from the immutable event log for the
+dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
+hour; `7d` and `30d` return UTC daily buckets ending with the current day. Each
+count is distinct email subjects with that event in the bucket: `sent` counts
+`email.sent`, while `delivered`, `bounced`, `complained`, `failed` and
+`suppressed` count their matching outcome events. Repeated recipient-level
+suppression events on one email therefore count once. `received` counts logical
+`inbound.received` events in the whole range; exact and shifted duplicates do
+not fire a second one. The response also carries the dashboard alert thresholds
+(`bounce_rate: 0.02`, `complaint_rate: 0.001`).
+
 ## Suppressions
 
 - `GET /v1/suppressions?type=bounce|complaint|manual`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
+- `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
+  up to 1000 entries; returns `{ "created", "existing", "invalid": [{ "index", "code", "message" }] }`.
+  Entries already suppressed are counted as `existing` and left unchanged, invalid entries are
+  reported by index, and valid new entries are committed regardless, so an import can be retried safely
 - `DELETE /v1/suppressions/:id`
 
 Entries are project-scoped. Addresses are normalized to their lowercase mailbox.
@@ -189,6 +285,7 @@ with the v0.2 feedback ingestion paths.
 - `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
+- `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
 
 For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
 
@@ -209,6 +306,151 @@ passes every scope check and is required for key management.
   and returns `204`. Unknown, foreign-project and already-revoked ids are
   `404`. The key making the request cannot revoke itself
   (`400 cannot_revoke_current_key`). Requires `admin`.
+
+## Resend compatibility (proposed v0.2)
+
+`/resend/*` is a translation surface, not herald's native API. It accepts
+Resend's public request and response shapes so an existing Resend
+integration migrates by changing only the base URL and the key — herald
+`hk_` keys go in `Authorization: Bearer` exactly like `re_` keys do on
+Resend. Dashboard sessions are not accepted here.
+
+Covered: `POST /resend/emails`, `GET /resend/emails`,
+`GET /resend/emails/:email_id`, `POST /resend/emails/batch` (≤100),
+`GET`/`POST /resend/domains`, `GET`/`DELETE /resend/domains/:domain_id`,
+`POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
+`/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
+receiving/inbox endpoints, templates, contacts, segments, broadcasts,
+automations, metrics, OAuth — is out of scope and returns `404`.
+
+Differences an integrator should know:
+
+- Errors use Resend's shape `{ "statusCode", "name", "message" }`; `name`
+  is herald's stable error code (`not_found`, `unsupported_option`, …),
+  not Resend's error names.
+- `POST /resend/emails` answers `200 { "id" }` like Resend, not herald's
+  `202`. `Idempotency-Key` keeps herald's canonical-payload semantics.
+- List pagination matches Resend exactly: `after` takes the `id` of the
+  last item (herald's cursor is the same value), `has_more` mirrors
+  `next_cursor`, and `before` returns `400 unsupported_option` — herald
+  pages forward only.
+- Fields herald cannot honor are rejected `422 unsupported_option` rather
+  than silently ignored: `template`, `attachments`, `topic_id`, multi-value
+  `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
+  `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
+  `capabilities.receiving`), `domain_id` on key creation, and `before` on
+  the paginated email list.
+- `tags` travel as Resend's `[{name, value}]` array and map onto herald's
+  `key=value` tag map. `last_event` maps herald statuses onto Resend's
+  event names (`delayed` → `delivery_delayed`, `sending` → `queued`;
+  `clicked`/`opened` never occur without tracking).
+- Domain `records` follow Resend's record shape with one herald
+  extension: `record: "DMARC"`, since Resend has no DMARC record type.
+  `capabilities.receiving` is always `disabled` — herald inbound is not
+  bound to domain verification in v0.2.
+- Timestamps are RFC 3339 (herald's convention), not Resend's
+  `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
+  SDKs.
+- `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
+  `permission: sending_access` maps to the `send` scope only;
+  `full_access` maps to all four scopes.
+
+## Provider feedback
+
+Delivery status comes back two ways, both landing on the same
+`email.delivered`, `email.delayed`, `email.bounced` and `email.complained`
+events:
+
+- **SES over SNS** — `POST /feedback/ses` is the HTTPS subscription target
+  for the SES event topic (`HERALD_SES_SNS_TOPIC_ARN` names the accepted
+  topic). It takes no API key: SNS `SignatureVersion` 1 and 2 signatures
+  are verified against the certificate at `SigningCertURL`, only
+  `*.amazonaws.com` hosts are fetched, and `SubscriptionConfirmation`
+  messages are confirmed automatically. SES `Delivery`, `Bounce` and
+  `Complaint` notifications map onto the events above; the email is matched
+  by the RFC `Message-ID` in `mail.commonHeaders` (which herald sets to the
+  email id), falling back to the provider message id.
+- **DSNs through inbound** — a `multipart/report; report-type=delivery-status`
+  message accepted by any inbound source is parsed for `Final-Recipient`,
+  `Action`, `Status` and `Diagnostic-Code`, and the original `Message-ID`
+  from the returned headers part finds the email. Non-DSN inbound is
+  untouched.
+
+Status only moves forward: a `delivered` email can still go `bounced` (a
+late DSN), but `bounced`, `complained`, `failed`, `canceled` and
+`suppressed` are terminal — later events are stored, never applied.
+Recipient rows follow the same vocabulary.
+
+Suppression follows ROADMAP §4.7: complaints and hard bounces suppress the
+address immediately; a `block`-class bounce (policy rejections, provider
+suppression lists) suppresses too; soft bounces suppress after
+`HERALD_SOFT_BOUNCE_THRESHOLD` (default 3) inside 7 days.
+
+
+## Templates (v0.2)
+
+Stored subject/html/text with `{{variable}}` placeholders, versioned. A send
+renders one version into the email row itself, so edits never rewrite sent
+mail.
+
+- `POST /v1/templates` — `{ "name", "subject", "html"?, "text"? }` → `201` at
+  version 1. Requires `admin`, like other project configuration. `name` is
+  unique per project (`409 template_exists`); at least one of `html`/`text`
+  must be non-empty; each body part is at most 1 MiB. Placeholder syntax is
+  validated at save time (`400 invalid_template`).
+- `GET /v1/templates` — summaries (id, name, current version, subject,
+  variable names), newest first. Requires `read`.
+- `GET /v1/templates/:id` — the current version with content.
+- `PATCH /v1/templates/:id` — `{ "subject"?, "html"?, "text"? }`; omitted
+  fields inherit the current version, an empty `html`/`text` clears that
+  part. Every update appends a new version; earlier versions are never
+  rewritten. Requires `admin`.
+- `GET /v1/templates/:id/versions` — every version, newest first, with
+  content.
+- `DELETE /v1/templates/:id` — deletes the template and its versions.
+  Already-sent emails keep their rendered content and `template_id` /
+  `template_version` snapshot. Requires `admin`.
+- `POST /v1/templates/:id/preview` — `{ "variables"?, "version"? }` → the
+  rendered subject/html/text. Creates no email. Requires `read`.
+- `POST /v1/templates/:id/test-send` — `{ "from", "to", "cc"?, "bcc"?,
+  "reply_to"?, "headers"?, "tags"?, "variables"?, "version"? }` → `202`.
+  Renders and queues a real email through the normal send path, suppression
+  checks included. Requires `send`.
+
+Rendering: `{{name}}` and `{{ name }}` substitute a flat string variable;
+in HTML bodies the double-brace form HTML-escapes the value and the
+triple-brace form `{{{name}}}` inserts it raw, while the subject and text
+body always insert the raw value. There are no loops, conditionals or
+nested lookups. A literal `{{` in a body is rejected as malformed at save
+time — there is no escaping syntax in v0.2. Every placeholder in the rendered parts must have a value —
+extra variables are ignored, missing ones fail with `400
+missing_variables` naming them. Variable names match
+`[A-Za-z_][A-Za-z0-9_]*`, at most 100 entries.
+
+Sending with a template — `POST /v1/emails` gains three optional fields:
+
+- `template_id` — a template in this project. The template provides
+  `html`/`text` (sending your own alongside is a `400`), and its subject
+  unless you pass `subject`, which is itself rendered with `variables` and
+  overrides the template subject.
+- `template_version` — pin a version instead of the current one.
+- `variables` — the values. Without `template_id` this is a `400`.
+
+The email stores the rendered subject/body plus `template_id`, the resolved
+`template_version` and the `variables`, visible on `GET /v1/emails/:id`.
+Unknown template or version is a `404`; a variable value that puts a newline
+in the rendered subject is a `400 invalid_subject`. Idempotency hashes the
+client fields (`template_id`, `template_version`, `variables`) before
+rendering, so an idempotent replay returns the original email even if the
+template has since changed or been deleted.
+
+
+### `POST /v1/emails/:id/cancel`
+
+Cancels a still-`scheduled` email: `200` with `{ "id", "status": "canceled" }`
+and an `email.canceled` event. Any other status returns
+`409 email_not_cancellable`; an unknown or cross-project id returns
+`404 not_found`. Requires the `send` scope.
 
 ## Open questions (resolve during v0.1)
 

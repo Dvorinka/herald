@@ -65,6 +65,12 @@ function find<T extends { id: string }>(items: T[], id: string, what: string): T
   return x;
 }
 
+/** The domain part of a stored sender, display name and all. */
+function senderDomain(from: string): string {
+  const at = from.lastIndexOf("@");
+  return at < 0 ? "" : from.slice(at + 1).replace(/>\s*$/, "").trim().toLowerCase();
+}
+
 function createdBound(url: URL, name: "after" | "before"): number | null {
   const raw = url.searchParams.get(name);
   if (raw === null) return null;
@@ -284,6 +290,18 @@ const routes: Route[] = [
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
+  ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const e = settle(s, find(s.emails, id, "email"));
+    if (e.status !== "scheduled") throw new HttpError(409, "email_not_cancellable", "Only a scheduled email can be canceled.");
+    e.status = "canceled";
+    const now = new Date().toISOString();
+    const evs = s.events.get(e.id) ?? [];
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
+    s.events.set(e.id, evs);
+    e.last_event_at = now;
+    return [200, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+  }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, settle(s, find(s.emails, id, "email"))];
@@ -314,6 +332,7 @@ const routes: Route[] = [
     const m = reprocess(s, find(s.inbound, id, "inbound message"));
     return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
+  ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
     const s = storeFor(req);
     for (const d of s.domains) if (s.dnsClock.has(d.id)) checkDns(s, d);
@@ -347,6 +366,20 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["DELETE", /^\/v1\/domains\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    const inFlight = s.emails.some(
+      (e) => (e.status === "scheduled" || e.status === "queued" || e.status === "sending") && senderDomain(e.from) === d.name,
+    );
+    if (inFlight) {
+      throw new HttpError(409, "domain_in_use", `Mail from ${d.name} is still scheduled, queued or sending. Wait for it to finish or cancel it, then delete the domain.`);
+    }
+    s.domains = s.domains.filter((x) => x.id !== id);
+    s.records.delete(id);
+    s.dnsClock.delete(id);
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
