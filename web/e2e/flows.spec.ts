@@ -13,7 +13,6 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
-test("an empty project shows the setup checklist and sidebar counter, a set-up one does not", async ({ page }) => {
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
   await page.goto(`${P}/emails`);
   await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
@@ -48,7 +47,7 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   await expect(row).toContainText("Revoked");
 });
 
-test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
+test("an empty project shows the setup checklist and sidebar counter, a set-up one does not", async ({ page }) => {
   await page.goto("/p/northwind/overview");
   const checklist = page.getByTestId("setup-checklist");
   await expect(checklist).toBeVisible();
@@ -62,8 +61,6 @@ test("an empty project shows the setup checklist, a set-up one does not", async 
   await page.goto(`${P}/overview`);
   await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
   await expect(page.getByTestId("setup-counter")).toHaveCount(0);
-  await page.goto(`${P}/overview`);
-  await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
   await expect(page.getByTestId("attn-card").first()).toBeVisible();
 });
 
