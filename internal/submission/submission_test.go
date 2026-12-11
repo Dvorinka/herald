@@ -81,14 +81,14 @@ func start(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dom, err := st.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, nil)
+	dom, err := st.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := st.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
 		t.Fatal(err)
 	}
-	pending, err := st.CreateDomain(ctx, proj.ID, "pending.example.com", nil, nil, nil, nil)
+	pending, err := st.CreateDomain(ctx, proj.ID, "pending.example.com", nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -47,14 +47,20 @@ test("create an API key, store it once, then revoke it", async ({ page }) => {
   await expect(row).toContainText("Revoked");
 });
 
-test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
+test("an empty project shows the setup checklist and sidebar counter, a set-up one does not", async ({ page }) => {
   await page.goto("/p/northwind/overview");
   const checklist = page.getByTestId("setup-checklist");
   await expect(checklist).toBeVisible();
   await expect(page.getByTestId("setup-step")).toHaveCount(4);
   await expect(page.getByText("0 of 4 done")).toBeVisible();
+  const counter = page.getByTestId("nav-overview").getByTestId("setup-counter");
+  await expect(counter).toBeVisible();
+  await expect(counter).toHaveText("4");
+  await page.goto("/p/northwind/emails");
+  await expect(page.getByTestId("nav-overview").getByTestId("setup-counter")).toHaveText("4");
   await page.goto(`${P}/overview`);
   await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
+  await expect(page.getByTestId("setup-counter")).toHaveCount(0);
   await expect(page.getByTestId("attn-card").first()).toBeVisible();
 });
 
@@ -173,6 +179,65 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await page.getByTestId("continue").click();
   await page.getByTestId("send-test-email").click();
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
+});
+
+test("templates: preview renders variables and test send queues the rendered email", async ({ page }) => {
+  await page.goto(`${P}/templates`);
+  await expect(page.getByTestId("template-editor")).toBeVisible();
+  await page.getByTestId("var-invoice").fill("INV-2026-0142");
+  await page.getByTestId("var-amount_due").fill("1,240.00 EUR");
+  await page.getByTestId("var-due_date").fill("20 December 2026");
+  await page.getByTestId("template-preview-btn").click();
+  await expect(page.getByTestId("rendered-subject")).toHaveText("Your invoice INV-2026-0142 is ready");
+  await page.getByTestId("template-test-open").click();
+  await page.getByTestId("test-send-submit").click();
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page).toHaveURL(/\/emails\/em_/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your invoice INV-2026-0142 is ready");
+});
+
+test("templates: create a template and save a new version of it", async ({ page }) => {
+  const name = `receipt-${Date.now().toString(36)}`;
+  await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Thanks, {{name}}");
+  await page.getByTestId("create-text").fill("Hi {{name}}, your receipt is ready.");
+  await page.getByTestId("create-submit").click();
+  // The redirected-to first template also matches /templates/tp_/, so wait
+  // for the created template's own heading before editing.
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await expect(page).toHaveURL(/\/templates\/tp_/);
+  await expect(page.getByTestId("template-editor")).toBeVisible();
+  await page.getByTestId("template-subject").fill("Thanks for your payment, {{name}}");
+  await page.getByTestId("template-save").click();
+  await expect(page.getByText("Saved version 2")).toBeVisible();
+  await expect(page.getByTestId("version-row").first()).toContainText("v2");
+});
+
+test("create a project, rename it, then delete it", async ({ page }) => {
+  const slug = `temp-${Date.now().toString(36)}`;
+  await page.goto(`${P}/projects`);
+  await expect(page.getByTestId("projects-list")).toContainText("acme-billing");
+  await page.getByLabel("Name", { exact: true }).fill("Temp Co");
+  await page.getByTestId("project-slug").fill(slug);
+  await page.getByTestId("create-project").click();
+  // The first key is shown once, with its plaintext.
+  await expect(page.getByTestId("first-key")).toContainText("hk_live_");
+  await page.getByRole("button", { name: "Done" }).click();
+  const row = page.getByTestId("project-row").filter({ hasText: slug });
+  await expect(row).toBeVisible();
+  await row.getByLabel(`Name for ${slug}`).fill("Temp Company");
+  await row.getByRole("button", { name: "Save name" }).click();
+  await expect(page.getByText("Project renamed")).toBeVisible();
+  await row.getByTestId("delete-project").click();
+  // ui.md 2.7: deleting a project requires typing its (renamed) name.
+  await expect(page.getByTestId("delete-project-dialog")).toBeVisible();
+  await expect(page.getByTestId("delete-project-submit")).toBeDisabled();
+  await page.getByTestId("delete-project-confirm").fill("Temp Company");
+  await expect(page.getByTestId("delete-project-submit")).toBeEnabled();
+  await page.getByTestId("delete-project-submit").click();
+  await expect(page.getByTestId("projects-list")).not.toContainText(slug);
 });
 
 test("delete a domain behind its typed confirmation", async ({ page }) => {

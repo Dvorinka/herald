@@ -32,6 +32,7 @@ export const newId = (prefix: string) => prefix + Array.from({ length: 12 }, () 
 
 export interface ProjectStore {
   project: S["Project"];
+  created_at: string;
   emails: S["Email"][];
   events: Map<string, S["Event"][]>;
   inbound: S["Inbound"][];
@@ -42,6 +43,7 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  templates: TemplateRecord[];
   suppressions: S["Suppression"][];
   apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
@@ -206,8 +208,8 @@ export function settle(store: ProjectStore, e: S["Email"]) {
 
 export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["Email"] {
   const now = Date.now();
-  // subject is optional when template_id provides it; the mock does not
-  // render templates, so a template send shows an empty subject in dev.
+  // Template sends arrive already rendered (the plugin applies the template
+  // before calling this, mirroring the server's queueEmail).
   const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject ?? "", body.tags ?? {});
   e.from = body.from;
   e.to = body.to;
@@ -642,10 +644,192 @@ export function testDelivery(store: ProjectStore, ep: S["WebhookEndpoint"]) {
   return d;
 }
 
+// ---------- Templates ----------
+// Mirrors internal/render: {{name}} HTML-escapes in the html part and inserts
+// raw in subject/text, {{{name}}} is always raw, every placeholder needs a
+// value, and a stray {{ is malformed. Flat strings only.
+
+export interface TemplateVersionRecord {
+  version: number;
+  subject: string;
+  html: string | null;
+  text: string | null;
+  variables: string[];
+  created_at: string;
+}
+
+export interface TemplateRecord {
+  id: string;
+  name: string;
+  created_at: string;
+  versions: TemplateVersionRecord[];
+}
+
+const PLACEHOLDER = /\{\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\}|\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+
+/** Placeholder names across the parts, in first-use order, deduplicated. */
+export function templateVariables(parts: readonly (string | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    for (const m of part.matchAll(PLACEHOLDER)) {
+      const name = m[1] ?? m[2] ?? "";
+      if (!out.includes(name)) out.push(name);
+    }
+  }
+  return out;
+}
+
+/** True when a part holds a {{ or {{{ that is not a complete placeholder. */
+export function malformedTemplate(parts: readonly (string | null | undefined)[]): boolean {
+  for (const part of parts) {
+    if (!part) continue;
+    const tripleStarts = new Set<number>();
+    for (const m of part.matchAll(PLACEHOLDER)) {
+      if (part.startsWith("{{{", m.index)) tripleStarts.add(m.index);
+    }
+    for (let i = 0; i + 3 <= part.length; i++) {
+      if (part.startsWith("{{{", i) && !tripleStarts.has(i)) return true;
+    }
+    if (part.replace(PLACEHOLDER, "").includes("{{")) return true;
+  }
+  return false;
+}
+
+export class MissingVariables extends Error {
+  readonly names: string[];
+  constructor(names: string[]) {
+    super(`missing values for variables: ${names.join(", ")}`);
+    this.names = names;
+  }
+}
+
+const escapeHtml = (s: string) =>
+  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&#34;").replaceAll("'", "&#39;");
+
+function substitute(s: string, vars: Record<string, string>, escape: boolean): string {
+  return s.replace(PLACEHOLDER, (_m, raw: string | undefined, named: string | undefined) => {
+    const name = raw ?? named ?? "";
+    const v = vars[name] ?? "";
+    return escape && raw === undefined ? escapeHtml(v) : v;
+  });
+}
+
+export interface RenderedParts {
+  subject: string;
+  html: string | null;
+  text: string | null;
+  variables: string[];
+}
+
+/** Render one version's parts, or throw MissingVariables naming the gaps. */
+export function renderTemplateParts(
+  input: { subject: string; html: string | null; text: string | null },
+  vars: Record<string, string>,
+): RenderedParts {
+  const used = templateVariables([input.subject, input.html, input.text]);
+  const missing = used.filter((n) => !(n in vars));
+  if (missing.length > 0) throw new MissingVariables(missing);
+  return {
+    subject: substitute(input.subject, vars, false),
+    html: input.html === null ? null : substitute(input.html, vars, true),
+    text: input.text === null ? null : substitute(input.text, vars, false),
+    variables: used,
+  };
+}
+
+export function templateSummary(t: TemplateRecord): S["TemplateSummary"] {
+  const cur = t.versions[0];
+  if (!cur) throw new Error(`template ${t.id} has no versions`);
+  return {
+    id: t.id,
+    name: t.name,
+    version: cur.version,
+    subject: cur.subject,
+    variables: cur.variables,
+    created_at: t.created_at,
+    updated_at: cur.created_at,
+  };
+}
+
+export function templateOut(t: TemplateRecord): S["Template"] {
+  const cur = t.versions[0];
+  if (!cur) throw new Error(`template ${t.id} has no versions`);
+  return { ...templateSummary(t), html: cur.html, text: cur.text };
+}
+
+/** The current version (version 0) or a pinned one; undefined when absent. */
+export function templateVersion(t: TemplateRecord, version: number): TemplateVersionRecord | undefined {
+  return version === 0 ? t.versions[0] : t.versions.find((v) => v.version === version);
+}
+
+function seedTemplates(store: ProjectStore) {
+  const invoiceV1 = {
+    subject: "Your invoice {{invoice}} is ready",
+    html: `<!doctype html><html><body style="font-family:Inter,Arial,sans-serif;color:#111;margin:0;padding:32px"><h1 style="font-size:20px;margin:0 0 12px">Your invoice {{invoice}} is ready</h1><p style="margin:0 0 16px;color:#5c5c5c">Hi, your invoice {{invoice}} for {{{amount_due}}} is ready. It is due on {{due_date}}.</p><p style="margin:0;color:#6b6b6b;font-size:13px">Acme Billing, 1 Example Street</p></body></html>`,
+    text: "Hi, your invoice {{invoice}} for {{amount_due}} is ready. It is due on {{due_date}}.\n\nAcme Billing, 1 Example Street",
+  };
+  const invoiceV2 = {
+    ...invoiceV1,
+    html: invoiceV1.html.replace(
+      "<p style=\"margin:0 0 16px;color:#5c5c5c\">Hi,",
+      "<p style=\"margin:0 0 16px;color:#5c5c5c\">Hello,",
+    ),
+    text: invoiceV1.text.replace("Hi,", "Hello,"),
+  };
+  const mk = (v: typeof invoiceV1, version: number, at: number): TemplateVersionRecord => ({
+    version,
+    subject: v.subject,
+    html: v.html,
+    text: v.text,
+    variables: templateVariables([v.subject, v.html, v.text]),
+    created_at: iso(at),
+  });
+  store.templates.push(
+    {
+      id: "tp_invoiceReady1",
+      name: "invoice-ready",
+      created_at: iso(T0 - 60 * DAY),
+      versions: [mk(invoiceV2, 2, T0 - 3 * DAY), mk(invoiceV1, 1, T0 - 60 * DAY)],
+    },
+    {
+      id: "tp_welcomeAcme01",
+      name: "welcome",
+      created_at: iso(T0 - 30 * DAY),
+      versions: [
+        {
+          version: 1,
+          subject: "Welcome to Acme Billing",
+          html: null,
+          text: "Hi {{name}},\n\nWelcome aboard. Your workspace is ready.\n\nAcme Billing",
+          variables: ["name"],
+          created_at: iso(T0 - 30 * DAY),
+        },
+      ],
+    },
+    {
+      id: "tp_resetPass001",
+      name: "password-reset",
+      created_at: iso(T0 - 12 * DAY),
+      versions: [
+        {
+          version: 1,
+          subject: "Reset your password",
+          html: `<!doctype html><html><body style="font-family:Inter,Arial,sans-serif;color:#111;margin:0;padding:32px"><p style="margin:0 0 16px">Reset your password:</p><p style="margin:0"><a href="{{{reset_url}}}">Choose a new password</a></p></body></html>`,
+          text: "Reset your password: {{reset_url}}\n\nIf you did not ask for this, ignore this email.",
+          variables: ["reset_url"],
+          created_at: iso(T0 - 12 * DAY),
+        },
+      ],
+    },
+  );
+}
+
 // ---------- Projects ----------
-function emptyStore(project: S["Project"]): ProjectStore {
+function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
   return {
     project,
+    created_at: createdAt,
     emails: [],
     events: new Map(),
     inbound: [],
@@ -655,6 +839,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    templates: [],
     suppressions: [],
     apiKeys: [],
     idempotency: new Map(),
@@ -664,7 +849,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
 }
 
 function seedAcme(): ProjectStore {
-  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 });
+  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
@@ -676,12 +861,39 @@ function seedAcme(): ProjectStore {
     { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
   );
   seedWebhooks(s);
+  s.apiKeys.push(
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+  );
+  seedTemplates(s);
   seedApiKeys(s);
   return s;
 }
 
 export const stores = new Map<string, ProjectStore>();
-for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 })]) {
+for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 }, iso(T0 - 30 * DAY))]) {
   stores.set(s.project.slug, s);
   me.projects.push(s.project);
+}
+
+// ---------- Project management (mirrors internal/api/projects.go) ----------
+export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
+  id: s.project.id,
+  slug: s.project.slug,
+  name: s.project.name,
+  created_at: s.created_at,
+});
+
+/** Creates the store and registers the project like POST /v1/projects. */
+export function addProject(slug: string, name: string): ProjectStore {
+  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0 }, iso(Date.now()));
+  stores.set(slug, s);
+  me.projects.push(s.project);
+  return s;
+}
+
+export function removeProject(slug: string) {
+  stores.delete(slug);
+  const i = me.projects.findIndex((p) => p.slug === slug);
+  if (i >= 0) me.projects.splice(i, 1);
 }

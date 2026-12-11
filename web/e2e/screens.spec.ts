@@ -10,6 +10,8 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["domains", `${P}/domains`, "verify"],
   ["api keys", `${P}/api-keys`, "api-keys-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
+  ["projects", `${P}/projects`, "projects-list"],
+  ["templates", `${P}/templates`, "template-editor"],
   ["setup", `${P}/setup`, "setup"],
   ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];

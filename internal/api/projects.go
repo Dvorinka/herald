@@ -1,7 +1,9 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
@@ -21,12 +23,18 @@ type createProjectRequest struct {
 	Scopes []string `json:"scopes"`
 }
 
+// updateProjectRequest is decoded from a raw field probe (see updateProject):
+// each field distinguishes omitted (leave unchanged), null where allowed,
+// and a value.
 type updateProjectRequest struct {
-	Name string `json:"name"`
+	Name              *string // nil when omitted
+	DefaultSet        bool
+	DefaultProviderID *string // nil when DefaultSet and explicit null (clear)
 }
 
 func projectJSON(p store.Project) gin.H {
-	return gin.H{"id": p.ID, "slug": p.Slug, "name": p.Name, "created_at": p.CreatedAt}
+	return gin.H{"id": p.ID, "slug": p.Slug, "name": p.Name,
+		"default_provider_id": p.DefaultProviderID, "created_at": p.CreatedAt}
 }
 
 func validProjectName(name string) bool {
@@ -92,23 +100,95 @@ func (h *handlers) getProject(c *gin.Context) {
 	c.JSON(http.StatusOK, projectJSON(p))
 }
 
-func (h *handlers) updateProject(c *gin.Context) {
-	var req updateProjectRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+// decodeUpdateProject reads name and default_provider_id as raw fields so
+// omitted (leave unchanged), explicit null (clear the default) and a value
+// stay distinct, mirroring decodeUpdateDomain.
+func decodeUpdateProject(c *gin.Context) (updateProjectRequest, bool) {
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid project JSON.")
+		return updateProjectRequest{}, false
+	}
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(data, &probe); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid project JSON.")
+		return updateProjectRequest{}, false
+	}
+	var req updateProjectRequest
+	if field, present := probe["name"]; present {
+		if string(field) == "null" {
+			fail(c, http.StatusBadRequest, "invalid_request", "name must be a non-empty string.")
+			return updateProjectRequest{}, false
+		}
+		var name string
+		if err := json.Unmarshal(field, &name); err != nil || !validProjectName(name) {
+			fail(c, http.StatusBadRequest, "invalid_request", "name must be a non-empty string of at most 120 characters.")
+			return updateProjectRequest{}, false
+		}
+		trimmed := strings.TrimSpace(name)
+		req.Name = &trimmed
+	}
+	if field, present := probe["default_provider_id"]; present {
+		req.DefaultSet = true
+		if string(field) != "null" {
+			var id string
+			if err := json.Unmarshal(field, &id); err != nil || strings.TrimSpace(id) == "" {
+				fail(c, http.StatusBadRequest, "invalid_provider_id", "default_provider_id must be a provider id or null.")
+				return updateProjectRequest{}, false
+			}
+			id = strings.TrimSpace(id)
+			req.DefaultProviderID = &id
+		}
+	}
+	if req.Name == nil && !req.DefaultSet {
+		fail(c, http.StatusBadRequest, "invalid_request", "Provide name and/or default_provider_id.")
+		return updateProjectRequest{}, false
+	}
+	return req, true
+}
+
+func (h *handlers) updateProject(c *gin.Context) {
+	req, ok := decodeUpdateProject(c)
+	if !ok {
 		return
 	}
-	if !validProjectName(req.Name) {
-		fail(c, http.StatusBadRequest, "invalid_request", "name is required.")
-		return
-	}
-	p, err := h.store.RenameProject(c.Request.Context(), c.Param("slug"), strings.TrimSpace(req.Name))
+	ctx := c.Request.Context()
+	current, err := h.store.GetProject(ctx, c.Param("slug"))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
 		return
 	}
 	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not rename the project. Try again shortly.")
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load the project. Try again shortly.")
+		return
+	}
+	name := current.Name
+	if req.Name != nil {
+		name = *req.Name
+	}
+	defaultProviderID := current.DefaultProviderID
+	if req.DefaultSet {
+		defaultProviderID = req.DefaultProviderID
+		if defaultProviderID != nil {
+			p, err := h.store.GetProvider(ctx, current.ID, *defaultProviderID)
+			if errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusBadRequest, "invalid_provider_id", "default_provider_id does not name a provider in this project.")
+				return
+			}
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+				return
+			}
+			defaultProviderID = &p.ID
+		}
+	}
+	p, err := h.store.UpdateProject(ctx, c.Param("slug"), name, defaultProviderID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the project. Try again shortly.")
 		return
 	}
 	c.JSON(http.StatusOK, projectJSON(p))
