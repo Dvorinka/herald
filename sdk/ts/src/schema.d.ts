@@ -385,6 +385,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound/reprocess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reprocess every message matching a status filter, oldest first, up to 100 per call
+         * @description The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+         */
+        post: operations["bulkReprocessInbound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound/{id}": {
         parameters: {
             query?: never;
@@ -1727,6 +1747,17 @@ export interface components {
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
+        };
+        BulkReprocessInboundRequest: {
+            /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
+            status?: components["schemas"]["InboundStatus"];
+        };
+        BulkReprocessInboundResponse: {
+            /** @description Messages in this project matching the filter when the call started */
+            matched: number;
+            /** @description Messages reparsed by this call (at most 100 */
+            reprocessed: number;
+            results: components["schemas"]["InboundSummary"][];
         };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";
@@ -3222,6 +3253,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AcceptInboundResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    bulkReprocessInbound: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkReprocessInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkReprocessInboundResponse"];
                 };
             };
             default: components["responses"]["Error"];
