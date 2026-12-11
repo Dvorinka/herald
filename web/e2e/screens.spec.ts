@@ -8,6 +8,8 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["inbound", `${P}/inbound`, "inbound-table"],
   ["inbound message", `${P}/inbound/in_5Tg8wQ2nHk3c`, "notice"],
   ["domains", `${P}/domains`, "verify"],
+  ["providers", `${P}/providers`, "providers-table"],
+  ["providers inbound", `${P}/providers?tab=inbound`, "inbound-sources-table"],
   ["api keys", `${P}/api-keys`, "api-keys-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["settings", `${P}/settings`, "project-info"],
@@ -34,7 +36,7 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
       for (const [name, path, ready] of SCREENS) {
         test(`${name} renders without errors or sideways scroll`, async ({ page }) => {
           const errors = watchErrors(page);
-          await page.goto(`${path}?theme=${theme}`);
+          await page.goto(`${path}${path.includes("?") ? "&" : "?"}theme=${theme}`);
           await expect(page.getByTestId(ready).first()).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
           await page.waitForLoadState("networkidle");

@@ -417,6 +417,11 @@ and names the generic `push` source. `smtp`, `provider` and `imap` rows
 hold the encrypted configuration their transports consume; a source's
 `cursor` is its transport's resume position.
 
+Dashboard: Deliverability → Providers → Inbound tab is a plain client of
+these endpoints — it creates and edits source rows (blank credential fields
+on edit keep the stored ones), shows a push source's token once in a dialog
+on create and on rotate, and deletes through the same admin endpoints.
+
 ## Events
 
 ### `GET /v1/events?subject_id=&type=&limit=&cursor=`
@@ -592,6 +597,13 @@ row, `data.provider_id`. A domain with neither selection nor instance
 provider fails its sends permanently with a "no usable outbound provider"
 failure event — configure a selection or the env default.
 
+Which provider delivers a domain's mail: the domain's selected provider row
+when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
+events for a handoff carry `data.provider` (the type) and, for a selected
+row, `data.provider_id`. A domain with neither selection nor instance
+provider fails its sends permanently with a "no usable outbound provider"
+failure event — configure a selection or the env default.
+
 For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
 
 ## Providers (v0.2)
@@ -612,6 +624,12 @@ routing fields plus `credentials_set`, never the secrets.
   `username` clears it. The `type` cannot be changed
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects, or that is its project's default, is `409 provider_in_use`
+
+Dashboard: Deliverability → Providers is a plain client of these endpoints —
+it creates and edits provider rows (blank credential fields on edit keep the
+stored ones), shows which domains select each row, and refuses deletes the
+API refuses. A domain's selection itself is changed on its Domains screen,
+which PATCHes `provider_id` (or `null` for the instance provider).
 
 An `smtp` provider may point at an internal relay (for example a local MTA
 on loopback): provider configuration is admin-only operator configuration,

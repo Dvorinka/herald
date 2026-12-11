@@ -320,6 +320,197 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
+type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string };
+
+function providerOut(s: ProjectStore, p: S["Provider"]): S["Provider"] {
+  const c = s.providerCreds.get(p.id);
+  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password) };
+}
+
+function strField(v: object, k: string): string | undefined {
+  const raw = field(v, k);
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid provider JSON.");
+  return raw;
+}
+
+interface ParsedProvider {
+  name?: string; type?: S["ProviderType"]; region?: string; host?: string; port?: number;
+  security?: "starttls" | "tls" | "none"; helo?: string; creds: ProviderCreds;
+}
+
+/** Validates a create (existing undefined) or partial update the way the Go handler does. */
+function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedProvider {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid provider JSON.");
+  const partial = existing !== undefined;
+  const nameRaw = strField(v, "name");
+  const typeRaw = strField(v, "type");
+  const name = nameRaw === undefined ? undefined : nameRaw.trim();
+  const type = typeRaw === undefined ? undefined : typeRaw.trim().toLowerCase();
+  if (type !== undefined && type !== "ses" && type !== "smtp") throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
+  if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
+    throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
+  }
+  if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
+    throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  }
+  const kind = existing?.type ?? type;
+  const out: ParsedProvider = { creds: {} };
+  if (name !== undefined) out.name = name;
+  if (type === "ses" || type === "smtp") out.type = type;
+  const opt = (k: string, max: number, msg: string): string | undefined => {
+    const raw = strField(v, k);
+    if (raw === undefined) return undefined;
+    if ([...raw].length > max) throw new HttpError(400, "invalid_request", msg);
+    return raw;
+  };
+  if (kind === "ses") {
+    const region = strField(v, "region");
+    if (region !== undefined) {
+      if ([...region.trim()].length > 64) throw new HttpError(400, "invalid_request", "region must be at most 64 characters.");
+      out.region = region.trim();
+    }
+    const access = opt("access_key_id", 512, "access_key_id must be at most 512 characters.");
+    const secret = opt("secret_access_key", 512, "secret_access_key must be at most 512 characters.");
+    if (access !== undefined) out.creds.access_key_id = access;
+    if (secret !== undefined) out.creds.secret_access_key = secret;
+    if (!partial && ((out.region ?? "") === "" || (access ?? "").trim() === "" || (secret ?? "").trim() === "")) {
+      throw new HttpError(400, "invalid_request", "An ses provider needs region, access_key_id and secret_access_key.");
+    }
+  } else if (kind === "smtp") {
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a hostname or IP without spaces.");
+      out.host = trimmed;
+    }
+    const port = field(v, "port");
+    if (port !== undefined) {
+      if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new HttpError(400, "invalid_request", partial ? "port must be between 1 and 65535." : "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.");
+      }
+      out.port = port;
+    }
+    const security = strField(v, "security");
+    if (security !== undefined) {
+      const sec = security.trim().toLowerCase();
+      if (sec !== "starttls" && sec !== "tls" && sec !== "none") {
+        throw new HttpError(400, "invalid_request", partial ? "security must be starttls, tls or none." : "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.");
+      }
+      out.security = sec;
+    }
+    const helo = strField(v, "helo");
+    if (helo !== undefined) {
+      if ([...helo.trim()].length > 255) throw new HttpError(400, "invalid_request", "helo must be at most 255 characters.");
+      out.helo = helo.trim();
+    }
+    const username = opt("username", 512, "username must be at most 512 characters.");
+    const password = opt("password", 512, "password must be at most 512 characters.");
+    if (username !== undefined) out.creds.username = username;
+    if (password !== undefined) out.creds.password = password;
+    if (!partial && (out.host ?? "") === "") {
+      throw new HttpError(400, "invalid_request", "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.");
+    }
+  }
+  return out;
+}
+
+type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string };
+
+function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
+  const c = s.inboundSourceCreds.get(src.id);
+  const push = src.type === "push";
+  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret) };
+}
+
+interface ParsedInboundSource {
+  name?: string; type?: S["InboundSourceType"]; domainId?: string | null; enabled?: boolean;
+  host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
+}
+
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap"];
+
+/** Validates a create (existing undefined) or partial update the way the Go handler does. */
+function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+  const partial = existing !== undefined;
+  const nameRaw = field(v, "name");
+  if (nameRaw !== undefined && typeof nameRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+  const name = typeof nameRaw === "string" ? nameRaw.trim() : undefined;
+  const typeRaw = field(v, "type");
+  if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+  const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+  if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+  }
+  if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
+    throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  }
+  const checkedType: S["InboundSourceType"] | undefined =
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" ? type : undefined;
+  const kind = existing?.type ?? checkedType;
+  const out: ParsedInboundSource = { creds: null };
+  if (name !== undefined) out.name = name;
+  if (checkedType !== undefined) out.type = checkedType;
+  // Domain: absent keeps, "" unbinds, anything else must name a domain in this project.
+  const domainRaw = field(v, "domain_id");
+  if (domainRaw !== undefined) {
+    if (typeof domainRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const domainId = domainRaw.trim();
+    if (domainId !== "" && !s.domains.some((d) => d.id === domainId)) throw new HttpError(400, "invalid_request", "domain_id must name a domain in this project.");
+    out.domainId = domainId === "" ? null : domainId;
+  }
+  const enabled = field(v, "enabled");
+  if (enabled !== undefined) {
+    if (typeof enabled !== "boolean") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    out.enabled = enabled;
+  }
+  const hostRaw = field(v, "host");
+  if (hostRaw !== undefined) {
+    if (typeof hostRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const host = hostRaw.trim();
+    if ([...host].length > 253) throw new HttpError(400, "invalid_request", partial ? "host must be a hostname or IP without spaces." : "host and username are too long.");
+    if (/[ \t\r\n]/.test(host)) throw new HttpError(400, "invalid_request", "host must be a hostname or IP without spaces.");
+    out.host = host === "" ? null : host;
+  }
+  const mergedHost = hostRaw !== undefined ? out.host : (existing?.host ?? null);
+  if (kind === "imap" && !mergedHost) {
+    throw new HttpError(400, "invalid_request", "An imap source needs a host.");
+  }
+  const port = field(v, "port");
+  if (port !== undefined) {
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, "invalid_request", "port must be between 1 and 65535.");
+    out.port = port;
+  }
+  const usernameRaw = field(v, "username");
+  if (usernameRaw !== undefined) {
+    if (typeof usernameRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const username = usernameRaw.trim();
+    if ([...username].length > 512) throw new HttpError(400, "invalid_request", partial ? "username must be at most 512 characters." : "host and username are too long.");
+    out.username = username === "" ? null : username;
+  }
+  const credsRaw = field(v, "credentials");
+  if (credsRaw !== undefined) {
+    if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
+    if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const creds: InboundSourceCreds = {};
+    for (const k of ["password", "api_key", "signing_secret"] as const) {
+      const raw = field(credsRaw, k);
+      if (raw === undefined) continue;
+      if (typeof raw !== "string" || [...raw].length > 512) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
+      creds[k] = raw;
+    }
+    out.creds = creds;
+  }
+  return out;
+}
+
+function newSourceToken() {
+  const token = `ins_${randomBytes(24).toString("base64url")}`;
+  return { token, prefix: token.slice(0, 8) };
+}
+
 const runes = (s: string) => [...s].length;
 const MIB = 1024 * 1024;
 
@@ -604,8 +795,22 @@ const routes: Route[] = [
     const rawRegion = isObj(body) ? field(body, "region") : undefined;
     const region = typeof rawRegion === "string" ? rawRegion.trim().toLowerCase() : "";
     if (rawRegion !== undefined && (region === "" || region.length > 64)) throw new HttpError(400, "invalid_region", "region must be a non-empty value of at most 64 characters.");
+    const rawProviderId = isObj(body) ? field(body, "provider_id") : undefined;
+    let selected: S["Provider"] | undefined;
+    if (rawProviderId !== undefined) {
+      if (typeof rawProviderId !== "string" || rawProviderId.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
+      selected = s.providers.find((p) => p.id === rawProviderId.trim());
+      if (!selected) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
+      if (requestedProvider !== undefined && requestedProvider !== selected.type) throw new HttpError(422, "provider_mismatch", `provider does not match the selected provider's type ${selected.type}.`);
+    }
     if (s.domains.some((d) => d.name === name)) throw new HttpError(409, "domain_exists", `${name} is already in this project.`);
-    return [201, addDomain(s, name, region || undefined)];
+    const created = addDomain(s, name, region || undefined);
+    if (selected) {
+      created.provider_id = selected.id;
+      created.provider = selected.type;
+      if (selected.type === "ses") created.region = selected.region ?? created.region;
+    }
+    return [201, created];
   }],
   ["GET", /^\/v1\/domains\/([\w-]+)\/records$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -615,6 +820,155 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["PATCH", /^\/v1\/domains\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    const body = await readJson(req);
+    if (!isObj(body) || !("provider_id" in body)) throw new HttpError(400, "invalid_request", "provider_id is required (null clears the selection).");
+    const raw = field(body, "provider_id");
+    if (raw === null) {
+      d.provider_id = null;
+      d.provider = "ses";
+    } else {
+      if (typeof raw !== "string" || raw.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
+      const p = s.providers.find((x) => x.id === raw.trim());
+      if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
+      d.provider_id = p.id;
+      d.provider = p.type;
+      if (p.type === "ses") d.region = p.region ?? d.region;
+    }
+    d.status = "pending";
+    d.checked_at = iso(Date.now());
+    return [200, d];
+  }],
+  ["GET", /^\/v1\/providers$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.providers.map((p) => providerOut(s, p)) }];
+  }],
+  ["POST", /^\/v1\/providers$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parsed = parseProvider(await readJson(req), undefined);
+    if (s.providers.some((p) => p.name === parsed.name)) throw new HttpError(409, "provider_exists", "A provider with that name already exists in this project.");
+    const now = iso(Date.now());
+    const p: S["Provider"] = {
+      id: newId("pv_"),
+      name: parsed.name ?? "",
+      type: parsed.type ?? "smtp",
+      region: parsed.type === "ses" ? parsed.region ?? null : null,
+      host: parsed.type === "smtp" ? parsed.host ?? null : null,
+      port: parsed.type === "smtp" ? parsed.port ?? 587 : null,
+      security: parsed.type === "smtp" ? parsed.security ?? "starttls" : null,
+      helo: parsed.type === "smtp" ? parsed.helo ?? null : null,
+      credentials_set: false,
+      created_at: now,
+      updated_at: now,
+    };
+    s.providers.push(p);
+    s.providerCreds.set(p.id, parsed.creds);
+    return [201, providerOut(s, p)];
+  }],
+  ["GET", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, providerOut(s, find(s.providers, id, "provider"))];
+  }],
+  ["PATCH", /^\/v1\/providers\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const p = find(s.providers, id, "provider");
+    const parsed = parseProvider(await readJson(req), p);
+    if (parsed.type !== undefined && parsed.type !== p.type) throw new HttpError(400, "invalid_request", "A provider's type cannot be changed; create a new provider instead.");
+    if (parsed.name !== undefined && s.providers.some((x) => x.id !== p.id && x.name === parsed.name)) throw new HttpError(409, "provider_exists", "A provider with that name already exists in this project.");
+    const creds = { ...s.providerCreds.get(p.id), ...parsed.creds };
+    if (p.type === "ses") {
+      if ((parsed.region ?? p.region ?? "") === "") throw new HttpError(400, "invalid_request", "An ses provider needs a region.");
+      if (!creds.access_key_id || !creds.secret_access_key) throw new HttpError(400, "invalid_request", "An ses provider needs access_key_id and secret_access_key.");
+    } else if ((parsed.host ?? p.host ?? "") === "") {
+      throw new HttpError(400, "invalid_request", "An smtp provider needs a host.");
+    }
+    if (parsed.name !== undefined) p.name = parsed.name;
+    if (parsed.region !== undefined) p.region = parsed.region;
+    if (parsed.host !== undefined) p.host = parsed.host;
+    if (parsed.port !== undefined) p.port = parsed.port;
+    if (parsed.security !== undefined) p.security = parsed.security;
+    if (parsed.helo !== undefined) p.helo = parsed.helo;
+    s.providerCreds.set(p.id, creds);
+    p.updated_at = iso(Date.now());
+    return [200, providerOut(s, p)];
+  }],
+  ["DELETE", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.providers, id, "provider");
+    if (s.domains.some((d) => d.provider_id === id)) throw new HttpError(409, "provider_in_use", "A domain still selects this provider; change the domain's provider selection first.");
+    s.providers = s.providers.filter((p) => p.id !== id);
+    s.providerCreds.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/inbound-sources$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.inboundSources.map((src) => inboundSourceOut(s, src)) }];
+  }],
+  ["POST", /^\/v1\/inbound-sources$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parsed = parseInboundSource(s, await readJson(req), undefined);
+    if (s.inboundSources.some((x) => x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
+    const now = iso(Date.now());
+    const isPush = parsed.type === "push";
+    const { token, prefix } = isPush ? newSourceToken() : { token: null, prefix: null };
+    const src: S["InboundSource"] = {
+      id: newId("src_"),
+      name: parsed.name ?? "",
+      type: parsed.type ?? "push",
+      domain_id: parsed.domainId ?? null,
+      enabled: parsed.enabled ?? true,
+      host: parsed.host ?? null,
+      port: parsed.port ?? null,
+      username: parsed.username ?? null,
+      credentials_set: false,
+      token_prefix: prefix,
+      cursor: "",
+      last_used_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    s.inboundSources.push(src);
+    if (!isPush) s.inboundSourceCreds.set(src.id, parsed.creds ?? {});
+    return [201, { ...inboundSourceOut(s, src), token }];
+  }],
+  ["GET", /^\/v1\/inbound-sources\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, inboundSourceOut(s, find(s.inboundSources, id, "inbound source"))];
+  }],
+  ["PATCH", /^\/v1\/inbound-sources\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const src = find(s.inboundSources, id, "inbound source");
+    const parsed = parseInboundSource(s, await readJson(req), src);
+    if (parsed.type !== undefined && parsed.type !== src.type) throw new HttpError(400, "invalid_request", "An inbound source's type cannot be changed; create a new source instead.");
+    if (parsed.name !== undefined && s.inboundSources.some((x) => x.id !== src.id && x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
+    if (parsed.name !== undefined) src.name = parsed.name;
+    if (parsed.domainId !== undefined) src.domain_id = parsed.domainId;
+    if (parsed.enabled !== undefined) src.enabled = parsed.enabled;
+    if (parsed.host !== undefined) src.host = parsed.host;
+    if (parsed.port !== undefined) src.port = parsed.port;
+    if (parsed.username !== undefined) src.username = parsed.username;
+    if (parsed.creds !== null) s.inboundSourceCreds.set(src.id, parsed.creds);
+    src.updated_at = iso(Date.now());
+    return [200, inboundSourceOut(s, src)];
+  }],
+  ["DELETE", /^\/v1\/inbound-sources\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.inboundSources, id, "inbound source");
+    s.inboundSources = s.inboundSources.filter((x) => x.id !== id);
+    s.inboundSourceCreds.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const src = find(s.inboundSources, id, "inbound source");
+    if (src.type !== "push") throw new HttpError(400, "invalid_request", "Only a push source has a token to rotate.");
+    const { token, prefix } = newSourceToken();
+    src.token_prefix = prefix;
+    src.updated_at = iso(Date.now());
+    return [200, { token, token_prefix: prefix }];
   }],
   ["GET", /^\/v1\/templates$/, (_m, req) => [200, { data: storeFor(req).templates.map(templateSummary) }]],
   ["POST", /^\/v1\/templates$/, async (_m, req) => {
