@@ -419,23 +419,36 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 // ClaimEmail atomically moves one due outbound row to sending. A crashed
 // sending row becomes claimable again after two minutes; the provider handoff
 // is idempotent because SMTP either accepts the message or the retry is a new
-// attempt the operator can inspect.
+// attempt the operator can inspect. providerName is the instance provider's
+// name, used in the attempted event unless the sending domain selects a
+// provider row, whose type and id are recorded instead.
 func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Email{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	var emailID, priorStatus, projectID string
+	var emailID, priorStatus, projectID, providerID, providerType string
+	// The attempted event names the provider that will be resolved for
+	// this row: the sending domain's selected provider when it has one,
+	// else the project's default provider, otherwise the instance provider
+	// passed in. The sender domain is the text after the last '@' up to
+	// any '>' (senders are validated addresses at insert, so this is the
+	// envelope domain).
 	err = tx.QueryRow(ctx, `
-		SELECT id, status, project_id FROM emails
-		WHERE (status = 'queued' AND next_attempt_at <= now())
-		   OR (status = 'scheduled' AND scheduled_at <= now())
-		   OR (status = 'sending' AND updated_at < now() - interval '2 minutes')
-		ORDER BY next_attempt_at, created_at
+		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, '')
+		FROM emails e
+		LEFT JOIN domains d ON d.project_id = e.project_id
+			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
+		LEFT JOIN projects pr ON pr.id = e.project_id
+		LEFT JOIN providers p ON p.id = coalesce(d.provider_id, pr.default_provider_id)
+		WHERE (e.status = 'queued' AND e.next_attempt_at <= now())
+		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
+		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes')
+		ORDER BY e.next_attempt_at, e.created_at
 		LIMIT 1
-		FOR UPDATE SKIP LOCKED`,
-	).Scan(&emailID, &priorStatus, &projectID)
+		FOR UPDATE OF e SKIP LOCKED`,
+	).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
 	}
@@ -455,11 +468,16 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		WHERE id = $1 RETURNING project_id, attempts`, emailID).Scan(&projectID, &attempt); err != nil {
 		return Email{}, false, fmt.Errorf("mark sending: %w", err)
 	}
-	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, map[string]any{
+	attemptData := map[string]any{
 		"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
 		"attempt":  attempt,
 		"provider": providerName,
-	})
+	}
+	if providerType != "" {
+		attemptData["provider"] = providerType
+		attemptData["provider_id"] = providerID
+	}
+	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, attemptData)
 	if err != nil {
 		return Email{}, false, err
 	}

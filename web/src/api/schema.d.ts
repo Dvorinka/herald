@@ -235,13 +235,85 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain
-         * @description `provider` and `region` describe the instance's single v0.1 outbound provider. A request naming another provider is a 422 `provider_mismatch`; per-domain providers arrive in v0.2. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
+         * @description `provider_id` selects a provider row in this project (v0.2); its type becomes the domain's provider and its credentials deliver the domain's mail, whatever the instance default is. Without it, a `provider` naming anything but the instance's configured outbound provider is a 422 `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no provider in this project is a 400 `invalid_provider_id`. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
          */
         post: operations["createDomain"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/domains/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change a domain's outbound provider selection
+         * @description Requires the `admin` scope. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked.
+         */
+        patch: operations["updateDomain"];
+        trace?: never;
+    };
+    "/v1/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Outbound providers configured in this project, without credentials
+         * @description Requires the `read` scope. Credentials are write-only and never returned.
+         */
+        get: operations["listProviders"];
+        put?: never;
+        /**
+         * Configure an outbound provider with encrypted credentials
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         */
+        post: operations["createProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One provider, without credentials
+         * @description Requires the `read` scope.
+         */
+        get: operations["getProvider"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a provider no domain selects
+         * @description Requires the `admin` scope. A provider still selected by a domain cannot be deleted (`409 provider_in_use`).
+         */
+        delete: operations["deleteProvider"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a provider's name, routing fields or credentials
+         * @description Requires the `admin` scope. Partial update: omitted fields keep their values. Credential fields are write-only; an explicitly empty `password` clears it. The provider `type` cannot be changed.
+         */
+        patch: operations["updateProvider"];
         trace?: never;
     };
     "/v1/domains/{id}/records": {
@@ -434,6 +506,58 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every project on this instance
+         * @description Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create a project with its first API key
+         * @description Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project by slug
+         * @description Requires the `admin` scope.
+         */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project and everything in it
+         * @description Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+         */
+        delete: operations["deleteProject"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a project
+         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. At least one of `name` or `default_provider_id` must be present.
+         */
+        patch: operations["updateProject"];
         trace?: never;
     };
     "/v1/settings/retention": {
@@ -703,6 +827,33 @@ export interface components {
             /** @description Shown once */
             key: string;
         };
+        ProjectRecord: {
+            id: string;
+            slug: string;
+            name: string;
+            /** @description The project's default provider row */
+            default_provider_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ProjectList: {
+            data: components["schemas"]["ProjectRecord"][];
+        };
+        CreateProjectRequest: {
+            slug: string;
+            name: string;
+            /** @description Scopes for the first key. Defaults to `[admin]`. */
+            scopes?: ("send" | "read" | "inbound" | "admin")[];
+        };
+        CreateProjectResponse: {
+            project: components["schemas"]["ProjectRecord"];
+            api_key: components["schemas"]["CreateApiKeyResponse"];
+        };
+        UpdateProjectRequest: {
+            name?: string;
+            /** @description Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged. */
+            default_provider_id?: string | null;
+        };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
@@ -793,6 +944,8 @@ export interface components {
             receiving: boolean;
             /** @example ses */
             provider?: string | null;
+            /** @description The selected provider row */
+            provider_id?: string | null;
             /** @example eu-west-1 */
             region?: string | null;
             records_required: number;
@@ -808,12 +961,97 @@ export interface components {
         CreateDomainRequest: {
             name: string;
             /**
-             * @description Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+             * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
             provider?: "ses" | "smtp";
+            /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
+            provider_id?: string;
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
+        };
+        UpdateDomainRequest: {
+            /** @description Provider row to select, or null to fall back to the instance provider. */
+            provider_id: string | null;
+        };
+        /** @enum {string} */
+        ProviderType: "ses" | "smtp";
+        Provider: {
+            /** @example pv_01JE6Z */
+            id: string;
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            /**
+             * @description SES region
+             * @example eu-west-1
+             */
+            region?: string | null;
+            /** @description SMTP relay host */
+            host?: string | null;
+            port?: number | null;
+            /**
+             * @description SMTP transport security
+             * @enum {string|null}
+             */
+            security?: "starttls" | "tls" | "none" | null;
+            helo?: string | null;
+            /** @description Whether secret credentials are stored. The credentials themselves are write-only and never returned. */
+            credentials_set: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ProviderList: {
+            data: components["schemas"]["Provider"][];
+        };
+        CreateProviderRequest: {
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            /** @description Required for `ses` (the AWS region). Ignored for `smtp`. */
+            region?: string;
+            /** @description Required for `ses`. Write-only; stored encrypted, never returned. */
+            access_key_id?: string;
+            /** @description Required for `ses`. Write-only; stored encrypted, never returned. */
+            secret_access_key?: string;
+            /** @description Required for `smtp` (the relay host). Ignored for `ses`. */
+            host?: string;
+            /**
+             * @description SMTP only.
+             * @default 587
+             */
+            port: number;
+            /** @description SMTP only. Write-only; stored encrypted, never returned. */
+            username?: string;
+            /** @description SMTP only. Write-only; stored encrypted, never returned. */
+            password?: string;
+            /**
+             * @description SMTP only.
+             * @default starttls
+             * @enum {string}
+             */
+            security: "starttls" | "tls" | "none";
+            /** @description SMTP only. */
+            helo?: string;
+        };
+        UpdateProviderRequest: {
+            name?: string;
+            /** @description Must equal the existing type; a provider's type cannot be changed */
+            type?: components["schemas"]["ProviderType"];
+            region?: string;
+            /** @description Write-only replacement */
+            access_key_id?: string;
+            /** @description Write-only replacement */
+            secret_access_key?: string;
+            host?: string;
+            port?: number;
+            /** @description Write-only replacement; an empty value clears it */
+            username?: string;
+            /** @description Write-only replacement; an empty value clears it */
+            password?: string;
+            /** @enum {string} */
+            security?: "starttls" | "tls" | "none";
+            helo?: string;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -911,6 +1149,7 @@ export interface components {
     parameters: {
         /** @description Project slug, for sessions that can open several projects. */
         Project: string;
+        ProjectSlug: string;
         Id: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
@@ -1411,6 +1650,168 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    updateDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Domain"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listDomainRecords: {
         parameters: {
             query?: never;
@@ -1775,6 +2176,123 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `api_key.key` is shown only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
             };
             default: components["responses"]["Error"];
         };

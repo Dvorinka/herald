@@ -195,10 +195,43 @@ with the v0.2 feedback ingestion paths.
 
 - `GET /v1/domains` — verified state per domain
 - `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
+- `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
+- `PATCH /v1/domains/:id` (v0.2, admin) — `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider. Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 
+Which provider delivers a domain's mail: the domain's selected provider row
+when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
+events for a handoff carry `data.provider` (the type) and, for a selected
+row, `data.provider_id`. A domain with neither selection nor instance
+provider fails its sends permanently with a "no usable outbound provider"
+failure event — configure a selection or the env default.
+
 For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
+
+## Providers (v0.2)
+
+Outbound transports configured per project. Credentials are encrypted at
+rest with `HERALD_SECRET_KEY` (AES-GCM) and write-only: responses carry
+routing fields plus `credentials_set`, never the secrets.
+
+- `POST /v1/providers` (admin) — `{ "name", "type": "ses" | "smtp", ... }` → `201`.
+  For `ses`, `region`, `access_key_id` and `secret_access_key` are required.
+  For `smtp`, `host` is required; `port` (default 587), `username`,
+  `password`, `security` (`starttls` | `tls` | `none`, default `starttls`)
+  and `helo` are optional. Duplicate names in a project are
+  `409 provider_exists`
+- `GET /v1/providers`, `GET /v1/providers/:id` (read) — without credentials
+- `PATCH /v1/providers/:id` (admin) — partial update of name, routing fields
+  and credentials; omitted fields keep their values, an empty `password` or
+  `username` clears it. The `type` cannot be changed
+- `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
+  selects, or that is its project's default, is `409 provider_in_use`
+
+An `smtp` provider may point at an internal relay (for example a local MTA
+on loopback): provider configuration is admin-only operator configuration,
+like the env SMTP settings it replaces per domain, so no SSRF destination
+guard applies to it.
 
 ## API keys
 
@@ -217,6 +250,33 @@ passes every scope check and is required for key management.
   and returns `204`. Unknown, foreign-project and already-revoked ids are
   `404`. The key making the request cannot revoke itself
   (`400 cannot_revoke_current_key`). Requires `admin`.
+
+## Projects
+
+Projects are instance-level; an `admin` key in any project manages them.
+Scoped keys see only their own project through their routes.
+
+- `GET /v1/projects` — every project (`id`, `slug`, `name`, `created_at`). Requires `admin`.
+- `POST /v1/projects` — `{ "slug", "name", "scopes"? }` → `201` with
+  `{ "project": {...}, "api_key": { ..., "key": "hk_..." } }`. The first key
+  is returned once (only its hash is stored); `scopes` defaults to
+  `["admin"]`. Slug must match `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`;
+  a duplicate slug is `409 already_exists`. Requires `admin`.
+- `GET /v1/projects/:slug` — one project. Requires `admin`.
+- `PATCH /v1/projects/:slug` — `{ "name"?, "default_provider_id"? }`.
+  `default_provider_id` names a provider row in this project to use as the
+  project default (resolution step 3: a sending domain's own `provider_id`
+  wins, then the project default, then the instance env provider);
+  explicit `null` clears it. An id naming no provider in this project is
+  `400 invalid_provider_id`. At least one field must be present. Requires
+  `admin`. Project responses carry `default_provider_id` (`null` when
+  unset), and a provider that is a project default cannot be deleted
+  (`409 provider_in_use`) until the default is cleared or changed.
+- `DELETE /v1/projects/:slug` — deletes the project and everything in it
+  (cascade) → `204`. The caller's own project is refused
+  (`400 cannot_delete_current_project`, so use a key from another project)
+  and the instance's last project cannot be deleted
+  (`400 cannot_delete_last_project`). Requires `admin`.
 
 ## Open questions (resolve during v0.1)
 
