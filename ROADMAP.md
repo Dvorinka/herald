@@ -426,7 +426,7 @@ test, 14-day Invico run on the tagged release).
 The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 
 **Contacts**
-- [ ] Contacts with custom properties (JSONB), import CSV, export, API CRUD
+- [x] Contacts with custom properties (JSONB), import CSV, export, API CRUD
 - [ ] Lists and dynamic segments (filter on properties and events: "opened in last 30 days")
 - [ ] Subscription topics (newsletter, product updates…) with per-topic consent
 - [ ] Double opt-in flow with confirmation template
