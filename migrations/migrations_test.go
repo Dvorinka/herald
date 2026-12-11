@@ -58,8 +58,8 @@ func TestDownRejectsProviderManagedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	// Roll past newer migrations (test-mode keys) so Down() lands on the
-	// provider-aware DKIM migration this test guards.
+	// Roll past newer migrations (test-mode keys, object storage) so Down()
+	// lands on the provider-aware DKIM migration this test guards.
 	if _, err := p.DownTo(ctx, 20261209234915); err != nil {
 		t.Fatalf("down to provider-aware: %v", err)
 	}

@@ -18,6 +18,14 @@ type Recipient struct {
 	Status  string
 }
 
+// Attachment is one outbound file part. Content is the decoded bytes.
+type Attachment struct {
+	Filename    string
+	ContentType string
+	SizeBytes   int64
+	Content     []byte
+}
+
 type Email struct {
 	ID                string
 	ProjectID         string
@@ -41,6 +49,7 @@ type Email struct {
 	SentAt            *time.Time
 	LastEventAt       *time.Time
 	Recipients        []Recipient
+	Attachments       []Attachment
 }
 
 type CreateEmailInput struct {
@@ -57,6 +66,7 @@ type CreateEmailInput struct {
 	CC             []string
 	BCC            []string
 	ScheduledAt    *time.Time
+	Attachments    []Attachment
 	IdempotencyKey string
 	BodyHash       []byte
 	Dropped        map[string]Suppression
@@ -252,6 +262,38 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 		}
 	}
 
+	// Object-storage mode puts attachment bytes before their rows commit; a
+	// rolled-back send deletes them again (see the cleanup defer).
+	var putKeys []string
+	committed := false
+	defer func() {
+		if !committed {
+			for _, key := range putKeys {
+				_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+			}
+		}
+	}()
+	if s.blobs != nil {
+		for i, a := range in.Attachments {
+			key := attachmentBlobKey(in.ProjectID, e.ID, i)
+			if err := s.blobs.Put(ctx, key, a.Content); err != nil {
+				return Email{}, false, fmt.Errorf("store attachment object: %w", err)
+			}
+			putKeys = append(putKeys, key)
+		}
+	}
+	for i, a := range in.Attachments {
+		var contentParam, keyParam any = a.Content, nil
+		if s.blobs != nil {
+			contentParam, keyParam = nil, putKeys[i]
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content, content_key) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			e.ID, i, a.Filename, a.ContentType, len(a.Content), contentParam, keyParam); err != nil {
+			return Email{}, false, fmt.Errorf("insert attachment: %w", err)
+		}
+		e.Attachments = append(e.Attachments, Attachment{Filename: a.Filename, ContentType: a.ContentType, SizeBytes: int64(len(a.Content)), Content: a.Content})
+	}
+
 	eventType := "email.queued"
 	detail := "Accepted by the API"
 	if status == "scheduled" {
@@ -316,7 +358,52 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	if err := tx.Commit(ctx); err != nil {
 		return Email{}, false, fmt.Errorf("commit email: %w", err)
 	}
+	committed = true
 	return e, false, nil
+}
+
+// attachmentBlobKey is the object key for one outbound attachment body.
+func attachmentBlobKey(projectID, emailID string, position int) string {
+	return fmt.Sprintf("emails/%s/%s/attachments/%d", projectID, emailID, position)
+}
+
+func (s *Store) emailAttachments(ctx context.Context, emailID string) ([]Attachment, error) {
+	rows, err := s.db.Query(ctx, `SELECT filename, content_type, size_bytes, content, content_key FROM email_attachments WHERE email_id = $1 ORDER BY position`, emailID)
+	if err != nil {
+		return nil, fmt.Errorf("email attachments: %w", err)
+	}
+	defer rows.Close()
+	var out []Attachment
+	var keys []*string
+	for rows.Next() {
+		var a Attachment
+		var key *string
+		if err := rows.Scan(&a.Filename, &a.ContentType, &a.SizeBytes, &a.Content, &key); err != nil {
+			return nil, fmt.Errorf("scan attachment: %w", err)
+		}
+		out = append(out, a)
+		keys = append(keys, key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, key := range keys {
+		if key == nil {
+			continue
+		}
+		if s.blobs == nil {
+			return nil, ErrBlobUnavailable
+		}
+		data, err := s.blobs.Get(ctx, *key)
+		if err != nil {
+			return nil, fmt.Errorf("read attachment object: %w", err)
+		}
+		if int64(len(data)) != out[i].SizeBytes {
+			return nil, fmt.Errorf("read attachment object: size mismatch for %s", *key)
+		}
+		out[i].Content = data
+	}
+	return out, nil
 }
 
 func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email, error) {
@@ -328,6 +415,10 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 		return Email{}, fmt.Errorf("read email: %w", err)
 	}
 	e.Recipients, err = s.emailRecipients(ctx, emailID)
+	if err != nil {
+		return Email{}, err
+	}
+	e.Attachments, err = s.emailAttachments(ctx, emailID)
 	if err != nil {
 		return Email{}, err
 	}
@@ -510,6 +601,10 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		return Email{}, false, fmt.Errorf("read claimed email: %w", err)
 	}
 	e.Recipients, err = s.emailRecipients(ctx, emailID)
+	if err != nil {
+		return e, true, err
+	}
+	e.Attachments, err = s.emailAttachments(ctx, emailID)
 	return e, true, err
 }
 

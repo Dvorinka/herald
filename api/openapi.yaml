@@ -914,6 +914,10 @@ components:
               items: { $ref: "#/components/schemas/Header" }
             html: { type: [string, "null"] }
             text: { type: [string, "null"] }
+            attachments:
+              type: array
+              description: Attachment metadata (content is never returned).
+              items: { $ref: "#/components/schemas/AttachmentInfo" }
             bounce:
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
@@ -957,6 +961,27 @@ components:
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          maxItems: 10
+          description: Base64 attachments. Each decodes to at most 5 MiB; the decoded total is at most 10 MiB.
+          items: { $ref: "#/components/schemas/SendAttachment" }
+
+    SendAttachment:
+      type: object
+      required: [filename, content]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type: { type: string, maxLength: 255, description: MIME type, defaults to application/octet-stream }
+        content: { type: string, format: byte, description: Base64-encoded file bytes }
+
+    AttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     SendEmailResponse:
       type: object

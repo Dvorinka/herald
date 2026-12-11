@@ -369,13 +369,13 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 
 **Content**
 - [ ] `POST /v1/emails/batch` — up to 100 messages, one transaction
-- [ ] Attachments: base64 or URL fetch, size limits, stored in object store
+- [x] Attachments: base64 on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row (URL fetch and object store remain; see Platform)
 - [ ] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
       `template_id` + `variables` on send
 - [ ] Per-message `List-Unsubscribe` header passthrough
 
 **Platform**
-- [ ] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
+- [x] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
 - [ ] Multi-project management in API and UI
 - [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [ ] Scheduled sends (`scheduled_at`, cancel while scheduled)
