@@ -43,6 +43,7 @@ export interface ProjectStore {
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
   apiKeys: S["ApiKey"][];
+  suppressions: S["Suppression"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
@@ -637,6 +638,48 @@ export function testDelivery(store: ProjectStore, ep: S["WebhookEndpoint"]) {
   return d;
 }
 
+// ---------- Suppressions ----------
+function seedSuppressions(store: ProjectStore) {
+  store.suppressions.push(
+    {
+      id: "sup_2xK9fQ7mRw4k",
+      type: "bounce",
+      address: "jordan.lee@example.com",
+      domain: null,
+      reason: "550 5.1.1: the receiving server says the mailbox does not exist",
+      notes: "Created after the recipient permanently rejected invoice INV-2026-0142.",
+      created_at: iso(T0 - 2 * HOUR - 5 * MIN),
+    },
+    {
+      id: newId("sup_"),
+      type: "complaint",
+      address: "casey.nguyen@example.net",
+      domain: null,
+      reason: "The recipient marked invoice mail as spam",
+      notes: null,
+      created_at: iso(T0 - 6 * DAY),
+    },
+    {
+      id: newId("sup_"),
+      type: "manual",
+      address: null,
+      domain: "inactive.example",
+      reason: "Legacy customer domain no longer receives mail",
+      notes: "Imported from the old provider before cutover.",
+      created_at: iso(T0 - 18 * DAY),
+    },
+    {
+      id: newId("sup_"),
+      type: "manual",
+      address: "postmaster@example.com",
+      domain: null,
+      reason: "Role address was imported by mistake",
+      notes: null,
+      created_at: iso(T0 - 24 * DAY),
+    },
+  );
+}
+
 // ---------- Projects ----------
 function emptyStore(project: S["Project"]): ProjectStore {
   return {
@@ -651,6 +694,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     endpoints: [],
     deliveries: [],
     apiKeys: [],
+    suppressions: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
@@ -670,6 +714,7 @@ function seedAcme(): ProjectStore {
     { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
     { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
   );
+  seedSuppressions(s);
   return s;
 }
 

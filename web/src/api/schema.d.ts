@@ -2369,6 +2369,8 @@ export interface operations {
         parameters: {
             query?: {
                 type?: components["schemas"]["SuppressionType"];
+                /** @description Case-insensitive substring match over the address or domain. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

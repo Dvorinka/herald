@@ -68,12 +68,16 @@ func (s *Store) ImportSuppressions(ctx context.Context, projectID string, entrie
 	return created, existing, nil
 }
 
-func (s *Store) ListSuppressions(ctx context.Context, projectID, typ string) ([]Suppression, error) {
+func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q string) ([]Suppression, error) {
 	where := "project_id = $1"
 	args := []any{projectID}
 	if typ != "" {
 		args = append(args, typ)
 		where += fmt.Sprintf(" AND type = $%d", len(args))
+	}
+	if q != "" {
+		args = append(args, strings.ToLower(q))
+		where += fmt.Sprintf(" AND (strpos(lower(coalesce(address, '')), $%d) > 0 OR strpos(lower(coalesce(domain, '')), $%d) > 0)", len(args), len(args))
 	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at

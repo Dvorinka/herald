@@ -37,7 +37,12 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "type must be bounce, complaint or manual.")
 		return
 	}
-	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ)
+	q := strings.TrimSpace(c.Query("q"))
+	if len([]rune(q)) > 200 {
+		fail(c, http.StatusBadRequest, "invalid_filter", "q must be at most 200 characters.")
+		return
+	}
+	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
 		return
