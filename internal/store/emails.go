@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -30,6 +31,7 @@ type Email struct {
 	ID                string
 	ProjectID         string
 	Status            string
+	Mode              string
 	Sender            string
 	Subject           string
 	HTML              *string
@@ -63,6 +65,7 @@ type Email struct {
 
 type CreateEmailInput struct {
 	ProjectID      string
+	Mode           string // "test" for a test-mode send; anything else is live
 	Sender         string
 	Subject        string
 	HTML           *string
@@ -74,6 +77,7 @@ type CreateEmailInput struct {
 	CC             []string
 	BCC            []string
 	ScheduledAt    *time.Time
+	Attachments    []Attachment
 	IdempotencyKey string
 	BodyHash       []byte
 	Dropped        map[string]Suppression
@@ -82,7 +86,6 @@ type CreateEmailInput struct {
 	TemplateID      *string
 	TemplateVersion *int
 	Variables       map[string]string
-	Attachments     []Attachment
 	// APIKeyID is the sending key's row id; empty stores NULL (session
 	// sends, store-level callers that carry no key identity).
 	APIKeyID string
@@ -99,7 +102,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 		&e.ID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
 		&headersRaw, &tagsRaw, &e.Provider, &e.ProviderMessageID, &e.Attempts, &e.NextAttemptAt,
 		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt,
-		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.APIKeyID,
+		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.APIKeyID, &e.Mode,
 	)
 	if err != nil {
 		return Email{}, err
@@ -127,7 +130,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 
 const emailColumns = `id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
-	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id`
+	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id, mode`
 
 func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipient, error) {
 	rows, err := s.db.Query(ctx, `
@@ -238,15 +241,22 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		}
 	}
 
+	mode := "live"
+	if in.Mode == "test" {
+		mode = "test"
+	}
 	status := "queued"
-	if in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
+	if mode == "test" {
+		status = "test"
+	}
+	if status == "queued" && in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
 		status = "scheduled"
 	}
 	if len(in.To)+len(in.CC)+len(in.BCC) == 0 {
 		status = "suppressed"
 	}
 	e := Email{
-		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Sender: in.Sender, Subject: in.Subject,
+		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
 		ScheduledAt: in.ScheduledAt,
 	}
@@ -267,10 +277,10 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	tagsRaw, _ := json.Marshal(e.Tags)
 	varsRaw, _ := json.Marshal(e.Variables)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID,
+		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
@@ -284,9 +294,33 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		}
 	}
 
+	// Object-storage mode puts attachment bytes before their rows commit; a
+	// rolled-back send deletes them again (see the cleanup defer).
+	var putKeys []string
+	committed := false
+	defer func() {
+		if !committed {
+			for _, key := range putKeys {
+				_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+			}
+		}
+	}()
+	if s.blobs != nil {
+		for i, a := range in.Attachments {
+			key := attachmentBlobKey(in.ProjectID, e.ID, i)
+			if err := s.blobs.Put(ctx, key, a.Content); err != nil {
+				return Email{}, false, fmt.Errorf("store attachment object: %w", err)
+			}
+			putKeys = append(putKeys, key)
+		}
+	}
 	for i, a := range in.Attachments {
-		if _, err := tx.Exec(ctx, `INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content) VALUES ($1,$2,$3,$4,$5,$6)`,
-			e.ID, i, a.Filename, a.ContentType, len(a.Content), a.Content); err != nil {
+		var contentParam, keyParam any = a.Content, nil
+		if s.blobs != nil {
+			contentParam, keyParam = nil, putKeys[i]
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO email_attachments (email_id, position, filename, content_type, size_bytes, content, content_key) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+			e.ID, i, a.Filename, a.ContentType, len(a.Content), contentParam, keyParam); err != nil {
 			return Email{}, false, fmt.Errorf("insert attachment: %w", err)
 		}
 		e.Attachments = append(e.Attachments, Attachment{Filename: a.Filename, ContentType: a.ContentType, SizeBytes: int64(len(a.Content)), Content: a.Content})
@@ -297,6 +331,10 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if status == "scheduled" {
 		eventType = "email.scheduled"
 		detail = "Scheduled by the API"
+	}
+	if status == "test" {
+		eventType = "email.test"
+		detail = "Accepted with a test-mode key; recorded in the sandbox and never handed to a provider"
 	}
 	if status == "suppressed" {
 		eventType = "email.suppressed"
@@ -336,6 +374,7 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 			return Email{}, false, errIdempotencyRace
 		}
 	}
+	committed = true
 	return e, false, nil
 }
 
@@ -450,21 +489,48 @@ func (s *Store) CreateEmailsBatch(ctx context.Context, inputs []CreateEmailInput
 	return results, nil
 }
 
+// attachmentBlobKey is the object key for one outbound attachment body.
+func attachmentBlobKey(projectID, emailID string, position int) string {
+	return fmt.Sprintf("emails/%s/%s/attachments/%d", projectID, emailID, position)
+}
+
 func (s *Store) emailAttachments(ctx context.Context, emailID string) ([]Attachment, error) {
-	rows, err := s.db.Query(ctx, `SELECT filename, content_type, size_bytes, content FROM email_attachments WHERE email_id = $1 ORDER BY position`, emailID)
+	rows, err := s.db.Query(ctx, `SELECT filename, content_type, size_bytes, content, content_key FROM email_attachments WHERE email_id = $1 ORDER BY position`, emailID)
 	if err != nil {
 		return nil, fmt.Errorf("email attachments: %w", err)
 	}
 	defer rows.Close()
 	var out []Attachment
+	var keys []*string
 	for rows.Next() {
 		var a Attachment
-		if err := rows.Scan(&a.Filename, &a.ContentType, &a.SizeBytes, &a.Content); err != nil {
+		var key *string
+		if err := rows.Scan(&a.Filename, &a.ContentType, &a.SizeBytes, &a.Content, &key); err != nil {
 			return nil, fmt.Errorf("scan attachment: %w", err)
 		}
 		out = append(out, a)
+		keys = append(keys, key)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, key := range keys {
+		if key == nil {
+			continue
+		}
+		if s.blobs == nil {
+			return nil, ErrBlobUnavailable
+		}
+		data, err := s.blobs.Get(ctx, *key)
+		if err != nil {
+			return nil, fmt.Errorf("read attachment object: %w", err)
+		}
+		if int64(len(data)) != out[i].SizeBytes {
+			return nil, fmt.Errorf("read attachment object: size mismatch for %s", *key)
+		}
+		out[i].Content = data
+	}
+	return out, nil
 }
 
 func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email, error) {
@@ -502,8 +568,50 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 	return e, nil
 }
 
+// ClearTestEmails hard-deletes every test-mode email in the project (the
+// sandbox). Recipients, idempotency records and attachment rows cascade
+// with their email; in object-storage mode the attachment objects are
+// deleted too, once the rows are gone. Event rows deliberately survive as
+// the audit log. Returns how many emails were deleted.
+func (s *Store) ClearTestEmails(ctx context.Context, projectID string) (int64, error) {
+	var keys []string
+	if s.blobs != nil {
+		rows, err := s.db.Query(ctx, `SELECT a.content_key FROM email_attachments a
+			JOIN emails e ON e.id = a.email_id
+			WHERE e.project_id = $1 AND e.mode = 'test' AND a.content_key IS NOT NULL`, projectID)
+		if err != nil {
+			return 0, fmt.Errorf("list sandbox attachment objects: %w", err)
+		}
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				rows.Close()
+				return 0, fmt.Errorf("list sandbox attachment objects: %w", err)
+			}
+			keys = append(keys, key)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("list sandbox attachment objects: %w", err)
+		}
+		rows.Close()
+	}
+	tag, err := s.db.Exec(ctx, `DELETE FROM emails WHERE project_id = $1 AND mode = 'test'`, projectID)
+	if err != nil {
+		return 0, fmt.Errorf("clear test emails: %w", err)
+	}
+	// Best-effort, like the create rollback cleanup: the rows are already
+	// gone, so a failed object delete must not fail the clear.
+	for _, key := range keys {
+		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// Mode is "test" for the sandbox inbox; empty or "live" lists live mail only.
 // EmailFilter carries the exact v0.1 email-list filters plus the free-text q.
 type EmailFilter struct {
+	Mode     string
 	Status   string
 	Q        string
 	TagKey   string
@@ -515,8 +623,12 @@ type EmailFilter struct {
 	Limit    int
 }
 
-// ListEmails pages newest first. Q is intentionally simple v0.1 search over
-// sender, subject, recipient and tag values; it is not a search engine.
+// likeContains builds a substring ILIKE pattern with wildcards escaped, so a
+// pasted provider id or Message-ID containing % or _ matches literally.
+func likeContains(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(s) + "%"
+}
 
 // CancelScheduledEmail moves a scheduled email to canceled in one transaction,
 // locking the row so a worker claim racing the cancel either wins first (then
@@ -556,6 +668,10 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 	return e, err
 }
 
+// ListEmails pages newest first. Q is intentionally simple search over
+// sender, subject, recipient, tag values, herald id and provider message id;
+// it is not a search engine.
+
 func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
 	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
@@ -563,6 +679,12 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
+	mode := filter.Mode
+	if mode != "test" {
+		mode = "live"
+	}
+	args = append(args, mode)
+	where += fmt.Sprintf(" AND mode = $%d", len(args))
 	if filter.Status != "" {
 		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
@@ -586,13 +708,13 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		where += fmt.Sprintf(" AND created_at < $%d", len(args))
 	}
 	if filter.Q != "" {
-		args = append(args, "%"+filter.Q+"%")
+		args = append(args, likeContains(filter.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR EXISTS (
+		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR id ILIKE $%d OR EXISTS (
 			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
 		) OR EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
-		))`, n, n, n, n)
+		))`, n, n, n, n, n, n)
 	}
 	if filter.Cursor != "" {
 		var exists bool
@@ -640,23 +762,36 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 // ClaimEmail atomically moves one due outbound row to sending. A crashed
 // sending row becomes claimable again after two minutes; the provider handoff
 // is idempotent because SMTP either accepts the message or the retry is a new
-// attempt the operator can inspect.
+// attempt the operator can inspect. providerName is the instance provider's
+// name, used in the attempted event unless the sending domain selects a
+// provider row, whose type and id are recorded instead.
 func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Email{}, false, err
 	}
 	defer tx.Rollback(ctx)
-	var emailID, priorStatus, projectID string
+	var emailID, priorStatus, projectID, providerID, providerType string
+	// The attempted event names the provider that will be resolved for
+	// this row: the sending domain's selected provider when it has one,
+	// else the project's default provider, otherwise the instance provider
+	// passed in. The sender domain is the text after the last '@' up to
+	// any '>' (senders are validated addresses at insert, so this is the
+	// envelope domain).
 	err = tx.QueryRow(ctx, `
-		SELECT id, status, project_id FROM emails
-		WHERE (status = 'queued' AND next_attempt_at <= now())
-		   OR (status = 'scheduled' AND scheduled_at <= now())
-		   OR (status = 'sending' AND updated_at < now() - interval '2 minutes')
-		ORDER BY next_attempt_at, created_at
+		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, '')
+		FROM emails e
+		LEFT JOIN domains d ON d.project_id = e.project_id
+			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
+		LEFT JOIN projects pr ON pr.id = e.project_id
+		LEFT JOIN providers p ON p.id = coalesce(d.provider_id, pr.default_provider_id)
+		WHERE e.mode = 'live' AND ((e.status = 'queued' AND e.next_attempt_at <= now())
+		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
+		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
+		ORDER BY e.next_attempt_at, e.created_at
 		LIMIT 1
-		FOR UPDATE SKIP LOCKED`,
-	).Scan(&emailID, &priorStatus, &projectID)
+		FOR UPDATE OF e SKIP LOCKED`,
+	).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
 	}
@@ -676,11 +811,16 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		WHERE id = $1 RETURNING project_id, attempts`, emailID).Scan(&projectID, &attempt); err != nil {
 		return Email{}, false, fmt.Errorf("mark sending: %w", err)
 	}
-	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, map[string]any{
+	attemptData := map[string]any{
 		"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
 		"attempt":  attempt,
 		"provider": providerName,
-	})
+	}
+	if providerType != "" {
+		attemptData["provider"] = providerType
+		attemptData["provider_id"] = providerID
+	}
+	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, attemptData)
 	if err != nil {
 		return Email{}, false, err
 	}
