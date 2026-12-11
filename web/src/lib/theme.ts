@@ -91,9 +91,14 @@ export function useTheme() {
     storeLocal(pref);
     emit();
     // Persist server-side best-effort; localStorage above already applied it,
-    // and a signed-out tab simply has nowhere to save.
+    // and a signed-out tab simply has nowhere to save. The client middleware
+    // also echoes the CSRF cookie; the generated type wants the header here.
+    const csrf = /(?:^|;\s*)herald_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? "";
     void api
-      .PUT("/v1/me/preferences", { body: { theme: pref } })
+      .PUT("/v1/me/preferences", {
+        params: { header: { "X-Herald-CSRF": decodeURIComponent(csrf) } },
+        body: { theme: pref },
+      })
       .catch(() => undefined);
   }, []);
   const toggle = useCallback(() => setPref(resolved === "dark" ? "light" : "dark"), [resolved, setPref]);

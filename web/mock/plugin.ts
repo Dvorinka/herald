@@ -237,9 +237,9 @@ const myPreferences: S["Preferences"] = { theme: "system", density: "comfortable
 
 function preferencesUpdate(body: unknown): S["Preferences"] {
   if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
-  const theme = body.theme;
-  const density = body.density;
-  const timezone = body.timezone;
+  const theme = field(body, "theme");
+  const density = field(body, "density");
+  const timezone = field(body, "timezone");
   if (theme !== undefined && theme !== "system" && theme !== "light" && theme !== "dark") {
     throw new HttpError(400, "invalid_request", "theme must be system, light or dark.");
   }
@@ -258,8 +258,8 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
     }
     myPreferences.timezone = timezone;
   }
-  if (theme !== undefined) myPreferences.theme = theme;
-  if (density !== undefined) myPreferences.density = density;
+  if (theme === "system" || theme === "light" || theme === "dark") myPreferences.theme = theme;
+  if (density === "comfortable" || density === "compact") myPreferences.density = density;
   return myPreferences;
 }
 
