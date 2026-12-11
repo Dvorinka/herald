@@ -388,12 +388,14 @@ events:
 - **SES over SNS** — `POST /feedback/ses` is the HTTPS subscription target
   for the SES event topic (`HERALD_SES_SNS_TOPIC_ARN` names the accepted
   topic). It takes no API key: SNS `SignatureVersion` 1 and 2 signatures
-  are verified against the certificate at `SigningCertURL`, only
-  `*.amazonaws.com` hosts are fetched, and `SubscriptionConfirmation`
-  messages are confirmed automatically. SES `Delivery`, `Bounce` and
-  `Complaint` notifications map onto the events above; the email is matched
-  by the RFC `Message-ID` in `mail.commonHeaders` (which herald sets to the
-  email id), falling back to the provider message id.
+  are verified against the certificate at `SigningCertURL`, only PEM URLs
+  on the regional SNS hosts (`sns.<region>.amazonaws.com`, or
+  `.amazonaws.com.cn` in China) are fetched, and `SubscriptionConfirmation`
+  messages are confirmed automatically. SES
+  `Delivery`, `Bounce` and `Complaint` notifications map onto the events
+  above; the email is matched by the RFC `Message-ID` in
+  `mail.commonHeaders` (which herald sets to the email id), falling back to
+  the provider message id.
 - **DSNs through inbound** — a `multipart/report; report-type=delivery-status`
   message accepted by any inbound source is parsed for `Final-Recipient`,
   `Action`, `Status` and `Diagnostic-Code`, and the original `Message-ID`
