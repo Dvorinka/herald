@@ -866,7 +866,6 @@ client.
 |---|---|---|
 | List filters beyond v0.1 | `GET /v1/emails?from=&domain=` (v0.1 already has `status`, `to`, `tag`, `q`, `after`, `before`; the same family is still needed for `/v1/inbound`) | Lists, palette, overview links |
 | Events of one subject | `GET /v1/events?subject_id=em_…` | Timelines |
-| Event stream (SSE) | `GET /v1/events/stream`; the Event log screen reads `GET /v1/events` | Event log live tail, live lists |
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
 | Cancel scheduled email | `POST /v1/emails/:id/cancel` | Email detail |
 | Inbound detail | `GET /v1/inbound/:id` (parsed metadata, MIME tree, auth results) | Inbound detail |
@@ -874,8 +873,6 @@ client.
 | Attachments | `GET /v1/inbound/:id/attachments/:attachment_id` | Attachments tab |
 | Ingest tokens | `GET/POST/DELETE /v1/ingest-tokens` | API keys screen |
 | Webhook endpoint detail and edit | `GET/PATCH /v1/webhook-endpoints/:id` | Webhooks |
-| Deliveries | `GET /v1/webhook-endpoints/:id/deliveries`, `GET /v1/webhook-deliveries/:id` | Delivery log, inspector |
-| Replay | `POST /v1/webhook-deliveries/:id/replay`, `POST /v1/webhook-endpoints/:id/replay` with `{after, before, status}` | Webhooks |
 | Rotate secret | `POST /v1/webhook-endpoints/:id/rotate-secret` | Webhooks |
 | DNS check results | `GET /v1/domains/:id/records` returning `found` values and per-record state | Domains, onboarding |
 | Domain edit | `PATCH /v1/domains/:id` (delete shipped in v0.2 as `DELETE /v1/domains/:id`) | Domains |

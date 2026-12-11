@@ -93,6 +93,10 @@ func parseRecipientsHeader(v string) []string {
 	return out
 }
 
+// acceptInbound is push transport v0.1, authenticated by an inbound-scope
+// API key. Push sources managed over the API (see inbound_sources.go) share
+// the same accept path with their own token; both name their source in the
+// stored message and its events.
 // pusherKeyID is the api_keys row id behind this push, or "" for a
 // dashboard session (whose synthetic key id is not a key row) — session
 // pushes store no API-key identity.
@@ -117,6 +121,12 @@ func pusherIP(c *gin.Context) string {
 // acceptInbound is push transport v0.1. Its important property is invisible:
 // inbound.Accept commits raw before this handler is allowed to answer 202.
 func (h *handlers) acceptInbound(c *gin.Context) {
+	h.acceptInboundRaw(c, keyOf(c).ProjectID, "push")
+}
+
+// acceptInboundRaw's important property is invisible: inbound.Accept
+// commits raw before this handler is allowed to answer 202.
+func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 	var raw []byte
 	var recipients []string
 	ct := c.ContentType()
@@ -166,14 +176,14 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	m, duplicate, err := inbound.AcceptPushed(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw, pusherKeyID(c), pusherIP(c))
+	m, duplicate, err := inbound.AcceptPushed(c.Request.Context(), h.store, projectID, source, recipients, raw, pusherKeyID(c), pusherIP(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")
 		return
 	}
 	if !duplicate {
-		h.processDSN(c.Request.Context(), keyOf(c).ProjectID, recipients, raw)
+		h.processDSN(c.Request.Context(), projectID, recipients, raw)
 	}
 	out := gin.H{"id": m.ID, "duplicate": duplicate}
 	if m.DuplicateOf != nil {
@@ -351,7 +361,7 @@ func (h *handlers) bulkReprocessInbound(c *gin.Context) {
 }
 
 func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/inbound", need(apikey.Inbound), h.acceptInbound)
+	v1.POST("/inbound", need(apikey.Inbound), needLiveKey(), h.acceptInbound)
 	v1.GET("/inbound", need(apikey.Read), h.listInbound)
 	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
 	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)

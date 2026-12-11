@@ -364,6 +364,19 @@ func needWith(s apikey.Scope, failFn failFunc) gin.HandlerFunc {
 	}
 }
 
+// needLiveKey stops test-mode keys from actions that must move real mail or
+// mint real credentials: managing API keys and pushing inbound mail. A
+// sandbox credential must never be able to escalate itself into a live one.
+func needLiveKey() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if apikey.Mode(keyOf(c).Mode) == apikey.Test {
+			fail(c, http.StatusForbidden, "test_mode_forbidden", "A test-mode key cannot do this; use a live key.")
+			return
+		}
+		c.Next()
+	}
+}
+
 // keyOf is the authenticated key: its ProjectID scopes every query.
 func keyOf(c *gin.Context) store.APIKey {
 	k, _ := c.Get(ctxKey)

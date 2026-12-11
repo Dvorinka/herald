@@ -13,6 +13,80 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
+test("create, edit and delete a provider; an in-use provider refuses to delete", async ({ page }) => {
+  const name = `E2E relay ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers`);
+  await expect(page.getByTestId("providers-table")).toContainText("Local relay");
+
+  // The seeded SES provider is selected by mail.acme.test, so deleting it is refused.
+  await page.getByTestId("delete-pv_7SesAcme01xY").click();
+  await page.getByTestId("confirm-delete-provider").click();
+  await expect(page.getByTestId("delete-provider-dialog").getByRole("alert")).toContainText("provider_in_use");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByTestId("open-create-provider").click();
+  await page.getByTestId("provider-name").fill(name);
+  await page.getByRole("button", { name: "SMTP", exact: true }).click();
+  await page.getByTestId("provider-host").fill("relay-e2e.example.net");
+  await page.getByTestId("provider-port").fill("2525");
+  await page.getByTestId("provider-username").fill("e2e-user");
+  await page.getByTestId("provider-password").fill("e2e-secret");
+  await page.getByTestId("create-provider-submit").click();
+  const row = page.getByTestId("provider-row").filter({ hasText: name });
+  await expect(row).toContainText("relay-e2e.example.net:2525 (starttls)");
+  await expect(row).toContainText("Set");
+
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.getByTestId("provider-host").fill("relay-e2e2.example.net");
+  await page.getByTestId("save-provider-submit").click();
+  await expect(row).toContainText("relay-e2e2.example.net:2525");
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-provider").click();
+  await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
+});
+
+test("create, rotate and delete a push inbound source from the Inbound tab", async ({ page }) => {
+  const name = `E2E push ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers?tab=inbound`);
+  await expect(page.getByTestId("inbound-sources-table")).toContainText("Cloudflare Worker push");
+
+  await page.getByTestId("open-create-inbound-source").click();
+  await page.getByTestId("inbound-source-name").fill(name);
+  await page.getByTestId("create-inbound-source-submit").click();
+
+  // A push source's token is shown once, in a dialog that stays until dismissed.
+  const tokenDialog = page.getByTestId("inbound-token-dialog");
+  await expect(tokenDialog).toBeVisible();
+  await expect(page.getByTestId("inbound-token-value")).toContainText("ins_");
+  await page.getByTestId("inbound-token-done").click();
+
+  const row = page.getByTestId("inbound-source-row").filter({ hasText: name });
+  await expect(row).toContainText("PUSH");
+  await expect(row).toContainText("Whole project");
+
+  await row.getByRole("button", { name: /Rotate token/ }).click();
+  await expect(page.getByTestId("inbound-token-dialog")).toBeVisible();
+  await expect(page.getByTestId("inbound-token-value")).toContainText("ins_");
+  await page.getByTestId("inbound-token-done").click();
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-inbound-source").click();
+  await expect(page.getByTestId("inbound-source-row").filter({ hasText: name })).toHaveCount(0);
+});
+
+test("a domain selects and clears its provider row", async ({ page }) => {
+  // acme.test is touched by no other test; mail.acme.test keeps its SES row so
+  // the provider test above stays deterministic under fullyParallel mock sharing.
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").getByText("acme.test", { exact: true }).click();
+  await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
+  await page.getByTestId("domain-provider-select").selectOption("pv_3SmtpRelay9Qw");
+  await expect(page.getByTestId("domain-provider")).toContainText("Local relay");
+  await page.getByTestId("domain-provider-select").selectOption("");
+  await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
+});
+
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
   await page.goto(`${P}/emails`);
   await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
@@ -314,6 +388,26 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByRole("button", { name: "Close", exact: true }).first().click();
   await expect(json).toBeHidden();
 
+  // The live tail streams: a send made after connecting appears in the
+  // list with no reload and no poll (the query only refetches on frames).
+  // The Emails facet keeps the first page free of other workers' events.
+  const streamed = page.waitForResponse((r) => r.url().includes("/v1/events/stream"));
+  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await streamed;
+  await expect(live).toContainText("Live tail on");
+  const sentId = await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "live tail probe", html: "<p>live</p>" }),
+    });
+    // SAFETY: POST /v1/emails answers {id, status}; only the id is read.
+    const body = (await res.json()) as { id: string };
+    return body.id;
+  }, P.split("/")[2] ?? "");
+  await expect(table.locator("tbody tr", { hasText: sentId }).first()).toContainText(/email\.(queued|attempted|sent)/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await page.getByTestId("event-subject").fill("in_5Tg8wQ2nHk3c");
   await page.getByTestId("event-subject").press("Enter");
   await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);
@@ -326,6 +420,82 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("by API key Billing app");
   await table.locator("tbody tr").first().getByRole("button", { name: "Inspect" }).click();
   await expect(page.getByTestId("event-json")).toContainText("Billing app");
+});
+
+test("event log inspector links to the deliveries an event caused", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  await table.locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const deliveries = page.getByTestId("event-deliveries");
+  await expect(deliveries).toBeVisible();
+  await expect(deliveries).toContainText("Billing app");
+  const link = deliveries.getByRole("link").first();
+  await expect(link).toHaveAttribute("href", /\/webhooks\/we_4kP9sLm2Qx7v\?d=wd_/);
+  await link.click();
+  const inspector = page.getByTestId("inspector");
+  await expect(inspector).toBeVisible();
+  await expect(inspector).toContainText("email.bounced");
+});
+
+test("webhooks screen fetches a delivery outside the loaded list by id", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  await table.locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const link = page.getByTestId("event-deliveries").getByRole("link").first();
+  const href = await link.getAttribute("href");
+  // SAFETY: the inspector link is /p/<project>/webhooks/<endpoint>?d=<delivery>; only its two ids are read.
+  const m = /\/webhooks\/([\w-]+)\?d=([\w-]+)$/.exec(href ?? "");
+  expect(m, href ?? "missing inspector link").not.toBeNull();
+  const endpointId = m?.[1] ?? "";
+  const deliveryId = m?.[2] ?? "";
+  // Simulate the delivery sitting beyond the screen's newest-200 list: the
+  // list response drops it, so only the by-id fetch can select it.
+  await page.route(`**/v1/webhook-endpoints/${endpointId}/deliveries*`, async (route) => {
+    const res = await route.fetch();
+    // SAFETY: the mock list answers {data, next_cursor}; only the ids are read to drop the pinned row.
+    const body = (await res.json()) as { data: { id: string }[]; next_cursor: string | null };
+    await route.fulfill({
+      json: { data: body.data.filter((d) => d.id !== deliveryId), next_cursor: body.next_cursor },
+    });
+  });
+  const fetched = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().includes(`/v1/webhook-deliveries/${deliveryId}`),
+  );
+  await link.click();
+  await fetched;
+  const inspector = page.getByTestId("inspector");
+  await expect(inspector).toBeVisible();
+  await expect(inspector).toContainText("email.bounced");
+  // The pinned delivery was delivered on its first attempt; the fallback
+  // first row (a retrying billing delivery) never says this.
+  await expect(inspector).toContainText("Delivered on attempt 1");
+});
+
+test("bulk replay previews the match count, then replays by status", async ({ page }) => {
+  const name = `Bulk replay probe ${Date.now()}`;
+  await page.goto(`${P}/webhooks`);
+  await page.getByTestId("new-endpoint").click();
+  await page.getByTestId("endpoint-url").fill("https://hooks.example.com/bulk-replay");
+  await page.getByTestId("endpoint-description").fill(name);
+  await page.getByTestId("endpoint-save").click();
+  await expect(page.getByText("Endpoint created")).toBeVisible();
+  await page.getByTestId("endpoint-chip").filter({ hasText: name }).click();
+  await page.getByTestId("send-test-event").click();
+  const inspector = page.getByTestId("inspector");
+  await expect(inspector).toContainText("webhook.test");
+  await expect(inspector).toContainText("Delivered on attempt 1");
+
+  await page.getByTestId("replay-bulk").click();
+  await expect(page.getByTestId("bulk-replay-preview")).toContainText("No deliveries match.");
+  await page.getByTestId("bulk-replay-status").selectOption("delivered");
+  await expect(page.getByTestId("bulk-replay-preview")).toContainText("1 delivery matches");
+  // The preview is a dry run: the delivery is still delivered, not pending again.
+  await expect(inspector).toContainText("Delivered on attempt 1");
+  await page.getByTestId("bulk-replay-confirm").click();
+  await expect(page.getByText("Replayed 1 delivery")).toBeVisible();
+  await expect(inspector).toContainText(/Attempt 2 at/);
 });
 
 test("settings: retention saves against the API and sticks", async ({ page }) => {
@@ -382,4 +552,89 @@ test("email detail shows the Sending step, a late-event note, all fields and the
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
   await page.getByTestId("remote-images-toggle").click();
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src https:/);
+});
+
+test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await expect(page.getByTestId("inbound-live")).toHaveText("Live");
+  const table = page.getByTestId("inbound-table");
+  await expect(table).toBeVisible();
+  const before = await table.locator("tbody tr").count();
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/inbound", {
+      method: "POST",
+      headers: { "Content-Type": "message/rfc822", "Herald-Project": project, "X-Herald-Rcpt-To": "billing@in.acme.test" },
+      body: "From: Pat <pat@example.net>\r\nTo: billing@in.acme.test\r\nSubject: arrivals probe inbound\r\n\r\nhello\r\n",
+    });
+    if (!res.ok) throw new Error(`inbound push: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  const bar = page.getByTestId("show-new-inbound");
+  await expect(bar).toContainText(/new messages?/, { timeout: 15_000 });
+  await expect(table.locator("tbody tr")).toHaveCount(before);
+  await expect(table).not.toContainText("arrivals probe inbound");
+  await bar.click();
+  await expect(table.locator("tbody tr")).toHaveCount(before + 1);
+  await expect(table).toContainText("arrivals probe inbound");
+});
+
+test("email arrivals wait behind the bar until clicked", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.getByTestId("emails-live")).toHaveText("Live");
+  const table = page.getByTestId("emails-table");
+  await expect(table).toBeVisible();
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "arrivals probe email", html: "<p>live</p>" }),
+    });
+    if (!res.ok) throw new Error(`email send: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  const bar = page.getByTestId("show-new");
+  await expect(bar).toContainText(/new emails?/, { timeout: 15_000 });
+  await expect(table).not.toContainText("arrivals probe email");
+  await bar.click();
+  // No exact row count: parallel tests send mail into the same mock store.
+  await expect(table).toContainText("arrivals probe email");
+  await expect(page.getByTestId("show-new")).toBeHidden();
+});
+
+test("an open email detail follows its timeline live", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  const id = await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "detail probe email", html: "<p>live</p>" }),
+    });
+    if (!res.ok) throw new Error(`email send: ${res.status}`);
+    // SAFETY: the mock answers POST /v1/emails with the created email row, whose id is a string.
+    const body: { id: string } = (await res.json()) as { id: string };
+    return body.id;
+  }, P.split("/")[2] ?? "");
+  await page.goto(`${P}/emails/${id}`);
+  await expect(page.getByTestId("email-live")).toHaveText("Live");
+  const pill = page.locator(".eyebrow-st .pill");
+  // The mock settles queued -> sent -> delivered seconds after the send; the
+  // open detail must follow to Delivered without a reload or manual refresh.
+  await expect(pill).toContainText("Delivered", { timeout: 15_000 });
+  await expect(page.getByTestId("timeline")).toContainText("Handed to the provider", { timeout: 15_000 });
+});
+
+test("an open inbound detail gains reprocess events live", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.getByTestId("inbound-detail-live")).toHaveText("Live");
+  await page.getByTestId("tab-events").click();
+  const timeline = page.getByTestId("timeline");
+  await expect(timeline).toBeVisible();
+  // Reprocess over the API directly (no button, so no local invalidation):
+  // only the stream tail can bring the new event onto the open page.
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/inbound/in_5Tg8wQ2nHk3c/reprocess", {
+      method: "POST",
+      headers: { "Herald-Project": project },
+    });
+    if (!res.ok) throw new Error(`reprocess: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  await expect(timeline).toContainText("Reprocessed:", { timeout: 15_000 });
 });

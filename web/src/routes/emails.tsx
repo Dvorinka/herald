@@ -4,11 +4,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEmailPulse, useEmails, useStats } from "@/api/queries";
+import { useEmailPulse, useEmails, useLiveArrivals, useStats } from "@/api/queries";
 import { TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark, Pennant } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { splitArrivals } from "@/lib/arrivals";
 import { formatHour, formatNumber, formatRelative } from "@/lib/format";
 import type { Tincture } from "@/lib/status";
 import { useNow } from "@/lib/now";
@@ -65,6 +66,7 @@ export default function Emails() {
   const [draft, setDraft] = useState(q);
   const search = useRef<HTMLInputElement>(null);
   const emails = useEmails({ status, q });
+  const streamState = useLiveArrivals("emails");
   const now = useNow(60_000);
   const rows = useMemo(() => emails.data?.pages.flatMap((p) => p.data) ?? [], [emails.data]);
 
@@ -80,8 +82,8 @@ export default function Emails() {
     setSel(0);
   }
   if (since === null && rows[0] && !emails.isPlaceholderData) setSince(rows[0].created_at);
-  const fresh = since ? rows.filter((r) => r.created_at > since).length : 0;
-  const shown = since ? rows.filter((r) => r.created_at <= since) : rows;
+  const { fresh: freshRows, shown } = splitArrivals(rows, (r) => r.created_at, since);
+  const fresh = freshRows.length;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -144,7 +146,7 @@ export default function Emails() {
           />
           <Kbd>/</Kbd>
         </form>
-        <div className="facets basis-full" role="group" aria-label="Status">
+        <div className="facets" role="group" aria-label="Status">
           {FACETS.map((f) => (
             <button key={f.label} type="button" className="chip" aria-pressed={(status ?? "") === f.value} onClick={() => setFilter("status", f.value)}>
               {f.value && <Mark status={f.value} label="" />}
@@ -152,6 +154,7 @@ export default function Emails() {
             </button>
           ))}
         </div>
+        <LiveIndicator state={streamState} testId="emails-live" />
       </div>
 
       {fresh > 0 && (

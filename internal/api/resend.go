@@ -158,7 +158,7 @@ func (h *handlers) resendSendEmail(c *gin.Context) {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	e, _, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, in, c.GetHeader("Idempotency-Key"), actorOf(c))
+	e, _, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, in, c.GetHeader("Idempotency-Key"), actorOf(c))
 	if rerr != nil {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
@@ -205,7 +205,7 @@ func (h *handlers) resendSendBatch(c *gin.Context) {
 		if idemKey != "" {
 			key = batchIdemKey(idemKey, i)
 		}
-		e, _, rerr := h.queueEmail(ctx, projectID, in, key, actorOf(c))
+		e, _, rerr := h.queueEmail(ctx, projectID, keyOf(c).Mode, in, key, actorOf(c))
 		if rerr != nil {
 			resendFail(c, rerr.status, rerr.code, rerr.msg)
 			return
@@ -587,7 +587,7 @@ func (h *handlers) resendCreateAPIKey(c *gin.Context) {
 		resendFail(c, http.StatusBadRequest, "invalid_request", "permission must be full_access or sending_access.")
 		return
 	}
-	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, name, scopes)
+	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, name, scopes, apikey.Live)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "resend create api key", "error", err)
 		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the API key. Try again shortly.")

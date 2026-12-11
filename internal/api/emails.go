@@ -233,6 +233,13 @@ func canonicalBody(in sendEmailRequest) []byte {
 	return b
 }
 
+func emailMode(e store.Email) string {
+	if e.Mode == "" {
+		return string(apikey.Live)
+	}
+	return e.Mode
+}
+
 func emailSummary(e store.Email) gin.H {
 	to := []string{}
 	for _, r := range e.Recipients {
@@ -241,7 +248,7 @@ func emailSummary(e store.Email) gin.H {
 		}
 	}
 	return gin.H{
-		"id": e.ID, "status": e.Status, "from": e.Sender, "to": to, "subject": e.Subject,
+		"id": e.ID, "status": e.Status, "mode": emailMode(e), "from": e.Sender, "to": to, "subject": e.Subject,
 		"tags": e.Tags, "created_at": e.CreatedAt, "last_event_at": e.LastEventAt,
 	}
 }
@@ -427,7 +434,7 @@ func actorOf(c *gin.Context) store.EventActor {
 // with Variables; the hash and the idempotency pre-check run on the
 // client's fields before rendering, so a replay never depends on the
 // template still existing.
-func (h *handlers) queueEmail(ctx context.Context, projectID string, req sendEmailRequest, idemKey string, actor store.EventActor) (store.Email, bool, *requestError) {
+func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string, req sendEmailRequest, idemKey string, actor store.EventActor) (store.Email, bool, *requestError) {
 	if rerr := normalizeEmailRequest(&req); rerr != nil {
 		return store.Email{}, false, rerr
 	}
@@ -500,7 +507,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, req sendEma
 	dropped := hits
 	req.To, req.CC, req.BCC = without(req.To), without(req.CC), without(req.BCC)
 	e, duplicate, err := h.store.CreateEmail(ctx, store.CreateEmailInput{
-		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
+		ProjectID: projectID, Mode: mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
 		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, APIKeyID: actor.APIKeyID, ActorUserID: actor.UserID,
@@ -527,7 +534,7 @@ func (h *handlers) sendEmail(c *gin.Context) {
 // queueAndRespond runs the shared send path and writes the /v1 response:
 // POST /v1/emails and template test-sends both land here.
 func (h *handlers) queueAndRespond(c *gin.Context, req sendEmailRequest, idemKey string) {
-	e, duplicate, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, req, idemKey, actorOf(c))
+	e, duplicate, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, req, idemKey, actorOf(c))
 	if rerr != nil {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
@@ -536,7 +543,7 @@ func (h *handlers) queueAndRespond(c *gin.Context, req sendEmailRequest, idemKey
 	if duplicate {
 		status = http.StatusOK
 	}
-	c.JSON(status, gin.H{"id": e.ID, "status": e.Status})
+	c.JSON(status, gin.H{"id": e.ID, "status": e.Status, "mode": emailMode(e)})
 }
 
 func dropSuppressed(values []string, hits map[string]store.Suppression) []string {
@@ -625,7 +632,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		}
 		pending = append(pending, i)
 		inputs = append(inputs, store.CreateEmailInput{
-			ProjectID: projectID, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
+			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
 			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:], APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
 		})
@@ -711,6 +718,13 @@ func parseCreatedBound(raw string) (time.Time, error) {
 func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 	filter := store.EmailFilter{
 		Status: c.Query("status"), Q: c.Query("q"), Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
+	if raw, present := c.GetQuery("mode"); present {
+		if raw != string(apikey.Live) && raw != string(apikey.Test) {
+			fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+			return filter, false
+		}
+		filter.Mode = raw
 	}
 	if raw, present := c.GetQuery("tag"); present {
 		key, value, ok := strings.Cut(raw, "=")
