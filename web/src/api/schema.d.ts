@@ -499,6 +499,182 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resend/emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List emails (Resend shape)
+         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is accepted for SDK compatibility but rejected with `400 unsupported_option` because herald pages forward only.
+         */
+        get: operations["resendListEmails"];
+        put?: never;
+        /**
+         * Send an email (Resend shape)
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped.
+         */
+        post: operations["resendSendEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send up to 100 emails at once (Resend shape)
+         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2 slice; until it lands this endpoint accepts each message through the same path as `POST /resend/emails`.
+         */
+        post: operations["resendSendBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/{email_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one email (Resend shape)
+         * @description Resend's `GET /emails/{email_id}`. Requires the `read` scope. `last_event` is herald's status mapped onto Resend's event names; `message_id` is the RFC 5322 Message-ID header when known.
+         */
+        get: operations["resendGetEmail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List domains (Resend shape)
+         * @description Resend's `GET /domains`. Requires the `read` scope. Herald's domain list is not paginated, so `has_more` is always false and `after` / `before` are ignored.
+         */
+        get: operations["resendListDomains"];
+        put?: never;
+        /**
+         * Add a sending domain (Resend shape)
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`, and `capabilities.receiving` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         */
+        post: operations["resendCreateDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/domains/{domain_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one domain with its DNS records (Resend shape)
+         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities.receiving` is always `disabled` in v0.2.
+         */
+        get: operations["resendGetDomain"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a domain (Resend shape)
+         * @description Resend's `DELETE /domains/{domain_id}`. Requires the `admin` scope. Removes the domain and its DNS/key material from the project.
+         */
+        delete: operations["resendDeleteDomain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/domains/{domain_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a domain's DNS records now (Resend shape)
+         * @description Resend's `POST /domains/{domain_id}/verify`. Requires the `admin` scope. Runs the same live DNS check as `POST /v1/domains/{id}/verify` and returns the domain with refreshed record statuses.
+         */
+        post: operations["resendVerifyDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List API keys (Resend shape)
+         * @description Resend's `GET /api-keys`. Requires the `admin` scope. Key material is never returned; `has_more` is always false because herald's key list is not paginated.
+         */
+        get: operations["resendListApiKeys"];
+        put?: never;
+        /**
+         * Create an API key (Resend shape)
+         * @description Resend's `POST /api-keys`. Requires the `admin` scope. `permission` maps onto herald scopes: `full_access` grants `send`/`read`/`inbound`/`admin`, `sending_access` grants `send` only. `domain_id` is rejected with `422 unsupported_option` — herald keys are project-scoped, not domain-scoped. The plaintext `hk_` token is returned once as `token`.
+         */
+        post: operations["resendCreateApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/api-keys/{api_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an API key (Resend shape)
+         * @description Resend's `DELETE /api-keys/{api_key_id}`. Requires the `admin` scope. Revokes rather than deletes; the audit row is kept and the key making the request cannot revoke itself, same as `DELETE /v1/api-keys/{id}`.
+         */
+        delete: operations["resendDeleteApiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -947,6 +1123,248 @@ export interface components {
             data: components["schemas"]["WebhookDelivery"][];
             next_cursor: string | null;
         };
+        ResendError: {
+            /** @description Mirrors the HTTP status */
+            statusCode: number;
+            /** @description Herald's stable error code (for example `not_found`, `unsupported_option`, `invalid_credentials`). */
+            name: string;
+            message: string;
+        };
+        ResendTag: {
+            name: string;
+            value: string;
+        };
+        /** @description One address or a list of them, as Resend accepts. */
+        ResendAddressList: string | string[];
+        ResendSendEmailRequest: {
+            /** @description Sender as `email` or `Name <email>`. */
+            from: string;
+            to: components["schemas"]["ResendAddressList"];
+            subject: string;
+            bcc?: components["schemas"]["ResendAddressList"];
+            cc?: components["schemas"]["ResendAddressList"];
+            /** @description Herald stores one reply-to address; a list of more than one is `422 unsupported_option`. */
+            reply_to?: components["schemas"]["ResendAddressList"];
+            html?: string;
+            text?: string;
+            /** @description Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice. */
+            template?: Record<string, never>;
+            headers?: components["schemas"]["Headers"];
+            /**
+             * Format: date-time
+             * @description ISO 8601 instant; maps to herald's `scheduled_at`.
+             */
+            scheduled_at?: string;
+            /** @description Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice. */
+            attachments?: Record<string, never>[];
+            /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
+            tags?: components["schemas"]["ResendTag"][];
+            /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
+            topic_id?: string;
+        };
+        ResendSendEmailResponse: {
+            id: string;
+        };
+        ResendBatchResponse: {
+            data: {
+                id: string;
+            }[];
+        };
+        /**
+         * @description Herald's status mapped onto Resend's event names. `clicked`/`opened` never occur in v0.2 (no tracking); `sending` maps to `queued`, `delayed` to `delivery_delayed`.
+         * @enum {string}
+         */
+        ResendLastEvent: "bounced" | "canceled" | "clicked" | "complained" | "delivered" | "delivery_delayed" | "failed" | "opened" | "queued" | "scheduled" | "sent" | "suppressed";
+        ResendEmail: {
+            /** @enum {string} */
+            object: "email";
+            id: string;
+            /** @description The RFC 5322 Message-ID header, when the provider reported one. */
+            message_id?: string | null;
+            to: string[];
+            from: string;
+            /** Format: date-time */
+            created_at: string;
+            subject: string;
+            html?: string | null;
+            text?: string | null;
+            bcc?: string[] | null;
+            cc?: string[] | null;
+            reply_to?: string[] | null;
+            last_event: components["schemas"]["ResendLastEvent"];
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            tags?: components["schemas"]["ResendTag"][];
+        };
+        ResendListEmailsItem: {
+            id: string;
+            message_id?: string | null;
+            to: string[];
+            from: string;
+            /** Format: date-time */
+            created_at: string;
+            subject: string;
+            bcc?: string[] | null;
+            cc?: string[] | null;
+            reply_to?: string[] | null;
+            last_event: components["schemas"]["ResendLastEvent"];
+            /** Format: date-time */
+            scheduled_at?: string | null;
+        };
+        ResendEmailList: {
+            /** @enum {string} */
+            object: "list";
+            /** @description True when another page exists; pass the last item's `id` as `after`, as Resend SDKs do. */
+            has_more: boolean;
+            data: components["schemas"]["ResendListEmailsItem"][];
+        };
+        /**
+         * @description Herald's pending/verified/failing mapped onto Resend's status names.
+         * @enum {string}
+         */
+        ResendDomainStatus: "pending" | "verified" | "failed" | "not_started" | "partially_verified" | "partially_failed";
+        ResendDomainRecord: {
+            /**
+             * @description Resend's five record kinds plus `DMARC`, a herald extension — Resend has no DMARC record type and lists the DMARC suggestion only in prose.
+             * @enum {string}
+             */
+            record: "SPF" | "DKIM" | "Receiving" | "Tracking" | "TrackingCAA" | "DMARC";
+            /** @description The DNS host to create the record at */
+            name: string;
+            /** @enum {string} */
+            type: "MX" | "TXT" | "CNAME" | "CAA";
+            /** @description `Auto` — herald does not prescribe a TTL */
+            ttl: string;
+            /**
+             * @description Herald's found/missing/mismatch mapped onto Resend's record states.
+             * @enum {string}
+             */
+            status: "pending" | "verified" | "failed" | "temporary_failure" | "not_started";
+            value: string;
+            /** @description MX preference when applicable */
+            priority?: number;
+        };
+        ResendDomainCapabilities: {
+            /** @enum {string} */
+            sending: "enabled" | "disabled";
+            /**
+             * @description Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+             * @enum {string}
+             */
+            receiving: "enabled" | "disabled";
+        };
+        ResendDomain: {
+            /** @enum {string} */
+            object: "domain";
+            id: string;
+            name: string;
+            status: components["schemas"]["ResendDomainStatus"];
+            /** Format: date-time */
+            created_at: string;
+            /** @description The provider region */
+            region?: string | null;
+            capabilities: components["schemas"]["ResendDomainCapabilities"];
+            /** @description Present on get/create/verify responses. */
+            records?: components["schemas"]["ResendDomainRecord"][];
+            /** @description Always false in v0.2 */
+            open_tracking?: boolean;
+            /** @description Always false in v0.2 */
+            click_tracking?: boolean;
+            tracking_subdomain?: string | null;
+        };
+        ResendListDomainsItem: {
+            id: string;
+            name: string;
+            status: components["schemas"]["ResendDomainStatus"];
+            /** Format: date-time */
+            created_at: string;
+            region?: string | null;
+            open_tracking?: boolean;
+            click_tracking?: boolean;
+            capabilities: components["schemas"]["ResendDomainCapabilities"];
+        };
+        ResendDomainList: {
+            /** @enum {string} */
+            object: "list";
+            /** @enum {boolean} */
+            has_more: false;
+            data: components["schemas"]["ResendListDomainsItem"][];
+        };
+        ResendCreateDomainRequest: {
+            name: string;
+            /**
+             * @description Stored on the domain for setup instructions; the instance's configured provider region governs sending. Ignored on SMTP instances.
+             * @enum {string}
+             */
+            region?: "us-east-1" | "eu-west-1" | "sa-east-1" | "ap-northeast-1";
+            /** @description Accepted only when absent; any value is `422 unsupported_option`. */
+            custom_return_path?: string;
+            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            open_tracking?: boolean;
+            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            click_tracking?: boolean;
+            /**
+             * @description Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
+             * @enum {string}
+             */
+            tls?: "opportunistic" | "enforced";
+            /** @description Accepted only with `sending` enabled and `receiving` disabled (the v0.2 defaults); anything else is `422 unsupported_option`. */
+            capabilities?: {
+                /** @enum {string} */
+                sending?: "enabled" | "disabled";
+                /** @enum {string} */
+                receiving?: "enabled" | "disabled";
+            };
+            /** @description Accepted only when absent; any value is `422 unsupported_option`. */
+            tracking_subdomain?: string;
+        };
+        ResendDeleteResponse: {
+            /** @enum {string} */
+            object: "domain";
+            id: string;
+            /** @enum {boolean} */
+            deleted: true;
+        };
+        ResendApiKey: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+        };
+        ResendApiKeyList: {
+            /** @enum {string} */
+            object: "list";
+            /** @enum {boolean} */
+            has_more: false;
+            data: components["schemas"]["ResendApiKey"][];
+        };
+        ResendCreateApiKeyRequest: {
+            name: string;
+            /**
+             * @description `full_access` maps to all herald scopes; `sending_access` maps to `send` only.
+             * @default full_access
+             * @enum {string}
+             */
+            permission: "full_access" | "sending_access";
+            /** @description Rejected with `422 unsupported_option`; herald keys are project-scoped. */
+            domain_id?: string;
+        };
+        ResendCreateApiKeyResponse: {
+            /** @enum {string} */
+            object: "api_key";
+            id: string;
+            /** @description The plaintext `hk_` key, shown only in this response. */
+            token: string;
+        };
+        ResendDeleteApiKeyResponse: {
+            /** @enum {string} */
+            object: "api_key";
+            id: string;
+            /** @enum {boolean} */
+            deleted: true;
+        };
     };
     responses: {
         /** @description Error */
@@ -956,6 +1374,15 @@ export interface components {
             };
             content: {
                 "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Error in Resend's shape; `name` is herald's stable error code. */
+        ResendError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ResendError"];
             };
         };
     };
@@ -968,6 +1395,12 @@ export interface components {
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
         Cursor: string;
+        /** @description Resend's page size. Herald pages are capped at 200 rows. */
+        ResendLimit: number;
+        /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+        ResendAfter: string;
+        /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+        ResendBefore: string;
     };
     requestBodies: never;
     headers: never;
@@ -1953,6 +2386,311 @@ export interface operations {
                 content?: never;
             };
             default: components["responses"]["Error"];
+        };
+    };
+    resendListEmails: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendEmailList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendSendEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Resend accepts up to 256 characters; herald enforces its own 255-character limit and canonical-payload comparison. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendSendEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted; returns the queued email id as Resend does. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendSendEmailResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendSendBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Same semantics as `POST /resend/emails`. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendSendEmailRequest"][];
+            };
+        };
+        responses: {
+            /** @description OK; one id per message, in request order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendBatchResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendEmail"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListDomains: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomainList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description Created, with the DNS records to publish. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomain"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomain"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendVerifyDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The domain and its records after the check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomain"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListApiKeys: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendApiKeyList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateApiKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `token` is shown only in this response. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendCreateApiKeyResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                api_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDeleteApiKeyResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
         };
     };
 }
