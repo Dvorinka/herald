@@ -39,6 +39,7 @@ type Deps struct {
 	WebFS               fs.FS
 	SESTopicARN         string
 	SoftBounceThreshold int
+	BounceDomain        string
 	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
 	// certificate fetches and subscription confirmation; tests inject a fake.
 	FeedbackHTTPClient *http.Client
@@ -73,6 +74,7 @@ type handlers struct {
 	throttle            *loginThrottle
 	sesTopicARN         string
 	softBounceThreshold int
+	bounceDomain        string
 	feedbackClient      *http.Client
 	secureCookies       bool
 	version             string
@@ -125,7 +127,7 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
