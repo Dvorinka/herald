@@ -1,0 +1,31 @@
+# Fly.io deployment. See docs/deploy.md.
+# Secrets are set with `fly secrets set`, never committed:
+#   HERALD_DATABASE_URL, HERALD_SECRET_KEY, provider credentials.
+app = "herald"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  HERALD_ADDR = ":8080"
+  HERALD_LOG_LEVEL = "info"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+  processes = ["app"]
+
+[[http_service.checks]]
+  grace_period = "10s"
+  interval = "15s"
+  method = "GET"
+  path = "/healthz"
+  protocol = "http"
+  timeout = "2s"
+
+[deploy]
+  release_command = "herald migrate up"
