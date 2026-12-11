@@ -356,6 +356,9 @@ func (s *Store) GetInbound(ctx context.Context, projectID, messageID string) (In
 	return m, nil
 }
 
+// ErrRawExpired reports a message whose raw body the retention sweeper nulled.
+var ErrRawExpired = errors.New("raw expired")
+
 func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) ([]byte, error) {
 	var raw []byte
 	var blobKey *string
@@ -380,6 +383,9 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 			return nil, fmt.Errorf("read inbound raw object: sha256 mismatch for %s", *blobKey)
 		}
 		return data, nil
+	}
+	if raw == nil {
+		return nil, ErrRawExpired
 	}
 	return raw, nil
 }

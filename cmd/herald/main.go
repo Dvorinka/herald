@@ -36,6 +36,7 @@ import (
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
+	"github.com/Dvorinka/herald/internal/retention"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smtpd"
 	"github.com/Dvorinka/herald/internal/store"
@@ -127,7 +128,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	case "migrate":
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
-		return initProject(ctx, args[1:], pool, stdout)
+		return initProject(ctx, args[1:], pool, stdout, cfg)
 	case "storage-migrate":
 		return storageMigrate(ctx, cfg, args[1:], pool, stdout)
 	case "import":
@@ -273,10 +274,11 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
+	go retention.New(b.store, log).Run(ctx)
 }
 
-// worker runs only the background loops — outbox drain and webhook
-// dispatcher — with no HTTP listener. Claims use FOR UPDATE SKIP LOCKED, so
+// worker runs only the background loops — outbox drain, webhook
+// dispatcher and the retention sweeper — with no HTTP listener. Claims use FOR UPDATE SKIP LOCKED, so
 // it is safe next to a `serve` that still runs its own loops; the intended
 // split is `serve --no-worker` here and `worker` there.
 func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
@@ -289,7 +291,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
 	b.start(ctx, log)
-	log.Info("worker running", "jobs", "outbox + webhook dispatcher", "http", "disabled")
+	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper", "http", "disabled")
 	<-ctx.Done()
 	log.Info("worker shutting down")
 	return nil
@@ -307,7 +309,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	} else {
 		b.start(ctx, log)
 	}
-	workersRunning := 2
+	workersRunning := 3
 	if noWorker {
 		workersRunning = 0
 	}
@@ -340,7 +342,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 3, TrustedProxies: cfg.trustedProxies}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
@@ -413,7 +415,7 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 
 var slug = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 
-func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer, cfg config) error {
 	if len(args) < 1 || len(args) > 2 || !slug.MatchString(args[0]) {
 		return errors.New("init needs a slug of lowercase letters, digits and dashes, like `herald init acme \"Acme Inc\"`")
 	}
@@ -424,6 +426,9 @@ func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout 
 	p, _, key, err := store.New(pool).CreateProject(ctx, args[0], name, []apikey.Scope{apikey.Admin})
 	if err != nil {
 		return err
+	}
+	if _, err := store.New(pool).SetRetention(ctx, p.ID, store.Retention{InboundDays: cfg.retentionInboundDays, OutboundDays: cfg.retentionOutboundDays}); err != nil {
+		return fmt.Errorf("set retention defaults: %w", err)
 	}
 	fmt.Fprintf(stdout, "Created project %s (%s).\n\nIts admin API key, shown this once. Store it now:\n\n  %s\n\n", p.Slug, p.ID, key)
 	return nil

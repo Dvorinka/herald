@@ -443,7 +443,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Suppression list entries */
+        /**
+         * Suppression list entries
+         * @description Without `format`, returns the project's suppressions as JSON, newest first. With `format=csv`, returns the same entries (the `type` filter still applies) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
+         */
         get: operations["listSuppressions"];
         put?: never;
         /**
@@ -1176,10 +1179,44 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/v1/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's retention windows
+         * @description Requires the `admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep.
+         */
+        get: operations["getRetentionSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's retention windows
+         * @description Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+         */
+        patch: operations["updateRetentionSettings"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        RetentionSettings: {
+            /** @description Days to keep raw inbound MIME before the sweeper nulls it */
+            inbound_days: number;
+            /** @description Days to keep outbound html/text bodies before the sweeper nulls them */
+            outbound_days: number;
+        };
+        RetentionSettingsUpdate: {
+            inbound_days?: number;
+            outbound_days?: number;
+        };
         Error: {
             error: {
                 /**
@@ -3239,6 +3276,15 @@ export interface operations {
                     "message/rfc822": string;
                 };
             };
+            /** @description Raw body removed by the retention sweeper (`raw_expired`); metadata is kept */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -3272,6 +3318,8 @@ export interface operations {
         parameters: {
             query?: {
                 type?: components["schemas"]["SuppressionType"];
+                /** @description `csv` returns the list as a CSV download; omit it for JSON. */
+                format?: "csv";
                 /** @description Matches the suppressed address, domain or reason. */
                 q?: string;
             };
@@ -3291,6 +3339,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuppressionList"];
+                    "text/csv": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -4712,6 +4761,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
                 };
             };
             default: components["responses"]["Error"];

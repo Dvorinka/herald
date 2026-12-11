@@ -146,6 +146,7 @@ func New(d Deps) *gin.Engine {
 	h.registerDomainRoutes(v1)
 	h.registerProviderRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
+	h.registerRetentionRoutes(v1)
 	h.registerProjectRoutes(v1)
 	h.registerTemplateRoutes(v1)
 	h.registerProjectRateLimitRoutes(v1)

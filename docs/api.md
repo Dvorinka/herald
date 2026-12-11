@@ -418,6 +418,13 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Suppressions
 
+- `GET /v1/suppressions?type=bounce|complaint|manual` — JSON list, newest
+  first. `&format=csv` returns the same entries (the `type` filter still
+  applies) as a `text/csv` download (`suppressions.csv`) with columns
+  `address,domain,type,reason,notes,created_at`; fields containing commas,
+  quotes or newlines are quoted, and a missing notes value is an empty
+  field. Any other `format` value is `400 invalid_request`. The CSV needs
+  the same `read` scope as the JSON list — it is the same data.
 - `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
@@ -757,3 +764,7 @@ shown once), rename, open, and delete with the protections below.
 - Attachments: `attachments: [{ "filename", "content_type", "content_base64" | "url" }]`
   — decide before first implementation pass
 - Rate limits / quotas: single-tenant first — env-configured limits only
+
+## Retention settings
+
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
