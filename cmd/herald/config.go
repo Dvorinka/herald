@@ -18,6 +18,9 @@ type config struct {
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
 
+	rateLimitKeyPerMinute     int // HERALD_RATE_LIMIT_KEY_PER_MINUTE, default 600, 0 disables
+	rateLimitProjectPerMinute int // HERALD_RATE_LIMIT_PROJECT_PER_MINUTE, default 3000, 0 disables
+
 	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp
 	sesRegion    string // HERALD_SES_REGION
 	awsAccess    string // AWS_ACCESS_KEY_ID
@@ -55,6 +58,22 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return c, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
 		}
 		c.inboundMaxBytes = n
+	}
+	c.rateLimitKeyPerMinute = 600
+	if v := getenv("HERALD_RATE_LIMIT_KEY_PER_MINUTE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return config{}, fmt.Errorf("HERALD_RATE_LIMIT_KEY_PER_MINUTE %q is not a non-negative integer", v)
+		}
+		c.rateLimitKeyPerMinute = n
+	}
+	c.rateLimitProjectPerMinute = 3000
+	if v := getenv("HERALD_RATE_LIMIT_PROJECT_PER_MINUTE"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return config{}, fmt.Errorf("HERALD_RATE_LIMIT_PROJECT_PER_MINUTE %q is not a non-negative integer", v)
+		}
+		c.rateLimitProjectPerMinute = n
 	}
 	if c.addr == "" {
 		c.addr = ":8080"

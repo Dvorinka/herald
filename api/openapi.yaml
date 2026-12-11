@@ -1503,7 +1503,10 @@ components:
 
   responses:
     Error:
-      description: Error
+      description: >-
+        Error. Any authenticated operation may also return 429 with code
+        `rate_limited` and a `Retry-After` header (seconds) when the API
+        key's or project's token bucket is empty; see docs/api.md.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1522,7 +1525,7 @@ components:
           type: object
           required: [code, message]
           properties:
-            code: { type: string, examples: [not_found] }
+            code: { type: string, examples: [not_found, rate_limited] }
             message: { type: string }
             request_id: { type: string }
 

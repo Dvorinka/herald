@@ -902,7 +902,10 @@ export interface components {
     schemas: {
         Error: {
             error: {
-                /** @example not_found */
+                /**
+                 * @example not_found
+                 * @example rate_limited
+                 */
                 code: string;
                 message: string;
                 request_id?: string;
@@ -1712,7 +1715,7 @@ export interface components {
         };
     };
     responses: {
-        /** @description Error */
+        /** @description Error. Any authenticated operation may also return 429 with code `rate_limited` and a `Retry-After` header (seconds) when the API key's or project's token bucket is empty; see docs/api.md. */
         Error: {
             headers: {
                 [name: string]: unknown;
