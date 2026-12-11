@@ -13,14 +13,20 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
-test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
+test("an empty project shows the setup checklist and sidebar counter, a set-up one does not", async ({ page }) => {
   await page.goto("/p/northwind/overview");
   const checklist = page.getByTestId("setup-checklist");
   await expect(checklist).toBeVisible();
   await expect(page.getByTestId("setup-step")).toHaveCount(4);
   await expect(page.getByText("0 of 4 done")).toBeVisible();
+  const counter = page.getByTestId("nav-overview").getByTestId("setup-counter");
+  await expect(counter).toBeVisible();
+  await expect(counter).toHaveText("4");
+  await page.goto("/p/northwind/emails");
+  await expect(page.getByTestId("nav-overview").getByTestId("setup-counter")).toHaveText("4");
   await page.goto(`${P}/overview`);
   await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
+  await expect(page.getByTestId("setup-counter")).toHaveCount(0);
   await expect(page.getByTestId("attn-card").first()).toBeVisible();
 });
 
