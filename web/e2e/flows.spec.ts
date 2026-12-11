@@ -175,6 +175,40 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
 });
 
+test("templates: preview renders variables and test send queues the rendered email", async ({ page }) => {
+  await page.goto(`${P}/templates`);
+  await expect(page.getByTestId("template-editor")).toBeVisible();
+  await page.getByTestId("var-invoice").fill("INV-2026-0142");
+  await page.getByTestId("var-amount_due").fill("1,240.00 EUR");
+  await page.getByTestId("var-due_date").fill("20 December 2026");
+  await page.getByTestId("template-preview-btn").click();
+  await expect(page.getByTestId("rendered-subject")).toHaveText("Your invoice INV-2026-0142 is ready");
+  await page.getByTestId("template-test-open").click();
+  await page.getByTestId("test-send-submit").click();
+  await page.getByRole("button", { name: "Open" }).click();
+  await expect(page).toHaveURL(/\/emails\/em_/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Your invoice INV-2026-0142 is ready");
+});
+
+test("templates: create a template and save a new version of it", async ({ page }) => {
+  const name = `receipt-${Date.now().toString(36)}`;
+  await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Thanks, {{name}}");
+  await page.getByTestId("create-text").fill("Hi {{name}}, your receipt is ready.");
+  await page.getByTestId("create-submit").click();
+  // The redirected-to first template also matches /templates/tp_/, so wait
+  // for the created template's own heading before editing.
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await expect(page).toHaveURL(/\/templates\/tp_/);
+  await expect(page.getByTestId("template-editor")).toBeVisible();
+  await page.getByTestId("template-subject").fill("Thanks for your payment, {{name}}");
+  await page.getByTestId("template-save").click();
+  await expect(page.getByText("Saved version 2")).toBeVisible();
+  await expect(page.getByTestId("version-row").first()).toContainText("v2");
+});
+
 test("create a project, rename it, then delete it", async ({ page }) => {
   const slug = `temp-${Date.now().toString(36)}`;
   await page.goto(`${P}/projects`);

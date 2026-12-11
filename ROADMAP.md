@@ -538,7 +538,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
-| **Templates** | Code editor with live preview (desktop/mobile, light/dark), variables panel, versions, test send | v0.2 |
+| **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
 | **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health, project-default provider | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
