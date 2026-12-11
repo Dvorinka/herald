@@ -20,6 +20,8 @@ var (
 	ErrInvalidCursor = errors.New("invalid cursor")
 	// ErrIdempotencyConflict means an idempotency key was reused with a different body.
 	ErrIdempotencyConflict = errors.New("idempotency conflict")
+	// ErrNotCancellable means the email is not in a cancellable (scheduled) state.
+	ErrNotCancellable = errors.New("email is not scheduled")
 )
 
 type Store struct{ db *pgxpool.Pool }

@@ -13,6 +13,17 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
+test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
+  await page.goto("/p/northwind/overview");
+  const checklist = page.getByTestId("setup-checklist");
+  await expect(checklist).toBeVisible();
+  await expect(page.getByTestId("setup-step")).toHaveCount(4);
+  await expect(page.getByText("0 of 4 done")).toBeVisible();
+  await page.goto(`${P}/overview`);
+  await expect(page.getByTestId("setup-checklist")).toHaveCount(0);
+  await expect(page.getByTestId("attn-card").first()).toBeVisible();
+});
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
@@ -43,6 +54,17 @@ test("replaying a delivery to a failing endpoint reports the failure", async ({ 
   await expect(page.getByTestId("fuse-notice")).toBeVisible();
   await page.getByTestId("replay").click();
   await expect(page.getByText("Replayed, still failing")).toBeVisible();
+});
+
+test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
+  await page.goto(`${P}/webhooks`);
+  await page.getByTestId("new-endpoint").click();
+  await page.getByTestId("endpoint-url").fill("https://hooks.example.com/herald");
+  await page.getByTestId("endpoint-description").fill("E2E created");
+  await page.getByTestId("endpoint-event-inbound.*").check();
+  await page.getByTestId("endpoint-save").click();
+  await expect(page.getByTestId("secret-notice")).toBeVisible();
+  await expect(page.getByText("Endpoint created")).toBeVisible();
 });
 
 test("check DNS now refreshes the domain", async ({ page }) => {

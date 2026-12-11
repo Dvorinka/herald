@@ -290,6 +290,18 @@ const routes: Route[] = [
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
+  ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const e = settle(s, find(s.emails, id, "email"));
+    if (e.status !== "scheduled") throw new HttpError(409, "email_not_cancellable", "Only a scheduled email can be canceled.");
+    e.status = "canceled";
+    const now = new Date().toISOString();
+    const evs = s.events.get(e.id) ?? [];
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
+    s.events.set(e.id, evs);
+    e.last_event_at = now;
+    return [200, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+  }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, settle(s, find(s.emails, id, "email"))];
@@ -320,6 +332,7 @@ const routes: Route[] = [
     const m = reprocess(s, find(s.inbound, id, "inbound message"));
     return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
+  ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
     const s = storeFor(req);
     for (const d of s.domains) if (s.dnsClock.has(d.id)) checkDns(s, d);
