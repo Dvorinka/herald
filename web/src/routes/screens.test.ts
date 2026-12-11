@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
-import { deleteBlock, slugValid } from "./projects";
+import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import { fuseDays, slots } from "./webhooks";
@@ -63,6 +63,12 @@ describe("projects", () => {
     expect(deleteBlock("acme-billing", "acme-billing", 3)).toContain("project you are in");
     expect(deleteBlock("northwind", "acme-billing", 1)).toContain("last project");
     expect(deleteBlock("northwind", "acme-billing", 2)).toBeNull();
+  });
+  it("requires typing the exact project name to delete it (ui.md 2.7)", () => {
+    expect(confirmMatches("Temp Company", "Temp Company")).toBe(true);
+    expect(confirmMatches("temp company", "Temp Company")).toBe(false);
+    expect(confirmMatches("Temp Company ", "Temp Company")).toBe(false);
+    expect(confirmMatches("", "Temp Company")).toBe(false);
   });
 });
 

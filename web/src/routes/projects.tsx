@@ -3,11 +3,13 @@ import { useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { toast } from "sonner";
 
-import type { Schemas } from "@/api/client";
+import { ApiError, type Schemas } from "@/api/client";
 import { useCreateProject, useDeleteProject, useProjects, useRenameProject } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { useProject } from "@/lib/project";
 
 type Project = Schemas["ProjectRecord"];
@@ -26,6 +28,11 @@ export function deleteBlock(slug: string, currentSlug: string, total: number): s
   return null;
 }
 
+/** ui.md 2.7: deleting a project requires typing its name, exactly. */
+export function confirmMatches(typed: string, name: string): boolean {
+  return typed === name;
+}
+
 const created = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
@@ -33,7 +40,9 @@ function Row({ p, current, total }: { p: Project; current: string; total: number
   const rename = useRenameProject();
   const del = useDeleteProject();
   const [name, setName] = useState(p.name);
-  const [confirming, setConfirming] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState<string | null>(null);
   const blocked = deleteBlock(p.slug, current, total);
 
   const save = (e: FormEvent) => {
@@ -46,11 +55,17 @@ function Row({ p, current, total }: { p: Project; current: string; total: number
       },
     );
   };
-  const remove = () =>
-    del.mutate(p.slug, {
-      onSuccess: () => toast.success("Project deleted", { description: `${p.name} and everything in it` }),
-      onError: (err) => toast.error("Could not delete the project", { description: err.message }),
-    });
+  const remove = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await del.mutateAsync(p.slug);
+      setOpen(false);
+      toast.success("Project deleted", { description: `${p.name} and everything in it` });
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+    }
+  };
 
   return (
     <div className="card" data-testid="project-row">
@@ -73,26 +88,63 @@ function Row({ p, current, total }: { p: Project; current: string; total: number
         <Link to={`/p/${p.slug}/overview`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
           Open <ExternalLink size={14} />
         </Link>
-        {confirming ? (
-          <>
-            <span className="text-sm text-fg-muted">Delete {p.name} and everything in it?</span>
-            <Button variant="danger" size="sm" onClick={remove} disabled={del.isPending} data-testid="confirm-delete">
-              Delete
-            </Button>
-            <Button variant="secondary" size="sm" onClick={() => setConfirming(false)}>Keep</Button>
-          </>
-        ) : (
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={blocked !== null}
-            title={blocked ?? undefined}
-            onClick={() => setConfirming(true)}
-            data-testid="delete-project"
-          >
-            <Trash2 size={14} /> Delete
-          </Button>
-        )}
+        <Button
+          variant="secondary"
+          size="sm"
+          disabled={blocked !== null}
+          title={blocked ?? undefined}
+          onClick={() => {
+            setTyped("");
+            setError(null);
+            setOpen(true);
+          }}
+          data-testid="delete-project"
+        >
+          <Trash2 size={14} /> Delete
+        </Button>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-project-dialog">
+            <DialogHeader>
+              <DialogTitle className="text-lg font-semibold">Delete {p.name}?</DialogTitle>
+              <DialogDescription>
+                This cannot be undone. {p.name} and everything in it - its keys, domains, emails, events and
+                suppressions - is deleted.
+              </DialogDescription>
+            </DialogHeader>
+            <form className="grid gap-4" id={`delete-project-form-${p.slug}`} onSubmit={(e) => void remove(e)}>
+              <div className="field">
+                <Label htmlFor={`dp-confirm-${p.slug}`}>Type {p.name} to confirm</Label>
+                <Input
+                  id={`dp-confirm-${p.slug}`}
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={typed}
+                  onChange={(e) => setTyped(e.target.value)}
+                  data-testid="delete-project-confirm"
+                />
+              </div>
+              {error && (
+                <p className="text-sm text-gules-text" role="alert">
+                  {error}
+                </p>
+              )}
+            </form>
+            <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+              <Button variant="secondary" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                form={`delete-project-form-${p.slug}`}
+                variant="danger"
+                disabled={!confirmMatches(typed, p.name) || del.isPending}
+                data-testid="delete-project-submit"
+              >
+                Delete project
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       </div>
     </div>
   );
