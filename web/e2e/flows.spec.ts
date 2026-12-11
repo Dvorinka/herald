@@ -115,6 +115,26 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByRole("button", { name: "Close", exact: true }).first().click();
   await expect(json).toBeHidden();
 
+  // The live tail streams: a send made after connecting appears in the
+  // list with no reload and no poll (the query only refetches on frames).
+  // The Emails facet keeps the first page free of other workers' events.
+  const streamed = page.waitForResponse((r) => r.url().includes("/v1/events/stream"));
+  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await streamed;
+  await expect(live).toContainText("Live tail on");
+  const sentId = await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "live tail probe", html: "<p>live</p>" }),
+    });
+    // SAFETY: POST /v1/emails answers {id, status}; only the id is read.
+    const body = (await res.json()) as { id: string };
+    return body.id;
+  }, P.split("/")[2] ?? "");
+  await expect(table.locator("tbody tr", { hasText: sentId }).first()).toContainText(/email\.(queued|attempted|sent)/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await page.getByTestId("event-subject").fill("in_5Tg8wQ2nHk3c");
   await page.getByTestId("event-subject").press("Enter");
   await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);

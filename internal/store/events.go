@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -140,6 +141,88 @@ func scanEvent(row pgx.Row) (Event, error) {
 		e.Data = map[string]any{}
 	}
 	return e, nil
+}
+
+// ListEventsAfter returns up to limit events oldest first with id > after
+// (all of them when after is empty), for the SSE stream's poll loop. The
+// typ filter keeps the ListEvents `prefix.*` shape. An after id the project
+// does not know is ErrInvalidCursor, so a resume cursor from another
+// project cannot silently replay or skip this project's log.
+func (s *Store) ListEventsAfter(ctx context.Context, projectID, subjectID, typ, after string, limit int) ([]Event, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args := []any{projectID}
+	where := "project_id = $1"
+	if subjectID != "" {
+		args = append(args, subjectID)
+		where += fmt.Sprintf(" AND subject_id = $%d", len(args))
+	}
+	if typ != "" {
+		if strings.HasSuffix(typ, ".*") {
+			args = append(args, strings.TrimSuffix(typ, "*"))
+			where += fmt.Sprintf(" AND starts_with(type, $%d)", len(args))
+		} else {
+			args = append(args, typ)
+			where += fmt.Sprintf(" AND type = $%d", len(args))
+		}
+	}
+	if after != "" {
+		var ok bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`, projectID, after).Scan(&ok); err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, ErrInvalidCursor
+		}
+		args = append(args, after)
+		where += fmt.Sprintf(" AND id > $%d", len(args))
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(ctx, `
+		SELECT id, type, subject_type, subject_id, data, created_at
+		FROM events WHERE `+where+`
+		ORDER BY id ASC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list events after: %w", err)
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var raw []byte
+		if err := rows.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt); err != nil {
+			return nil, fmt.Errorf("scan event: %w", err)
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &e.Data); err != nil {
+				return nil, fmt.Errorf("event data json: %w", err)
+			}
+		}
+		if e.Data == nil {
+			e.Data = map[string]any{}
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// LatestEventID is the newest event id in the project, or "" when it has
+// none. The stream handler snapshots it so a fresh connection tails live
+// events instead of replaying the whole log.
+func (s *Store) LatestEventID(ctx context.Context, projectID string) (string, error) {
+	var id string
+	err := s.db.QueryRow(ctx, `SELECT id FROM events WHERE project_id = $1 ORDER BY id DESC LIMIT 1`, projectID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("latest event: %w", err)
+	}
+	return id, nil
 }
 
 // ListEvents pages newest first, or oldest first when subjectID is set. A

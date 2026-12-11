@@ -116,6 +116,17 @@ keeps one event type, or every type under a `prefix.*` filter (for example
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
 
+### `GET /v1/events/stream?type=&subject_id=&after=`
+
+Server-Sent Events tail of the same log (`read` scope): each frame is an
+`id:` line, the event type as the SSE event name, and one `data:` line
+holding the same JSON row as `GET /v1/events`; `: heartbeat` comments keep
+idle streams open. Without `after` only events created after connecting
+stream. Reconnect with `after` set to the last frame's id to replay what
+was missed, oldest first; an id unknown to the project answers
+`400 invalid_cursor` before the stream starts. `type` (including
+`prefix.*`) and `subject_id` filter exactly like the paged list.
+
 The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,
 the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
