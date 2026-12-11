@@ -45,13 +45,13 @@ func TestListEmailsStatusCounts(t *testing.T) {
 		query string
 		want  map[string]int
 	}{
-		{"", map[string]int{"queued": 2, "sent": 1}},
-		{"domain=mail.acme.test", map[string]int{"queued": 1, "sent": 1}},
-		{"domain=other.example", map[string]int{"queued": 1}},
+		{"", map[string]int{"queued": 2, "sent": 1, "in_flight": 2}},
+		{"domain=mail.acme.test", map[string]int{"queued": 1, "sent": 1, "in_flight": 1}},
+		{"domain=other.example", map[string]int{"queued": 1, "in_flight": 1}},
 		// The status filter itself is ignored for counts.
-		{"domain=mail.acme.test&status=failed", map[string]int{"queued": 1, "sent": 1}},
-		{"status=queued", map[string]int{"queued": 2, "sent": 1}},
-		{"q=acme", map[string]int{"queued": 1, "sent": 1}},
+		{"domain=mail.acme.test&status=failed", map[string]int{"queued": 1, "sent": 1, "in_flight": 1}},
+		{"status=queued", map[string]int{"queued": 2, "sent": 1, "in_flight": 2}},
+		{"q=acme", map[string]int{"queued": 1, "sent": 1, "in_flight": 1}},
 	}
 	for _, tc := range cases {
 		got := statusCounts(t, jsonRequest(t, r, "GET", "/v1/emails?"+tc.query, key, nil, nil))
@@ -82,6 +82,54 @@ func TestEmailStatusCountsCap(t *testing.T) {
 	got := statusCounts(t, jsonRequest(t, r, "GET", "/v1/emails?status=sent", key, nil, nil))
 	if got["queued"] != 10001 {
 		t.Fatalf("capped queued count = %d, want 10001 (%v)", got["queued"], got)
+	}
+}
+
+func TestListEmailsInFlightFilter(t *testing.T) {
+	pool := testdb.New(t)
+	d := deps(pool)
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	var projectID string
+	if err := pool.QueryRow(context.Background(), `SELECT id FROM projects LIMIT 1`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range [][2]string{
+		{"em_flight_sched", "scheduled"}, {"em_flight_queue", "queued"}, {"em_flight_send", "sending"},
+		{"em_flight_sent", "sent"}, {"em_flight_delay", "delayed"}, {"em_flight_fail", "failed"},
+	} {
+		if _, err := pool.Exec(context.Background(),
+			`INSERT INTO emails (id, project_id, status, sender, subject) VALUES ($1, $2, $3, 'a@mail.example', 'flight')`,
+			tc[0], projectID, tc[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rec := jsonRequest(t, r, "GET", "/v1/emails?status=in_flight", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("in_flight list: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Data []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatalf("list json: %v (%s)", err, rec.Body)
+	}
+	if len(list.Data) != 3 {
+		t.Fatalf("in_flight rows = %d, want 3 scheduled/queued/sending (%s)", len(list.Data), rec.Body)
+	}
+	for _, e := range list.Data {
+		if e.Status != "scheduled" && e.Status != "queued" && e.Status != "sending" {
+			t.Fatalf("in_flight row %s has status %s", e.ID, e.Status)
+		}
+	}
+	// Counts still ignore the status filter and carry the derived key.
+	if got := statusCounts(t, rec); got["in_flight"] != 3 || got["sent"] != 1 || got["delayed"] != 1 {
+		t.Fatalf("in_flight counts = %v, want in_flight/sent/delayed 3/1/1", got)
 	}
 }
 

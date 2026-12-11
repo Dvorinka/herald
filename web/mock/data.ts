@@ -169,6 +169,8 @@ function seedEmails(store: ProjectStore) {
   };
   // The email the design follows: a hard bounce two hours ago.
   const pinned = makeEmail("em_2xK9fQ7mRw4k", "bounced", T0 - 2 * HOUR - 7 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0142 is ready", { invoice: "INV-2026-0142", customer: "cus_8812" });
+  // Pinned in flight so the In flight facet always has a row to land on.
+  const scheduled = makeEmail("em_flightpinned1", "scheduled", T0 - 30 * MIN, "jordan.lee@example.com", "Scheduled maintenance notice", { kind: "notice" });
   for (let k = 0; k < 160; k++) {
     const created = T0 - Math.floor((k + 1) * 9 * MIN * (0.6 + rand() * 0.8));
     let status = statusOf();
@@ -177,7 +179,7 @@ function seedEmails(store: ProjectStore) {
     const n = 100 + Math.floor(rand() * 60);
     store.emails.push(makeEmail(newId("em_"), status, created, recipient(), tpl.replace("{n}", String(n)), tags(n)));
   }
-  store.emails.push(pinned);
+  store.emails.push(pinned, scheduled);
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());
@@ -329,13 +331,13 @@ function inboundEvents(m: S["Inbound"]): S["Event"][] {
   });
   const out = [ev("inbound.stored", 0, "Raw message stored before the 202 was sent")];
   if (m.error?.code === "parse_failed") out.push(ev("inbound.failed", 120, m.error.message));
-  else out.push(ev("inbound.received", 120, `Pushed to POST /v1/inbound, ${(m.size_bytes / 1024).toFixed(1)} KB`));
+  else if (m.status !== "received") out.push(ev("inbound.received", 120, `Pushed to POST /v1/inbound, ${(m.size_bytes / 1024).toFixed(1)} KB`));
   if (m.status === "routed") out.push(ev("inbound.routed", 300, `Routed by ${m.route ?? "default"}`));
   if (m.error?.code === "route_failed") out.push(ev("inbound.route_failed", 10_300, m.error.message));
   return out;
 }
 
-function makeInbound(store: ProjectStore, id: string, at: number, from: string, to: string, subject: string, kind: "ok" | "broken" | "route") {
+function makeInbound(store: ProjectStore, id: string, at: number, from: string, to: string, subject: string, kind: "ok" | "broken" | "route" | "received") {
   const raw = rawMessage({ from, to, subject, date: at, id, broken: kind === "broken" });
   const parts: S["MimePart"][] = [
     { path: "", content_type: "multipart/mixed", size_bytes: raw.length, depth: 0, filename: null, error: null },
@@ -350,7 +352,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   }) ?? [];
   const m: S["Inbound"] = {
     id,
-    status: kind === "ok" ? "routed" : "failed",
+    status: kind === "ok" ? "routed" : kind === "received" ? "received" : "failed",
     from,
     to: [to],
     cc: [],
@@ -387,6 +389,8 @@ function seedInbound(store: ProjectStore) {
     const name = who.split(".").map((s) => s[0]?.toUpperCase() + s.slice(1)).join(" ");
     makeInbound(store, newId("in_"), T0 - (k + 1) * 37 * MIN - Math.floor(rand() * 20 * MIN), `${name} <${who}@${pick(HOSTS)}>`, pick(["support@in.acme.test", "billing@in.acme.test"]), pick(subjects), "ok");
   }
+  // Pinned received so the Received facet always has a row to land on.
+  makeInbound(store, "in_receivedpinned1", T0 - 5 * MIN, "Pat Rowan <pat@example.net>", "billing@in.acme.test", "Just landed, not parsed yet", "received");
   store.inbound.sort((a, b) => b.received_at.localeCompare(a.received_at));
 }
 

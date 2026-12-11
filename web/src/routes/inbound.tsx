@@ -15,6 +15,7 @@ import { useProject } from "@/lib/project";
 type Status = Schemas["InboundStatus"];
 const FACETS: { value: Status | ""; label: string }[] = [
   { value: "", label: "All" },
+  { value: "received", label: "Received" },
   { value: "routed", label: "Routed" },
   { value: "parsed", label: "Parsed" },
   { value: "duplicate", label: "Duplicates" },

@@ -31,7 +31,7 @@ export function useStats(range: Schemas["StatsRange"]) {
 }
 
 export function useEmails(filter: {
-  status?: Schemas["EmailStatus"] | undefined;
+  status?: Schemas["EmailStatus"] | "in_flight" | undefined;
   q?: string | undefined;
   tag?: string | undefined;
   to?: string | undefined;

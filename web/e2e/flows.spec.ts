@@ -115,16 +115,26 @@ test("inbound filters by query tokens", async ({ page }) => {
 test("status facets show counts that respect the other filters", async ({ page }) => {
   await page.goto(`${P}/emails`);
   await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await expect(page.getByTestId("facet-in_flight").locator(".n")).toContainText(/\d+/);
+  await page.getByTestId("facet-in_flight").click();
+  await expect(page.getByText("Scheduled maintenance notice")).toBeVisible();
+  await page.goto(`${P}/emails`);
   await page.getByTestId("email-search").fill("domain:absent.example");
   await page.getByTestId("email-search").press("Enter");
   await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
   await expect(page.getByTestId("facet-delivered").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-in_flight").locator(".n")).toHaveText("0");
   await page.goto(`${P}/inbound`);
   await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await expect(page.getByTestId("facet-received").locator(".n")).toContainText(/[1-9]\d*/);
+  await page.getByTestId("facet-received").click();
+  await expect(page.getByText("Just landed, not parsed yet")).toBeVisible();
+  await page.goto(`${P}/inbound`);
   await page.getByTestId("inbound-search").fill("from:absent@example.net");
   await page.getByTestId("inbound-search").press("Enter");
   await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
   await expect(page.getByTestId("facet-failed").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-received").locator(".n")).toHaveText("0");
 });
 
 test("the palette opens a token search on the emails list", async ({ page }) => {

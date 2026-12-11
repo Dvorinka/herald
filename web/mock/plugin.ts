@@ -299,8 +299,10 @@ const routes: Route[] = [
       })
     const statusCounts: Record<string, number> = {};
     for (const e of matched) statusCounts[e.status] = Math.min((statusCounts[e.status] ?? 0) + 1, 10001);
+    const inFlight = (statusCounts["scheduled"] ?? 0) + (statusCounts["queued"] ?? 0) + (statusCounts["sending"] ?? 0);
+    if (inFlight > 0) statusCounts["in_flight"] = Math.min(inFlight, 10001);
     const list = matched
-      .filter((e) => !status || e.status === status)
+      .filter((e) => !status || (status === "in_flight" ? e.status === "scheduled" || e.status === "queued" || e.status === "sending" : e.status === status))
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
     return [200, { ...page(list, url), status_counts: statusCounts }];
   }],

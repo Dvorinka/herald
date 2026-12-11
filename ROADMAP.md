@@ -516,7 +516,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
-| **Emails** | Searchable log, filters (status/tag/domain/date) as query-syntax tokens with removable chips, status facet counts (capped at "10,000+"), message detail with event timeline, rendered preview, raw headers, resend | v0.2 |
+| **Emails** | Searchable log, filters (status/tag/domain/date) as query-syntax tokens with removable chips, status facet counts (capped at "10,000+"; All/Delivered/In flight/Delayed/Bounced/Complained/Failed/Suppressed, plus Received on Inbound), message detail with event timeline, rendered preview, raw headers, resend | v0.2 |
 | **Inbound** | Log with query-syntax token filters and status facet counts, message detail with parsed view / raw MIME / attachments, reprocess, route that matched | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |

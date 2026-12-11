@@ -348,13 +348,19 @@ const senderMailbox = `coalesce(nullif(substring(sender from '<([^<>]+)>[[:space
 // "10,000 or more", so clients never need an exact full-table count.
 const StatusCountCap = 10001
 
+// InFlightStatus is the facet filter value grouping the not-yet-handed-off
+// statuses; it is never stored on a row.
+const InFlightStatus = "in_flight"
+
 // emailListWhere builds the shared list filter clause. Cursor and limit are
 // list-only concerns handled by ListEmails; includeStatus=false serves the
 // facet counts, which respect every filter except status itself.
 func emailListWhere(projectID string, filter EmailFilter, includeStatus bool) (string, []any) {
 	args := []any{projectID}
 	where := "project_id = $1"
-	if includeStatus && filter.Status != "" {
+	if includeStatus && filter.Status == InFlightStatus {
+		where += " AND status IN ('scheduled', 'queued', 'sending')"
+	} else if includeStatus && filter.Status != "" {
 		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
@@ -427,7 +433,19 @@ func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filte
 		}
 		out[status] = count
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	// The derived in_flight facet sums its member statuses under the same cap
+	// and is omitted when nothing is in flight, like an absent status.
+	inFlight := out["scheduled"] + out["queued"] + out["sending"]
+	if inFlight > StatusCountCap {
+		inFlight = StatusCountCap
+	}
+	if inFlight > 0 {
+		out[InFlightStatus] = inFlight
+	}
+	return out, nil
 }
 
 // ListEmails pages newest first. Q is intentionally simple v0.1 search over

@@ -61,7 +61,9 @@ Status enum: `queued → sent → delivered | bounced | complained | failed`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
-- `status` — exact lifecycle status
+- `status` — exact lifecycle status, or `in_flight` for the group
+  `scheduled` + `queued` + `sending` (accepted but not yet handed off;
+  `delayed` is its own status)
 - `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
 - `to` — exact recipient mailbox in the To list, case-insensitive
 - `from` — exact sender mailbox, case-insensitive; a display name on the
@@ -84,7 +86,9 @@ token is the param of the same name and the remaining words are `q`.
 
 The response also carries `status_counts`: per-status counts for the status
 facets, respecting every filter except `status` and `cursor`. Counts are exact
-up to 10,000; `10001` means "10,000 or more".
+up to 10,000; `10001` means "10,000 or more". The derived key `in_flight`
+sums `scheduled`, `queued` and `sending` under the same cap and is present
+only when positive, so an All-facets total must skip it.
 
 ## Inbound
 

@@ -18,9 +18,12 @@ import { useProject } from "@/lib/project";
 import { useShell } from "@/shell/shell-context";
 
 type Status = Schemas["EmailStatus"];
-const FACETS: { value: Status | ""; label: string }[] = [
+// "in_flight" is the grouped filter value (scheduled + queued + sending), not a stored status.
+type FacetValue = Status | "in_flight" | "";
+const FACETS: { value: FacetValue; label: string }[] = [
   { value: "", label: "All" },
   { value: "delivered", label: "Delivered" },
+  { value: "in_flight", label: "In flight" },
   { value: "sent", label: "Sent" },
   { value: "delayed", label: "Delayed" },
   { value: "bounced", label: "Bounced" },
@@ -28,7 +31,7 @@ const FACETS: { value: Status | ""; label: string }[] = [
   { value: "failed", label: "Failed" },
   { value: "suppressed", label: "Suppressed" },
 ];
-const isStatus = (v: string | null): v is Status => FACETS.some((f) => f.value !== "" && f.value === v);
+const isStatus = (v: string | null): v is Exclude<FacetValue, ""> => FACETS.some((f) => f.value !== "" && f.value === v);
 
 const TICK: Partial<Record<Status, Tincture>> = { delivered: "argent", delayed: "or", bounced: "gules", complained: "purpure", failed: "sable", suppressed: "sable" };
 
@@ -91,8 +94,9 @@ export default function Emails() {
   const now = useNow(60_000);
   const rows = useMemo(() => emails.data?.pages.flatMap((p) => p.data) ?? [], [emails.data]);
   const statusCounts = emails.data?.pages[0]?.status_counts ?? {};
-  const facetCount = (value: Status | "") =>
-    formatFacetCount(value === "" ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : (statusCounts[value] ?? 0));
+  const facetCount = (value: FacetValue) =>
+    // The derived in_flight key must not double-count into All.
+    formatFacetCount(value === "" ? Object.entries(statusCounts).reduce((a, [k, c]) => a + (k === "in_flight" ? 0 : c), 0) : (statusCounts[value] ?? 0));
 
   // New arrivals wait behind a button so rows never move under the cursor.
   // Both reset when the filter changes (adjusted during render, not in an effect).
