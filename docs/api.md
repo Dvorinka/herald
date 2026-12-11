@@ -57,7 +57,7 @@ effective payload returns `409 idempotency_conflict`.
 
 Status enum: `queued → sent → delivered | bounced | complained | failed`
 
-### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=&provider=&subject=&id=`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
@@ -72,9 +72,15 @@ Cursor-paginated list, newest first. Filters combine with AND:
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
 - `q` — simple substring match over recipient, sender, subject or tag value
+- `provider` — exact provider recorded at handoff (`ses`, `smtp`), case-insensitive;
+  queued and scheduled emails have no provider yet and do not match
+- `subject` — case-insensitive substring match on the subject
+- `id` — exact email id
 
 Malformed filters return `400` with code `invalid_filter`; an unknown cursor
-returns `invalid_cursor`.
+returns `invalid_cursor`. In the dashboard these filters are one query string
+(`status:bounced domain:mail.acme.test`, quotes for values with spaces): each
+token is the param of the same name and the remaining words are `q`.
 
 ## Inbound
 
@@ -104,15 +110,20 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
 
-### `GET /v1/inbound?limit=&cursor=&status=&from=&to=`
+### `GET /v1/inbound?limit=&cursor=&status=&from=&to=&subject=&after=&before=&q=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 Filters combine with AND: `status` — exact lifecycle status; `from` — exact
 sender mailbox from the parsed From header, case-insensitive (a display name
 is ignored); `to` — exact recipient mailbox, case-insensitive, matching the
-parsed To header or an envelope recipient. Malformed filters return `400`
-with code `invalid_filter`.
+parsed To header or an envelope recipient; `subject` — case-insensitive
+substring match on the parsed subject; `after` / `before` — `received_at`
+bounds (`after` inclusive, `before` exclusive; RFC 3339 or `YYYY-MM-DD` as UTC
+midnight); `q` — substring match over sender, recipients or subject.
+Malformed filters return `400` with code `invalid_filter`. The dashboard
+filter tokens mirror the email list: token key is the param name, leftover
+words are `q`.
 
 ## Events
 
