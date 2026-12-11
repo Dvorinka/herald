@@ -1,9 +1,10 @@
-import { ChevronsUpDown, Search } from "lucide-react";
+import { ChevronsUpDown, LogOut, Search } from "lucide-react";
 import { LayoutGroup, motion } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
-import { useHealth, useInboundList, useMe, useWebhookEndpoints } from "@/api/queries";
+import { useHealth, useInboundList, useLogout, useMe, useWebhookEndpoints } from "@/api/queries";
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
+import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { springLayout } from "@/lib/motion";
@@ -88,6 +89,8 @@ function Health() {
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const project = useProject();
   const me = useMe();
+  const logout = useLogout();
+  const navigate = useNavigate();
   const { openPalette } = useShell();
   const user = me.data?.user;
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
@@ -126,6 +129,17 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
             <span className="truncate">{user.name}</span>
             {role && <span className="role capitalize">{role}</span>}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Sign out"
+              title="Sign out"
+              data-testid="sign-out"
+              disabled={logout.isPending}
+              onClick={() => logout.mutate(undefined, { onSuccess: () => void navigate("/login", { replace: true }) })}
+            >
+              <LogOut size={16} />
+            </Button>
           </div>
         )}
       </div>

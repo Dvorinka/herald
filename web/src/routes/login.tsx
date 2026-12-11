@@ -1,0 +1,67 @@
+import { useState, type FormEvent } from "react";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
+
+import { ApiError } from "@/api/client";
+import { useLogin, useMe } from "@/api/queries";
+import { AuthShell } from "@/components/auth-shell";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { authGate, safeNext } from "@/lib/auth";
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export default function Login() {
+  const me = useMe();
+  const login = useLogin();
+  const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const next = params.get("next");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  // Already signed in, or the instance has no users yet: go where the gate says.
+  if (me.data) return <Navigate to={safeNext(next)} replace />;
+  if (authGate(me.error) === "bootstrap") return <Navigate to={next ? `/bootstrap?next=${encodeURIComponent(next)}` : "/bootstrap"} replace />;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!EMAIL.test(email.trim()) || password === "") {
+      setError("Enter a valid email and your password.");
+      return;
+    }
+    setError(null);
+    try {
+      await login.mutateAsync({ email: email.trim(), password });
+      void navigate(safeNext(next), { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Sign-in failed.");
+    }
+  };
+
+  return (
+    <AuthShell title="Sign in to herald" sub="Your mail, your instance. Sign in to continue.">
+      <h1>Sign in</h1>
+      <p className="lead">Sessions are per person: whoever signs in sees only the projects their role lets them open.</p>
+      <form className="mt-10 grid max-w-md gap-5" onSubmit={(e) => void submit(e)} noValidate>
+        <div className="grid gap-2">
+          <Label htmlFor="login-email">Email</Label>
+          <Input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" spellCheck={false} data-testid="login-email" />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="login-password">Password</Label>
+          <Input id="login-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" data-testid="login-password" />
+        </div>
+        {error && <p className="text-sm text-gules-text" role="alert" data-testid="login-error">{error}</p>}
+        <Button type="submit" variant="primary" size="lg" disabled={login.isPending} data-testid="login-submit">
+          {login.isPending ? "Signing in" : "Sign in"}
+        </Button>
+      </form>
+      <p className="mt-8 text-sm text-fg-muted">
+        First time on this instance?{" "}
+        <Link className="link" to={next ? `/bootstrap?next=${encodeURIComponent(next)}` : "/bootstrap"}>Create the owner account</Link>
+      </p>
+    </AuthShell>
+  );
+}

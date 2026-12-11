@@ -22,6 +22,29 @@ export class ApiError extends Error {
 // /v1 from the mock (web/mock) or proxies it to HERALD_API_URL.
 export const api = createClient<paths>({ baseUrl: "", credentials: "include" });
 
+/** The herald_csrf cookie's value: the double-submit token for session calls. */
+export function csrfToken(): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  for (const part of document.cookie.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === "herald_csrf") return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
+// Session-authenticated mutations must echo the herald_csrf cookie in
+// X-Herald-CSRF (the server binds the token to the session). One middleware
+// covers every mutation; safe methods and the unauthenticated auth calls
+// carry no cookie yet, so they pass through untouched.
+api.use({
+  onRequest({ request }) {
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return request;
+    const token = csrfToken();
+    if (token) request.headers.set("X-Herald-CSRF", token);
+    return request;
+  },
+});
+
 function isErrorBody<E>(v: E): v is E & Schemas["Error"] {
   if (typeof v !== "object" || v === null || !("error" in v)) return false;
   const e = v.error;

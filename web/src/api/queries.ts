@@ -2,14 +2,62 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 
 import { useProject } from "@/lib/project";
 
-import { api, scoped, unwrap, type Schemas } from "./client";
+import { api, ApiError, csrfToken, scoped, unwrap, type Schemas } from "./client";
 
 // Lists refresh on their own; there is no SSE stream yet (ui.md section 7).
 // ponytail: polling at 15 s, upgrade to GET /v1/events/stream when it exists.
 const LIVE = 15_000;
 
 export function useMe() {
-  return useQuery({ queryKey: ["me"], queryFn: () => unwrap(api.GET("/v1/me")), staleTime: 60_000 });
+  // No retries: a 401 here gates the whole app to login/bootstrap, and the
+  // router must learn that now, not after the retry backoff.
+  return useQuery({ queryKey: ["me"], queryFn: () => unwrap(api.GET("/v1/me")), staleTime: 60_000, retry: false });
+}
+
+export function useLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["LoginRequest"]) => unwrap(api.POST("/v1/auth/login", { body })),
+    onSuccess: (data) => qc.setQueryData(["me"], data),
+  });
+}
+
+export function useBootstrap() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, email, password, adminKey }: { name: string; email: string; password: string; adminKey?: string }) =>
+      unwrap(
+        api.POST("/v1/auth/bootstrap", {
+          body: { name, email, password },
+          // The contract carries the upgrade-guard admin key as a Bearer header.
+          ...(adminKey ? { headers: { Authorization: `Bearer ${adminKey}` } } : {}),
+        }),
+      ),
+    onSuccess: (data) => qc.setQueryData(["me"], data),
+  });
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { error, response } = await api.POST("/v1/auth/logout", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Sign out failed. Try again.");
+      }
+      qc.removeQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+function isAuthError(v: unknown): { code: string; message: string } | undefined {
+  if (typeof v !== "object" || v === null || !("error" in v)) return undefined;
+  const e = v.error;
+  if (typeof e !== "object" || e === null || !("code" in e) || !("message" in e)) return undefined;
+  return typeof e.code === "string" && typeof e.message === "string" ? { code: e.code, message: e.message } : undefined;
 }
 
 export function useHealth() {

@@ -24,11 +24,31 @@ class HttpError extends Error {
   }
 }
 
-function send(res: ServerResponse, status: number, body: unknown, type = "application/json") {
+function send(res: ServerResponse, status: number, body: unknown, type = "application/json", headers?: Record<string, string | string[]>) {
   res.statusCode = status;
   res.setHeader("content-type", type);
   res.setHeader("x-request-id", `req_mock_${Math.random().toString(36).slice(2, 10)}`);
+  for (const [name, value] of Object.entries(headers ?? {})) res.setHeader(name, value);
   res.end(type === "application/json" ? JSON.stringify(body) : String(body));
+}
+
+function cookieValue(req: IncomingMessage, name: string): string | undefined {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) return rest.join("=");
+  }
+  return undefined;
+}
+
+/** Session cookies the real server sets on bootstrap/login, minus Secure (the mock is http). */
+function sessionHeaders() {
+  return {
+    "set-cookie": [
+      "herald_session=mock-session; Path=/; HttpOnly; SameSite=Lax",
+      "herald_csrf=mock-csrf; Path=/; SameSite=Strict",
+      "herald_mock_state=; Path=/; Max-Age=0",
+    ],
+  };
 }
 
 async function readJson(req: IncomingMessage): Promise<unknown> {
@@ -226,10 +246,72 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
-type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
+type Route = [
+  method: string,
+  pattern: RegExp,
+  handler: (
+    m: string[],
+    req: IncomingMessage,
+    url: URL,
+  ) => Promise<[number, unknown, string?, Record<string, string | string[]>?]> | [number, unknown, string?, Record<string, string | string[]>?],
+];
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+/** The signed-in user the auth endpoints return, with the fixture projects attached. */
+const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
 const routes: Route[] = [
-  ["GET", /^\/v1\/me$/, () => [200, me]],
+  // Dev-mock auth state rides in a cookie so parallel e2e workers stay isolated:
+  // herald_mock_state=bootstrap|out gates /v1/me; absent means signed in (the
+  // fixture default every pre-auth screen test relies on).
+  ["GET", /^\/v1\/me$/, (_m, req) => {
+    const state = cookieValue(req, "herald_mock_state");
+    if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
+    if (state === "out") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+    return [200, me];
+  }],
+  ["POST", /^\/v1\/auth\/bootstrap$/, async (_m, req) => {
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawName = field(v, "name");
+    const rawEmail = field(v, "email");
+    const rawPassword = field(v, "password");
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (name === "" || [...name].length > 120 || !EMAIL_RE.test(email) || [...password].length < 12 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "name, a valid email and a password of 12 to 1024 characters are required.");
+    }
+    // The upgrade-guard admin key (Authorization header) is not checked by the mock.
+    return [201, authMe({ id: "usr_7Hq2", name, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/auth\/login$/, async (_m, req) => {
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawEmail = field(v, "email");
+    const rawPassword = field(v, "password");
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (!EMAIL_RE.test(email) || password.length < 1 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "A valid email and password are required.");
+    }
+    // Mock fixture: this password always fails, so screens can show the error.
+    if (password === "wrong-password") throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
+    return [200, authMe({ ...me.user, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/auth\/logout$/, (_m, req) => {
+    // Mirrors the server's double-submit check: the header must echo the cookie.
+    if (!req.headers["x-herald-csrf"] || req.headers["x-herald-csrf"] !== cookieValue(req, "herald_csrf")) {
+      throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    }
+    return [204, null, undefined, {
+      "set-cookie": [
+        "herald_session=; Path=/; Max-Age=0; HttpOnly",
+        "herald_csrf=; Path=/; Max-Age=0",
+        "herald_mock_state=out; Path=/; SameSite=Lax",
+      ],
+    }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
@@ -410,7 +492,7 @@ const handle: Connect.NextHandleFunction = (req, res, next) => {
   setTimeout(() => {
     Promise.resolve()
       .then(() => fn([...match], req, url))
-      .then(([status, body, type]) => send(res, status, body, type))
+      .then(([status, body, type, headers]) => send(res, status, body, type, headers))
       .catch((e: unknown) => {
         if (e instanceof HttpError) send(res, e.status, { error: { code: e.code, message: e.message } });
         else send(res, 500, { error: { code: "mock_error", message: e instanceof Error ? e.message : "Mock failed" } });

@@ -1,10 +1,12 @@
 import { Menu, Moon, Search, Sun } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router";
 
+import { useMe } from "@/api/queries";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { authGate } from "@/lib/auth";
 import { ProjectContext } from "@/lib/project";
 import { useTheme } from "@/lib/theme";
 
@@ -44,6 +46,7 @@ function isTyping(t: EventTarget | null) {
 }
 
 export function AppShell() {
+  const me = useMe();
   const { project = "" } = useParams();
   const [palette, setPalette] = useState(false);
   const [sendTest, setSendTest] = useState(false);
@@ -95,6 +98,13 @@ export function AppShell() {
   }
 
   const actions = useMemo(() => ({ openPalette: () => setPalette(true), openSendTest: () => setSendTest(true) }), []);
+
+  // Signed out (or no users yet): the auth pages, back to this path afterwards.
+  const gate = authGate(me.error);
+  if (gate) {
+    const dest = gate === "bootstrap" ? "/bootstrap" : "/login";
+    return <Navigate to={`${dest}?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+  }
 
   return (
     <ProjectContext.Provider value={project}>

@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate, useRouteError } from "react-router";
 
 import { useMe } from "@/api/queries";
 import { ErrorState, Loading } from "@/components/common";
+import { authGate } from "@/lib/auth";
 import { AppShell } from "@/shell/app-shell";
 
 const Overview = lazy(() => import("@/routes/overview"));
@@ -13,10 +14,15 @@ const InboundMessage = lazy(() => import("@/routes/inbound-message"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
 const Setup = lazy(() => import("@/routes/setup"));
+const Login = lazy(() => import("@/routes/login"));
+const Bootstrap = lazy(() => import("@/routes/bootstrap"));
 
 /** "/" opens the first project the user can see. */
 function Home() {
   const me = useMe();
+  const gate = authGate(me.error);
+  if (gate === "bootstrap") return <Navigate to="/bootstrap" replace />;
+  if (gate === "login") return <Navigate to="/login" replace />;
   if (me.isError) return <div className="mx-auto max-w-xl p-10"><ErrorState error={me.error} retry={() => void me.refetch()} /></div>;
   const first = me.data?.projects[0];
   if (!me.data) return <div className="p-10"><Loading /></div>;
@@ -45,6 +51,8 @@ function NotFound() {
 
 export const router = createBrowserRouter([
   { path: "/", element: <Home /> },
+  { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
+  { path: "/bootstrap", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Bootstrap /></Suspense>, errorElement: <Crashed /> },
   { path: "/p/:project/setup", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Setup /></Suspense>, errorElement: <Crashed /> },
   {
     path: "/p/:project",
