@@ -116,7 +116,8 @@ payloads carry the full event fields.
 
 ## Suppressions
 
-- `GET /v1/suppressions?type=bounce|complaint|manual`
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=<substring>` — `q` matches the
+  address or domain, case-insensitively, and combines with `type`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
