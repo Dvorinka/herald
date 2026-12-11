@@ -624,6 +624,13 @@ paths:
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
+        `DKIM-Signature`). An attachment sent by `url` is fetched once at
+        acceptance (10 second timeout, at most 5 redirects, http/https only,
+        SSRF-guarded like webhook URLs); the fetched bytes are stored with
+        the email, so later sends and idempotent replays never refetch. A
+        blocked or invalid `url` fails with `400 invalid_attachment_url`; an
+        origin error, timeout or non-2xx response fails with
+        `502 attachment_fetch_failed` and creates no email.
         `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
         list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
         (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
@@ -832,6 +839,28 @@ paths:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound/reprocess:
+    post:
+      tags: [inbound]
+      operationId: bulkReprocessInbound
+      summary: Reprocess every message matching a status filter, oldest first, up to 100 per call
+      description: The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkReprocessInboundResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound/{id}:
     get:
       tags: [inbound]
@@ -864,6 +893,11 @@ paths:
           content:
             message/rfc822:
               schema: { type: string }
+        "410":
+          description: Raw body removed by the retention sweeper (`raw_expired`); metadata is kept
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound/{id}/reprocess:
@@ -888,12 +922,25 @@ paths:
       tags: [suppressions]
       operationId: listSuppressions
       summary: Suppression list entries
+      description: >-
+        Without `format`, returns the project's suppressions as JSON,
+        newest first. With `format=csv`, returns the same entries (the
+        `type` filter still applies) as a `text/csv` download named
+        `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`;
+        the empty side of address/domain, a missing notes value and
+        `created_at` (RFC 3339) are written as-is, and fields containing
+        commas, quotes or newlines are quoted. The CSV carries the same
+        data as the JSON list, so it needs the same `read` scope.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - name: type
           in: query
           schema: { $ref: "#/components/schemas/SuppressionType" }
+        - name: format
+          in: query
+          description: "`csv` returns the list as a CSV download; omit it for JSON."
+          schema: { type: string, enum: [csv] }
         - name: q
           in: query
           description: Matches the suppressed address, domain or reason.
@@ -904,6 +951,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SuppressionList" }
+            text/csv:
+              schema: { type: string }
         default: { $ref: "#/components/responses/Error" }
     post:
       tags: [suppressions]
@@ -1452,9 +1501,12 @@ paths:
         key; dashboard sessions are not accepted on `/resend/*`. At least one
         of `html` or `text` must be non-empty. `Idempotency-Key` follows
         herald's semantics (canonical payload compare, 24 h). Fields herald
-        cannot honor — `template`, `attachments`, `topic_id`, and a
-        `reply_to` list of more than one address — are rejected with
-        `422 unsupported_option` rather than silently dropped.
+        cannot honor — `template`, `topic_id`, and a `reply_to` list of more
+        than one address — are rejected with `422 unsupported_option`
+        rather than silently dropped. `attachments` map onto herald's
+        send attachments: Resend's `content` is herald's base64 `content`
+        and Resend's `path` is herald's fetched `url`, under herald's
+        per-email limits.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -2060,6 +2112,47 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/retention:
+    get:
+      tags: [settings]
+      operationId: getRetentionSettings
+      summary: This project's retention windows
+      description: >-
+        Requires the `admin` scope. Defaults are 90 days for raw inbound and
+        30 days for outbound bodies; a nightly sweeper nulls bodies older
+        than these windows and keeps metadata and events. `0` expires bodies
+        on the next sweep.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateRetentionSettings
+      summary: Change this project's retention windows
+      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     apiKey:
@@ -2147,6 +2240,17 @@ components:
           schema: { $ref: "#/components/schemas/ResendError" }
 
   schemas:
+    RetentionSettings:
+      type: object
+      required: [inbound_days, outbound_days]
+      properties:
+        inbound_days: { type: integer, minimum: 0, maximum: 36500, description: Days to keep raw inbound MIME before the sweeper nulls it }
+        outbound_days: { type: integer, minimum: 0, maximum: 36500, description: Days to keep outbound html/text bodies before the sweeper nulls them }
+    RetentionSettingsUpdate:
+      type: object
+      properties:
+        inbound_days: { type: integer, minimum: 0, maximum: 36500 }
+        outbound_days: { type: integer, minimum: 0, maximum: 36500 }
     Error:
       type: object
       required: [error]
@@ -2472,9 +2576,34 @@ components:
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          maxItems: 10
+          description: >-
+            Attachments, each either base64 `content` or a fetched `url`.
+            Each resolves to at most 5 MiB and all together to at most
+            10 MiB.
+          items: { $ref: "#/components/schemas/SendAttachment" }
         template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
         template_version: { type: integer, minimum: 1, description: Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
+
+    SendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type: { type: string, maxLength: 255, description: "MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream" }
+        content: { type: string, format: byte, description: Base64-encoded file bytes. Exactly one of `content` or `url` must be sent }
+        url: { type: string, maxLength: 8192, description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent" }
+
+    AttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     SendEmailResponse:
       type: object
@@ -2889,6 +3018,21 @@ components:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
 
+    BulkReprocessInboundRequest:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/InboundStatus"
+          description: Only messages with this status are reprocessed. Defaults to `failed`.
+
+    BulkReprocessInboundResponse:
+      type: object
+      required: [matched, reprocessed, results]
+      properties:
+        matched: { type: integer, description: Messages in this project matching the filter when the call started }
+        reprocessed: { type: integer, description: Messages reparsed by this call (at most 100, oldest first) }
+        results: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
+
     DomainStatus:
       type: string
       enum: [pending, verified, failing]
@@ -3175,8 +3319,14 @@ components:
           description: ISO 8601 instant; maps to herald's `scheduled_at`.
         attachments:
           type: array
-          description: Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice.
-          items: { type: object }
+          description: >-
+            Resend attachment shapes. Each item sends exactly one of
+            `content` (base64 bytes, stored as-is) or `path` (an http/https
+            URL herald fetches once at acceptance and then stores; the
+            origin is SSRF-guarded exactly like herald's own `url`
+            attachments). At most 10 attachments, 5 MiB each and 10 MiB
+            combined after decoding or fetching.
+          items: { $ref: "#/components/schemas/ResendAttachment" }
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -3184,6 +3334,32 @@ components:
         topic_id:
           type: string
           description: Resend topics have no herald equivalent; rejected with `422 unsupported_option`.
+
+    ResendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type:
+          type: string
+          maxLength: 255
+          description: "MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream"
+        content:
+          type: string
+          format: byte
+          description: Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+        path:
+          type: string
+          maxLength: 8192
+          description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them."
+
+    ResendAttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     ResendSendEmailResponse:
       type: object
@@ -3231,6 +3407,10 @@ components:
         reply_to: { type: [array, "null"], items: { type: string } }
         last_event: { $ref: "#/components/schemas/ResendLastEvent" }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          items: { $ref: "#/components/schemas/ResendAttachmentInfo" }
+          description: Attachment metadata only; bytes are never returned here.
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -3428,21 +3608,6 @@ components:
         object: { type: string, enum: [api_key] }
         id: { type: string }
         deleted: { type: boolean, enum: [true] }
-    SendAttachment:
-      type: object
-      required: [filename, content]
-      properties:
-        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
-        content_type: { type: string, maxLength: 255, description: MIME type, defaults to application/octet-stream }
-        content: { type: string, format: byte, description: Base64-encoded file bytes }
-    AttachmentInfo:
-      type: object
-      required: [filename, content_type, size_bytes]
-      properties:
-        filename: { type: string }
-        content_type: { type: string }
-        size_bytes: { type: integer, format: int64 }
-
     TemplateVariables:
       type: object
       description: >-

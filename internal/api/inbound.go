@@ -229,12 +229,36 @@ func (h *handlers) getInboundRaw(c *gin.Context) {
 		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
 		return
 	}
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper.")
+		return
+	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "get inbound raw", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
 		return
 	}
 	c.Data(http.StatusOK, "message/rfc822", raw)
+}
+
+// reprocessMessage reparses one stored message from its raw bytes and
+// returns its updated row plus the raw bytes (for DSN replay). Shared by
+// the single and bulk endpoints.
+func (h *handlers) reprocessMessage(ctx context.Context, projectID string, m store.InboundMessage) (store.InboundMessage, []byte, error) {
+	raw, err := h.store.GetInboundRaw(ctx, projectID, m.ID)
+	if err != nil {
+		return store.InboundMessage{}, nil, err
+	}
+	if m.Status == "duplicate" || m.DuplicateOf != nil {
+		err = h.store.CompleteDuplicateParse(ctx, m.ID, inbound.Parse(raw))
+	} else {
+		err = h.store.CompleteInboundParse(ctx, m.ID, inbound.Parse(raw))
+	}
+	if err != nil {
+		return store.InboundMessage{}, nil, err
+	}
+	updated, err := h.store.GetInbound(ctx, projectID, m.ID)
+	return updated, raw, err
 }
 
 func (h *handlers) reprocessInbound(c *gin.Context) {
@@ -248,15 +272,10 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
 	}
-	raw, err := h.store.GetInboundRaw(c.Request.Context(), projectID, messageID)
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
+	updated, raw, err := h.reprocessMessage(c.Request.Context(), projectID, m)
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper and cannot be reprocessed.")
 		return
-	}
-	if m.Status == "duplicate" || m.DuplicateOf != nil {
-		err = h.store.CompleteDuplicateParse(c.Request.Context(), messageID, inbound.Parse(raw))
-	} else {
-		err = h.store.CompleteInboundParse(c.Request.Context(), messageID, inbound.Parse(raw))
 	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "reprocess inbound", "error", err)
@@ -265,14 +284,14 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 	}
 	// Reprocessing is also the replay path for stored DSNs.
 	h.processDSN(c.Request.Context(), projectID, m.EnvelopeRecipients, raw)
-	m, _ = h.store.GetInbound(c.Request.Context(), projectID, messageID)
-	c.JSON(http.StatusAccepted, inboundSummary(m))
+	c.JSON(http.StatusAccepted, inboundSummary(updated))
 }
 
 // processDSN applies delivery-status reports found in inbound raw through
 // any source. It is best-effort: the raw message is already committed, so a
 // failure is logged and never surfaced to the source — the stored raw stays
 // replayable through POST /v1/inbound/:id/reprocess.
+
 func (h *handlers) processDSN(ctx context.Context, projectID string, recipients []string, raw []byte) {
 	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
 	if err := svc.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
@@ -280,10 +299,62 @@ func (h *handlers) processDSN(ctx context.Context, projectID string, recipients 
 	}
 }
 
+const maxBulkReprocess = 100
+
+var inboundStatuses = map[string]bool{"received": true, "parsed": true, "duplicate": true, "routed": true, "failed": true}
+
+type bulkReprocessRequest struct {
+	Status string `json:"status"`
+}
+
+// bulkReprocessInbound reparses the oldest matching messages after a parser
+// fix. Each message completes in its own transaction, so a failure partway
+// leaves the already-reprocessed messages done and reports 503.
+func (h *handlers) bulkReprocessInbound(c *gin.Context) {
+	var req bulkReprocessRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
+		return
+	}
+	status := req.Status
+	if status == "" {
+		status = "failed"
+	}
+	if !inboundStatuses[status] {
+		fail(c, http.StatusBadRequest, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.")
+		return
+	}
+	projectID := keyOf(c).ProjectID
+	msgs, matched, err := h.store.ListInboundForReprocess(c.Request.Context(), projectID, status, maxBulkReprocess)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "list inbound for reprocess", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list matching inbound mail. Try again shortly.")
+		return
+	}
+	results := []gin.H{}
+	for _, m := range msgs {
+		updated, raw, err := h.reprocessMessage(c.Request.Context(), projectID, m)
+		if errors.Is(err, store.ErrRawExpired) {
+			// Swept raw bytes cannot be reparsed; the store query excludes
+			// them, so this is only a race guard.
+			continue
+		}
+		if err != nil {
+			h.log.ErrorContext(c.Request.Context(), "bulk reprocess inbound", "error", err, "inbound_id", m.ID)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not reprocess every matching message. Messages already reprocessed stay reprocessed; try again.")
+			return
+		}
+		h.processDSN(c.Request.Context(), projectID, m.EnvelopeRecipients, raw)
+		results = append(results, inboundSummary(updated))
+	}
+	c.JSON(http.StatusAccepted, gin.H{"matched": matched, "reprocessed": len(results), "results": results})
+}
+
 func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/inbound", need(apikey.Inbound), h.acceptInbound)
 	v1.GET("/inbound", need(apikey.Read), h.listInbound)
 	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
 	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)
+	v1.POST("/inbound/reprocess", need(apikey.Admin), h.bulkReprocessInbound)
 	v1.POST("/inbound/:id/reprocess", need(apikey.Admin), h.reprocessInbound)
 }

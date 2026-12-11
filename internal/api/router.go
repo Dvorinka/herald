@@ -26,12 +26,15 @@ import (
 )
 
 type Deps struct {
-	Log              *slog.Logger
-	DB               *pgxpool.Pool
-	Store            *store.Store
-	SecretKey        secret.Key
-	InboundMaxBytes  int64
-	WebhookGuard     *netguard.Guard
+	Log             *slog.Logger
+	DB              *pgxpool.Pool
+	Store           *store.Store
+	SecretKey       secret.Key
+	InboundMaxBytes int64
+	WebhookGuard    *netguard.Guard
+	// AttachmentGuard guards caller-supplied attachment URLs; nil falls back
+	// to WebhookGuard, so one operator allowlist covers both fetches.
+	AttachmentGuard  *netguard.Guard
 	OutboundProvider string
 	LookupTXT        func(context.Context, string) ([]string, error)
 	// WebFS is the dashboard asset tree (its index.html at the root);
@@ -69,6 +72,7 @@ type handlers struct {
 	secretKey           secret.Key
 	inboundMaxBytes     int64
 	webhookGuard        *netguard.Guard
+	attachmentGuard     *netguard.Guard
 	outboundProvider    string
 	lookupTXT           func(context.Context, string) ([]string, error)
 	throttle            *loginThrottle
@@ -127,7 +131,11 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
+	attachmentGuard := d.AttachmentGuard
+	if attachmentGuard == nil {
+		attachmentGuard = webhookGuard
+	}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
@@ -138,6 +146,7 @@ func New(d Deps) *gin.Engine {
 	h.registerDomainRoutes(v1)
 	h.registerProviderRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
+	h.registerRetentionRoutes(v1)
 	h.registerProjectRoutes(v1)
 	h.registerTemplateRoutes(v1)
 	h.registerProjectRateLimitRoutes(v1)

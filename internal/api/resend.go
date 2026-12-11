@@ -57,21 +57,31 @@ var (
 	resendRegion   = map[string]bool{"us-east-1": true, "eu-west-1": true, "sa-east-1": true, "ap-northeast-1": true}
 )
 
+// resendAttachment is Resend's attachment shape: exactly one of content
+// (base64) or path (a URL to fetch once), mapped onto herald's send
+// attachment content/url pair in toHerald.
+type resendAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Content     string `json:"content"`
+	Path        string `json:"path"`
+}
+
 type resendSendEmailRequest struct {
-	From        string            `json:"from"`
-	To          resendRecipients  `json:"to"`
-	Subject     string            `json:"subject"`
-	BCC         resendRecipients  `json:"bcc"`
-	CC          resendRecipients  `json:"cc"`
-	ReplyTo     resendRecipients  `json:"reply_to"`
-	HTML        *string           `json:"html"`
-	Text        *string           `json:"text"`
-	Template    json.RawMessage   `json:"template"`
-	Headers     map[string]string `json:"headers"`
-	ScheduledAt *time.Time        `json:"scheduled_at"`
-	Attachments []json.RawMessage `json:"attachments"`
-	Tags        []resendTag       `json:"tags"`
-	TopicID     *string           `json:"topic_id"`
+	From        string             `json:"from"`
+	To          resendRecipients   `json:"to"`
+	Subject     string             `json:"subject"`
+	BCC         resendRecipients   `json:"bcc"`
+	CC          resendRecipients   `json:"cc"`
+	ReplyTo     resendRecipients   `json:"reply_to"`
+	HTML        *string            `json:"html"`
+	Text        *string            `json:"text"`
+	Template    json.RawMessage    `json:"template"`
+	Headers     map[string]string  `json:"headers"`
+	ScheduledAt *time.Time         `json:"scheduled_at"`
+	Attachments []resendAttachment `json:"attachments"`
+	Tags        []resendTag        `json:"tags"`
+	TopicID     *string            `json:"topic_id"`
 }
 
 func unsupportedOption(msg string) *requestError {
@@ -83,9 +93,6 @@ func unsupportedOption(msg string) *requestError {
 func (r resendSendEmailRequest) unsupported() *requestError {
 	if len(r.Template) > 0 && string(r.Template) != "null" {
 		return unsupportedOption("template is not supported yet; send html or text.")
-	}
-	if len(r.Attachments) > 0 {
-		return unsupportedOption("attachments are not supported yet.")
 	}
 	if r.TopicID != nil && *r.TopicID != "" {
 		return unsupportedOption("topic_id is not supported; herald has no topics.")
@@ -113,11 +120,22 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 	if len(r.ReplyTo) == 1 && r.ReplyTo[0] != "" {
 		replyTo = &r.ReplyTo[0]
 	}
+	attachments := make([]sendAttachment, 0, len(r.Attachments))
+	for _, a := range r.Attachments {
+		if (strings.TrimSpace(a.Content) == "") == (strings.TrimSpace(a.Path) == "") {
+			return sendEmailRequest{}, badRequest("invalid_attachment", "Each attachment must send exactly one of content or path.")
+		}
+		attachments = append(attachments, sendAttachment{
+			Filename: a.Filename, ContentType: a.ContentType,
+			Content: a.Content, URL: a.Path,
+		})
+	}
 	return sendEmailRequest{
 		From: r.From, To: []string(r.To), Subject: r.Subject,
 		CC: []string(r.CC), BCC: []string(r.BCC),
 		HTML: r.HTML, Text: r.Text, ReplyTo: replyTo,
 		Headers: r.Headers, Tags: tags, ScheduledAt: r.ScheduledAt,
+		Attachments: attachments,
 	}, nil
 }
 
@@ -265,6 +283,11 @@ func resendEmailJSON(e store.Email) gin.H {
 		out["reply_to"] = []string{*e.ReplyTo}
 	}
 	out["tags"] = resendTags(e.Tags)
+	atts := make([]gin.H, 0, len(e.Attachments))
+	for _, a := range e.Attachments {
+		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
+	}
+	out["attachments"] = atts
 	return out
 }
 

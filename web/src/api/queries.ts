@@ -162,6 +162,17 @@ export function useReprocessInbound() {
   });
 }
 
+export function useBulkReprocessInbound() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (status: Schemas["InboundStatus"]) =>
+      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "inbound"] }),
+  });
+}
+
+
 /** Palette live search: five newest matches for a free-text term, one page each. */
 export function useEmailMatches(q: string) {
   const p = useProject();
@@ -186,7 +197,13 @@ export function useSuppressionMatches(q: string) {
   return useQuery({
     queryKey: [p, "suppressions", "matches", q],
     enabled: q.length >= 2,
-    queryFn: () => unwrap(api.GET("/v1/suppressions", { params: { header: scoped(p), query: { q } } })),
+    // SAFETY: this call never sends format=csv, so the wire response is
+    // always the JSON list shape; the generated union includes the CSV
+    // string variant only because the endpoint can return it.
+    queryFn: () =>
+      unwrap(api.GET("/v1/suppressions", { params: { header: scoped(p), query: { q } } })) as Promise<{
+        data: Schemas["Suppression"][];
+      }>,
   });
 }
 

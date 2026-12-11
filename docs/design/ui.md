@@ -82,9 +82,10 @@ Domains, Providers, Suppressions, API keys, Webhooks, Event log and Settings.
 Audience appears with v0.3, Routes with v0.4, Analytics with v0.5.
 
 Sidebar counters appear only for things that need a person: inbound messages
-that failed processing, failing webhook endpoints, domains not verified. They
-use the status mark of the problem and a number, never a red badge with no
-meaning.
+that failed processing, failing webhook endpoints, domains not verified, and
+the setup steps still left on the Overview item while the first-run checklist
+is unfinished (§4.1 step 4). They use the status mark of the problem and a
+number, never a red badge with no meaning.
 
 ### 1.2 Project switcher
 
@@ -453,8 +454,8 @@ counter shows failed messages.
 *Copy as cURL*. Bulk *Reprocess* on a filtered list for after a parser fix.
 
 **API.** `GET /v1/inbound`, `GET /v1/inbound/:id` (gap), `GET
-/v1/inbound/:id/raw`, `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4, not
-in api.md), attachment download (gap).
+/v1/inbound/:id/raw`, `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4),
+`POST /v1/inbound/reprocess` (bulk, status filter), attachment download (gap).
 
 [screens/inbound-detail-light.png](screens/inbound-detail-light.png) ·
 [raw](screens/inbound-raw-light.png) ·
@@ -561,7 +562,8 @@ that caused it), added, added by.
 marked you as spam hurts every sender on this domain."), *Import CSV* with a
 preview of rows to add, skip and reject, *Export*.
 
-**API.** `GET/POST/DELETE /v1/suppressions`; search and bulk import (gaps).
+**API.** `GET/POST/DELETE /v1/suppressions`, CSV export with
+`GET /v1/suppressions?format=csv`; search and bulk import (gaps).
 
 ### 3.9 Templates - v0.2
 
@@ -868,7 +870,7 @@ client.
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
 | Cancel scheduled email | `POST /v1/emails/:id/cancel` | Email detail |
 | Inbound detail | `GET /v1/inbound/:id` (parsed metadata, MIME tree, auth results) | Inbound detail |
-| Reprocess | `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4), bulk variant with a filter | Inbound detail and list |
+| Reprocess | `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4); bulk `POST /v1/inbound/reprocess` with a status filter (oldest first, 100 per call) | Inbound detail and list |
 | Attachments | `GET /v1/inbound/:id/attachments/:attachment_id` | Attachments tab |
 | Ingest tokens | `GET/POST/DELETE /v1/ingest-tokens` | API keys screen |
 | Webhook endpoint detail and edit | `GET/PATCH /v1/webhook-endpoints/:id` | Webhooks |
