@@ -396,19 +396,19 @@ test, 14-day Invico run on the tagged release).
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [x] Rate limits per API key and per project (token bucket in Postgres)
-- [x] Retention settings + nightly sweeper per §4.8
+- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too)
 
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
-- [x] `herald` CLI: config check, send, tail events, replay webhooks, manage keys
+- [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
 - [x] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
 - [x] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
-- [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
+- [x] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
 
 **Packaging**
 - [x] Multi-arch container image (amd64, arm64) on GHCR, signed

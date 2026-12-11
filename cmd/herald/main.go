@@ -9,6 +9,7 @@
 //	herald config check             validate env config (no database needed)
 //	herald send --from .. --to ..   queue one email via the API (HERALD_API_URL, HERALD_API_KEY)
 //	herald events tail [--subject]  follow the event log
+//	herald webhooks replay <id>     replay matching deliveries in bulk
 //
 // Configuration comes from the environment; see .env.example.
 package main
@@ -62,9 +63,10 @@ const usage = `usage:
                                   import domains from a Resend account (RESEND_API_KEY)
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
-  herald events tail [--subject ID] [--once]         follow the event log
+  herald events tail [--subject ID] [--type T] [--once]   follow the event log (SSE stream)
   herald keys list|create --name N --scopes S|revoke ID   manage API keys
   herald replay <delivery-id>       re-queue a webhook delivery
+  herald webhooks replay <endpoint-id> [--status failed] [--after RFC3339] [--before RFC3339] [--dry-run]   replay matching deliveries in bulk
   herald version                  print the binary version`
 
 func main() {
@@ -100,6 +102,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return keysCLI(ctx, args[1:], getenv, stdout, nil)
 	case "replay":
 		return replayCLI(ctx, args[1:], getenv, stdout, nil)
+	case "webhooks":
+		return webhooksCLI(ctx, args[1:], getenv, stdout, nil)
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {

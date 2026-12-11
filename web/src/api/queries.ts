@@ -8,6 +8,7 @@ import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
 // Lists poll at 15 s as a fallback; the Emails and Inbound lists also tail
 // GET /v1/events/stream (see useLiveArrivals) so new rows surface at once,
 // held behind the arrivals bar instead of moving the list.
+// The Event log screen tails the same stream instead of polling (see useEventLog).
 const LIVE = 15_000;
 
 export function useMe() {
@@ -80,6 +81,22 @@ export function useEvents(subjectId: string) {
     queryKey: [p, "events", subjectId],
     queryFn: () =>
       unwrap(api.GET("/v1/events", { params: { header: scoped(p), query: { subject_id: subjectId, limit: 100 } } })),
+  });
+}
+
+/** The webhook deliveries one event caused, across endpoints (event inspector). */
+export function useEventDeliveries(eventId: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "event-deliveries", eventId],
+    enabled: eventId !== "",
+    queryFn: () =>
+      unwrap(
+        api.GET("/v1/events/{id}/deliveries", {
+          params: { header: scoped(p), path: { id: eventId }, query: { limit: 200 } },
+        }),
+      ),
+    refetchInterval: LIVE,
   });
 }
 
@@ -256,6 +273,106 @@ export function useVerifyDomain() {
     onSuccess: (data, id) => {
       qc.setQueryData([p, "domain-records", id], data);
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
+    },
+  });
+}
+
+export function useProviders() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "providers"],
+    queryFn: () => unwrap(api.GET("/v1/providers", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateProviderRequest"]) =>
+      unwrap(api.POST("/v1/providers", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useUpdateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateProviderRequest"] }) =>
+      unwrap(api.PATCH("/v1/providers/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useDeleteProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/providers/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useInboundSources() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound-sources"],
+    queryFn: () => unwrap(api.GET("/v1/inbound-sources", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateInboundSourceRequest"]) =>
+      unwrap(api.POST("/v1/inbound-sources", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useUpdateInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateInboundSourceRequest"] }) =>
+      unwrap(api.PATCH("/v1/inbound-sources/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useDeleteInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/inbound-sources/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useRotateInboundSourceToken() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/inbound-sources/{id}/rotate-token", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useUpdateDomainProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, providerId }: { id: string; providerId: string | null }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id } }, body: { provider_id: providerId } })),
+    onSuccess: (_d, { id }) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", id] });
+      void qc.invalidateQueries({ queryKey: [p, "providers"] });
     },
   });
 }
@@ -680,6 +797,34 @@ export function useRotateWebhookSecret() {
   });
 }
 
+/** One delivery by id, for deep links (`?d=`) that fall outside the loaded list. No retry: an unknown id is a dead link, not a transient failure. */
+export function useWebhookDelivery(id: string, enabled: boolean) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "delivery", id],
+    enabled: enabled && id !== "",
+    retry: false,
+    queryFn: () =>
+      unwrap(api.GET("/v1/webhook-deliveries/{id}", { params: { header: scoped(p), path: { id } } })),
+    refetchInterval: LIVE,
+  });
+}
+
+/** Bulk replay by filter ({after, before, status}); `dry_run` previews the match count only. */
+export function useBulkReplayDeliveries() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; body: Schemas["BulkWebhookReplayRequest"] }) =>
+      unwrap(api.POST("/v1/webhook-endpoints/{id}/replay", { params: { header: scoped(p), path: { id: v.id } }, body: v.body })),
+    onSuccess: (_r, v) => {
+      if (v.body.dry_run) return;
+      void qc.invalidateQueries({ queryKey: [p, "deliveries", v.id] });
+      void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
+    },
+  });
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();
@@ -688,6 +833,7 @@ export function useReplayDelivery() {
       unwrap(api.POST("/v1/webhook-deliveries/{id}/replay", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (d) => {
       void qc.invalidateQueries({ queryKey: [p, "deliveries", d.endpoint_id] });
+      void qc.invalidateQueries({ queryKey: [p, "delivery", d.id] });
       void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
     },
   });
