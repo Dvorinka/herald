@@ -585,7 +585,7 @@ These run through every release rather than landing once.
 
 ### 7.6 Packaging and operations
 
-- One binary: `herald serve`, `herald migrate`, `herald init`, `herald worker` (optional split)
+- One binary: `herald serve`, `herald migrate`, `herald init`, `herald worker` (optional split; shipped in v0.2 — `herald worker` runs the background loops alone, `herald serve --no-worker` runs the API alone)
 - Config via env only; `herald config check` validates it
 - Zero-downtime upgrades: migrations backwards-compatible with the previous release
 - Reference deployments maintained and tested per release
@@ -714,7 +714,7 @@ relevant section with the decision.
 | SES via SMTP interface or SES v2 HTTP API? | SMTP first (shared code path with `smtp`), HTTP API when we need configuration sets per message | v0.1 |
 | Templates: Go `html/template`, Handlebars-style, or MJML? | Mustache-style `{{var}}` for portability with Resend users; MJML as optional pre-compile | v0.2 |
 | Dashboard auth: own sessions or OIDC-only? | Own sessions + optional OIDC at v1.0 | v0.2 |
-| Separate worker process? | Same binary, `herald worker` flag to split when needed | v0.2 |
+| Separate worker process? | Same binary; decided and shipped in v0.2: `herald worker` plus `herald serve --no-worker` | v0.2 |
 | Contact properties typed or free JSONB? | JSONB with an optional declared schema for segment UI | v0.3 |
 | Tracking domain TLS: herald-managed ACME or operator's proxy? | Operator's proxy documented; ACME only if asked | v0.3 |
 | MX listener TLS certificate: files, ACME, or both? | Both: files first, `autocert` when a host name is configured | v0.2 |
