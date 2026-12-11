@@ -164,6 +164,11 @@ func emailJSON(e store.Email) gin.H {
 		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
 	}
 	out["attachments"] = atts
+	recipients := []gin.H{}
+	for _, r := range e.Recipients {
+		recipients = append(recipients, gin.H{"kind": r.Kind, "address": r.Address, "status": r.Status})
+	}
+	out["recipients"] = recipients
 	out["bounce"] = nil
 	return out
 }

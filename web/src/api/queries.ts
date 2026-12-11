@@ -96,6 +96,20 @@ export function useSendEmail() {
   });
 }
 
+export function useCancelEmail() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/emails/{id}/cancel", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: (_data, id) => {
+      void qc.invalidateQueries({ queryKey: [p, "email", id] });
+      void qc.invalidateQueries({ queryKey: [p, "events", id] });
+      void qc.invalidateQueries({ queryKey: [p, "emails"] });
+    },
+  });
+}
+
 export function useInboundList(status?: Schemas["InboundStatus"]) {
   const p = useProject();
   return useInfiniteQuery({

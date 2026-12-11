@@ -154,7 +154,18 @@ than 100 items is rejected wholesale with `400 invalid_request`.
 
 ### `GET /v1/emails/:id`
 
-`{ "id", "status", "last_event", "created_at", "sent_at", ... }`
+The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
+`provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
+`template_id`/`template_version`/`variables` when the send used a template,
+`attachments` metadata (filename, content type, size — never the content),
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null), and
+`recipients`: the envelope recipients herald holds for this email, each
+`{ kind: "to" | "cc" | "bcc", address, status }` with a per-recipient status
+(`queued` until the provider accepts the message, then `sent`, following
+provider feedback to `delivered`, `bounced` or `complained`; `suppressed`
+when the address was dropped before handoff). Addresses dropped as suppressed
+at acceptance are not listed — the `email.suppressed` events returned by
+`GET /v1/events?subject_id=` say which ones and why.
 
 Status enum: `queued → sent → delivered | bounced | complained | failed`
 

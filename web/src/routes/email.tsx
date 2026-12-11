@@ -4,7 +4,7 @@ import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useEmail, useEvents, useSendEmail } from "@/api/queries";
+import { useCancelEmail, useEmail, useEvents, useSendEmail } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Pennant } from "@/components/brand/marks";
@@ -168,12 +168,74 @@ function SendAgain({ e }: { e: Email }) {
   );
 }
 
+function CancelSend({ e }: { e: Email }) {
+  const [open, setOpen] = useState(false);
+  const cancel = useCancelEmail();
+  const go = async () => {
+    try {
+      await cancel.mutateAsync(e.id);
+      setOpen(false);
+      toast.success("Scheduled email canceled", { description: e.id });
+    } catch (err) {
+      toast.error("Not canceled", { description: err instanceof ApiError ? err.message : "The request failed." });
+    }
+  };
+  return (
+    <>
+      <Button variant="secondary" onClick={() => setOpen(true)} data-testid="cancel-send">
+        Cancel send
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="cancel-send-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Cancel this scheduled email?</DialogTitle>
+            <DialogDescription>
+              herald will not send it{e.scheduled_at ? ` at ${formatDateTime(e.scheduled_at)}` : ""}. The email and its timeline stay in the log as canceled.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setOpen(false)}>Keep it scheduled</Button>
+            <Button variant="danger" onClick={() => void go()} disabled={cancel.isPending} data-testid="cancel-send-confirm">{cancel.isPending ? "Canceling" : "Cancel email"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+const KIND_LABEL: Record<Schemas["EmailRecipient"]["kind"], string> = { to: "To", cc: "Cc", bcc: "Bcc" };
+
+function Recipients({ e }: { e: Email }) {
+  const rows = e.recipients ?? [];
+  if (rows.length === 0) {
+    return <p className="subtle py-6" data-testid="recipients-empty">herald held no recipients for this email. The timeline says why.</p>;
+  }
+  return (
+    <table className="table table-plain recipients" aria-label="Recipients" data-testid="recipients-table">
+      <colgroup><col /><col style={{ width: 90 }} className="hide-sm" /><col style={{ width: 144 }} /></colgroup>
+      <thead><tr><th>Address</th><th className="hide-sm">Kind</th><th>Status</th></tr></thead>
+      <tbody>
+        {rows.map((r) => {
+          const s = statusOf(r.status);
+          return (
+            <tr key={`${r.kind}:${r.address}`}>
+              <td className="mono" title={r.address}>{r.address}</td>
+              <td className="subtle hide-sm">{KIND_LABEL[r.kind]}</td>
+              <td><span className={`pill t-${s.tincture}`}><Mark status={r.status} label="" />{s.label}</span></td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
 export default function EmailDetail() {
   const { id = "" } = useParams();
   const email = useEmail(id);
   const events = useEvents(id);
   const play = useFirstTime(`journey-${id}`);
-  const [tab, setTab] = useState<"timeline" | "preview" | "headers" | "json">("timeline");
+  const [tab, setTab] = useState<"timeline" | "preview" | "headers" | "recipients" | "json">("timeline");
   if (email.isError) return <ErrorState error={email.error} retry={() => void email.refetch()} />;
   if (!email.data) return <Loading rows={4} />;
   const e = email.data;
@@ -198,6 +260,7 @@ export default function EmailDetail() {
         actions={
           <>
             <CurlButton path={`/v1/emails/${e.id}`} />
+            {e.status === "scheduled" && <CancelSend e={e} />}
             <SendAgain e={e} />
           </>
         }
@@ -214,6 +277,7 @@ export default function EmailDetail() {
               { value: "timeline", label: "Timeline", count: evs.length },
               { value: "preview", label: "Preview" },
               { value: "headers", label: "Headers" },
+              { value: "recipients", label: "Recipients", count: (e.recipients ?? []).length },
               { value: "json", label: "API object" },
             ]}
           />
@@ -229,6 +293,7 @@ export default function EmailDetail() {
                 ))}
               </pre>
             )}
+            {tab === "recipients" && <Recipients e={e} />}
             {tab === "json" && <pre className="code">{JSON.stringify({ ...e, html: e.html ? `${e.html.slice(0, 80)}...` : null }, null, 2)}</pre>}
           </div>
         </div>

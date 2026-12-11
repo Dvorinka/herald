@@ -120,3 +120,23 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await page.getByTestId("add-domain").click();
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
+
+test("email detail shows recipients and cancels a scheduled send", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.locator(".timeline .delta").first()).toContainText("+");
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Bounced");
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4l`);
+  await expect(page.getByTestId("cancel-send")).toBeVisible();
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Queued");
+  await page.getByTestId("cancel-send").click();
+  await expect(page.getByTestId("cancel-send-dialog")).toBeVisible();
+  await page.getByTestId("cancel-send-confirm").click();
+  await expect(page.getByText("Scheduled email canceled")).toBeVisible();
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+});
