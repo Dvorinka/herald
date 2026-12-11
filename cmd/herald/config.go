@@ -28,11 +28,13 @@ type config struct {
 	smtpPass     string // HERALD_SMTP_PASSWORD
 	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
 
-	submissionAddr     string // HERALD_SUBMISSION_ADDR, e.g. ":587" (STARTTLS); empty disables
-	submissionTLSAddr  string // HERALD_SUBMISSION_TLS_ADDR, e.g. ":465" (implicit TLS); empty disables
-	submissionDomain   string // HERALD_SUBMISSION_DOMAIN, greeting/EHLO name
-	submissionCertFile string // HERALD_SUBMISSION_TLS_CERT_FILE
-	submissionKeyFile  string // HERALD_SUBMISSION_TLS_KEY_FILE
+	submissionAddr      string // HERALD_SUBMISSION_ADDR, e.g. ":587" (STARTTLS); empty disables
+	submissionTLSAddr   string // HERALD_SUBMISSION_TLS_ADDR, e.g. ":465" (implicit TLS); empty disables
+	submissionDomain    string // HERALD_SUBMISSION_DOMAIN, greeting/EHLO name
+	submissionCertFile  string // HERALD_SUBMISSION_TLS_CERT_FILE
+	submissionKeyFile   string // HERALD_SUBMISSION_TLS_KEY_FILE
+	sesTopicARN         string // HERALD_SES_SNS_TOPIC_ARN: the one SNS topic /feedback/ses accepts
+	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -45,11 +47,12 @@ func loadConfig(getenv func(string) string) (config, error) {
 		submissionAddr: getenv("HERALD_SUBMISSION_ADDR"), submissionTLSAddr: getenv("HERALD_SUBMISSION_TLS_ADDR"),
 		submissionDomain: getenv("HERALD_SUBMISSION_DOMAIN"), submissionCertFile: getenv("HERALD_SUBMISSION_TLS_CERT_FILE"),
 		submissionKeyFile: getenv("HERALD_SUBMISSION_TLS_KEY_FILE"),
+		sesTopicARN:       strings.TrimSpace(getenv("HERALD_SES_SNS_TOPIC_ARN")),
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)
 		if err != nil || n < 1 || n > 65535 {
-			return config{}, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
+			return c, fmt.Errorf("HERALD_SMTP_PORT %q is not a TCP port", port)
 		}
 		c.smtpPort = n
 	}
@@ -57,7 +60,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if limit := getenv("HERALD_INBOUND_MAX_BYTES"); limit != "" {
 		n, err := strconv.ParseInt(limit, 10, 64)
 		if err != nil || n < 1 || n > (1<<31)-1 {
-			return config{}, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
+			return c, fmt.Errorf("HERALD_INBOUND_MAX_BYTES %q is not a byte count between 1 and 2147483647", limit)
 		}
 		c.inboundMaxBytes = n
 	}
@@ -65,11 +68,18 @@ func loadConfig(getenv func(string) string) (config, error) {
 		c.addr = ":8080"
 	}
 	if c.databaseURL == "" {
-		return config{}, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
+		return c, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
+	}
+	if threshold := getenv("HERALD_SOFT_BOUNCE_THRESHOLD"); threshold != "" {
+		n, err := strconv.Atoi(threshold)
+		if err != nil || n < 1 || n > 100 {
+			return config{}, fmt.Errorf("HERALD_SOFT_BOUNCE_THRESHOLD %q is not a count between 1 and 100", threshold)
+		}
+		c.softBounceThreshold = n
 	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {
-			return config{}, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
+			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
 		}
 	}
 	return c, nil
