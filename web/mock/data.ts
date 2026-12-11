@@ -406,6 +406,46 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   store.events.set(id, inboundEvents(m));
 }
 
+const addresses = (v: string) => v.split(",").map((a) => a.trim()).filter(Boolean);
+
+/** A pushed raw message (POST /v1/inbound): stored byte for byte, headers
+ *  parsed for the list and detail views, inbound.received recorded so the
+ *  SSE tail emits it like the real server. */
+export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) {
+  const id = newId("in_");
+  const at = Date.now();
+  const headers = raw.split(/\r\n\r\n|\n\n/)[0]?.replace(/\r\n[ \t]/g, " ").replace(/\n[ \t]/g, " ").split(/\r\n|\n/).flatMap((line) => {
+    const i = line.indexOf(":");
+    return i > 0 ? [{ name: line.slice(0, i), value: line.slice(i + 1).trim() }] : [];
+  }) ?? [];
+  const header = (name: string) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const m: S["Inbound"] = {
+    id,
+    status: "routed",
+    from: header("from"),
+    to: addresses(header("to")).length > 0 ? addresses(header("to")) : [rcptTo],
+    cc: addresses(header("cc")),
+    recipients: [rcptTo],
+    subject: header("subject"),
+    date: iso(at),
+    size_bytes: Buffer.byteLength(raw),
+    received_at: iso(at),
+    message_id: header("message-id") || `<${id.toLowerCase()}@mail.example.net>`,
+    in_reply_to: header("in-reply-to"),
+    sha256: createHash("sha256").update(raw).digest("hex"),
+    auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
+    parts: [{ path: "", content_type: "text/plain", size_bytes: Buffer.byteLength(raw), depth: 0, filename: null, error: null }],
+    headers,
+    route: null,
+    error: null,
+  };
+  store.inbound.push(m);
+  store.raw.set(id, raw);
+  store.events.set(id, inboundEvents(m));
+  store.inbound.sort((a, b) => b.received_at.localeCompare(a.received_at));
+  return m;
+}
+
 function seedInbound(store: ProjectStore) {
   makeInbound(store, "in_5Tg8wQ2nHk3c", T0 - 47 * MIN, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0139", "broken");
   makeInbound(store, newId("in_"), T0 - 3 * HOUR - 12 * MIN, "Riley Chen <riley.chen@example.org>", "support@in.acme.test", "Can I change my billing email?", "route");
