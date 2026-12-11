@@ -545,7 +545,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Triggers** | Event → template rules, recent firings | v0.3 |
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
-| **Settings** | Project, members & roles, retention, tracking, rate limits, audit log | v0.2 → v1.0 |
+| **Settings** | Project, members & roles, retention, tracking, rate limits, audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
 | **Sandbox** | Test-mode inbox showing what would have been sent | v0.2 |
 | **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |
 
