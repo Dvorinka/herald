@@ -503,7 +503,15 @@ idle streams open. Without `after` only events created after connecting
 stream. Reconnect with `after` set to the last frame's id to replay what
 was missed, oldest first; an id unknown to the project answers
 `400 invalid_cursor` before the stream starts. `type` (including
-`prefix.*`) and `subject_id` filter exactly like the paged list.
+`prefix.*`) and `subject_id` filter exactly like the paged list. The
+dashboard Emails (`type=email.*`) and Inbound (`type=inbound.*`) lists
+subscribe to the stream and hold new rows behind a live-arrivals bar
+until clicked, with a Live indicator in the filter bar; while the
+stream reconnects the lists fall back to their usual polling. The
+email and inbound detail pages subscribe with `subject_id` set to the
+message id and refetch the detail and its timeline per frame, with a
+Live indicator beside the status pill, so a delivery landing or a
+reprocess appears while the page is open.
 
 ### `GET /v1/events/:id/deliveries`
 

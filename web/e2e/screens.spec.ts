@@ -39,7 +39,9 @@ for (const [w, h] of [[1440, 900], [390, 844]] as const) {
           await page.goto(`${path}${path.includes("?") ? "&" : "?"}theme=${theme}`);
           await expect(page.getByTestId(ready).first()).toBeVisible();
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-          await page.waitForLoadState("networkidle");
+          // No networkidle wait: the Emails and Inbound lists hold an SSE
+          // stream open by design, so the network never idles there; the
+          // ready-table assertion above is the readiness signal.
           const [scroll, inner] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
           expect(scroll).toBeLessThanOrEqual(inner);
           expect(errors).toEqual([]);
