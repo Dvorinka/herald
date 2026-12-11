@@ -139,6 +139,18 @@ paths:
           in: query
           description: Matches recipient, sender, subject or tag value.
           schema: { type: string, maxLength: 200 }
+        - name: provider
+          in: query
+          description: Exact provider recorded when the message was handed off (for example `ses` or `smtp`), case-insensitive. Queued and scheduled emails have no provider yet and do not match.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: subject
+          in: query
+          description: Case-insensitive substring match on the subject.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: id
+          in: query
+          description: Exact email id.
+          schema: { type: string, minLength: 1, maxLength: 200 }
       responses:
         "200":
           description: OK
@@ -257,6 +269,32 @@ paths:
           in: query
           description: Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient.
           schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: subject
+          in: query
+          description: Case-insensitive substring match on the parsed subject.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: after
+          in: query
+          description: Only messages received at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
+        - name: before
+          in: query
+          description: Only messages received before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
+        - name: q
+          in: query
+          description: Matches sender, recipients or subject, case-insensitive.
+          schema: { type: string, maxLength: 200 }
       responses:
         "200":
           description: OK

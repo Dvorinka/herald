@@ -977,6 +977,12 @@ export interface operations {
                 before?: string;
                 /** @description Matches recipient, sender, subject or tag value. */
                 q?: string;
+                /** @description Exact provider recorded when the message was handed off (for example `ses` or `smtp`), case-insensitive. Queued and scheduled emails have no provider yet and do not match. */
+                provider?: string;
+                /** @description Case-insensitive substring match on the subject. */
+                subject?: string;
+                /** @description Exact email id. */
+                id?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -1114,6 +1120,14 @@ export interface operations {
                 from?: string;
                 /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
                 to?: string;
+                /** @description Case-insensitive substring match on the parsed subject. */
+                subject?: string;
+                /** @description Only messages received at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                after?: string;
+                /** @description Only messages received before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                before?: string;
+                /** @description Matches sender, recipients or subject, case-insensitive. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
