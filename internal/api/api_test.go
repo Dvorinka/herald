@@ -62,6 +62,30 @@ func TestHealthAndReady(t *testing.T) {
 	}
 }
 
+func TestOpenAPIJSON(t *testing.T) {
+	r := New(deps(nil)) // public operational surface; never reaches the database
+	rec, _ := do(t, r, "GET", "/openapi.json", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("openapi.json without credentials: %d %s", rec.Code, rec.Body)
+	}
+	if got := rec.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("openapi.json content type %q", got)
+	}
+	var spec struct {
+		OpenAPI string                    `json:"openapi"`
+		Paths   map[string]map[string]any `json:"paths"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &spec); err != nil {
+		t.Fatalf("openapi.json is not valid JSON: %v", err)
+	}
+	if spec.OpenAPI != "3.1.0" {
+		t.Fatalf("openapi version %q, want 3.1.0", spec.OpenAPI)
+	}
+	if _, ok := spec.Paths["/v1/emails"]["post"]; !ok {
+		t.Fatal("served spec lacks POST /v1/emails")
+	}
+}
+
 func TestNotReadyUntilMigrated(t *testing.T) {
 	r := New(deps(testdb.Empty(t)))
 	rec, body := do(t, r, "GET", "/readyz", nil)
