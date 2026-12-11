@@ -111,7 +111,8 @@ timeline.
 
 `POST /v1/emails/clear-sandbox` empties the sandbox: it hard-deletes this
 project's test-mode emails (including fully suppressed test sends) with their
-recipients and idempotency records, and answers `{ "deleted": <count> }`
+recipients, idempotency records and attachment rows, and in object-storage
+mode their stored attachment objects too, and answers `{ "deleted": <count> }`
 (`0` when the sandbox is already empty). Live email is untouched, and the
 event log rows (`email.test` and friends) are deliberately kept — events are
 the immutable audit log, and webhook deliveries already fanned out from them

@@ -426,13 +426,41 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 }
 
 // ClearTestEmails hard-deletes every test-mode email in the project (the
-// sandbox). Recipients and idempotency records cascade with their email;
-// event rows deliberately survive as the audit log. Returns how many emails
-// were deleted.
+// sandbox). Recipients, idempotency records and attachment rows cascade
+// with their email; in object-storage mode the attachment objects are
+// deleted too, once the rows are gone. Event rows deliberately survive as
+// the audit log. Returns how many emails were deleted.
 func (s *Store) ClearTestEmails(ctx context.Context, projectID string) (int64, error) {
+	var keys []string
+	if s.blobs != nil {
+		rows, err := s.db.Query(ctx, `SELECT a.content_key FROM email_attachments a
+			JOIN emails e ON e.id = a.email_id
+			WHERE e.project_id = $1 AND e.mode = 'test' AND a.content_key IS NOT NULL`, projectID)
+		if err != nil {
+			return 0, fmt.Errorf("list sandbox attachment objects: %w", err)
+		}
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				rows.Close()
+				return 0, fmt.Errorf("list sandbox attachment objects: %w", err)
+			}
+			keys = append(keys, key)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("list sandbox attachment objects: %w", err)
+		}
+		rows.Close()
+	}
 	tag, err := s.db.Exec(ctx, `DELETE FROM emails WHERE project_id = $1 AND mode = 'test'`, projectID)
 	if err != nil {
 		return 0, fmt.Errorf("clear test emails: %w", err)
+	}
+	// Best-effort, like the create rollback cleanup: the rows are already
+	// gone, so a failed object delete must not fail the clear.
+	for _, key := range keys {
+		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
 	}
 	return tag.RowsAffected(), nil
 }
