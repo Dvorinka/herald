@@ -315,6 +315,58 @@ export function useTestWebhook() {
   });
 }
 
+export function useProjects() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "projects"],
+    queryFn: () => unwrap(api.GET("/v1/projects")),
+  });
+}
+
+export function useCreateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateProjectRequest"]) => unwrap(api.POST("/v1/projects", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
+    },
+  });
+}
+
+export function useRenameProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ slug, name }: { slug: string; name: string }) =>
+      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug } }, body: { name } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
+    },
+  });
+}
+
+export function useDeleteProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    // 204 has no body, so unwrap (which expects data) does not fit here.
+    mutationFn: async (slug: string) => {
+      const { error, response } = await api.DELETE("/v1/projects/{slug}", { params: { path: { slug } } });
+      if (error !== undefined || !response.ok) {
+        // SAFETY: error is the spec's default Error body when present; absent on a bare non-2xx.
+        const e = error as Schemas["Error"] | undefined;
+        throw e
+          ? new ApiError(response.status, e.error.code, e.error.message, e.error.request_id)
+          : new ApiError(response.status, `http_${response.status}`, response.statusText || "Request failed");
+      }
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
+    },
+  });
+}
+
 export function useCreateWebhook() {
   const p = useProject();
   const qc = useQueryClient();

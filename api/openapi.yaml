@@ -2103,6 +2103,27 @@ components:
           type: array
           items: { $ref: "#/components/schemas/Project" }
 
+    Preferences:
+      type: object
+      required: [theme, density, timezone]
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        density: { type: string, enum: [comfortable, compact] }
+        timezone:
+          type: string
+          maxLength: 64
+          description: IANA time zone name, or empty for the browser's zone
+
+    PreferencesUpdate:
+      type: object
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        density: { type: string, enum: [comfortable, compact] }
+        timezone:
+          type: string
+          maxLength: 64
+          description: IANA time zone name, or empty for the browser's zone
+
     Project:
       type: object
       required: [id, slug, name, role, domains]
@@ -3383,24 +3404,3 @@ components:
       properties:
         key_per_minute: { type: [integer, "null"], minimum: 0 }
         project_per_minute: { type: [integer, "null"], minimum: 0 }
-    Preferences:
-      type: object
-      required: [theme, density, timezone]
-      properties:
-        theme: { type: string, enum: [system, light, dark] }
-        density: { type: string, enum: [comfortable, compact] }
-        timezone:
-          type: string
-          maxLength: 64
-          description: IANA time zone name, or empty for the browser's zone
-
-    PreferencesUpdate:
-      type: object
-      properties:
-        theme: { type: string, enum: [system, light, dark] }
-        density: { type: string, enum: [comfortable, compact] }
-        timezone:
-          type: string
-          maxLength: 64
-          description: IANA time zone name, or empty for the browser's zone
-
