@@ -41,6 +41,7 @@ tags:
   - name: domains
   - name: webhooks
   - name: suppressions
+  - name: contacts
   - name: api keys
   - name: resend
 
@@ -609,6 +610,180 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+
+  /v1/contacts:
+    get:
+      tags: [contacts]
+      operationId: listContacts
+      summary: Contacts in this project, newest first
+      description: >-
+        Lists audience contacts with cursor pagination. `email` is an exact
+        case-insensitive mailbox filter; `q` is a simple substring match over
+        the email address and the JSON text of custom properties. With
+        `format=csv` the response is a CSV export of every contact matching
+        those filters rather than one JSON page. Requires the `read` scope.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: email
+          in: query
+          schema: { type: string, format: email }
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 200 }
+        - name: format
+          in: query
+          schema: { type: string, enum: [json, csv], default: json }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactList" }
+            text/csv:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createContact
+      summary: Create a contact
+      description: >-
+        Creates one audience contact. Email addresses are plain mailboxes,
+        normalized lowercase and unique per project. `properties` is a free
+        JSON object for custom properties; it may contain nested JSON values,
+        but the whole object is limited to 100 top-level keys and 64 KiB as
+        JSON. Requires the `admin` scope.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateContactRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        "409":
+          description: A contact with that email already exists (`contact_exists`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/import:
+    post:
+      tags: [contacts]
+      operationId: importContacts
+      summary: Import contacts from CSV
+      description: >-
+        Imports up to 5000 data rows from a UTF-8 CSV document of at most
+        16 MiB. The header must contain exactly one `email` column; every
+        other column is a custom property. Empty cells are absent. A non-empty
+        cell that is valid JSON (for example `true`, `37`, `null`, an object
+        or an array) is stored as that JSON value; every other cell is stored
+        as a string. Rows upsert by normalized email: new contacts are created,
+        existing contacts merge only the imported property keys, rows whose merge
+        would exceed the custom-property limits are invalid, and unchanged rows
+        write no event. Rows with an invalid email, duplicate email,
+        wrong field count or invalid properties are reported in `invalid`;
+        valid rows are committed regardless, so an import can be retried
+        safely. Requires the `admin` scope.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          text/csv:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Import processed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactImportResult" }
+        "413":
+          description: The CSV exceeds the byte or row limit
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "415":
+          description: The request was not `text/csv`
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}:
+    get:
+      tags: [contacts]
+      operationId: getContact
+      summary: One contact with custom properties
+      description: Requires the `read` scope.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateContact
+      summary: Replace contact fields
+      description: >-
+        Partially updates a contact. `email` replaces the normalized unique
+        mailbox; `properties` replaces the whole custom-property object rather
+        than merging into it. A no-op update returns the contact without
+        changing `updated_at` or writing another event. Requires the `admin`
+        scope.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateContactRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        "409":
+          description: The replacement email belongs to another contact (`contact_exists`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [contacts]
+      operationId: deleteContact
+      summary: Delete a contact
+      description: >-
+        Removes the contact and writes `contact.deleted` in the same
+        transaction. The event keeps only minimal audit facts, not a copy of
+        the deleted custom properties. Requires the `admin` scope.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains:
@@ -1912,6 +2087,67 @@ components:
         code: { type: string, description: Stable validation error code. }
         message: { type: string }
 
+
+    ContactProperties:
+      type: object
+      additionalProperties: true
+      description: >-
+        Free JSONB custom properties. At most 100 top-level keys and 64 KiB
+        as JSON; values may be any JSON type and may nest at most 16 levels.
+        Property names are 1-80 characters, contain no control characters,
+        have no leading or trailing whitespace, and may not be `email`, which
+        is the contact field used by CSV imports.
+
+    Contact:
+      type: object
+      required: [id, email, properties, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [con_01JE6X2M8Q] }
+        email: { type: string, format: email }
+        properties: { $ref: "#/components/schemas/ContactProperties" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ContactList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+        next_cursor: { type: [string, "null"] }
+
+    CreateContactRequest:
+      type: object
+      required: [email]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        properties: { $ref: "#/components/schemas/ContactProperties" }
+
+    UpdateContactRequest:
+      type: object
+      minProperties: 1
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        properties: { $ref: "#/components/schemas/ContactProperties" }
+
+    ContactImportResult:
+      type: object
+      required: [created, updated, unchanged, invalid]
+      properties:
+        created: { type: integer, minimum: 0, description: New contacts inserted. }
+        updated: { type: integer, minimum: 0, description: Existing contacts whose properties changed. }
+        unchanged: { type: integer, minimum: 0, description: Valid rows that matched the stored properties exactly or carried no changed keys. }
+        invalid:
+          type: array
+          items: { $ref: "#/components/schemas/ContactImportError" }
+
+    ContactImportError:
+      type: object
+      required: [row, code, message]
+      properties:
+        row: { type: integer, minimum: 1, description: CSV data-row number, where the first row after the header is 1. }
+        code: { type: string, description: Stable validation error code. }
+        message: { type: string }
+
     CreateWebhookEndpointRequest:
       type: object
       required: [url, events]
@@ -1999,6 +2235,9 @@ components:
         - inbound.failed
         - inbound.routed
         - inbound.route_failed
+        - contact.created
+        - contact.updated
+        - contact.deleted
         - domain.verified
         - domain.failed
         - domain.degraded

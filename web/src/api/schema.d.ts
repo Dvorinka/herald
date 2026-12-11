@@ -346,6 +346,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Contacts in this project, newest first
+         * @description Lists audience contacts with cursor pagination. `email` is an exact case-insensitive mailbox filter; `q` is a simple substring match over the email address and the JSON text of custom properties. With `format=csv` the response is a CSV export of every contact matching those filters rather than one JSON page. Requires the `read` scope.
+         */
+        get: operations["listContacts"];
+        put?: never;
+        /**
+         * Create a contact
+         * @description Creates one audience contact. Email addresses are plain mailboxes, normalized lowercase and unique per project. `properties` is a free JSON object for custom properties; it may contain nested JSON values, but the whole object is limited to 100 top-level keys and 64 KiB as JSON. Requires the `admin` scope.
+         */
+        post: operations["createContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import contacts from CSV
+         * @description Imports up to 5000 data rows from a UTF-8 CSV document of at most 16 MiB. The header must contain exactly one `email` column; every other column is a custom property. Empty cells are absent. A non-empty cell that is valid JSON (for example `true`, `37`, `null`, an object or an array) is stored as that JSON value; every other cell is stored as a string. Rows upsert by normalized email: new contacts are created, existing contacts merge only the imported property keys, rows whose merge would exceed the custom-property limits are invalid, and unchanged rows write no event. Rows with an invalid email, duplicate email, wrong field count or invalid properties are reported in `invalid`; valid rows are committed regardless, so an import can be retried safely. Requires the `admin` scope.
+         */
+        post: operations["importContacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One contact with custom properties
+         * @description Requires the `read` scope.
+         */
+        get: operations["getContact"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a contact
+         * @description Removes the contact and writes `contact.deleted` in the same transaction. The event keeps only minimal audit facts, not a copy of the deleted custom properties. Requires the `admin` scope.
+         */
+        delete: operations["deleteContact"];
+        options?: never;
+        head?: never;
+        /**
+         * Replace contact fields
+         * @description Partially updates a contact. `email` replaces the normalized unique mailbox; `properties` replaces the whole custom-property object rather than merging into it. A no-op update returns the contact without changing `updated_at` or writing another event. Requires the `admin` scope.
+         */
+        patch: operations["updateContact"];
+        trace?: never;
+    };
     "/v1/domains": {
         parameters: {
             query?: never;
@@ -1157,6 +1229,51 @@ export interface components {
             code: string;
             message: string;
         };
+        /** @description Free JSONB custom properties. At most 100 top-level keys and 64 KiB as JSON; values may be any JSON type and may nest at most 16 levels. Property names are 1-80 characters, contain no control characters, have no leading or trailing whitespace, and may not be `email`, which is the contact field used by CSV imports. */
+        ContactProperties: {
+            [key: string]: unknown;
+        };
+        Contact: {
+            /** @example con_01JE6X2M8Q */
+            id: string;
+            /** Format: email */
+            email: string;
+            properties: components["schemas"]["ContactProperties"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ContactList: {
+            data: components["schemas"]["Contact"][];
+            next_cursor: string | null;
+        };
+        CreateContactRequest: {
+            /** Format: email */
+            email: string;
+            properties?: components["schemas"]["ContactProperties"];
+        };
+        UpdateContactRequest: {
+            /** Format: email */
+            email?: string;
+            properties?: components["schemas"]["ContactProperties"];
+        };
+        ContactImportResult: {
+            /** @description New contacts inserted. */
+            created: number;
+            /** @description Existing contacts whose properties changed. */
+            updated: number;
+            /** @description Valid rows that matched the stored properties exactly or carried no changed keys. */
+            unchanged: number;
+            invalid: components["schemas"]["ContactImportError"][];
+        };
+        ContactImportError: {
+            /** @description CSV data-row number */
+            row: number;
+            /** @description Stable validation error code. */
+            code: string;
+            message: string;
+        };
         CreateWebhookEndpointRequest: {
             /**
              * Format: uri
@@ -1205,7 +1322,7 @@ export interface components {
             key: string;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "contact.created" | "contact.updated" | "contact.deleted" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -2433,6 +2550,210 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listContacts: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                email?: string;
+                q?: string;
+                format?: "json" | "csv";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactList"];
+                    "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            /** @description A contact with that email already exists (`contact_exists`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importContacts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description Import processed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactImportResult"];
+                };
+            };
+            /** @description The CSV exceeds the byte or row limit */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The request was not `text/csv` */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            /** @description The replacement email belongs to another contact (`contact_exists`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
             default: components["responses"]["Error"];
         };

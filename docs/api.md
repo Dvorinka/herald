@@ -254,6 +254,35 @@ when feedback ingestion ships in v0.2; v0.1 operators create other entries
 manually, using the `bounce` and `complaint` types for imported or historical
 feedback.
 
+## Contacts
+
+- `GET /v1/contacts?limit=&cursor=&email=&q=` — newest-first contact page;
+  `email` is exact and case-insensitive, `q` substring-matches the email and
+  serialized custom properties. `GET /v1/contacts?format=csv` with the same
+  filters streams a UTF-8 CSV export instead of JSON.
+- `POST /v1/contacts` — `{ "email", "properties"? }`; plain mailbox only,
+  normalized lowercase, unique per project. `properties` is free JSONB: up to
+  100 top-level keys, 64 KiB as JSON, values nested at most 16 levels. Key
+  `email` is reserved for imports.
+- `GET /v1/contacts/:id`, `PATCH /v1/contacts/:id`, `DELETE /v1/contacts/:id`
+  — read, replace selected fields, or remove the contact. On update,
+  `properties` replaces the whole object rather than merging. A no-op patch
+  does not change `updated_at` or write another event.
+- `POST /v1/contacts/import` — `text/csv`, UTF-8, at most 16 MiB and 5000
+  data rows. The header must contain exactly one `email` column; other
+  columns are custom property names. Empty cells are absent. Non-empty cells
+  that parse as JSON (`true`, `37`, objects, arrays, quoted strings) keep
+  that JSON type; other cells are strings. Rows upsert by email: imports
+  create new contacts and merge imported property keys into existing ones.
+  Rows whose merge would exceed the property limits are invalid. Invalid rows are returned as `{ row, code, message }` while valid rows are
+  committed, so a retry is safe. The response counts `created`, `updated` and
+  `unchanged`; unchanged rows write no duplicate event.
+
+Creating, materially updating and deleting a contact writes `contact.created`,
+`contact.updated` and `contact.deleted` respectively in the same database
+transaction as the contact mutation. Custom properties may contain personal
+data and are not copied into delete-event payloads.
+
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
@@ -301,7 +330,7 @@ v0.1 events: `email.queued|attempted|suppression_checked|sent|failed|suppressed`
 `inbound.stored|duplicate|received|failed`, `domain.verified|failed`,
 `webhook.test`, and `webhook.endpoint_disabled`. Provider feedback events
 (`email.delivered`, `email.delayed`, `email.bounced`, `email.complained`) arrive
-with the v0.2 feedback ingestion paths.
+with the v0.2 feedback ingestion paths. v0.3 adds `contact.created`, `contact.updated` and `contact.deleted` for audience mutations.
 
 ## Domains
 
