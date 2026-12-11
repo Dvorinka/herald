@@ -18,6 +18,12 @@ info:
     `{ "error": { "code", "message" } }`. Project-scoped calls take the
     project from the API key, or from the `Herald-Project` header when the
     caller is a dashboard session with access to several projects.
+
+    The `/resend/*` paths are a compatibility surface, not herald's native
+    API: they accept and return Resend's public shapes so an existing Resend
+    integration works by changing only the base URL and the key. Errors on
+    those paths use Resend's `{ "statusCode", "name", "message" }` shape;
+    `name` carries herald's stable error code. See docs/api.md.
   license:
     name: MIT
 servers:
@@ -36,13 +42,128 @@ tags:
   - name: webhooks
   - name: suppressions
   - name: api keys
+  - name: resend
 
 paths:
+  /v1/auth/bootstrap:
+    post:
+      tags: [session]
+      operationId: bootstrapAuth
+      summary: Create the first owner account
+      description: >-
+        Creates the first dashboard user and starts their session. This is the
+        only user-creating call that can run without a session, and it works
+        only while the instance has no users; afterwards it returns
+        `409 bootstrap_complete`. On a fresh instance with no projects it needs
+        no credential. When a v0.1 CLI-bootstrapped project already exists, the
+        call must also carry that project's admin API key as
+        `Authorization: Bearer hk_...`; the first user becomes its owner. This
+        keeps deploying the v0.2 upgrade on a public instance from handing an
+        existing project to whoever reaches the setup form first. On success
+        herald sets the `herald_session` cookie (`HttpOnly`, `SameSite=Lax`,
+        `Secure` when served over HTTPS) and the `herald_csrf` cookie
+        (`SameSite=Strict`, `Secure` when served over HTTPS). Mutating
+        session-authenticated calls send the CSRF cookie's value back in
+        `X-Herald-CSRF`.
+      x-herald-since: proposed
+      security:
+        - {}
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BootstrapRequest" }
+      responses:
+        "201":
+          description: Account created and session started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: Existing projects are present but the admin API key is absent or invalid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The supplied API key is not an admin key for an existing project
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The instance already has a user (`bootstrap_complete`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/auth/login:
+    post:
+      tags: [session]
+      operationId: login
+      summary: Log in with email and password
+      description: >-
+        Verifies the email and password and starts a dashboard session with the
+        same cookies described by `POST /v1/auth/bootstrap`. Accounts with TOTP
+        enabled also require `totp_code`. A missing or wrong code returns the
+        same `401 invalid_credentials` as a wrong password, so the response is
+        not an oracle for whether the password was correct.
+      x-herald-since: proposed
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Logged in; session started
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "401":
+          description: The email, password, or required TOTP code is not valid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many authentication attempts; wait and retry
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/auth/logout:
+    post:
+      tags: [session]
+      operationId: logout
+      summary: End the current dashboard session
+      description: Revokes the session identified by `herald_session` and clears both the session and CSRF cookies.
+      x-herald-since: proposed
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "204": { description: Logged out }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /v1/me:
     get:
       tags: [session]
       operationId: getMe
       summary: The signed-in user and the projects they can open
+      description: >-
+        Returns the current session's user and every project their memberships
+        let them open. Without a valid session this is `401 unauthorized`,
+        except on an instance that has no users yet, where it is
+        `401 bootstrap_required` so first-run setup knows to offer the bootstrap
+        form instead of the login form.
       x-herald-since: proposed
       security:
         - session: []
@@ -52,7 +173,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Me" }
-        "401": { $ref: "#/components/responses/Error" }
+        "401":
+          description: No valid session (`unauthorized`), or the instance has no users yet (`bootstrap_required`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 
   /v1/instance/health:
     get:
@@ -83,7 +208,7 @@ paths:
       tags: [stats]
       operationId: getStats
       summary: Sending outcomes over a range, aggregated from events
-      x-herald-since: proposed
+      x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
         - name: range
@@ -154,11 +279,18 @@ paths:
       summary: Queue an email
       description: >-
         At least one of `html` or `text` must be non-empty. Empty `html`,
-        `text` or `reply_to` values are treated as omitted. Custom headers may
+        `text` or `reply_to` values are treated as omitted. Since v0.2 a send
+        may instead name `template_id` (with optional `template_version` and
+        `variables`): the template provides the bodies and, unless `subject`
+        overrides it, the subject. Custom headers may
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
-        `DKIM-Signature`).
+        `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
+        list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
+        (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
+        the provider handoff when well-formed and are rejected with
+        `400 invalid_header` otherwise; herald never generates them.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -199,6 +331,50 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/emails/batch:
+    post:
+      tags: [emails]
+      operationId: sendEmailsBatch
+      summary: Queue up to 100 emails in one transaction
+      description: >-
+        Each item is an independent email with the same rules as `POST
+        /v1/emails`: validation, per-recipient suppression before handoff,
+        and scheduling. Valid items are created in one transaction; an item
+        that fails validation, idempotency or suppression checks never
+        blocks its neighbours. Results are returned in request order: a
+        created (or idempotent-duplicate) item carries `id` and `status`;
+        a rejected item carries `error` with the same `code`/`message`
+        shape as the single-send error envelope. Per-item idempotency uses
+        the item's `idempotency_key` field with the same canonical-payload
+        comparison as the `Idempotency-Key` header on single sends.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BatchSendRequest" }
+      responses:
+        "202":
+          description: >-
+            Batch accepted. `data` has one result per requested email, in
+            request order. Items whose only recipients were suppressed are
+            created with status `suppressed`, exactly as in single sends.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BatchSendResponse" }
+        "400":
+          description: >-
+            The batch envelope is invalid (`invalid_json`, or
+            `invalid_request` when `emails` is empty or holds more than 100
+            items). Per-item problems are reported per item in the `202`
+            response, not here.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails/{id}:
     get:
       tags: [emails]
@@ -214,6 +390,34 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Email" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/emails/{id}/cancel:
+    post:
+      tags: [emails]
+      operationId: cancelEmail
+      summary: Cancel a scheduled email
+      description: >-
+        Only an email still in `scheduled` status can be canceled; it moves to
+        `canceled` and an `email.canceled` event is recorded. Emails in any
+        other status (including `queued` or `sent`) return
+        `409 email_not_cancellable`. Unknown ids, and ids from another
+        project, return `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Canceled.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendEmailResponse" }
+        "409":
+          description: The email is not scheduled (`email_not_cancellable`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/events:
@@ -376,6 +580,34 @@ paths:
               schema: { $ref: "#/components/schemas/Suppression" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/suppressions/import:
+    post:
+      tags: [suppressions]
+      operationId: importSuppressions
+      summary: Bulk-import suppressions
+      description: >-
+        Creates up to 1000 suppressions in one call, each validated and
+        normalized exactly like `POST /v1/suppressions`. Entries that are
+        already suppressed for this project are counted as `existing` and left
+        unchanged; invalid entries are reported in `invalid` by index. Valid
+        new entries are committed even when other entries are invalid or
+        already exist, so an import can be retried safely.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportSuppressionsRequest" }
+      responses:
+        "200":
+          description: Import processed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SuppressionImportResult" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/suppressions/{id}:
     delete:
       tags: [suppressions]
@@ -427,6 +659,26 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Domain" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/domains/{id}:
+    delete:
+      tags: [domains]
+      operationId: deleteDomain
+      summary: Delete a domain
+      x-herald-since: v0.2
+      description: >-
+        Removes the domain, its DNS verification state and its herald DKIM
+        key material. Past emails and events keep their history; the name
+        can be registered again afterwards with a fresh key. While mail from
+        this domain is still scheduled, queued or sending, the delete is
+        refused with `409 domain_in_use` so in-flight mail does not lose its
+        DKIM signature; wait for those messages to finish or cancel them.
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}/records:
@@ -678,6 +930,526 @@ paths:
         "204": { description: Revoked }
         default: { $ref: "#/components/responses/Error" }
 
+  /feedback/ses:
+    post:
+      tags: [feedback]
+      operationId: postSesFeedback
+      summary: Amazon SES delivery feedback over SNS
+      description: |
+        The endpoint an SNS topic subscription points at for SES delivery
+        feedback (bounces, complaints, deliveries). It is not called with an
+        API key or session: every request must carry a valid SNS signature,
+        and only the topic named by `HERALD_SES_SNS_TOPIC_ARN` is accepted.
+        `SubscriptionConfirmation` messages are signature-checked and
+        confirmed automatically. Notifications map onto `email.delivered`,
+        `email.delayed`, `email.bounced` and `email.complained`; hard bounces
+        and complaints suppress the recipient, soft bounces count toward the
+        suppression threshold. DSN bounces arriving through any inbound
+        source take the same path without SNS.
+      x-herald-since: proposed
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: An SNS `Notification` or `SubscriptionConfirmation` message.
+      responses:
+        "200":
+          description: The message was accepted (or confirmed).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /resend/emails:
+    post:
+      tags: [resend]
+      operationId: resendSendEmail
+      summary: Send an email (Resend shape)
+      description: >-
+        Resend's `POST /emails`. Requires the `send` scope on the `hk_` API
+        key; dashboard sessions are not accepted on `/resend/*`. At least one
+        of `html` or `text` must be non-empty. `Idempotency-Key` follows
+        herald's semantics (canonical payload compare, 24 h). Fields herald
+        cannot honor — `template`, `attachments`, `topic_id`, and a
+        `reply_to` list of more than one address — are rejected with
+        `422 unsupported_option` rather than silently dropped.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: >-
+            Resend accepts up to 256 characters; herald enforces its own
+            255-character limit and canonical-payload comparison.
+          schema: { type: string, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendSendEmailRequest" }
+      responses:
+        "200":
+          description: Accepted; returns the queued email id as Resend does.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendSendEmailResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+    get:
+      tags: [resend]
+      operationId: resendListEmails
+      summary: List emails (Resend shape)
+      description: >-
+        Resend's `GET /emails`. Requires the `read` scope. `after` is the
+        `id` of the last email from the previous page — the same value
+        Resend SDKs derive from `data` — and maps onto herald's cursor,
+        which is also an email id. `before` is accepted for SDK
+        compatibility but rejected with `400 unsupported_option` because
+        herald pages forward only.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendEmailList" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/emails/batch:
+    post:
+      tags: [resend]
+      operationId: resendSendBatch
+      summary: Send up to 100 emails at once (Resend shape)
+      description: >-
+        Resend's `POST /emails/batch`: a JSON array of send requests, one
+        response id per accepted message in the same order. Requires the
+        `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2
+        slice; until it lands this endpoint accepts each message through the
+        same path as `POST /resend/emails`.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Same semantics as `POST /resend/emails`.
+          schema: { type: string, maxLength: 256 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              minItems: 1
+              maxItems: 100
+              items: { $ref: "#/components/schemas/ResendSendEmailRequest" }
+      responses:
+        "200":
+          description: OK; one id per message, in request order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendBatchResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/emails/{email_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetEmail
+      summary: Retrieve one email (Resend shape)
+      description: >-
+        Resend's `GET /emails/{email_id}`. Requires the `read` scope.
+        `last_event` is herald's status mapped onto Resend's event names;
+        `message_id` is the RFC 5322 Message-ID header when known.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: email_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendEmail" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/domains:
+    get:
+      tags: [resend]
+      operationId: resendListDomains
+      summary: List domains (Resend shape)
+      description: >-
+        Resend's `GET /domains`. Requires the `read` scope. Herald's domain
+        list is not paginated, so `has_more` is always false and `after` /
+        `before` are ignored.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendDomainList" }
+        default: { $ref: "#/components/responses/ResendError" }
+    post:
+      tags: [resend]
+      operationId: resendCreateDomain
+      summary: Add a sending domain (Resend shape)
+      description: >-
+        Resend's `POST /domains`. Requires the `admin` scope. `name` and
+        `region` are honored (`region` is stored for setup instructions; the
+        instance's configured provider region still governs sending, and it
+        is ignored on SMTP instances). Options herald does not implement —
+        open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`,
+        and `capabilities.receiving` — are accepted only at their Resend
+        defaults; any other value is `422 unsupported_option`.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCreateDomainRequest" }
+      responses:
+        "201":
+          description: Created, with the DNS records to publish.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendDomain" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/domains/{domain_id}:
+    get:
+      tags: [resend]
+      operationId: resendGetDomain
+      summary: Retrieve one domain with its DNS records (Resend shape)
+      description: >-
+        Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The
+        `records` array merges herald's local DNS view with provider-managed
+        instructions; `capabilities.receiving` is always `disabled` in v0.2.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: domain_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendDomain" }
+        default: { $ref: "#/components/responses/ResendError" }
+    delete:
+      tags: [resend]
+      operationId: resendDeleteDomain
+      summary: Delete a domain (Resend shape)
+      description: >-
+        Resend's `DELETE /domains/{domain_id}`. Requires the `admin` scope.
+        Removes the domain and its DNS/key material from the project.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: domain_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Deleted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendDeleteResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/domains/{domain_id}/verify:
+    post:
+      tags: [resend]
+      operationId: resendVerifyDomain
+      summary: Check a domain's DNS records now (Resend shape)
+      description: >-
+        Resend's `POST /domains/{domain_id}/verify`. Requires the `admin`
+        scope. Runs the same live DNS check as `POST
+        /v1/domains/{id}/verify` and returns the domain with refreshed
+        record statuses.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: domain_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: The domain and its records after the check
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendDomain" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/api-keys:
+    get:
+      tags: [resend]
+      operationId: resendListApiKeys
+      summary: List API keys (Resend shape)
+      description: >-
+        Resend's `GET /api-keys`. Requires the `admin` scope. Key material is
+        never returned; `has_more` is always false because herald's key list
+        is not paginated.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - $ref: "#/components/parameters/ResendLimit"
+        - $ref: "#/components/parameters/ResendAfter"
+        - $ref: "#/components/parameters/ResendBefore"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendApiKeyList" }
+        default: { $ref: "#/components/responses/ResendError" }
+    post:
+      tags: [resend]
+      operationId: resendCreateApiKey
+      summary: Create an API key (Resend shape)
+      description: >-
+        Resend's `POST /api-keys`. Requires the `admin` scope. `permission`
+        maps onto herald scopes: `full_access` grants
+        `send`/`read`/`inbound`/`admin`, `sending_access` grants `send` only.
+        `domain_id` is rejected with `422 unsupported_option` — herald keys
+        are project-scoped, not domain-scoped. The plaintext `hk_` token is
+        returned once as `token`.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ResendCreateApiKeyRequest" }
+      responses:
+        "201":
+          description: Created; `token` is shown only in this response.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendCreateApiKeyResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /resend/api-keys/{api_key_id}:
+    delete:
+      tags: [resend]
+      operationId: resendDeleteApiKey
+      summary: Revoke an API key (Resend shape)
+      description: >-
+        Resend's `DELETE /api-keys/{api_key_id}`. Requires the `admin`
+        scope. Revokes rather than deletes; the audit row is kept and the
+        key making the request cannot revoke itself, same as
+        `DELETE /v1/api-keys/{id}`.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: api_key_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Revoked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ResendDeleteApiKeyResponse" }
+        default: { $ref: "#/components/responses/ResendError" }
+
+  /v1/templates:
+    get:
+      tags: [templates]
+      operationId: listTemplates
+      summary: Templates in this project, newest first
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplateList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [templates]
+      operationId: createTemplate
+      summary: Create a template at version 1
+      description: Requires the `admin` scope, like other project configuration. `name` is unique per project.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTemplateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        "409":
+          description: A template with that name already exists in this project (`template_exists`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}:
+    get:
+      tags: [templates]
+      operationId: getTemplate
+      summary: One template at its current version, with content
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [templates]
+      operationId: updateTemplate
+      summary: Append a new template version
+      description: Requires the `admin` scope. Omitted fields inherit the current version; the update always creates `version + 1` and never rewrites earlier versions.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTemplateRequest" }
+      responses:
+        "200":
+          description: OK, the template at its new current version
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Template" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [templates]
+      operationId: deleteTemplate
+      summary: Delete a template and its versions
+      description: Requires the `admin` scope. Emails already sent keep their rendered content, `template_id` and resolved `template_version`; only future sends lose the template.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}/versions:
+    get:
+      tags: [templates]
+      operationId: listTemplateVersions
+      summary: Every version of a template, newest first, with content
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TemplateVersionList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}/preview:
+    post:
+      tags: [templates]
+      operationId: previewTemplate
+      summary: Render a template without sending
+      description: Requires the `read` scope. Creates no email and writes no event; a missing variable is a `400 missing_variables` naming the variables to supply.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreviewTemplateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RenderedTemplate" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/templates/{id}/test-send:
+    post:
+      tags: [templates]
+      operationId: testSendTemplate
+      summary: Render a template and queue a real email
+      description: Requires the `send` scope. Runs the normal send path, suppression checks included.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TestSendTemplateRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendEmailResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+
 components:
   securitySchemes:
     apiKey:
@@ -688,7 +1460,13 @@ components:
       type: apiKey
       in: cookie
       name: herald_session
-      description: Dashboard session (proposed, v0.2).
+      description: >-
+        Dashboard session cookie (proposed, v0.2). The session cookie is
+        `HttpOnly` and `SameSite=Lax`. The paired `herald_csrf` cookie is not
+        `HttpOnly`, so the same-origin dashboard can read it and send
+        `X-Herald-CSRF` on mutating calls. herald accepts the header only when
+        it matches the CSRF token bound to that session. Both cookies are
+        `Secure` when herald is served over HTTPS.
 
   parameters:
     Project:
@@ -697,6 +1475,12 @@ components:
       required: false
       description: Project slug, for sessions that can open several projects.
       schema: { type: string, pattern: "^[a-z0-9-]{1,63}$" }
+    CSRF:
+      name: X-Herald-CSRF
+      in: header
+      required: true
+      description: Value of the `herald_csrf` cookie, required on mutating session-authenticated calls.
+      schema: { type: string, minLength: 1, maxLength: 256 }
     Id:
       name: id
       in: path
@@ -711,6 +1495,21 @@ components:
       in: query
       description: The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`.
       schema: { type: string }
+    ResendLimit:
+      name: limit
+      in: query
+      description: Resend's page size. Herald pages are capped at 200 rows.
+      schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+    ResendAfter:
+      name: after
+      in: query
+      description: Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id.
+      schema: { type: string }
+    ResendBefore:
+      name: before
+      in: query
+      description: Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones.
+      schema: { type: string }
 
   responses:
     Error:
@@ -718,6 +1517,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    ResendError:
+      description: Error in Resend's shape; `name` is herald's stable error code.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ResendError" }
 
   schemas:
     Error:
@@ -738,8 +1542,54 @@ components:
 
     Headers:
       type: object
-      description: Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields.
+      description: >-
+        Custom MIME headers. Names must be RFC 5322 field names and must not
+        replace herald-controlled fields. `List-Unsubscribe` and
+        `List-Unsubscribe-Post` pass through verbatim when well-formed
+        (RFC 2369 / RFC 8058) and are rejected otherwise.
       additionalProperties: { type: string }
+
+    BootstrapRequest:
+      type: object
+      required: [name, email, password]
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Display name for the first owner account.
+        email:
+          type: string
+          format: email
+          maxLength: 320
+          description: Sign-in email, normalized to lowercase before storage.
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 12
+          maxLength: 1024
+          description: The account password. herald stores only an Argon2id password hash.
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 320
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 1024
+        totp_code:
+          type: string
+          writeOnly: true
+          pattern: "^[0-9]{6}$"
+          description: Current six-digit authenticator code, required when the account has TOTP enabled.
 
     Me:
       type: object
@@ -855,6 +1705,9 @@ components:
               items: { $ref: "#/components/schemas/Header" }
             html: { type: [string, "null"] }
             text: { type: [string, "null"] }
+            template_id: { type: [string, "null"], description: Template this email was rendered from, if any. Kept even if the template is later deleted." }
+            template_version: { type: [integer, "null"], description: Resolved template version used for this email, if any." }
+            variables: { $ref: "#/components/schemas/TemplateVariables" }
             bounce:
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
@@ -885,7 +1738,14 @@ components:
 
     SendEmailRequest:
       type: object
-      required: [from, to, subject]
+      required: [from, to]
+      description: >-
+        `subject` is required unless `template_id` names a template whose
+        subject is used. With `template_id`, `html` and `text` must be omitted
+        (the template provides them, rendered with `variables`); a `subject`
+        given alongside `template_id` is itself rendered with `variables` and
+        overrides the template subject. `variables` without `template_id` is a
+        `400 invalid_request`.
       properties:
         from: { type: string }
         to: { type: array, minItems: 1, maxItems: 50, items: { type: string } }
@@ -898,6 +1758,9 @@ components:
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
         scheduled_at: { type: [string, "null"], format: date-time }
+        template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
+        template_version: { type: integer, minimum: 1, description: Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
+        variables: { $ref: "#/components/schemas/TemplateVariables" }
 
     SendEmailResponse:
       type: object
@@ -905,6 +1768,56 @@ components:
       properties:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
+
+    BatchEmailItem:
+      allOf:
+        - $ref: "#/components/schemas/SendEmailRequest"
+        - type: object
+          properties:
+            idempotency_key:
+              type: string
+              maxLength: 255
+              description: >-
+                Per-item equivalent of the `Idempotency-Key` header on
+                single sends. Unique per project for 24 hours; the same
+                effective payload returns the original email, a changed
+                payload rejects only this item with `idempotency_conflict`.
+
+    BatchSendRequest:
+      type: object
+      required: [emails]
+      properties:
+        emails:
+          type: array
+          minItems: 1
+          maxItems: 100
+          items: { $ref: "#/components/schemas/BatchEmailItem" }
+
+    BatchItemError:
+      type: object
+      required: [code, message]
+      properties:
+        code: { type: string }
+        message: { type: string }
+
+    BatchEmailResult:
+      type: object
+      description: >-
+        One per requested email, in request order. Exactly one of `id`
+        (created or idempotent duplicate) and `error` (rejected item) is
+        present.
+      properties:
+        id: { type: string }
+        status: { $ref: "#/components/schemas/EmailStatus" }
+        error: { $ref: "#/components/schemas/BatchItemError" }
+
+    BatchSendResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/BatchEmailResult" }
 
 
     AcceptInboundRequest:
@@ -973,6 +1886,34 @@ components:
           description: Exact recipient domain to suppress. Subdomains are separate domains.
         reason: { type: string, minLength: 1 }
         notes: { type: string }
+
+    ImportSuppressionsRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/CreateSuppressionRequest" }
+
+    SuppressionImportResult:
+      type: object
+      required: [created, existing, invalid]
+      properties:
+        created: { type: integer, minimum: 0, description: Entries newly suppressed. }
+        existing: { type: integer, minimum: 0, description: Entries already suppressed for this project; unchanged. }
+        invalid:
+          type: array
+          items: { $ref: "#/components/schemas/SuppressionImportError" }
+
+    SuppressionImportError:
+      type: object
+      required: [index, code, message]
+      properties:
+        index: { type: integer, minimum: 0, description: Position of the entry in the request. }
+        code: { type: string, description: Stable validation error code. }
+        message: { type: string }
 
     CreateWebhookEndpointRequest:
       type: object
@@ -1054,6 +1995,7 @@ components:
         - email.complained
         - email.failed
         - email.suppressed
+        - email.canceled
         - inbound.received
         - inbound.stored
         - inbound.duplicate
@@ -1295,3 +2237,432 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } }
         next_cursor: { type: [string, "null"] }
+
+    ResendError:
+      type: object
+      required: [statusCode, name, message]
+      properties:
+        statusCode: { type: integer, description: Mirrors the HTTP status }
+        name:
+          type: string
+          description: Herald's stable error code (for example `not_found`, `unsupported_option`, `invalid_credentials`).
+        message: { type: string }
+
+    ResendTag:
+      type: object
+      required: [name, value]
+      properties:
+        name:
+          type: string
+          maxLength: 256
+          pattern: '^[A-Za-z0-9_-]+$'
+        value:
+          type: string
+          maxLength: 256
+          pattern: '^[A-Za-z0-9_-]*$'
+
+    ResendAddressList:
+      description: One address or a list of them, as Resend accepts.
+      oneOf:
+        - type: string
+        - type: array
+          items: { type: string }
+
+    ResendSendEmailRequest:
+      type: object
+      required: [from, to, subject]
+      properties:
+        from:
+          type: string
+          description: 'Sender as `email` or `Name <email>`.'
+        to: { $ref: "#/components/schemas/ResendAddressList" }
+        subject: { type: string, maxLength: 998 }
+        bcc: { $ref: "#/components/schemas/ResendAddressList" }
+        cc: { $ref: "#/components/schemas/ResendAddressList" }
+        reply_to:
+          $ref: "#/components/schemas/ResendAddressList"
+          description: Herald stores one reply-to address; a list of more than one is `422 unsupported_option`.
+        html: { type: string }
+        text: { type: string }
+        template:
+          type: object
+          description: Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice.
+        headers: { $ref: "#/components/schemas/Headers" }
+        scheduled_at:
+          type: string
+          format: date-time
+          description: ISO 8601 instant; maps to herald's `scheduled_at`.
+        attachments:
+          type: array
+          description: Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice.
+          items: { type: object }
+        tags:
+          type: array
+          items: { $ref: "#/components/schemas/ResendTag" }
+          description: Converted to herald's `key=value` tag map; duplicate names keep the last value.
+        topic_id:
+          type: string
+          description: Resend topics have no herald equivalent; rejected with `422 unsupported_option`.
+
+    ResendSendEmailResponse:
+      type: object
+      required: [id]
+      properties:
+        id: { type: string }
+
+    ResendBatchResponse:
+      type: object
+      required: [data]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string }
+
+    ResendLastEvent:
+      type: string
+      enum: [bounced, canceled, clicked, complained, delivered, delivery_delayed, failed, opened, queued, scheduled, sent, suppressed]
+      description: >-
+        Herald's status mapped onto Resend's event names. `clicked`/`opened`
+        never occur in v0.2 (no tracking); `sending` maps to `queued`,
+        `delayed` to `delivery_delayed`.
+
+    ResendEmail:
+      type: object
+      required: [object, id, to, from, created_at, subject, last_event]
+      properties:
+        object: { type: string, enum: [email] }
+        id: { type: string }
+        message_id:
+          type: [string, "null"]
+          description: The RFC 5322 Message-ID header, when the provider reported one.
+        to: { type: array, items: { type: string } }
+        from: { type: string }
+        created_at: { type: string, format: date-time }
+        subject: { type: string }
+        html: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+        bcc: { type: [array, "null"], items: { type: string } }
+        cc: { type: [array, "null"], items: { type: string } }
+        reply_to: { type: [array, "null"], items: { type: string } }
+        last_event: { $ref: "#/components/schemas/ResendLastEvent" }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        tags:
+          type: array
+          items: { $ref: "#/components/schemas/ResendTag" }
+
+    ResendListEmailsItem:
+      type: object
+      required: [id, to, from, created_at, subject, last_event]
+      properties:
+        id: { type: string }
+        message_id: { type: [string, "null"] }
+        to: { type: array, items: { type: string } }
+        from: { type: string }
+        created_at: { type: string, format: date-time }
+        subject: { type: string }
+        bcc: { type: [array, "null"], items: { type: string } }
+        cc: { type: [array, "null"], items: { type: string } }
+        reply_to: { type: [array, "null"], items: { type: string } }
+        last_event: { $ref: "#/components/schemas/ResendLastEvent" }
+        scheduled_at: { type: [string, "null"], format: date-time }
+
+    ResendEmailList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more:
+          type: boolean
+          description: True when another page exists; pass the last item's `id` as `after`, as Resend SDKs do.
+        data: { type: array, items: { $ref: "#/components/schemas/ResendListEmailsItem" } }
+
+    ResendDomainStatus:
+      type: string
+      enum: [pending, verified, failed, not_started, partially_verified, partially_failed]
+      description: Herald's pending/verified/failing mapped onto Resend's status names.
+
+    ResendDomainRecord:
+      type: object
+      required: [record, name, type, ttl, status, value]
+      properties:
+        record:
+          type: string
+          enum: [SPF, DKIM, Receiving, Tracking, TrackingCAA, DMARC]
+          description: >-
+            Resend's five record kinds plus `DMARC`, a herald extension —
+            Resend has no DMARC record type and lists the DMARC suggestion
+            only in prose.
+        name: { type: string, description: The DNS host to create the record at }
+        type: { type: string, enum: [MX, TXT, CNAME, CAA] }
+        ttl: { type: string, description: "`Auto` — herald does not prescribe a TTL" }
+        status:
+          type: string
+          enum: [pending, verified, failed, temporary_failure, not_started]
+          description: Herald's found/missing/mismatch mapped onto Resend's record states.
+        value: { type: string }
+        priority: { type: integer, description: MX preference when applicable }
+
+    ResendDomainCapabilities:
+      type: object
+      required: [sending, receiving]
+      properties:
+        sending: { type: string, enum: [enabled, disabled] }
+        receiving:
+          type: string
+          enum: [enabled, disabled]
+          description: Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+
+    ResendDomain:
+      type: object
+      required: [object, id, name, status, created_at, capabilities]
+      properties:
+        object: { type: string, enum: [domain] }
+        id: { type: string }
+        name: { type: string }
+        status: { $ref: "#/components/schemas/ResendDomainStatus" }
+        created_at: { type: string, format: date-time }
+        region: { type: [string, "null"], description: The provider region, when the provider has one }
+        capabilities: { $ref: "#/components/schemas/ResendDomainCapabilities" }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/ResendDomainRecord" }
+          description: Present on get/create/verify responses.
+        open_tracking: { type: boolean, description: Always false in v0.2 }
+        click_tracking: { type: boolean, description: Always false in v0.2 }
+        tracking_subdomain: { type: [string, "null"] }
+
+    ResendListDomainsItem:
+      type: object
+      required: [id, name, status, created_at, capabilities]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        status: { $ref: "#/components/schemas/ResendDomainStatus" }
+        created_at: { type: string, format: date-time }
+        region: { type: [string, "null"] }
+        open_tracking: { type: boolean }
+        click_tracking: { type: boolean }
+        capabilities: { $ref: "#/components/schemas/ResendDomainCapabilities" }
+
+    ResendDomainList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean, enum: [false] }
+        data: { type: array, items: { $ref: "#/components/schemas/ResendListDomainsItem" } }
+
+    ResendCreateDomainRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 253
+          pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
+        region:
+          type: string
+          enum: [us-east-1, eu-west-1, sa-east-1, ap-northeast-1]
+          description: Stored on the domain for setup instructions; the instance's configured provider region governs sending. Ignored on SMTP instances.
+        custom_return_path:
+          type: string
+          description: Accepted only when absent; any value is `422 unsupported_option`.
+        open_tracking:
+          type: boolean
+          description: Accepted only as `false`; `true` is `422 unsupported_option`.
+        click_tracking:
+          type: boolean
+          description: Accepted only as `false`; `true` is `422 unsupported_option`.
+        tls:
+          type: string
+          enum: [opportunistic, enforced]
+          description: Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
+        capabilities:
+          type: object
+          description: 'Accepted only with `sending` enabled and `receiving` disabled (the v0.2 defaults); anything else is `422 unsupported_option`.'
+          properties:
+            sending: { type: string, enum: [enabled, disabled] }
+            receiving: { type: string, enum: [enabled, disabled] }
+        tracking_subdomain:
+          type: string
+          description: Accepted only when absent; any value is `422 unsupported_option`.
+
+    ResendDeleteResponse:
+      type: object
+      required: [object, id, deleted]
+      properties:
+        object: { type: string, enum: [domain] }
+        id: { type: string }
+        deleted: { type: boolean, enum: [true] }
+
+    ResendApiKey:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: [string, "null"], format: date-time }
+
+    ResendApiKeyList:
+      type: object
+      required: [object, has_more, data]
+      properties:
+        object: { type: string, enum: [list] }
+        has_more: { type: boolean, enum: [false] }
+        data: { type: array, items: { $ref: "#/components/schemas/ResendApiKey" } }
+
+    ResendCreateApiKeyRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 50 }
+        permission:
+          type: string
+          enum: [full_access, sending_access]
+          default: full_access
+          description: "`full_access` maps to all herald scopes; `sending_access` maps to `send` only."
+        domain_id:
+          type: string
+          description: Rejected with `422 unsupported_option`; herald keys are project-scoped.
+
+    ResendCreateApiKeyResponse:
+      type: object
+      required: [object, id, token]
+      properties:
+        object: { type: string, enum: [api_key] }
+        id: { type: string }
+        token:
+          type: string
+          description: The plaintext `hk_` key, shown only in this response.
+
+    ResendDeleteApiKeyResponse:
+      type: object
+      required: [object, id, deleted]
+      properties:
+        object: { type: string, enum: [api_key] }
+        id: { type: string }
+        deleted: { type: boolean, enum: [true] }
+    TemplateVariables:
+      type: object
+      description: >-
+        Flat string values for `{{variable}}` placeholders. Names match
+        `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies
+        `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in
+        the subject and text body both forms insert the raw value. There are
+        no loops, conditionals or nested lookups.
+      additionalProperties: { type: string }
+
+    TemplateSummary:
+      type: object
+      required: [id, name, version, subject, variables, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [tp_01JE6X2M8Q] }
+        name: { type: string }
+        version: { type: integer, minimum: 1, description: Current version number." }
+        subject: { type: string }
+        variables:
+          type: array
+          description: Variable names the current version uses, in first-use order.
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Template:
+      allOf:
+        - $ref: "#/components/schemas/TemplateSummary"
+        - type: object
+          properties:
+            html: { type: [string, "null"] }
+            text: { type: [string, "null"] }
+
+    TemplateList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TemplateSummary" } }
+
+    TemplateVersion:
+      type: object
+      required: [version, subject, variables, created_at]
+      properties:
+        version: { type: integer, minimum: 1 }
+        subject: { type: string }
+        html: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+        variables:
+          type: array
+          description: Variable names this version uses, in first-use order.
+          items: { type: string }
+        created_at: { type: string, format: date-time }
+
+    TemplateVersionList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TemplateVersion" } }
+
+    CreateTemplateRequest:
+      type: object
+      required: [name, subject]
+      description: At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time.
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, description: "Unique per project; reusing a live template's name is a `409 template_exists`." }
+        subject: { type: string, minLength: 1, maxLength: 998 }
+        html: { type: string, maxLength: 1048576 }
+        text: { type: string, maxLength: 1048576 }
+
+    UpdateTemplateRequest:
+      type: object
+      minProperties: 1
+      description: >-
+        Omitted fields keep the current version's values; an empty `html` or
+        `text` clears that part. Every successful update appends a new
+        version — earlier versions stay readable and sendable by pinning
+        `template_version`.
+      properties:
+        subject: { type: string, minLength: 1, maxLength: 998 }
+        html: { type: string, maxLength: 1048576 }
+        text: { type: string, maxLength: 1048576 }
+
+    PreviewTemplateRequest:
+      type: object
+      properties:
+        variables: { $ref: "#/components/schemas/TemplateVariables" }
+        version: { type: integer, minimum: 1, description: Version to render. Omitted means the current version." }
+
+    RenderedTemplate:
+      type: object
+      required: [subject, variables]
+      properties:
+        subject: { type: string }
+        html: { type: [string, "null"] }
+        text: { type: [string, "null"] }
+        variables:
+          type: array
+          description: Variable names the rendered version uses.
+          items: { type: string }
+
+    TestSendTemplateRequest:
+      type: object
+      required: [from, to]
+      description: >-
+        Renders the template (current version unless `version` pins one) and
+        queues a real email through the normal send path: suppression checks
+        run, the email is stored with its `template_id`, resolved version and
+        `variables`, and the worker delivers it like any other send.
+      properties:
+        from: { type: string }
+        to: { type: array, minItems: 1, maxItems: 50, items: { type: string } }
+        cc: { type: array, maxItems: 50, items: { type: string } }
+        bcc: { type: array, maxItems: 50, items: { type: string } }
+        reply_to: { type: string }
+        headers: { $ref: "#/components/schemas/Headers" }
+        tags: { $ref: "#/components/schemas/Tags" }
+        variables: { $ref: "#/components/schemas/TemplateVariables" }
+        version: { type: integer, minimum: 1 }
+
