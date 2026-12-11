@@ -293,11 +293,25 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
+const validThreshold = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
+
 type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
 
 const routes: Route[] = [
   ["GET", /^\/v1\/me$/, () => [200, me]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
+  ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
+  ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
+    const store = storeFor(req);
+    const raw: unknown = await readJson(req);
+    // SAFETY: fields are re-validated below; non-numeric values fall through to the 400s.
+    const body: Partial<S["AlertThresholds"]> = typeof raw === "object" && raw !== null ? (raw as Partial<S["AlertThresholds"]>) : {};
+    if (body.bounce_rate === undefined && body.complaint_rate === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
+    if (!validThreshold(body.bounce_rate) || !validThreshold(body.complaint_rate)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    if (body.bounce_rate !== undefined) store.thresholds.bounce_rate = body.bounce_rate;
+    if (body.complaint_rate !== undefined) store.thresholds.complaint_rate = body.complaint_rate;
+    return [200, store.thresholds];
+  }],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";

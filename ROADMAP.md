@@ -355,7 +355,7 @@ stay unticked until each item lands — the legend's `[x]` means shipped.
 The stack covers the dashboard, session auth, Resend compatibility,
 delivery feedback, batch/templates/attachments, object storage,
 multi-project, rate limits, retention and its blob GC, SMTP submission,
-the local MTA profile, CLI/SDKs, stats, the SSE event stream, email-detail
+the local MTA profile, CLI/SDKs, stats, per-project stats alert thresholds, the SSE event stream, email-detail
 completion (recipients, all-fields aside, Sending journey step, late-event
 notes, remote-image preview toggle, sending API key fact, event actor
 snapshot and its webhook payload fields), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:

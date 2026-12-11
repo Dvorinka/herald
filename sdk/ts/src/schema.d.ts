@@ -623,6 +623,30 @@ export interface paths {
         patch: operations["updateRetentionSettings"];
         trace?: never;
     };
+    "/v1/settings/alert-thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's stats alert thresholds
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         */
+        get: operations["getAlertThresholds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's stats alert thresholds
+         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         */
+        patch: operations["updateAlertThresholds"];
+        trace?: never;
+    };
     "/feedback/ses": {
         parameters: {
             query?: never;
@@ -954,6 +978,17 @@ export interface components {
             inbound_days?: number;
             outbound_days?: number;
         };
+        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%). */
+        AlertThresholds: {
+            /** @description Bounce-rate alert level; default 0.02 */
+            bounce_rate: number;
+            /** @description Complaint-rate alert level; default 0.001 */
+            complaint_rate: number;
+        };
+        AlertThresholdsUpdate: {
+            bounce_rate?: number;
+            complaint_rate?: number;
+        };
         Error: {
             error: {
                 /**
@@ -1040,7 +1075,7 @@ export interface components {
             totals: components["schemas"]["StatsCounts"];
             /** @description Inbound messages in the range */
             received: number;
-            /** @description Alert levels, as fractions (0.02 = 2%). */
+            /** @description This project's alert levels, as fractions (0.02 = 2%); see `GET /v1/settings/alert-thresholds`. */
             thresholds: {
                 bounce_rate: number;
                 complaint_rate: number;
@@ -3079,6 +3114,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertThresholdsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
                 };
             };
             default: components["responses"]["Error"];

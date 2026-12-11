@@ -1001,6 +1001,47 @@ paths:
               schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/alert-thresholds:
+    get:
+      tags: [settings]
+      operationId: getAlertThresholds
+      summary: This project's stats alert thresholds
+      description: >-
+        Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
+        levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
+        `thresholds` and the dashboard overview gauges compare against.
+        Defaults are 0.02 and 0.001.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateAlertThresholds
+      summary: Change this project's stats alert thresholds
+      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertThresholdsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+
   /feedback/ses:
     post:
       tags: [feedback]
@@ -1609,6 +1650,18 @@ components:
       properties:
         inbound_days: { type: integer, minimum: 0, maximum: 36500 }
         outbound_days: { type: integer, minimum: 0, maximum: 36500 }
+    AlertThresholds:
+      type: object
+      required: [bounce_rate, complaint_rate]
+      description: Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%).
+      properties:
+        bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Bounce-rate alert level; default 0.02 }
+        complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Complaint-rate alert level; default 0.001 }
+    AlertThresholdsUpdate:
+      type: object
+      properties:
+        bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
     Error:
       type: object
       required: [error]
@@ -1742,7 +1795,7 @@ components:
         thresholds:
           type: object
           required: [bounce_rate, complaint_rate]
-          description: Alert levels, as fractions (0.02 = 2%).
+          description: This project's alert levels, as fractions (0.02 = 2%); see `GET /v1/settings/alert-thresholds`.
           properties:
             bounce_rate: { type: number }
             complaint_rate: { type: number }

@@ -48,6 +48,7 @@ export interface ProjectStore {
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
+  thresholds: S["AlertThresholds"];
 }
 
 export const me: S["Me"] = {
@@ -321,7 +322,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"]): S["Stats"] {
     range,
     totals,
     received: empty ? 0 : range === "24h" ? 1204 : range === "7d" ? 8231 : 33870,
-    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
+    thresholds: store.thresholds,
     buckets,
   };
 }
@@ -715,6 +716,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
+    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
   };
 }
 
