@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+
+	"github.com/Dvorinka/herald/internal/bounce"
 )
 
 // config is everything herald reads from the environment. Secrets come only
@@ -33,6 +35,7 @@ type config struct {
 
 	sesTopicARN         string // HERALD_SES_SNS_TOPIC_ARN: the one SNS topic /feedback/ses accepts
 	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
+	bounceDomain        string // HERALD_BOUNCE_DOMAIN: exact domain receiving recipient-bound DSNs
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -88,6 +91,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 		c.softBounceThreshold = n
 	}
+	bounceDomain, err := bounce.NormalizeDomain(getenv("HERALD_BOUNCE_DOMAIN"))
+	if err != nil {
+		return config{}, fmt.Errorf("HERALD_BOUNCE_DOMAIN: %w", err)
+	}
+	c.bounceDomain = bounceDomain
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {
 			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)

@@ -16,21 +16,23 @@ import (
 
 	"github.com/emersion/go-msgauth/dkim"
 
+	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
 type Worker struct {
-	store     *store.Store
-	provider  provider.Provider
-	log       *slog.Logger
-	secretKey secret.Key
-	interval  time.Duration
+	store        *store.Store
+	provider     provider.Provider
+	log          *slog.Logger
+	secretKey    secret.Key
+	bounceDomain string
+	interval     time.Duration
 }
 
-func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key) *Worker {
-	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, interval: time.Second}
+func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string) *Worker {
+	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, interval: time.Second}
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -169,8 +171,18 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	to := recipientAddrs(e.Recipients, "to")
 	cc := recipientAddrs(e.Recipients, "cc")
 	bcc := recipientAddrs(e.Recipients, "bcc")
-	if len(to)+len(cc)+len(bcc) == 0 {
+	recipientCount := len(to) + len(cc) + len(bcc)
+	if recipientCount == 0 {
 		return w.store.MarkEmailSuppressed(ctx, e.ID, "Every recipient is on the suppression list; the provider was never called")
+	}
+	if w.bounceDomain != "" && recipientCount == 1 {
+		recipient := ""
+		for _, rcpts := range [][]string{to, cc, bcc} {
+			if len(rcpts) == 1 {
+				recipient = rcpts[0]
+			}
+		}
+		envelopeFrom = bounce.Address(w.secretKey, e.ProjectID, e.ID, recipient, w.bounceDomain)
 	}
 	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, map[string]any{
 		"detail":   fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),
