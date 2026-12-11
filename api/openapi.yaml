@@ -549,6 +549,33 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/providers/{id}/test-connection:
+    post:
+      tags: [providers]
+      operationId: testProviderConnection
+      summary: Test a provider's connection and credentials without sending mail
+      description: >-
+        Requires the `admin` scope. Connects to the provider the same way a
+        send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the
+        provider's security setting, and AUTH PLAIN when credentials are
+        stored; SES providers use the SES SMTP interface with the
+        SigV4-derived password), then quits without MAIL, RCPT or DATA.
+        The probe outcome is a normal result, like domain verification:
+        `200` with `ok: false` and a `detail` naming the failure (dial,
+        TLS, greeting or credentials) instead of an error envelope.
+        Unknown and foreign-project ids are still `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Connection test result (see `ok` and `detail`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderTestResult" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/domains/{id}/records:
     get:
       tags: [domains]
@@ -1364,6 +1391,14 @@ components:
           description: Whether secret credentials are stored. The credentials themselves are write-only and never returned.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    ProviderTestResult:
+      type: object
+      required: [ok, latency_ms]
+      properties:
+        ok: { type: boolean, description: Whether the connection (and credential check, when credentials are stored) succeeded }
+        latency_ms: { type: integer, minimum: 0, description: Round-trip time of the connection test in milliseconds }
+        detail: { type: string, description: Failure detail when `ok` is false (for example the SMTP reply or dial error); never contains credentials }
 
     ProviderList:
       type: object
