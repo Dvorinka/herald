@@ -82,6 +82,22 @@ export function useEvents(subjectId: string) {
   });
 }
 
+/** The webhook deliveries one event caused, across endpoints (event inspector). */
+export function useEventDeliveries(eventId: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "event-deliveries", eventId],
+    enabled: eventId !== "",
+    queryFn: () =>
+      unwrap(
+        api.GET("/v1/events/{id}/deliveries", {
+          params: { header: scoped(p), path: { id: eventId }, query: { limit: 200 } },
+        }),
+      ),
+    refetchInterval: LIVE,
+  });
+}
+
 export function useSendEmail() {
   const p = useProject();
   const qc = useQueryClient();
@@ -637,6 +653,34 @@ export function useRotateWebhookSecret() {
   });
 }
 
+/** One delivery by id, for deep links (`?d=`) that fall outside the loaded list. No retry: an unknown id is a dead link, not a transient failure. */
+export function useWebhookDelivery(id: string, enabled: boolean) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "delivery", id],
+    enabled: enabled && id !== "",
+    retry: false,
+    queryFn: () =>
+      unwrap(api.GET("/v1/webhook-deliveries/{id}", { params: { header: scoped(p), path: { id } } })),
+    refetchInterval: LIVE,
+  });
+}
+
+/** Bulk replay by filter ({after, before, status}); `dry_run` previews the match count only. */
+export function useBulkReplayDeliveries() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; body: Schemas["BulkWebhookReplayRequest"] }) =>
+      unwrap(api.POST("/v1/webhook-endpoints/{id}/replay", { params: { header: scoped(p), path: { id: v.id } }, body: v.body })),
+    onSuccess: (_r, v) => {
+      if (v.body.dry_run) return;
+      void qc.invalidateQueries({ queryKey: [p, "deliveries", v.id] });
+      void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
+    },
+  });
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();
@@ -645,6 +689,7 @@ export function useReplayDelivery() {
       unwrap(api.POST("/v1/webhook-deliveries/{id}/replay", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (d) => {
       void qc.invalidateQueries({ queryKey: [p, "deliveries", d.endpoint_id] });
+      void qc.invalidateQueries({ queryKey: [p, "delivery", d.id] });
       void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
     },
   });

@@ -62,7 +62,7 @@ const usage = `usage:
                                   import domains from a Resend account (RESEND_API_KEY)
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
-  herald events tail [--subject ID] [--once]         follow the event log
+  herald events tail [--subject ID] [--type T] [--once]   follow the event log (SSE stream)
   herald keys list|create --name N --scopes S|revoke ID   manage API keys
   herald replay <delivery-id>       re-queue a webhook delivery
   herald version                  print the binary version`

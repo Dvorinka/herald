@@ -71,6 +71,24 @@ func Plausible(token string) bool {
 	return strings.HasPrefix(token, "hk_") && len(token) <= 128
 }
 
+const sourceTokenLive = "ins_"
+
+// NewSourceToken returns a fresh push inbound-source token, the prefix that
+// is safe to show again, and the hash to store. Same shape and entropy as
+// an API key; only the credential it unlocks differs.
+func NewSourceToken() (token, prefix string, hash []byte) {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	token = sourceTokenLive + enc.EncodeToString(b)
+	return token, token[:len(sourceTokenLive)+4], Hash(token)
+}
+
+// PlausibleSourceToken rejects tokens that cannot be source tokens before
+// any lookup.
+func PlausibleSourceToken(token string) bool {
+	return strings.HasPrefix(token, sourceTokenLive) && len(token) <= 128
+}
+
 // Allows reports whether a key with these scopes may act with scope s.
 func Allows(scopes []string, s Scope) bool {
 	return slices.Contains(scopes, string(s)) || slices.Contains(scopes, string(Admin))
