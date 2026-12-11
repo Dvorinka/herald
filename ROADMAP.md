@@ -396,7 +396,7 @@ test, 14-day Invico run on the tagged release).
 - [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [x] Rate limits per API key and per project (token bucket in Postgres)
-- [ ] Retention settings + nightly sweeper per §4.8
+- [x] Retention settings + nightly sweeper per §4.8
 
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`

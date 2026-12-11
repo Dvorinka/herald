@@ -34,6 +34,7 @@ import (
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
+	"github.com/Dvorinka/herald/internal/retention"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/webhook"
@@ -118,7 +119,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 	case "migrate":
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
-		return initProject(ctx, args[1:], pool, stdout)
+		return initProject(ctx, args[1:], pool, stdout, cfg)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
@@ -187,6 +188,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
+	go retention.New(b.store, log).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain and webhook
@@ -200,7 +202,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 		return err
 	}
 	b.start(ctx, log)
-	log.Info("worker running", "jobs", "outbox + webhook dispatcher", "http", "disabled")
+	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper", "http", "disabled")
 	<-ctx.Done()
 	log.Info("worker shutting down")
 	return nil
@@ -277,7 +279,7 @@ func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.W
 
 var slug = regexp.MustCompile(`^[a-z0-9-]{1,63}$`)
 
-func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer, cfg config) error {
 	if len(args) < 1 || len(args) > 2 || !slug.MatchString(args[0]) {
 		return errors.New("init needs a slug of lowercase letters, digits and dashes, like `herald init acme \"Acme Inc\"`")
 	}
@@ -288,6 +290,9 @@ func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout 
 	p, _, key, err := store.New(pool).CreateProject(ctx, args[0], name, []apikey.Scope{apikey.Admin})
 	if err != nil {
 		return err
+	}
+	if _, err := store.New(pool).SetRetention(ctx, p.ID, store.Retention{InboundDays: cfg.retentionInboundDays, OutboundDays: cfg.retentionOutboundDays}); err != nil {
+		return fmt.Errorf("set retention defaults: %w", err)
 	}
 	fmt.Fprintf(stdout, "Created project %s (%s).\n\nIts admin API key, shown this once. Store it now:\n\n  %s\n\n", p.Slug, p.ID, key)
 	return nil
