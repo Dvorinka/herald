@@ -479,6 +479,26 @@ export interface paths {
         patch: operations["updateTopic"];
         trace?: never;
     };
+    "/v1/contacts/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A contact's unified timeline
+         * @description Newest-first merged feed of the contact's own events (app events, subscription changes, contact lifecycle) and the emails sent to this contact's address. Email rows stand for their whole send story; open the email for its event-by-event timeline.
+         */
+        get: operations["getContactTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/subscriptions": {
         parameters: {
             query?: never;
@@ -1757,6 +1777,30 @@ export interface components {
         };
         SubscriptionList: {
             data: components["schemas"]["Subscription"][];
+        };
+        TimelineItem: {
+            /** @enum {string} */
+            kind: "event" | "email";
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description Event type */
+            type?: string;
+            /** @description Event payload, for kind=event. */
+            data?: Record<string, never>;
+            /**
+             * Format: email
+             * @description For kind=email.
+             */
+            sender?: string;
+            /** @description For kind=email. */
+            subject?: string;
+            /** @description Current email status */
+            status?: string;
+        };
+        TimelinePage: {
+            data: components["schemas"]["TimelineItem"][];
+            next_cursor?: string | null;
         };
         SetSubscriptionRequest: {
             status: components["schemas"]["SubscriptionStatus"];
@@ -3602,6 +3646,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Topic"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getContactTimeline: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelinePage"];
                 };
             };
             default: components["responses"]["Error"];

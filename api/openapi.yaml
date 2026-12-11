@@ -910,6 +910,30 @@ paths:
         "204": { description: Removed }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/contacts/{id}/timeline:
+    get:
+      tags: [contacts]
+      operationId: getContactTimeline
+      summary: A contact's unified timeline
+      description: >-
+        Newest-first merged feed of the contact's own events (app events,
+        subscription changes, contact lifecycle) and the emails sent to
+        this contact's address. Email rows stand for their whole send
+        story; open the email for its event-by-event timeline.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimelinePage" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/contacts/{id}/subscriptions:
     get:
       tags: [contacts]
@@ -2923,6 +2947,28 @@ components:
       required: [data]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Subscription" } }
+
+    TimelineItem:
+      type: object
+      required: [kind, id, occurred_at]
+      properties:
+        kind: { type: string, enum: [event, email] }
+        id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        type: { type: string, description: Event type, for kind=event. }
+        data:
+          description: Event payload, for kind=event.
+          type: object
+        sender: { type: string, format: email, description: For kind=email. }
+        subject: { type: string, description: For kind=email. }
+        status: { type: string, description: Current email status, for kind=email. }
+
+    TimelinePage:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TimelineItem" } }
+        next_cursor: { type: [string, "null"] }
 
     SetSubscriptionRequest:
       type: object
