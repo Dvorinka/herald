@@ -4,6 +4,66 @@
  */
 
 export interface paths {
+    "/v1/auth/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the first owner account
+         * @description Creates the first dashboard user and starts their session. This is the only user-creating call that can run without a session, and it works only while the instance has no users; afterwards it returns `409 bootstrap_complete`. On a fresh instance with no projects it needs no credential. When a v0.1 CLI-bootstrapped project already exists, the call must also carry that project's admin API key as `Authorization: Bearer hk_...`; the first user becomes its owner. This keeps deploying the v0.2 upgrade on a public instance from handing an existing project to whoever reaches the setup form first. On success herald sets the `herald_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS) and the `herald_csrf` cookie (`SameSite=Strict`, `Secure` when served over HTTPS). Mutating session-authenticated calls send the CSRF cookie's value back in `X-Herald-CSRF`.
+         */
+        post: operations["bootstrapAuth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Log in with email and password
+         * @description Verifies the email and password and starts a dashboard session with the same cookies described by `POST /v1/auth/bootstrap`. Accounts with TOTP enabled also require `totp_code`. A missing or wrong code returns the same `401 invalid_credentials` as a wrong password, so the response is not an oracle for whether the password was correct.
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the current dashboard session
+         * @description Revokes the session identified by `herald_session` and clears both the session and CSRF cookies.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -11,7 +71,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user and the projects they can open */
+        /**
+         * The signed-in user and the projects they can open
+         * @description Returns the current session's user and every project their memberships let them open. Without a valid session this is `401 unauthorized`, except on an instance that has no users yet, where it is `401 bootstrap_required` so first-run setup knows to offer the bootstrap form instead of the login form.
+         */
         get: operations["getMe"];
         put?: never;
         post?: never;
@@ -455,6 +518,28 @@ export interface components {
         Headers: {
             [key: string]: string;
         };
+        BootstrapRequest: {
+            /** @description Display name for the first owner account. */
+            name: string;
+            /**
+             * Format: email
+             * @description Sign-in email, normalized to lowercase before storage.
+             */
+            email: string;
+            /**
+             * Format: password
+             * @description The account password. herald stores only an Argon2id password hash.
+             */
+            password: string;
+        };
+        LoginRequest: {
+            /** Format: email */
+            email: string;
+            /** Format: password */
+            password: string;
+            /** @description Current six-digit authenticator code, required when the account has TOTP enabled. */
+            totp_code?: string;
+        };
         Me: {
             user: {
                 id: string;
@@ -877,6 +962,8 @@ export interface components {
     parameters: {
         /** @description Project slug, for sessions that can open several projects. */
         Project: string;
+        /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+        CSRF: string;
         Id: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
@@ -888,6 +975,132 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    bootstrapAuth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BootstrapRequest"];
+            };
+        };
+        responses: {
+            /** @description Account created and session started */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Existing projects are present but the admin API key is absent or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The supplied API key is not an admin key for an existing project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The instance already has a user (`bootstrap_complete`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Logged in; session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The email, password, or required TOTP code is not valid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many authentication attempts; wait and retry */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Logged out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getMe: {
         parameters: {
             query?: never;
@@ -906,7 +1119,15 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            401: components["responses"]["Error"];
+            /** @description No valid session (`unauthorized`), or the instance has no users yet (`bootstrap_required`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getInstanceHealth: {
