@@ -54,7 +54,7 @@ func TestInboundRawInObjectStorage(t *testing.T) {
 	raw := []byte("From: a@example.com\r\nSubject: hi\r\n\r\nbody")
 	sha := sha256.Sum256(raw)
 	mid := "msg-1@example.com"
-	m, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid)
+	m, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid, "", "")
 	if err != nil || duplicate {
 		t.Fatalf("store: duplicate=%v err=%v", duplicate, err)
 	}
@@ -71,7 +71,7 @@ func TestInboundRawInObjectStorage(t *testing.T) {
 		t.Fatalf("get raw: %q, %v", got, err)
 	}
 	// Exact retry dedupes without writing a second object.
-	if _, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid); err != nil || !duplicate {
+	if _, duplicate, err := s.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid, "", ""); err != nil || !duplicate {
 		t.Fatalf("retry: duplicate=%v err=%v", duplicate, err)
 	}
 	if len(blobs.objects) != 1 {
@@ -132,7 +132,7 @@ func TestMigrateBlobsFromBytea(t *testing.T) {
 	raw := []byte("From: a@example.com\r\n\r\nhello")
 	sha := sha256.Sum256(raw)
 	mid := "msg-2@example.com"
-	m, _, err := pg.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid)
+	m, _, err := pg.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestRestoreBlobsToBytea(t *testing.T) {
 	raw := []byte("From: a@example.com\r\n\r\nhello again")
 	sha := sha256.Sum256(raw)
 	mid := "msg-3@example.com"
-	m, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid)
+	m, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, raw, sha[:], nil, &mid, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,13 +284,13 @@ func TestRestoreBlobsSkipsMissingOrCorruptObjects(t *testing.T) {
 	good := []byte("From: a@example.com\r\n\r\ngood")
 	goodSHA := sha256.Sum256(good)
 	goodMID := "msg-good@example.com"
-	if _, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, good, goodSHA[:], nil, &goodMID); err != nil {
+	if _, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, good, goodSHA[:], nil, &goodMID, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	tampered := []byte("From: a@example.com\r\n\r\ntampered")
 	tamperedSHA := sha256.Sum256(tampered)
 	tamperedMID := "msg-tampered@example.com"
-	bad, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, tampered, tamperedSHA[:], nil, &tamperedMID)
+	bad, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, tampered, tamperedSHA[:], nil, &tamperedMID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -303,7 +303,7 @@ func TestRestoreBlobsSkipsMissingOrCorruptObjects(t *testing.T) {
 	missing := []byte("From: a@example.com\r\n\r\nmissing")
 	missingSHA := sha256.Sum256(missing)
 	missingMID := "msg-missing@example.com"
-	gone, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, missing, missingSHA[:], nil, &missingMID)
+	gone, _, err := s3.StoreInboundRaw(ctx, projectID, "push", []string{"in@example.com"}, missing, missingSHA[:], nil, &missingMID, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

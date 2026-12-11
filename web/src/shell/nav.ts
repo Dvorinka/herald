@@ -1,4 +1,4 @@
-import { Globe, Inbox, LayoutDashboard, Send, Webhook, type LucideIcon } from "lucide-react";
+import { FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, Send, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -18,10 +18,18 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "emails", label: "Emails", path: "emails", icon: Send, hotkey: "e" },
       { key: "inbound", label: "Inbound", path: "inbound", icon: Inbox, hotkey: "i" },
+      { key: "templates", label: "Templates", path: "templates", icon: LayoutTemplate, hotkey: "t" },
     ],
   },
   { label: "Deliverability", items: [{ key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" }] },
-  { label: "Developers", items: [{ key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" }] },
+  {
+    label: "Developers",
+    items: [
+      { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
+      { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
+    ],
+  },
+  { label: "Instance", items: [{ key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" }] },
 ];
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
@@ -32,5 +40,6 @@ export function routeForId(id: string): string | null {
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
   if (/^we_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks/${id}`;
   if (/^dom_[A-Za-z0-9]{4,}$/.test(id)) return `domains/${id}`;
+  if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
   return null;
 }
