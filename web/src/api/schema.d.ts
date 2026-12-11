@@ -64,7 +64,7 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters, except `status=in_flight`, which groups `scheduled`, `queued` and `sending`; `q` remains a simple substring search.
          */
         get: operations["listEmails"];
         put?: never;
@@ -558,7 +558,7 @@ export interface components {
         EmailList: {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
-            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". The derived key `in_flight` sums `scheduled`, `queued` and `sending` (capped the same way) and is present only when the sum is positive. */
             status_counts?: {
                 [key: string]: number;
             };
@@ -970,7 +970,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
-                status?: components["schemas"]["EmailStatus"];
+                /** @description Exact email status, or `in_flight` for the group `scheduled` + `queued` + `sending`. */
+                status?: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "in_flight";
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. */
                 tag?: string;
                 /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */
