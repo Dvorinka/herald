@@ -399,7 +399,7 @@ test, 14-day Invico run on the tagged release).
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [ ] Generated TypeScript SDK (`@herald/sdk`) and Go client package
-- [ ] `herald` CLI: send, tail events, replay webhooks, manage keys — `config check`, `send` and `events tail` shipped; replay/manage keys remain
+- [x] `herald` CLI: config check, send, tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
