@@ -77,6 +77,8 @@ test("clearing the sandbox deletes its test mail and leaves live mail alone", as
   const list = (await after.json()) as { data: { id: string }[] };
   expect(list.data.map((e) => e.id)).toContain(liveBody.id);
   expect(list.data.map((e) => e.id)).not.toContain(testBody.id);
+});
+
 test("create, edit and delete a provider; an in-use provider refuses to delete", async ({ page }) => {
   const name = `E2E relay ${Date.now().toString(36)}`;
   await page.goto(`${P}/providers`);
