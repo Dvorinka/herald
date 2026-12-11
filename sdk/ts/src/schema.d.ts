@@ -366,6 +366,72 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List contacts, newest first
+         * @description Cursor-paged contacts for the project. `q` is a case-insensitive substring match over the email address. `format=csv` returns every matching contact as `text/csv` (header row plus one row per contact; `properties` is its compact JSON form) instead of the JSON page, for export; JSON paging parameters are ignored in that mode.
+         */
+        get: operations["listContacts"];
+        put?: never;
+        /**
+         * Add a contact
+         * @description Creates a contact with the given free-form `properties` object (default `{}`). The address is normalized to its lowercase mailbox, and a second contact with the same address in this project answers `409 contact_exists`.
+         */
+        post: operations["createContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-import contacts
+         * @description Creates up to 1000 contacts in one call. Two body shapes are accepted: the JSON form (`entries` of `CreateContactRequest`) and a `text/csv` upload whose first row is a header containing an `email_address` column; every other column becomes a string entry in that row's `properties`. Entries already in the project are counted as `existing` and left unchanged; invalid entries are reported in `invalid` by their zero-based index (JSON position, or CSV data-row number). Valid new entries are committed even when others are invalid or already exist, so an import can be retried.
+         */
+        post: operations["importContacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One contact */
+        get: operations["getContact"];
+        put?: never;
+        post?: never;
+        /** Delete a contact */
+        delete: operations["deleteContact"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a contact
+         * @description Merges `properties` shallowly: supplied keys overwrite, and a key whose value is `null` is removed. `email_address` may be changed to an address the project does not already have (`409 contact_exists` otherwise).
+         */
+        patch: operations["updateContact"];
+        trace?: never;
+    };
     "/v1/domains": {
         parameters: {
             query?: never;
@@ -1236,6 +1302,50 @@ export interface components {
         };
         SuppressionImportError: {
             /** @description Position of the entry in the request. */
+            index: number;
+            /** @description Stable validation error code. */
+            code: string;
+            message: string;
+        };
+        Contact: {
+            id: string;
+            /** Format: email */
+            email_address: string;
+            /** @description Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH. */
+            properties: Record<string, never>;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ContactList: {
+            data: components["schemas"]["Contact"][];
+            next_cursor?: string | null;
+        };
+        CreateContactRequest: {
+            /** @description Contact email address. Display-name forms are accepted and normalized to the lowercase mailbox. */
+            email_address: string;
+            /** @description Optional free-form properties object; omitted means `{}`. */
+            properties?: Record<string, never>;
+        };
+        UpdateContactRequest: {
+            /** @description Replacement address, normalized like on create. */
+            email_address?: string;
+            /** @description Keys to set; a key with value null is removed. */
+            properties?: Record<string, never>;
+        };
+        ImportContactsRequest: {
+            entries: components["schemas"]["CreateContactRequest"][];
+        };
+        ContactImportResult: {
+            /** @description Entries newly created. */
+            created: number;
+            /** @description Entries already contacts in this project; unchanged. */
+            existing: number;
+            invalid: components["schemas"]["ContactImportError"][];
+        };
+        ContactImportError: {
+            /** @description Position of the entry in the request (JSON position */
             index: number;
             /** @description Stable validation error code. */
             code: string;
@@ -2582,6 +2692,175 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listContacts: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Case-insensitive substring match over the email address. */
+                q?: string;
+                format?: "json" | "csv";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactList"];
+                    "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importContacts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportContactsRequest"];
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description Import processed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactImportResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
             };
             default: components["responses"]["Error"];
         };
