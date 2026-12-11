@@ -1701,6 +1701,10 @@ components:
             template_id: { type: [string, "null"], description: Template this email was rendered from, if any. Kept even if the template is later deleted." }
             template_version: { type: [integer, "null"], description: Resolved template version used for this email, if any." }
             variables: { $ref: "#/components/schemas/TemplateVariables" }
+            attachments:
+              type: array
+              description: Attachment metadata (content is never returned).
+              items: { $ref: "#/components/schemas/AttachmentInfo" }
             bounce:
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
@@ -2540,6 +2544,21 @@ components:
         object: { type: string, enum: [api_key] }
         id: { type: string }
         deleted: { type: boolean, enum: [true] }
+    SendAttachment:
+      type: object
+      required: [filename, content]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type: { type: string, maxLength: 255, description: MIME type, defaults to application/octet-stream }
+        content: { type: string, format: byte, description: Base64-encoded file bytes }
+    AttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+
     TemplateVariables:
       type: object
       description: >-
@@ -2657,5 +2676,10 @@ components:
         headers: { $ref: "#/components/schemas/Headers" }
         tags: { $ref: "#/components/schemas/Tags" }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
+        attachments:
+          type: array
+          maxItems: 10
+          description: Base64 attachments. Each decodes to at most 5 MiB; the decoded total is at most 10 MiB.
+          items: { $ref: "#/components/schemas/SendAttachment" }
         version: { type: integer, minimum: 1 }
 

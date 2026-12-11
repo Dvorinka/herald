@@ -2,8 +2,10 @@ package api
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"mime"
 	"net/http"
 	"net/mail"
 	"sort"
@@ -35,6 +37,58 @@ type sendEmailRequest struct {
 	TemplateID      string            `json:"template_id,omitempty"`
 	TemplateVersion int               `json:"template_version,omitempty"`
 	Variables       map[string]string `json:"variables,omitempty"`
+	Attachments     []sendAttachment  `json:"attachments"`
+}
+
+type sendAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Content     string `json:"content"`
+}
+
+const (
+	maxAttachments      = 10
+	maxAttachmentBytes  = 5 << 20
+	maxAttachmentsTotal = 10 << 20
+)
+
+func decodeAttachments(in []sendAttachment) ([]store.Attachment, string, string) {
+	if len(in) > maxAttachments {
+		return nil, "too_many_attachments", "At most 10 attachments per email."
+	}
+	var out []store.Attachment
+	total := 0
+	for _, a := range in {
+		fn := strings.TrimSpace(a.Filename)
+		if fn == "" || len(fn) > 255 || strings.ContainsAny(fn, "/\\\r\n") || strings.ContainsRune(fn, '\x00') {
+			return nil, "invalid_attachment", "Attachment filename must be a bare name of at most 255 characters."
+		}
+		for _, r := range fn {
+			if r < 32 || r > 126 {
+				return nil, "invalid_attachment", "Attachment filename must be printable ASCII."
+			}
+		}
+		ct := strings.TrimSpace(a.ContentType)
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		if _, _, err := mime.ParseMediaType(ct); err != nil {
+			return nil, "invalid_attachment", "Attachment content_type must be a valid MIME type."
+		}
+		data, err := base64.StdEncoding.DecodeString(strings.TrimSpace(a.Content))
+		if err != nil {
+			return nil, "invalid_attachment", "Attachment content must be base64."
+		}
+		if len(data) > maxAttachmentBytes {
+			return nil, "attachment_too_large", "Each attachment may decode to at most 5 MiB."
+		}
+		total += len(data)
+		if total > maxAttachmentsTotal {
+			return nil, "attachment_too_large", "Attachments together may decode to at most 10 MiB."
+		}
+		out = append(out, store.Attachment{Filename: fn, ContentType: ct, Content: data})
+	}
+	return out, "", ""
 }
 
 func parseAddressList(values []string) ([]string, error) {
@@ -105,6 +159,11 @@ func emailJSON(e store.Email) gin.H {
 		vars = map[string]string{}
 	}
 	out["variables"] = vars
+	atts := []gin.H{}
+	for _, a := range e.Attachments {
+		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
+	}
+	out["attachments"] = atts
 	out["bounce"] = nil
 	return out
 }
@@ -180,6 +239,9 @@ func normalizeSendRequest(req *sendEmailRequest) (string, string) {
 	if req.Variables == nil {
 		req.Variables = map[string]string{}
 	}
+	if _, code, msg := decodeAttachments(req.Attachments); code != "" {
+		return code, msg
+	}
 	return "", ""
 }
 
@@ -250,6 +312,7 @@ func (h *handlers) queueEmail(c *gin.Context, req *sendEmailRequest) {
 		version := src.Version
 		templateIDPtr, templateVersionPtr = &req.TemplateID, &version
 	}
+	attachments, _, _ := decodeAttachments(req.Attachments)
 	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
 	hits, err := h.store.SuppressedAddresses(c.Request.Context(), projectID, all)
 	if err != nil {
@@ -271,7 +334,7 @@ func (h *handlers) queueEmail(c *gin.Context, req *sendEmailRequest) {
 	e, duplicate, err := h.store.CreateEmail(c.Request.Context(), store.CreateEmailInput{
 		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
-		ScheduledAt: req.ScheduledAt, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
+		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
 		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
@@ -368,7 +431,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		inputs = append(inputs, store.CreateEmailInput{
 			ProjectID: projectID, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
-			ScheduledAt: item.ScheduledAt, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:],
+			ScheduledAt: item.ScheduledAt, Attachments: func() []store.Attachment { a, _, _ := decodeAttachments(item.Attachments); return a }(), IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:],
 		})
 	}
 	if len(inputs) > 0 {
