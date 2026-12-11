@@ -467,4 +467,8 @@ func (h *handlers) registerAuthRoutes(r *gin.Engine) {
 	r.POST("/v1/me/totp/confirm", session, h.confirmTotp)
 	r.DELETE("/v1/me/totp", session, h.disableTotp)
 	r.POST("/v1/me/totp/recovery-codes", session, h.regenerateTotpRecoveryCodes)
+	r.GET("/v1/me/sessions", session, h.listMySessions)
+	r.DELETE("/v1/me/sessions/:sessionId", session, h.revokeMySession)
+	r.POST("/v1/me/sessions/revoke-others", session, h.revokeOtherSessions)
+	r.PUT("/v1/me/password", session, h.changePassword)
 }

@@ -1,0 +1,163 @@
+package api
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+func sessionIDs(t *testing.T, body map[string]any) []string {
+	t.Helper()
+	raw, _ := body["sessions"].([]any)
+	ids := make([]string, 0, len(raw))
+	for _, item := range raw {
+		row, _ := item.(map[string]any)
+		id, _ := row["id"].(string)
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func TestAccountSessionsAndPassword(t *testing.T) {
+	r := New(deps(testdb.New(t)))
+	boot, _, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	cookie1, csrf1 := sessionCookie(t, boot), csrfCookie(t, boot)
+
+	login := func(body string) (string, string, int) {
+		rec, _, _ := doJSON(t, r, "POST", "/v1/auth/login", body, nil)
+		return sessionCookie(t, rec), csrfCookie(t, rec), rec.Code
+	}
+	cookie2, _, code := login(testLoginBody)
+	if code != http.StatusOK || cookie2 == "" {
+		t.Fatalf("second login: %d", code)
+	}
+	cookie3, _, code := login(testLoginBody)
+	if code != http.StatusOK || cookie3 == "" {
+		t.Fatalf("third login: %d", code)
+	}
+
+	// Unauthenticated listing is refused.
+	if rec, _, eb := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", "", ""); rec.Code != http.StatusUnauthorized || eb.Error.Code != "unauthorized" {
+		t.Fatalf("sessions without a session: %d %s", rec.Code, eb.Error.Code)
+	}
+
+	rec, listed, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie1, csrf1)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list sessions: %d %s", rec.Code, rec.Body)
+	}
+	ids := sessionIDs(t, listed)
+	if len(ids) != 3 {
+		t.Fatalf("sessions = %v, want 3 live sessions", ids)
+	}
+	current := 0
+	for _, item := range listed["sessions"].([]any) {
+		row := item.(map[string]any)
+		if !strings.HasPrefix(row["id"].(string), "ses_") {
+			t.Fatalf("session id = %v, want a ses_ id", row["id"])
+		}
+		if row["current"] == true {
+			current++
+		}
+	}
+	if current != 1 {
+		t.Fatalf("current sessions = %d, want exactly 1", current)
+	}
+
+	// Unknown ids are 404, and revoking needs the CSRF header.
+	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/ses_nope", "", cookie1, ""); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+		t.Fatalf("revoke without CSRF: %d %s", rec.Code, eb.Error.Code)
+	}
+	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/ses_nope", "", cookie1, csrf1); rec.Code != http.StatusNotFound || eb.Error.Code != "not_found" {
+		t.Fatalf("revoke unknown session: %d %s", rec.Code, eb.Error.Code)
+	}
+
+	// Revoke the second session by id; its cookies stop working. Its id is
+	// the one that lists itself as current.
+	_, asSecond, _ := doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie2, "")
+	other := ""
+	for _, item := range asSecond["sessions"].([]any) {
+		row := item.(map[string]any)
+		if row["current"] == true {
+			other = row["id"].(string)
+			break
+		}
+	}
+	if other == "" {
+		t.Fatalf("second session does not list itself current: %v", asSecond)
+	}
+	if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/"+other, "", cookie1, csrf1); rec.Code != http.StatusNoContent {
+		t.Fatalf("revoke other session: %d %s", rec.Code, eb.Error.Code)
+	}
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie2, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked session still authenticates: %d", rec.Code)
+	}
+	_, listed, _ = doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie1, csrf1)
+	if ids := sessionIDs(t, listed); len(ids) != 2 {
+		t.Fatalf("sessions after one revoke = %v, want 2", ids)
+	}
+
+	// Revoke-others needs CSRF, then revokes the remaining other session.
+	if rec, _, eb := doSessionJSON(t, r, "POST", "/v1/me/sessions/revoke-others", "", cookie1, ""); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+		t.Fatalf("revoke-others without CSRF: %d %s", rec.Code, eb.Error.Code)
+	}
+	rec, out, _ := doSessionJSON(t, r, "POST", "/v1/me/sessions/revoke-others", "", cookie1, csrf1)
+	if rec.Code != http.StatusOK || out["revoked"] != float64(1) {
+		t.Fatalf("revoke-others: %d %v", rec.Code, out)
+	}
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie3, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("third session survived revoke-others: %d", rec.Code)
+	}
+
+	// Password change: CSRF, current password, and length are all enforced.
+	cookie4, _, code := login(testLoginBody)
+	if code != http.StatusOK {
+		t.Fatalf("fourth login: %d", code)
+	}
+	change := func(current, next, csrf string) (int, errorBody) {
+		body := fmt.Sprintf(`{"current_password":%q,"new_password":%q}`, current, next)
+		rec, _, eb := doSessionJSON(t, r, "PUT", "/v1/me/password", body, cookie1, csrf)
+		return rec.Code, eb
+	}
+	if code, eb := change("correct horse battery", "a brand new password", ""); code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
+		t.Fatalf("change without CSRF: %d %s", code, eb.Error.Code)
+	}
+	if code, eb := change("not the password", "a brand new password", csrf1); code != http.StatusUnauthorized || eb.Error.Code != "invalid_current_password" {
+		t.Fatalf("change with wrong current: %d %s", code, eb.Error.Code)
+	}
+	if code, eb := change("correct horse battery", "short", csrf1); code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {
+		t.Fatalf("change with short new password: %d %s", code, eb.Error.Code)
+	}
+	if code, eb := change("correct horse battery", "a brand new password", csrf1); code != http.StatusNoContent {
+		t.Fatalf("change password: %d %s", code, eb.Error.Code)
+	}
+	// Other sessions were revoked by the change; this one still works.
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie4, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("session survived password change: %d", rec.Code)
+	}
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie1, ""); rec.Code != http.StatusOK {
+		t.Fatalf("current session died on password change: %d", rec.Code)
+	}
+	if _, _, code := login(testLoginBody); code != http.StatusUnauthorized {
+		t.Fatalf("old password still signs in: %d", code)
+	}
+	if _, _, code := login(`{"email":"sam@example.com","password":"a brand new password"}`); code != http.StatusOK {
+		t.Fatalf("new password does not sign in: %d", code)
+	}
+
+	// Revoking the current session clears it, like logout.
+	_, listed, _ = doSessionJSON(t, r, "GET", "/v1/me/sessions", "", cookie1, csrf1)
+	for _, item := range listed["sessions"].([]any) {
+		row := item.(map[string]any)
+		if row["current"] == true {
+			if rec, _, eb := doSessionJSON(t, r, "DELETE", "/v1/me/sessions/"+row["id"].(string), "", cookie1, csrf1); rec.Code != http.StatusNoContent {
+				t.Fatalf("revoke current session: %d %s", rec.Code, eb.Error.Code)
+			}
+		}
+	}
+	if rec, _, _ := doSessionJSON(t, r, "GET", "/v1/me", "", cookie1, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("current session survived its own revoke: %d", rec.Code)
+	}
+}

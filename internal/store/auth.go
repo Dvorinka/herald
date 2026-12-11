@@ -195,6 +195,72 @@ func (s *Store) RevokeSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// ListSessionsForUser returns the user's live sessions, newest first.
+// Expired and revoked rows stay as audit history but are not listed.
+func (s *Store) ListSessionsForUser(ctx context.Context, userID string) ([]Session, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, user_id, token_hash, csrf_hash, created_at, expires_at, last_seen_at, revoked_at
+		FROM sessions
+		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
+		ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	defer rows.Close()
+	sessions := []Session{}
+	for rows.Next() {
+		var sess Session
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt); err != nil {
+			return nil, fmt.Errorf("scan session: %w", err)
+		}
+		sessions = append(sessions, sess)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	return sessions, nil
+}
+
+// RevokeSessionForUser revokes one session owned by the user; a session that
+// is unknown, already revoked, or another user's is ErrNotFound.
+func (s *Store) RevokeSessionForUser(ctx context.Context, userID, sessionID string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, sessionID, userID)
+	if err != nil {
+		return fmt.Errorf("revoke session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeOtherSessions revokes every live session of the user except the
+// given one and reports how many that was.
+func (s *Store) RevokeOtherSessions(ctx context.Context, userID, exceptID string) (int, error) {
+	tag, err := s.db.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > now()`, userID, exceptID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke other sessions: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// SetUserPassword replaces the user's password hash and revokes every live
+// session except the given one, so other devices must sign in again.
+func (s *Store) SetUserPassword(ctx context.Context, userID, passwordHash, exceptSessionID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, passwordHash); err != nil {
+		return fmt.Errorf("set password: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`, userID, exceptSessionID); err != nil {
+		return fmt.Errorf("revoke other sessions: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
 // AddMembership grants a user a role in a project. The first owner is added
 // by hand or by a later invite flow; nothing here is reachable unauthenticated.
 func (s *Store) AddMembership(ctx context.Context, projectID, userID, role string) error {
