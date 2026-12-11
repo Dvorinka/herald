@@ -693,7 +693,9 @@ follow the chart rules in system.md §3.4.
 - **Rate limits** (v0.2): per key and per project, with current usage.
 - **Audit log** (v1.0, events-backed from v0.2): who did what, from where,
   filterable, exportable.
-- **Personal preferences:** theme, density, time zone.
+- **Personal preferences:** theme, density, time zone. Stored per user via
+  `GET|PUT /v1/me/preferences` (v0.2); theme and time zone apply on load, the
+  density token swap (P11) is still to wire.
 
 ### 3.18 Sandbox - v0.2
 
