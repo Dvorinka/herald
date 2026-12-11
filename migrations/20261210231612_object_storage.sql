@@ -1,7 +1,8 @@
 -- Object storage pointers for bodies that used to live in bytea: raw inbound
 -- MIME and outbound attachment contents. Exactly one home per row is the
 -- application's invariant (bytea written in postgres mode, pointer in s3
--- mode); `herald storage-migrate` moves existing bytea rows across. A row
+-- mode); `herald storage-migrate` moves existing bytea rows across and
+-- `herald storage-migrate reverse` moves object-backed rows back. A row
 -- with both NULL is a body retention has expired (v0.2 sweeper), so no
 -- cross-column constraint is declared here.
 
@@ -17,7 +18,7 @@ DO $$
 BEGIN
     IF EXISTS (SELECT 1 FROM inbound_messages WHERE blob_key IS NOT NULL)
        OR EXISTS (SELECT 1 FROM email_attachments WHERE content_key IS NOT NULL) THEN
-        RAISE EXCEPTION 'cannot roll back object storage while object-backed bodies exist; migrate them back to bytea first (herald storage-migrate moves bytea to objects only)';
+        RAISE EXCEPTION 'cannot roll back object storage while object-backed bodies exist; migrate them back to bytea first with `herald storage-migrate reverse`';
     END IF;
 END $$;
 -- +goose StatementEnd

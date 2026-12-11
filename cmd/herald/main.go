@@ -38,7 +38,9 @@ const usage = `usage:
   herald serve                    run the API
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
-  herald storage-migrate [dry-run] move bytea bodies (inbound raw, attachments) to the S3 store`
+  herald storage-migrate [dry-run]          move bytea bodies (inbound raw, attachments) to the S3 store
+  herald storage-migrate reverse [dry-run]  move object-backed bodies back to bytea (then delete the objects)
+  herald storage-migrate forward [dry-run]  same as the plain form`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -107,11 +109,25 @@ func blobStore(cfg config) (blobstore.Store, error) {
 }
 
 func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
+	reverse := false
+	seenDirection := false
 	dryRun := false
 	for _, a := range args {
-		if a == "dry-run" {
+		switch a {
+		case "reverse":
+			if seenDirection {
+				return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
+			}
+			seenDirection = true
+			reverse = true
+		case "forward":
+			if seenDirection {
+				return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
+			}
+			seenDirection = true
+		case "dry-run":
 			dryRun = true
-		} else {
+		default:
 			return fmt.Errorf("unknown storage-migrate argument %q\n%s", a, usage)
 		}
 	}
@@ -120,15 +136,27 @@ func storageMigrate(ctx context.Context, cfg config, args []string, pool *pgxpoo
 		return err
 	}
 	if blobs == nil {
+		if reverse {
+			return errors.New("HERALD_STORAGE=s3 (with bucket and credentials) is required to restore bodies from object storage")
+		}
 		return errors.New("HERALD_STORAGE=s3 (with bucket and credentials) is required to migrate bodies to object storage")
 	}
-	res, err := store.New(pool).MigrateBlobs(ctx, blobs, dryRun)
-	if err != nil {
-		return err
-	}
+	st := store.New(pool)
 	verb := "migrated"
 	if dryRun {
 		verb = "would migrate"
+	}
+	if reverse {
+		res, err := st.RestoreBlobs(ctx, blobs, dryRun)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "%s %d inbound raw bodies and %d attachment bodies from object storage back to bytea (%d skipped)\n", verb, res.Inbound, res.Attachments, res.Skipped)
+		return nil
+	}
+	res, err := st.MigrateBlobs(ctx, blobs, dryRun)
+	if err != nil {
+		return err
 	}
 	fmt.Fprintf(stdout, "%s %d inbound raw bodies and %d attachment bodies to object storage (%d skipped)\n", verb, res.Inbound, res.Attachments, res.Skipped)
 	return nil

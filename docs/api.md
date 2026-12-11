@@ -130,6 +130,17 @@ row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
 
+To go back, `herald storage-migrate reverse` (again `dry-run` only counts)
+fetches each object, verifies it the same way, writes the bytes back to the
+`bytea` column, clears the pointer, and only then deletes the object; a
+missing or corrupt object is skipped and left object-backed (reported in the
+skipped count), and a crash can at worst orphan an object at its
+deterministic key, never lose a body. The object-storage migration refuses
+to roll back while any object-backed row remains, so run the reverse tool
+until it reports none left, then `herald migrate down` works as before.
+Both directions are rerun-safe and leave a half-migrated database readable
+by either storage mode.
+
 ### `GET /v1/inbound?limit=&cursor=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
