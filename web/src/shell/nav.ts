@@ -1,4 +1,4 @@
-import { FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, Send, Webhook, type LucideIcon } from "lucide-react";
+import { FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -27,6 +27,8 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
       { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
+      { key: "events", label: "Event log", path: "events", icon: ScrollText, hotkey: "l" },
+      { key: "settings", label: "Settings", path: "settings", icon: SettingsIcon, hotkey: "s" },
     ],
   },
   { label: "Instance", items: [{ key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" }] },

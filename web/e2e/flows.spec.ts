@@ -275,3 +275,84 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await page.getByTestId("add-domain").click();
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
+
+test("settings: project info is read-only and the audit log filters by type", async ({ page }) => {
+  await page.goto(`${P}/settings`);
+  await expect(page.getByTestId("project-info")).toContainText("Acme Billing");
+  await expect(page.getByTestId("project-info")).toContainText("prj_1");
+  await expect(page.getByTestId("project-info")).toContainText("owner");
+  await page.getByRole("tab", { name: "Audit log" }).click();
+  const audit = page.getByTestId("audit-table");
+  await expect(audit).toBeVisible();
+  await expect(audit.locator("tbody tr").first()).toContainText(/(email|inbound|webhook|domain)\./);
+  await page.getByRole("button", { name: "Inbound", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
+  await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await page.getByRole("button", { name: "Domains", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("domain.");
+});
+
+test("event log: type facet, subject search, live tail and inspector", async ({ page }) => {
+  await page.goto(`${P}/events`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  await expect(table.locator("tbody tr").first()).toContainText(/(email|inbound|webhook|domain)\./);
+  await page.getByRole("button", { name: "Inbound", exact: true }).click();
+  await expect(table.locator("tbody tr").first()).toContainText("inbound.");
+  await expect(table.locator("tbody tr").first().locator("a")).toContainText("in_");
+
+  const live = page.getByTestId("event-live");
+  await expect(live).toHaveAttribute("aria-pressed", "false");
+  await live.click();
+  await expect(live).toHaveAttribute("aria-pressed", "true");
+
+  await table.locator("tbody tr").first().getByRole("button", { name: "Inspect" }).click();
+  const json = page.getByTestId("event-json");
+  await expect(json).toContainText("inbound.");
+  await expect(json).toContainText("subject_id");
+  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(json).toBeHidden();
+
+  // The live tail streams: a send made after connecting appears in the
+  // list with no reload and no poll (the query only refetches on frames).
+  // The Emails facet keeps the first page free of other workers' events.
+  const streamed = page.waitForResponse((r) => r.url().includes("/v1/events/stream"));
+  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await streamed;
+  await expect(live).toContainText("Live tail on");
+  const sentId = await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "live tail probe", html: "<p>live</p>" }),
+    });
+    // SAFETY: POST /v1/emails answers {id, status}; only the id is read.
+    const body = (await res.json()) as { id: string };
+    return body.id;
+  }, P.split("/")[2] ?? "");
+  await expect(table.locator("tbody tr", { hasText: sentId }).first()).toContainText(/email\.(queued|attempted|sent)/, { timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Inbound", exact: true }).click();
+  await page.getByTestId("event-subject").fill("in_5Tg8wQ2nHk3c");
+  await page.getByTestId("event-subject").press("Enter");
+  await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);
+  await expect(table.locator("tbody tr").first()).toContainText("in_5Tg8wQ2nHk3c");
+});
+
+test("settings: retention saves against the API and sticks", async ({ page }) => {
+  const NW = "/p/northwind/settings?tab=retention";
+  await page.goto(NW);
+  const inbound = page.getByTestId("retention-inbound");
+  const outbound = page.getByTestId("retention-outbound");
+  await expect(inbound).toHaveValue("90");
+  await expect(outbound).toHaveValue("30");
+  const save = page.getByTestId("retention-save");
+  await expect(save).toBeDisabled();
+  await outbound.fill("45");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Retention updated")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("retention-outbound")).toHaveValue("45");
+  await expect(inbound).toHaveValue("90");
+});

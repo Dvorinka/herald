@@ -391,7 +391,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Per-message `List-Unsubscribe` header passthrough
 
 **Platform**
-- [x] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
+- [x] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea and back (`herald storage-migrate reverse`)
 - [x] Multi-project management in API and UI
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)

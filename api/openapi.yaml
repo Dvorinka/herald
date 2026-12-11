@@ -796,12 +796,50 @@ paths:
         - name: subject_id
           in: query
           schema: { type: string }
+        - name: type
+          in: query
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`)
+          schema: { type: string }
       responses:
         "200":
           description: OK, oldest first when `subject_id` is set, newest first otherwise
           content:
             application/json:
               schema: { $ref: "#/components/schemas/EventList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/events/stream:
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: Live stream of project events over Server-Sent Events
+      description: >-
+        Streams events created after the connection opens (or after `after`,
+        on reconnect) as SSE frames, oldest first. Each frame carries the
+        event id, the event type as its SSE event name, and one `data:` line
+        holding the same JSON row `GET /v1/events` returns. `: heartbeat`
+        comments keep idle connections visible. The stream closes when the
+        client disconnects; resume with `after` set to the last frame's id.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: type
+          in: query
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like `GET /v1/events`
+          schema: { type: string }
+        - name: subject_id
+          in: query
+          schema: { type: string }
+        - name: after
+          in: query
+          description: Resume after this event id (exclusive, oldest first). Omit to stream only events created after connecting. An id unknown to this project answers `400 invalid_cursor` before the stream starts.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK, a never-ending `text/event-stream` of event frames
+          content:
+            text/event-stream:
+              schema: { type: string }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound:

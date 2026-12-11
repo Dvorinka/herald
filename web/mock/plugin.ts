@@ -42,6 +42,12 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
+/** Stream cursor key: mock event ids are random, so order by time then id. */
+const keyOfEvent = (e: S["Event"]) => `${e.created_at}\0${e.id}`;
+
+/** Stable event signature for stream diffing: survives settle regeneration (new ids). */
+const sigOfEvent = (e: S["Event"]) => `${e.subject_id}|${e.type}|${e.created_at}`;
+
 function page<T extends { id: string }>(items: T[], url: URL) {
   const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 50)));
   const cursor = url.searchParams.get("cursor");
@@ -505,9 +511,33 @@ const routes: Route[] = [
   ["GET", /^\/v1\/events$/, (_m, req, url) => {
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
-    const email = s.emails.find((e) => e.id === subject);
-    if (email) settle(s, email);
-    return [200, page(s.events.get(subject) ?? [], url)];
+    const type = url.searchParams.get("type") ?? "";
+    const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
+    if (subject) {
+      const email = s.emails.find((e) => e.id === subject);
+      if (email) settle(s, email);
+      return [200, page((s.events.get(subject) ?? []).filter((e) => matchType(e.type)), url)];
+    }
+    for (const e of s.emails) settle(s, e);
+    const all = [...s.events.values()].flat().filter((e) => matchType(e.type));
+    all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+    return [200, page(all, url)];
+  }],
+  ["GET", /^\/v1\/settings\/retention$/, (_m, req) => [200, storeFor(req).retention]],
+  ["PATCH", /^\/v1\/settings\/retention$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
+    const next = { ...s.retention };
+    for (const key of ["inbound_days", "outbound_days"] as const) {
+      const v = field(body, key);
+      if (v === undefined) continue;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 36500) throw new HttpError(400, "invalid_request", "Retention days must be between 0 and 36500.");
+      next[key] = v;
+    }
+    if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
+    s.retention = next;
+    return [200, s.retention];
   }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -785,9 +815,86 @@ const routes: Route[] = [
   }],
 ];
 
+/** GET /v1/events/stream: SSE tail over the in-memory log, mirroring the
+ *  Go handler — live-only without `after`, oldest first, `: heartbeat`
+ *  comments, and a 400 invalid_cursor for a resume id this project lacks. */
+function streamEvents(req: IncomingMessage, res: ServerResponse, url: URL) {
+  let s: ProjectStore;
+  try {
+    s = storeFor(req);
+  } catch (e) {
+    if (e instanceof HttpError) send(res, e.status, { error: { code: e.code, message: e.message } });
+    else send(res, 500, { error: { code: "mock_error", message: "Mock failed" } });
+    return;
+  }
+  const collectAll = (): S["Event"][] => {
+    for (const e of s.emails) settle(s, e);
+    const all = [...s.events.values()].flat();
+    all.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return all;
+  };
+  const subject = url.searchParams.get("subject_id") ?? "";
+  const type = url.searchParams.get("type") ?? "";
+  const matches = (e: S["Event"]) =>
+    (subject === "" || e.subject_id === subject) && (type === "" || (type.endsWith(".*") ? e.type.startsWith(type.slice(0, -1)) : e.type === type));
+  // Mock events are regenerated (new ids) as an email settles, and parallel
+  // tests send mail whose settle events carry future timestamps, so a
+  // created_at cursor would skip frames. Diff stable signatures instead:
+  // subject + type + created_at survives regeneration.
+  const initial = collectAll();
+  const seen = new Set<string>();
+  const after = url.searchParams.get("after") ?? "";
+  if (after) {
+    const found = initial.find((e) => e.id === after);
+    if (!found) {
+      send(res, 400, { error: { code: "invalid_cursor", message: "That cursor is unknown or belongs to another project." } });
+      return;
+    }
+    const upto = keyOfEvent(found);
+    for (const e of initial) if (keyOfEvent(e) <= upto) seen.add(sigOfEvent(e));
+  } else {
+    for (const e of initial) seen.add(sigOfEvent(e));
+  }
+  res.statusCode = 200;
+  res.setHeader("content-type", "text/event-stream");
+  res.setHeader("cache-control", "no-cache");
+  res.setHeader("connection", "keep-alive");
+  res.setHeader("x-request-id", `req_mock_${Math.random().toString(36).slice(2, 10)}`);
+  res.write(": connected\n\n");
+  let lastWrite = Date.now();
+  const tick = () => {
+    for (const e of collectAll()) {
+      if (seen.has(sigOfEvent(e))) continue;
+      seen.add(sigOfEvent(e));
+      if (!matches(e)) continue;
+      try {
+        res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      } catch {
+        clearInterval(timer);
+        return;
+      }
+      lastWrite = Date.now();
+    }
+    if (Date.now() - lastWrite >= 15_000) {
+      try {
+        res.write(": heartbeat\n\n");
+      } catch {
+        clearInterval(timer);
+        return;
+      }
+      lastWrite = Date.now();
+    }
+  };
+  const timer = setInterval(tick, 250);
+  // res close, not req close: the request side completes as soon as its
+  // (empty) body is read, which would kill the tick under load.
+  res.on("close", () => clearInterval(timer));
+}
+
 const handle: Connect.NextHandleFunction = (req, res, next) => {
   const url = new URL(req.url ?? "/", "http://mock");
   if (!url.pathname.startsWith("/v1/")) return next();
+  if (req.method === "GET" && url.pathname === "/v1/events/stream") return streamEvents(req, res, url);
   const route = routes.find(([m, re]) => m === req.method && re.test(url.pathname));
   if (!route) return send(res, 404, { error: { code: "not_found", message: `${req.method} ${url.pathname} is not in api/openapi.yaml.` } });
   const [, re, fn] = route;

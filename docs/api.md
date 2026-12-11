@@ -378,6 +378,17 @@ row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
 
+To go back, `herald storage-migrate reverse` (again `dry-run` only counts)
+fetches each object, verifies it the same way, writes the bytes back to the
+`bytea` column, clears the pointer, and only then deletes the object; a
+missing or corrupt object is skipped and left object-backed (reported in the
+skipped count), and a crash can at worst orphan an object at its
+deterministic key, never lose a body. The object-storage migration refuses
+to roll back while any object-backed row remains, so run the reverse tool
+until it reports none left, then `herald migrate down` works as before.
+Both directions are rerun-safe and leave a half-migrated database readable
+by either storage mode.
+
 ### `GET /v1/inbound?limit=&cursor=&status=&q=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
@@ -399,12 +410,31 @@ parse stays `failed`.
 
 ## Events
 
-### `GET /v1/events?subject_id=&limit=&cursor=`
+### `GET /v1/events?subject_id=&type=&limit=&cursor=`
 
 Project-scoped event log, cursor-paginated. With `subject_id` events return
-oldest first for that subject; without it they return newest first. The public
+oldest first for that subject; without it they return newest first. `type`
+keeps one event type, or every type under a `prefix.*` filter (for example
+`email.*`), matching the webhook endpoint event filters. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
+
+### `GET /v1/events/stream?type=&subject_id=&after=`
+
+Server-Sent Events tail of the same log (`read` scope): each frame is an
+`id:` line, the event type as the SSE event name, and one `data:` line
+holding the same JSON row as `GET /v1/events`; `: heartbeat` comments keep
+idle streams open. Without `after` only events created after connecting
+stream. Reconnect with `after` set to the last frame's id to replay what
+was missed, oldest first; an id unknown to the project answers
+`400 invalid_cursor` before the stream starts. `type` (including
+`prefix.*`) and `subject_id` filter exactly like the paged list.
+
+The dashboard Settings screen is built on these reads plus project info from
+`GET /v1/me` and the retention windows above: the Project tab is read-only,
+the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
+(`admin` scope), and the Audit tab pages `GET /v1/events` newest first with
+the `type` filter.
 
 ## Instance
 

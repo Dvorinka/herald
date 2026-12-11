@@ -1,11 +1,12 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 
 import { useProject } from "@/lib/project";
 
 import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
 
-// Lists refresh on their own; there is no SSE stream yet (ui.md section 7).
-// ponytail: polling at 15 s, upgrade to GET /v1/events/stream when it exists.
+// Lists poll at 15 s; the Event log screen tails GET /v1/events/stream
+// instead (see useEventLog).
 const LIVE = 15_000;
 
 export function useMe() {
@@ -411,6 +412,131 @@ export function useTestWebhook() {
       unwrap(api.POST("/v1/webhook-endpoints/{id}/test", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (_d, id) => qc.invalidateQueries({ queryKey: [p, "deliveries", id] }),
   });
+}
+
+export function useRetentionSettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "retention"],
+    queryFn: () => unwrap(api.GET("/v1/settings/retention", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useUpdateRetentionSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["RetentionSettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/retention", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "retention"], data),
+  });
+}
+
+/** The project-wide audit stream (Settings), newest first; `type` is an exact type or a `prefix.*` filter. */
+export function useAuditEvents(type: string) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "audit-events", type],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export type EventStreamState = "connecting" | "live" | "reconnecting" | "off";
+
+/** The Event log screen: the same event list, optionally one subject (oldest first). While `live` is on it tails GET /v1/events/stream instead of polling: fetch (not EventSource, which cannot send the Herald-Project header) reads SSE frames, each frame invalidates the list so the server applies the same filters, and a dropped stream reconnects with `after` set to the last frame id. */
+export function useEventLog(type: string, subjectId: string, live: boolean) {
+  const p = useProject();
+  const qc = useQueryClient();
+  const [streamState, setStreamState] = useState<EventStreamState>("off");
+  const query = useInfiniteQuery({
+    queryKey: [p, "event-log", type, subjectId],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+  useEffect(() => {
+    if (!live) return;
+    let cancelled = false;
+    let current: AbortController | null = null;
+    let lastId = "";
+    let attempt = 0;
+    const run = async () => {
+      for (;;) {
+        if (cancelled) return;
+        const ctrl = new AbortController();
+        current = ctrl;
+        try {
+          setStreamState(attempt === 0 ? "connecting" : "reconnecting");
+          const qs = new URLSearchParams({
+            ...(type ? { type } : {}),
+            ...(subjectId ? { subject_id: subjectId } : {}),
+            ...(lastId ? { after: lastId } : {}),
+          });
+          const res = await fetch(`/v1/events/stream?${qs.toString()}`, { headers: scoped(p), credentials: "include", signal: ctrl.signal });
+          if (!res.ok || !res.body) throw new Error(`event stream: ${res.status}`);
+          attempt = 0;
+          setStreamState("live");
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let cut = buf.indexOf("\n\n");
+            while (cut >= 0) {
+              const frame = buf.slice(0, cut);
+              buf = buf.slice(cut + 2);
+              for (const line of frame.split("\n")) {
+                if (!line.startsWith("data:")) continue;
+                try {
+                  // SAFETY: the stream contract puts the event row JSON on the data line; only the id is read, and it is checked to be a string.
+                  const ev = JSON.parse(line.slice(5).trim()) as { id?: unknown };
+                  if (typeof ev.id === "string") {
+                    lastId = ev.id;
+                    void qc.invalidateQueries({ queryKey: [p, "event-log", type, subjectId] });
+                  }
+                } catch {
+                  // A malformed frame must not kill the tail.
+                  continue;
+                }
+              }
+              cut = buf.indexOf("\n\n");
+            }
+          }
+          throw new Error("event stream ended");
+        } catch {
+          if (cancelled) return;
+          setStreamState("reconnecting");
+          const wait = Math.min(1000 * 2 ** attempt, 15_000);
+          attempt += 1;
+          await new Promise((r) => setTimeout(r, wait));
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      current?.abort();
+    };
+  }, [p, qc, type, subjectId, live]);
+  return { query, streamState };
 }
 
 export function useProjects() {
