@@ -33,10 +33,16 @@ import (
 	"github.com/Dvorinka/herald/migrations"
 )
 
+// version is stamped at release time via
+// -ldflags "-X main.version=<tag>" (GoReleaser and the container build);
+// see docs/packaging.md.
+var version = "dev"
+
 const usage = `usage:
   herald serve                    run the API
   herald migrate up|down|status   manage the database schema
-  herald init <slug> [name]       create the first project and print its API key once`
+  herald init <slug> [name]       create the first project and print its API key once
+  herald version                  print the binary version`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -50,6 +56,10 @@ func main() {
 func run(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(usage)
+	}
+	if args[0] == "version" {
+		_, err := fmt.Fprintf(stdout, "herald %s\n", version)
+		return err
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {

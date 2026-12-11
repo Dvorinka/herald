@@ -395,8 +395,8 @@ Herald becomes something a stranger can deploy, operate, and migrate to.
 - [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
 
 **Packaging**
-- [ ] Multi-arch container image (amd64, arm64) on GHCR, signed
-- [ ] Single static binary releases via GoReleaser
+- [x] Multi-arch container image (amd64, arm64) on GHCR, signed
+- [x] Single static binary releases via GoReleaser
 - [ ] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd
 
 **Exit criteria**
