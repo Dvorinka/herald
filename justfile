@@ -44,7 +44,7 @@ test:
 
 # gofmt and go vet.
 lint:
-    @test -z "$(gofmt -l cmd internal migrations scripts)" || (gofmt -l cmd internal migrations scripts; echo "run gofmt -w on the files above"; exit 1)
+    @test -z "$(gofmt -l cmd internal migrations scripts web)" || (gofmt -l cmd internal migrations scripts web; echo "run gofmt -w on the files above"; exit 1)
     go vet ./...
 
 # Regenerate the TypeScript SDK types from api/openapi.yaml (same generator as the dashboard).
@@ -57,6 +57,10 @@ check: lint
     go test ./... -race -count=1
 
 # --- dashboard ------------------------------------------------------------
+
+# Build the dashboard into web/dist; the next `go build` embeds it at `/`.
+web-build:
+    cd web && pnpm build
 
 # Dashboard dev server; /v1 answered by the in-memory mock unless HERALD_API_URL is set.
 web-dev:

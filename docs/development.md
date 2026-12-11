@@ -75,6 +75,7 @@ migrations/         goose SQL, embedded, timestamped, append-only
 examples/           reference inbound pushers (Cloudflare Worker, SES Lambda)
 scripts/first-send/ credential-free Compose first-send smoke (`just first-send`)
 web/                the dashboard; web/site/ is the landing page
+web/webui.go        embeds web/dist in the binary, served at / by internal/api
 web/mock/           dev /v1 mock (inside web/)
 assets/             logo, hero and other brand images
 docs/               this file, architecture, api, design
@@ -156,7 +157,17 @@ just web-dev                                   # http://localhost:5173, /v1 answ
 HERALD_API_URL=http://localhost:8080 just web-dev   # proxy /v1 to a running herald (once it serves what a screen needs)
 just web-generate                              # after editing api/openapi.yaml
 just web-check                                 # lint, types, unit, build, e2e - same as CI
+just web-build                                 # dashboard into web/dist, embedded by the next go build
 ```
+
+**Served by the binary.** `web/webui.go` embeds `web/dist` (`all:dist`), and
+the API's catch-all serves it at `/` with SPA fallback (see
+[api.md](api.md#dashboard)); `/v1`, `/healthz` and `/readyz` are unaffected.
+A fresh checkout carries only `web/dist/.gitkeep`, so `go build ./...` and
+`just check` compile without Node; such a binary answers `/` with a notice
+page. The Dockerfile builds the dashboard in its Node stage, so images
+always serve the real app. `just dev` therefore shows that notice — use
+`just web-dev` for dashboard work.
 
 **The mock.** `web/mock/` is a Vite plugin that answers `/v1` from seeded,
 obviously fictional data (`example.com`, `acme.test`) so the dashboard runs
