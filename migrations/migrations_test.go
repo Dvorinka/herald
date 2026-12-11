@@ -93,6 +93,11 @@ func TestDownRejectsTestModeRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
+	// Roll past the newer providers migration so Down() lands on the
+	// test-mode migration this test guards.
+	if _, err := p.DownTo(ctx, 20261210230054); err != nil {
+		t.Fatalf("down to test-mode: %v", err)
+	}
 	if _, err := p.Down(ctx); err == nil || !strings.Contains(err.Error(), "cannot roll back test-mode") || !strings.Contains(err.Error(), "1 test-mode API keys") {
 		t.Fatalf("down error = %v; want test-mode rows named in a clear rollback refusal", err)
 	}
