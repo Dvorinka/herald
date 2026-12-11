@@ -27,6 +27,9 @@ type config struct {
 	smtpUser     string // HERALD_SMTP_USERNAME
 	smtpPass     string // HERALD_SMTP_PASSWORD
 	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
+
+	sesTopicARN         string // HERALD_SES_SNS_TOPIC_ARN: the one SNS topic /feedback/ses accepts
+	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -36,6 +39,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
+		sesTopicARN: strings.TrimSpace(getenv("HERALD_SES_SNS_TOPIC_ARN")),
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)
@@ -57,6 +61,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	if c.databaseURL == "" {
 		return c, errors.New("HERALD_DATABASE_URL is not set (see .env.example)")
+	}
+	if threshold := getenv("HERALD_SOFT_BOUNCE_THRESHOLD"); threshold != "" {
+		n, err := strconv.Atoi(threshold)
+		if err != nil || n < 1 || n > 100 {
+			return config{}, fmt.Errorf("HERALD_SOFT_BOUNCE_THRESHOLD %q is not a count between 1 and 100", threshold)
+		}
+		c.softBounceThreshold = n
 	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {

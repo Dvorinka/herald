@@ -93,6 +93,46 @@ func (s *Store) DomainByName(ctx context.Context, projectID, name string) (Domai
 	return d, nil
 }
 
+// DeleteDomain removes a domain and its key material. Nothing references
+// domains by FK — emails carry the sender address and events keep the id as
+// history — so the only in-use guard is in-flight mail: deleting under a
+// queued, scheduled or sending message would silently drop its DKIM
+// signature (the worker signs by domain lookup at handoff).
+func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var name string
+	err = tx.QueryRow(ctx, `SELECT name FROM domains WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, domainID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("lock domain: %w", err)
+	}
+	var inFlight int
+	err = tx.QueryRow(ctx, `
+		SELECT count(*) FROM emails
+		WHERE project_id = $1 AND status IN ('scheduled', 'queued', 'sending')
+		  AND lower(regexp_replace(sender, '^.*@([^>@\s]+)>?\s*$', '\1')) = lower($2)`, projectID, name,
+	).Scan(&inFlight)
+	if err != nil {
+		return fmt.Errorf("count in-flight mail: %w", err)
+	}
+	if inFlight > 0 {
+		return ErrInUse
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM domains WHERE id = $1`, domainID); err != nil {
+		return fmt.Errorf("delete domain: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit domain delete: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
