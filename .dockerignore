@@ -11,4 +11,12 @@ web/dist/*
 web/dist-site/
 web/test-results/
 web/playwright-report/
+# Only what the Go build needs.
+*
+!go.mod
+!go.sum
+!api/
+!cmd/
+!internal/
+!migrations/
 **/*_test.go
