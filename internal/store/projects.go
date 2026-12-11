@@ -2,8 +2,11 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/id"
@@ -14,6 +17,19 @@ type Project struct {
 	Slug      string
 	Name      string
 	CreatedAt time.Time
+}
+
+func (s *Store) ProjectBySlug(ctx context.Context, slug string) (Project, error) {
+	var p Project
+	err := s.db.QueryRow(ctx, `SELECT id, slug, name, created_at FROM projects WHERE slug = $1`, slug).
+		Scan(&p.ID, &p.Slug, &p.Name, &p.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	if err != nil {
+		return Project{}, fmt.Errorf("read project: %w", err)
+	}
+	return p, nil
 }
 
 // CreateProject makes a project and its first API key in one statement, so

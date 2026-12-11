@@ -27,6 +27,9 @@ type config struct {
 	smtpUser     string // HERALD_SMTP_USERNAME
 	smtpPass     string // HERALD_SMTP_PASSWORD
 	smtpSecurity string // HERALD_SMTP_SECURITY: starttls | tls | none
+
+	resendAPIKey  string // RESEND_API_KEY, only for `herald import resend`
+	resendBaseURL string // HERALD_RESEND_BASE_URL, default https://api.resend.com
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -36,6 +39,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 		awsAccess: getenv("AWS_ACCESS_KEY_ID"), awsSecret: getenv("AWS_SECRET_ACCESS_KEY"),
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
+		resendAPIKey: getenv("RESEND_API_KEY"), resendBaseURL: getenv("HERALD_RESEND_BASE_URL"),
+	}
+	if c.resendBaseURL == "" {
+		c.resendBaseURL = "https://api.resend.com"
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)

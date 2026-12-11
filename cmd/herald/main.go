@@ -36,7 +36,9 @@ import (
 const usage = `usage:
   herald serve                    run the API
   herald migrate up|down|status   manage the database schema
-  herald init <slug> [name]       create the first project and print its API key once`
+  herald init <slug> [name]       create the first project and print its API key once
+  herald import resend <slug> [--dry-run]
+                                  import domains from a Resend account (RESEND_API_KEY)`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -70,6 +72,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
 		return initProject(ctx, args[1:], pool, stdout)
+	case "import":
+		return importResend(ctx, args[1:], cfg, store.New(pool), stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
