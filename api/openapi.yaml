@@ -65,7 +65,7 @@ paths:
         (`SameSite=Strict`, `Secure` when served over HTTPS). Mutating
         session-authenticated calls send the CSRF cookie's value back in
         `X-Herald-CSRF`.
-      x-herald-since: proposed
+      x-herald-since: v0.2
       security:
         - {}
         - apiKey: []
@@ -108,7 +108,7 @@ paths:
         enabled also require `totp_code`. A missing or wrong code returns the
         same `401 invalid_credentials` as a wrong password, so the response is
         not an oracle for whether the password was correct.
-      x-herald-since: proposed
+      x-herald-since: v0.2
       security: []
       requestBody:
         required: true
@@ -139,7 +139,7 @@ paths:
       operationId: logout
       summary: End the current dashboard session
       description: Revokes the session identified by `herald_session` and clears both the session and CSRF cookies.
-      x-herald-since: proposed
+      x-herald-since: v0.2
       security:
         - session: []
       parameters:
@@ -164,7 +164,7 @@ paths:
         except on an instance that has no users yet, where it is
         `401 bootstrap_required` so first-run setup knows to offer the bootstrap
         form instead of the login form.
-      x-herald-since: proposed
+      x-herald-since: v0.2
       security:
         - session: []
       responses:
@@ -178,6 +178,164 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/me/totp:
+    post:
+      tags: [session]
+      operationId: enrollTotp
+      summary: Start authenticator-app enrollment for the signed-in user
+      description: >-
+        Generates a new base32 TOTP secret and stores it sealed as pending.
+        The secret and its otpauth:// URL are returned once; TOTP is not
+        enabled until `POST /v1/me/totp/confirm` proves the user can produce
+        a code from it. Starting enrollment again replaces the pending
+        secret. Returns `409 totp_enabled` when TOTP is already on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200":
+          description: Pending secret created; confirm it to enable TOTP
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpEnrollResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [session]
+      operationId: disableTotp
+      summary: Turn off authenticator-app TOTP for the signed-in user
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Clears the TOTP secret and every recovery code;
+        the user must enroll again to turn TOTP back on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "204": { description: TOTP disabled }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/confirm:
+    post:
+      tags: [session]
+      operationId: confirmTotp
+      summary: Confirm enrollment and enable authenticator-app TOTP
+      description: >-
+        Verifies a current code from the pending secret, enables TOTP, and
+        returns eight one-time recovery codes shown once. A wrong code is
+        `400 invalid_totp_code` and leaves enrollment pending.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: TOTP enabled; recovery codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: No enrollment is pending (`totp_not_enrolling`), or TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/recovery-codes:
+    post:
+      tags: [session]
+      operationId: regenerateTotpRecoveryCodes
+      summary: Replace the signed-in user's TOTP recovery codes
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Invalidates every previous recovery code and
+        returns eight new ones shown once.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: Recovery codes replaced; new codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
 
   /v1/instance/health:
     get:
@@ -1578,8 +1736,10 @@ components:
         totp_code:
           type: string
           writeOnly: true
-          pattern: "^[0-9]{6}$"
-          description: Current six-digit authenticator code, required when the account has TOTP enabled.
+          maxLength: 64
+          description: >-
+            Current six-digit authenticator code, or one unused recovery code,
+            required when the account has TOTP enabled.
 
     Me:
       type: object
@@ -1592,9 +1752,41 @@ components:
             id: { type: string }
             name: { type: string }
             email: { type: string, format: email }
+            totp_enabled: { type: boolean, description: Whether authenticator-app TOTP is enabled for this user }
         projects:
           type: array
           items: { $ref: "#/components/schemas/Project" }
+
+    TotpEnrollResponse:
+      type: object
+      required: [secret, otpauth_url]
+      properties:
+        secret:
+          type: string
+          writeOnly: true
+          description: Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand.
+        otpauth_url:
+          type: string
+          description: otpauth:// URL carrying the same secret for QR-code enrollment.
+
+    TotpCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          writeOnly: true
+          maxLength: 64
+          description: Current six-digit authenticator code, or one unused recovery code.
+
+    TotpConfirmResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+          description: One-time recovery codes, shown once when TOTP is enabled or regenerated; herald stores only their hashes.
 
     Project:
       type: object
