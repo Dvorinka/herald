@@ -313,7 +313,7 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int) ([]InboundMessage, string, error) {
+func (s *Store) ListInbound(ctx context.Context, projectID, status, q, cursor string, limit int) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -322,6 +322,13 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor strin
 	if status != "" {
 		args = append(args, status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if q != "" {
+		args = append(args, likeContains(q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
+			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
+			n, n, n, n, n, n, n)
 	}
 	if cursor != "" {
 		var exists bool

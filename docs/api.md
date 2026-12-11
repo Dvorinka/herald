@@ -67,7 +67,7 @@ Cursor-paginated list, newest first. Filters combine with AND:
 - `after` / `before` — `created_at` bounds; `after` is inclusive, `before`
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
-- `q` — simple substring match over recipient, sender, subject or tag value
+- `q` — simple substring match over recipient, sender, subject, tag value, herald id or provider message id
 
 Malformed filters return `400` with code `invalid_filter`; an unknown cursor
 returns `invalid_cursor`.
@@ -100,10 +100,12 @@ with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
 
-### `GET /v1/inbound?limit=&cursor=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
+`q` is a simple substring match over sender, any To or Cc address, envelope
+recipient, subject, herald id or the RFC 5322 Message-ID.
 
 ## Events
 
@@ -148,7 +150,7 @@ the `type` filter.
 
 ## Suppressions
 
-- `GET /v1/suppressions?type=bounce|complaint|manual`
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `DELETE /v1/suppressions/:id`

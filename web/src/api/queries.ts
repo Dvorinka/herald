@@ -113,13 +113,13 @@ export function useSendEmail() {
   });
 }
 
-export function useInboundList(status?: Schemas["InboundStatus"]) {
+export function useInboundList(status?: Schemas["InboundStatus"], q?: string) {
   const p = useProject();
   return useInfiniteQuery({
-    queryKey: [p, "inbound", status ?? "all"],
+    queryKey: [p, "inbound", status ?? "all", q ?? ""],
     queryFn: ({ pageParam }) =>
       unwrap(
-        api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 50, cursor: pageParam, status } } }),
+        api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 50, cursor: pageParam, status, q: q || undefined } } }),
       ),
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
     initialPageParam: undefined as string | undefined,
@@ -176,6 +176,34 @@ export function useReprocessInbound() {
       void qc.invalidateQueries({ queryKey: [p, "inbound-item", id] });
       void qc.invalidateQueries({ queryKey: [p, "events", id] });
     },
+  });
+}
+
+/** Palette live search: five newest matches for a free-text term, one page each. */
+export function useEmailMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "emails", "matches", q],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/emails", { params: { header: scoped(p), query: { limit: 5, q } } })),
+  });
+}
+
+export function useInboundMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound", "matches", q],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 5, q } } })),
+  });
+}
+
+export function useSuppressionMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "suppressions", "matches", q],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/suppressions", { params: { header: scoped(p), query: { q } } })),
   });
 }
 

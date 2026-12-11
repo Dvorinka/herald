@@ -154,6 +154,33 @@ func TestListEmailsExactFilters(t *testing.T) {
 		}
 	})
 
+	t.Run("q matches provider message id and herald id, with wildcards escaped", func(t *testing.T) {
+		if _, err := pool.Exec(ctx, `UPDATE emails SET provider_message_id = 'ses-0102018cPROVIDER42' WHERE id = $1`, invoiceOne.ID); err != nil {
+			t.Fatal(err)
+		}
+		got, _, err := s.ListEmails(ctx, projectID, store.EmailFilter{Q: "PROVIDER42", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{invoiceOne.ID}; !reflect.DeepEqual(emailIDs(got), want) {
+			t.Fatalf("q=PROVIDER42 ids %v, want %v", emailIDs(got), want)
+		}
+		got, _, err = s.ListEmails(ctx, projectID, store.EmailFilter{Q: invoiceTwo.ID, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{invoiceTwo.ID}; !reflect.DeepEqual(emailIDs(got), want) {
+			t.Fatalf("q=id ids %v, want %v", emailIDs(got), want)
+		}
+		got, _, err = s.ListEmails(ctx, projectID, store.EmailFilter{Q: "%", Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 0 {
+			t.Fatalf("q=%% ids %v, want none: LIKE wildcards must match literally", emailIDs(got))
+		}
+	})
+
 	t.Run("filters combine", func(t *testing.T) {
 		after := at(1, 0)
 		before := at(4, 0)

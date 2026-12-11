@@ -469,9 +469,12 @@ export default function Webhooks() {
     if (d && exact.data) return <Navigate to={`${exact.data.endpoint_id}?d=${d}`} replace />;
     if (d && !exact.isError) return <Loading rows={4} />;
     const first = list.find((e) => e.status === "failing") ?? list[0];
-    if (first) return <Navigate to={first.id} replace />;
+    // ?new=1 (palette Add webhook) must land on the form, not bounce to the
+    // first endpoint; the form renders above the first endpoint's view, and
+    // the shown-once secret stays until the user picks an endpoint.
+    if (first && !creating && !newSecret) return <Navigate to={first.id} replace />;
   }
-  const ep = list.find((e) => e.id === id);
+  const ep = list.find((e) => e.id === id) ?? (!id && (creating || newSecret) ? list[0] : undefined);
   return (
     <>
       {list.length > 1 && (

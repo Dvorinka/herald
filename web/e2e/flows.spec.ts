@@ -118,6 +118,37 @@ test("the palette adds a webhook endpoint", async ({ page }) => {
   await expect(page.getByTestId("endpoint-url")).toBeVisible();
 });
 
+test("the palette searches emails and suppressions by address", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("jordan.lee@example.com");
+  const email = page.getByTestId("palette-email").filter({ hasText: "INV-2026-0142" }).first();
+  await expect(email).toBeVisible();
+  await expect(page.getByTestId("palette-suppression").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await email.click();
+  await expect(page).toHaveURL(`${P}/emails/em_2xK9fQ7mRw4k`);
+});
+
+test("the palette resolves an RFC 5322 Message-ID to inbound", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("<in_5tg8wq2nhk3c@mail.example.net>");
+  const hit = page.getByTestId("palette-inbound").first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+});
+
+test("the palette finds a domain by name", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("news.acme.test");
+  const hit = page.getByTestId("palette-domain").filter({ hasText: "news.acme.test" }).first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page).toHaveURL(/\/domains\/dom_/);
+});
+
 test("the raw message is byte-identical to what was stored", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await page.getByTestId("tab-raw").click();
