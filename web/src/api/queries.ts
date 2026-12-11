@@ -273,6 +273,25 @@ export function useAuditEvents(type: string) {
   });
 }
 
+/** The Event log screen: the same stream, optionally one subject (oldest first) and live-tailed on the LIVE poll. */
+export function useEventLog(type: string, subjectId: string, live: boolean) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "event-log", type, subjectId],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+    refetchInterval: live ? LIVE : false,
+  });
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();
