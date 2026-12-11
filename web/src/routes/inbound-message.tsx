@@ -323,6 +323,7 @@ export default function InboundMessage() {
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
             <dt>Source</dt>
             <dd>{m.source}</dd>
+            {m.pusher_api_key_id && (<><dt>Pusher</dt><dd>{m.pusher_api_key_name ? <span className="trunc">{m.pusher_api_key_name}</span> : <span className="mono trunc">{m.pusher_api_key_id}</span>}<CopyButton value={m.pusher_api_key_id} label="Copy pusher API key id" /></dd></>)}
             <dt>Route</dt>
             <dd>{m.route ?? <span className="subtle">none yet</span>}</dd>
             <dt>Checks</dt>
@@ -345,6 +346,12 @@ export default function InboundMessage() {
                 <dd title={m.recipients.join(", ")}>{m.recipients.join(", ")}</dd>
                 <dt>Message-ID</dt>
                 <dd><span className="mono trunc">{m.message_id}</span><CopyButton value={m.message_id} label="Copy message id" /></dd>
+                {m.pusher_ip && (
+                  <>
+                    <dt>Pusher IP</dt>
+                    <dd><span className="mono trunc">{m.pusher_ip}</span><CopyButton value={m.pusher_ip} label="Copy pusher IP" /></dd>
+                  </>
+                )}
               </>
             )}
           </dl>
