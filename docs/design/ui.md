@@ -557,7 +557,9 @@ that caused it), added, added by.
 **Actions.** *Add suppression* (address or domain, reason, notes), *Remove*
 (the dialog warns when the reason is a complaint: "Sending to someone who
 marked you as spam hurts every sender on this domain."), *Import CSV* with a
-preview of rows to add, skip and reject, *Export*.
+preview of rows to add, skip and reject, *Export*. The list takes the §1.5
+keyboard map: J/K move the selection, Enter opens *Remove* for the selected
+row, / focuses search, R refreshes, C then I copies the row id.
 
 **API.** `GET/POST/DELETE /v1/suppressions`; search and bulk import (gaps).
 

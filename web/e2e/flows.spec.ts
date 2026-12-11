@@ -91,6 +91,26 @@ test("suppression search and type facets filter the list", async ({ page }) => {
   await expect(page.getByTestId("suppression-row")).toHaveCount(1);
 });
 
+test("suppressions keyboard: J/K select, Enter opens remove, / focuses search", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  const table = page.getByTestId("suppressions-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("k");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("/");
+  await expect(page.getByTestId("suppression-search")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("suppressions-table").locator("tbody").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeHidden();
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();
