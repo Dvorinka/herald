@@ -30,7 +30,7 @@ func TestRoutesAreInTheSpec(t *testing.T) {
 
 	param := regexp.MustCompile(`:([A-Za-z_]+)`)
 	for _, rt := range New(deps(nil)).Routes() {
-		if !strings.HasPrefix(rt.Path, "/v1/") && !strings.HasPrefix(rt.Path, "/resend/") {
+		if !strings.HasPrefix(rt.Path, "/v1/") && !strings.HasPrefix(rt.Path, "/resend/") && !strings.HasPrefix(rt.Path, "/feedback/") {
 			continue
 		}
 		path := param.ReplaceAllString(rt.Path, "{$1}")

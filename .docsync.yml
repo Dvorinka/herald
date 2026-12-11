@@ -1,5 +1,12 @@
 # docsync scans prose for repo paths and env vars. These references are
 # intentionally outside .env.example or this repo's file tree.
+dependency_files:
+  # Nested Go modules are independently versioned client libraries; sdk/go
+  # deliberately supports an older Go floor than the herald binary itself.
+  - "**/package.json"
+  - "go.mod"
+  - ".github/workflows/*.yml"
+  - ".github/workflows/*.yaml"
 ignore:
   # Local env file is gitignored; docs may name it.
   - .env
@@ -8,7 +15,17 @@ ignore:
   - CHROME      # docs/design/render.sh override
   - CI          # set by GitHub Actions and `pnpm e2e`
   - SCALE       # docs/design/render.sh override
-  - HERALD_ADDR # read through loadConfig's getenv parameter
+  # Read through loadConfig's getenv parameter rather than os.Getenv directly.
+  - HERALD_ADDR
+  - HERALD_RATE_LIMIT_KEY_PER_MINUTE
+  - HERALD_RATE_LIMIT_PROJECT_PER_MINUTE
+  - HERALD_SES_SNS_TOPIC_ARN
+  - HERALD_SOFT_BOUNCE_THRESHOLD
+  # Playwright-only port overrides; test harness inputs, not operator env.
+  - HERALD_E2E_PORT
+  - HERALD_E2E_SITE_PORT
+  # Dockerfile build arg, not runtime environment configuration.
+  - VERSION
   # Worker end-to-end smoke harness inputs, not local .env inputs.
   - HERALD_BASE_URL
   - HERALD_INBOUND_KEY
@@ -17,9 +34,11 @@ ignore:
   - POSTGRES_DB
   - POSTGRES_PASSWORD
   - POSTGRES_USER
-  # Build outputs referenced by docs but generated, not committed.
+  # Build outputs and release artifacts referenced by docs but generated, not committed.
   - dist-site
   - web/dist-site
+  - checksums.txt
+  - index.html
   # Paths inside docs/competitors that belong to the projects being studied.
   - api/README.md
   - apps/api/package.json
@@ -28,3 +47,5 @@ ignore:
   - llms.txt
   # `just --list` is valid; docsync treats --list as a recipe name.
   - just --list
+  # docsync does not parse default parameter values in recipe signatures.
+  - just init

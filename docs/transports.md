@@ -183,7 +183,7 @@ sends whatever credentials it has in cleartext.
   Postfix or Stalwart next to herald and point an `smtp` provider at it, with
   herald signing DKIM. For these domains herald generates an RSA key, stores
   the private key encrypted, advertises the public TXT record, and signs before
-  handoff. v0.2 ships a Compose profile and a guide for this.
+  handoff. v0.2 ships a Compose profile (`docker-compose.mta.yml`, `deploy/mta/`) and a guide for this: [docs/local-mta.md](local-mta.md).
 - **Feedback:** bounces come back as DSNs to a VERP return path on
   `bounces.<your domain>`, which reaches herald through any inbound source
   (v0.2). A provider's own event webhook can be added when its HTTP adapter
@@ -237,9 +237,22 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 - **Same path as the API:** the message becomes an email record exactly like
   `POST /v1/emails`. It gets the suppression check, the outbox, events and
   webhooks. `MAIL FROM` must be on a verified domain of the key's project.
+- **Setup:** set `HERALD_SUBMISSION_ADDR` (for example `:587`) for STARTTLS
+  and/or `HERALD_SUBMISSION_TLS_ADDR` (for example `:465`) for implicit TLS,
+  plus `HERALD_SUBMISSION_TLS_CERT_FILE` and `HERALD_SUBMISSION_TLS_KEY_FILE`
+  for the certificate both listeners use. `HERALD_SUBMISSION_DOMAIN` sets the
+  greeting name. With neither address set, no submission listener starts.
+  AUTH is PLAIN only, and go-smtp refuses it before TLS, so credentials never
+  cross the wire in cleartext.
 - **Acknowledges with** `250` after commit, and the reply carries the email
-  id. Within 24 hours the same `Message-ID` from the same key returns the
-  same email, like an idempotency key.
+  id (`250 2.0.0 queued as em_…`). Within 24 hours the same `Message-ID` from
+  the same project returns the same email, like an idempotency key; the same
+  `Message-ID` with different content is refused.
+- **Bodies:** plain-text and HTML parts (including `multipart/alternative`)
+  become the email's text/HTML, `Reply-To` and other non-controlled headers
+  carry over, and envelope recipients are classified to/cc by the `Cc`
+  header. Attachment parts are refused with `552` for now — send those via
+  `POST /v1/emails` until submission carries attachments end to end.
 
 ## Feedback: how delivery status comes back
 
@@ -334,7 +347,7 @@ These are MIT or BSD. Name any new dependency in the PR, per
 | `ses`, `smtp` relay | out | v0.1 |
 | `smtp` MX on port 25 | in | v0.2 |
 | `submission` on 587 and 465 | in, for sending | v0.2 |
-| Local MTA profile and guide | out | v0.2 |
+| Local MTA profile and guide | out | v0.2 — shipped, see [local-mta.md](local-mta.md) |
 | DSN feedback through VERP, SES feedback over SNS | feedback | v0.2 |
 | `provider` adapters (SES S3, Mailgun, Postmark, SendGrid) | in | v0.4 |
 | `imap` source | in | v0.4 |

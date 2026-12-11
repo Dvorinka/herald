@@ -1,0 +1,444 @@
+package api
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/mail"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+	"golang.org/x/crypto/argon2"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+const (
+	sessionCookieName = "herald_session"
+	csrfCookieName    = "herald_csrf"
+	sessionTTL        = 30 * 24 * time.Hour
+)
+
+// Argon2id parameters, RFC 9106's first recommendation. The cost is stored
+// inside each password hash, so these only apply to new hashes.
+const (
+	argonMemory  = 64 * 1024 // KiB
+	argonTime    = 3
+	argonThreads = 4
+	argonKeyLen  = 32
+	argonSaltLen = 16
+)
+
+// Login throttling: well-formed attempts are counted per client IP and per
+// account email. In-memory is enough while herald is one binary; the v0.2
+// rate-limit track already plans Postgres token buckets for API keys.
+const (
+	loginIPLimit    = 30
+	loginEmailLimit = 10
+	loginPeriod     = time.Minute
+)
+
+type bootstrapRequest struct {
+	Name     string `json:"name"`
+	Email    string `json:"email"`
+	Password string `json:"password"`
+}
+
+type loginRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
+	// totp_code is reserved by the contract for accounts with TOTP enabled;
+	// TOTP enrollment is a later v0.2 slice, so the field is accepted and
+	// ignored until then.
+	TotpCode string `json:"totp_code"`
+}
+
+// normalizeEmail accepts one plain mailbox and returns its stored form. It
+// rejects display names and anything mail.ParseAddress cannot read.
+func normalizeEmail(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" || utf8.RuneCountInString(s) > 320 || strings.ContainsAny(s, "<>") {
+		return "", false
+	}
+	a, err := mail.ParseAddress(s)
+	if err != nil || a.Name != "" || !strings.EqualFold(a.Address, s) {
+		return "", false
+	}
+	local, domain, ok := strings.Cut(a.Address, "@")
+	if !ok || local == "" || domain == "" {
+		return "", false
+	}
+	return strings.ToLower(a.Address), true
+}
+
+// hashPassword stores an Argon2id PHC string; the password itself is never kept.
+func hashPassword(password string) (string, error) {
+	salt := make([]byte, argonSaltLen)
+	if _, err := rand.Read(salt); err != nil {
+		return "", err
+	}
+	key := argon2.IDKey([]byte(password), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		argon2.Version, argonMemory, argonTime, argonThreads,
+		base64.RawStdEncoding.EncodeToString(salt),
+		base64.RawStdEncoding.EncodeToString(key)), nil
+}
+
+// dummyPasswordHash keeps the unknown-email login path costing the same
+// Argon2id work as a real check, so response timing does not enumerate
+// accounts. It is a valid PHC string for a password nobody knows.
+const dummyPasswordHash = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0c2E$EB2MssPBeCv/v3QN98R4DliWEMKpTYuiPKhL57SZXck"
+
+func checkPassword(password, hash string) bool {
+	p, ok := parseArgon2Hash(hash)
+	if !ok {
+		return false
+	}
+	key := argon2.IDKey([]byte(password), p.salt, p.iterations, p.memory, p.threads, p.keyLen)
+	return subtle.ConstantTimeCompare(key, p.key) == 1
+}
+
+type argon2Params struct {
+	salt       []byte
+	key        []byte
+	memory     uint32
+	iterations uint32
+	threads    uint8
+	keyLen     uint32
+}
+
+// parseArgon2Hash reads the PHC string hashPassword writes:
+// $argon2id$v=19$m=65536,t=3,p=4$<salt>$<key>.
+func parseArgon2Hash(hash string) (argon2Params, bool) {
+	parts := strings.Split(hash, "$")
+	if len(parts) != 6 || parts[0] != "" || parts[1] != "argon2id" {
+		return argon2Params{}, false
+	}
+	var version int
+	if _, err := fmt.Sscanf(parts[2], "v=%d", &version); err != nil || version != argon2.Version {
+		return argon2Params{}, false
+	}
+	var memory, iterations, threads uint32
+	if _, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &memory, &iterations, &threads); err != nil || threads == 0 || threads > 255 {
+		return argon2Params{}, false
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
+	if err != nil || len(salt) == 0 {
+		return argon2Params{}, false
+	}
+	key, err := base64.RawStdEncoding.DecodeString(parts[5])
+	if err != nil || len(key) == 0 {
+		return argon2Params{}, false
+	}
+	return argon2Params{salt: salt, key: key, memory: memory, iterations: iterations, threads: uint8(threads), keyLen: uint32(len(key))}, true
+}
+
+// newToken returns a cookie value and the SHA-256 hash herald stores. Only
+// the hash is persisted, like API keys.
+func newToken() (token string, hash []byte, err error) {
+	b := make([]byte, 32)
+	if _, err = rand.Read(b); err != nil {
+		return "", nil, err
+	}
+	token = base64.RawURLEncoding.EncodeToString(b)
+	sum := sha256.Sum256([]byte(token))
+	return token, sum[:], nil
+}
+
+func setSessionCookie(c *gin.Context, token string, maxAge int) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     sessionCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: true,
+		Secure:   c.Request.TLS != nil,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// setCSRFCookie plants the double-submit token. It is deliberately not
+// HttpOnly: the same-origin dashboard reads it and echoes it in
+// X-Herald-CSRF, and SameSite=Strict keeps it off cross-site requests.
+func setCSRFCookie(c *gin.Context, token string, maxAge int) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     csrfCookieName,
+		Value:    token,
+		Path:     "/",
+		MaxAge:   maxAge,
+		HttpOnly: false,
+		Secure:   c.Request.TLS != nil,
+		SameSite: http.SameSiteStrictMode,
+	})
+}
+
+func clearSessionCookie(c *gin.Context) {
+	for _, name := range []string{sessionCookieName, csrfCookieName} {
+		http.SetCookie(c.Writer, &http.Cookie{
+			Name:     name,
+			Value:    "",
+			Path:     "/",
+			MaxAge:   -1,
+			HttpOnly: name == sessionCookieName,
+			Secure:   c.Request.TLS != nil,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+}
+
+func meJSON(u store.User, projects []store.Membership) gin.H {
+	data := []gin.H{}
+	for _, m := range projects {
+		data = append(data, gin.H{
+			"id": m.ProjectID, "slug": m.ProjectSlug, "name": m.ProjectName,
+			"role": m.Role, "domains": m.Domains,
+		})
+	}
+	return gin.H{
+		"user":     gin.H{"id": u.ID, "name": u.Name, "email": u.Email},
+		"projects": data,
+	}
+}
+
+// openSession creates a session row and sets its cookies. The tokens are
+// returned to the caller only so tests can assert on them; handlers never log them.
+func (h *handlers) openSession(c *gin.Context, userID string) (store.Session, string, error) {
+	token, tokenHash, err := newToken()
+	if err != nil {
+		return store.Session{}, "", err
+	}
+	csrf, csrfHash, err := newToken()
+	if err != nil {
+		return store.Session{}, "", err
+	}
+	sess, err := h.store.CreateSession(c.Request.Context(), userID, tokenHash, csrfHash, time.Now().Add(sessionTTL))
+	if err != nil {
+		return store.Session{}, "", err
+	}
+	maxAge := int(sessionTTL.Seconds())
+	setSessionCookie(c, token, maxAge)
+	setCSRFCookie(c, csrf, maxAge)
+	return sess, token, nil
+}
+
+func (h *handlers) meFor(c *gin.Context, u store.User) (gin.H, bool) {
+	projects, err := h.store.ProjectsForUser(c.Request.Context(), u.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your projects. Try again shortly.")
+		return nil, false
+	}
+	return meJSON(u, projects), true
+}
+
+// bootstrapKey enforces the upgrade guard: once the instance has projects,
+// bootstrap must carry one of their admin API keys, and the first user
+// becomes that project's owner. Without the key, a public upgrade deployment
+// would hand an existing v0.1 project to whoever reaches the setup form first.
+func (h *handlers) bootstrapKey(c *gin.Context) (string, bool) {
+	token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+	if !ok || !apikey.Plausible(token) {
+		fail(c, http.StatusUnauthorized, "unauthorized", "This instance already has projects; send a project's admin API key as `Authorization: Bearer hk_...`.")
+		return "", false
+	}
+	key, err := h.store.Authenticate(c.Request.Context(), apikey.Hash(token))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusUnauthorized, "unauthorized", "That API key is not valid, or it was revoked.")
+		return "", false
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the API key. Try again shortly.")
+		return "", false
+	}
+	if !apikey.Allows(key.Scopes, apikey.Admin) {
+		fail(c, http.StatusForbidden, "forbidden", "Bootstrap needs an admin API key for an existing project.")
+		return "", false
+	}
+	return key.ProjectID, true
+}
+
+func (h *handlers) bootstrap(c *gin.Context) {
+	var req bootstrapRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	email, emailOK := normalizeEmail(req.Email)
+	passwordRunes := utf8.RuneCountInString(req.Password)
+	if name == "" || utf8.RuneCountInString(name) > 120 || !emailOK || passwordRunes < 12 || passwordRunes > 1024 {
+		fail(c, http.StatusBadRequest, "invalid_request", "name, a valid email and a password of 12 to 1024 characters are required.")
+		return
+	}
+	hasUsers, err := h.store.HasUsers(c.Request.Context())
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the instance. Try again shortly.")
+		return
+	}
+	if hasUsers {
+		fail(c, http.StatusConflict, "bootstrap_complete", "This instance already has users; sign in instead.")
+		return
+	}
+	var ownerProject string
+	hasProjects, err := h.store.HasProjects(c.Request.Context())
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the instance. Try again shortly.")
+		return
+	}
+	if hasProjects {
+		var ok bool
+		if ownerProject, ok = h.bootstrapKey(c); !ok {
+			return
+		}
+	}
+	hash, err := hashPassword(req.Password)
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "internal_error", "Could not hash the password.")
+		return
+	}
+	u, err := h.store.BootstrapUser(c.Request.Context(), name, email, hash, ownerProject)
+	if errors.Is(err, store.ErrExists) {
+		fail(c, http.StatusConflict, "bootstrap_complete", "This instance already has users; sign in instead.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the account. Try again shortly.")
+		return
+	}
+	if _, _, err := h.openSession(c, u.ID); err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not start a session. Try again shortly.")
+		return
+	}
+	body, ok := h.meFor(c, u)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusCreated, body)
+}
+
+// loginThrottle counts attempts in fixed one-minute windows.
+type loginThrottle struct {
+	mu      sync.Mutex
+	windows map[string]loginWindow
+}
+
+type loginWindow struct {
+	start time.Time
+	count int
+}
+
+func newLoginThrottle() *loginThrottle {
+	return &loginThrottle{windows: map[string]loginWindow{}}
+}
+
+// allow records one attempt against key and reports whether it is within
+// limit, plus how long to wait when it is not.
+func (t *loginThrottle) allow(key string, limit int) (bool, time.Duration) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	if len(t.windows) > 8192 { // bound memory; expired windows are swept first
+		for k, w := range t.windows {
+			if now.Sub(w.start) >= loginPeriod {
+				delete(t.windows, k)
+			}
+		}
+	}
+	w, ok := t.windows[key]
+	if !ok || now.Sub(w.start) >= loginPeriod {
+		t.windows[key] = loginWindow{start: now, count: 1}
+		return true, 0
+	}
+	w.count++
+	t.windows[key] = w
+	if w.count > limit {
+		return false, loginPeriod - now.Sub(w.start)
+	}
+	return true, 0
+}
+
+func (h *handlers) throttleReject(c *gin.Context, retry time.Duration) {
+	c.Header("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
+	fail(c, http.StatusTooManyRequests, "rate_limited", "Too many sign-in attempts. Wait a minute and try again.")
+}
+
+func (h *handlers) login(c *gin.Context) {
+	var req loginRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
+		return
+	}
+	email, emailOK := normalizeEmail(req.Email)
+	if !emailOK || utf8.RuneCountInString(req.Password) < 1 || utf8.RuneCountInString(req.Password) > 1024 {
+		fail(c, http.StatusBadRequest, "invalid_request", "A valid email and password are required.")
+		return
+	}
+	if ok, retry := h.throttle.allow("ip:"+c.ClientIP(), loginIPLimit); !ok {
+		h.throttleReject(c, retry)
+		return
+	}
+	if ok, retry := h.throttle.allow("email:"+email, loginEmailLimit); !ok {
+		h.throttleReject(c, retry)
+		return
+	}
+	u, err := h.store.UserByEmail(c.Request.Context(), email)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		checkPassword(req.Password, dummyPasswordHash) // same Argon2id cost as a real check
+		fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
+		return
+	case err != nil:
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you in. Try again shortly.")
+		return
+	case !checkPassword(req.Password, u.PasswordHash):
+		fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
+		return
+	}
+	if _, _, err := h.openSession(c, u.ID); err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not start a session. Try again shortly.")
+		return
+	}
+	body, ok := h.meFor(c, u)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, body)
+}
+
+func (h *handlers) logout(c *gin.Context) {
+	if sess := sessionOf(c); sess.ID != "" {
+		if err := h.store.RevokeSession(c.Request.Context(), sess.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you out. Try again shortly.")
+			return
+		}
+	}
+	clearSessionCookie(c)
+	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) me(c *gin.Context) {
+	body, ok := h.meFor(c, userOf(c))
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, body)
+}
+
+func (h *handlers) registerAuthRoutes(r *gin.Engine) {
+	session := authenticateSession(h.log, h.store, false)
+	sessionMe := authenticateSession(h.log, h.store, true)
+	r.POST("/v1/auth/bootstrap", h.bootstrap)
+	r.POST("/v1/auth/login", h.login)
+	r.POST("/v1/auth/logout", session, h.logout)
+	r.GET("/v1/me", sessionMe, h.me)
+	r.GET("/v1/me/preferences", session, h.getPreferences)
+	r.PUT("/v1/me/preferences", session, h.updatePreferences)
+}
