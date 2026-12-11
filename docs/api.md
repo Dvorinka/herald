@@ -353,6 +353,17 @@ row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
 
+To go back, `herald storage-migrate reverse` (again `dry-run` only counts)
+fetches each object, verifies it the same way, writes the bytes back to the
+`bytea` column, clears the pointer, and only then deletes the object; a
+missing or corrupt object is skipped and left object-backed (reported in the
+skipped count), and a crash can at worst orphan an object at its
+deterministic key, never lose a body. The object-storage migration refuses
+to roll back while any object-backed row remains, so run the reverse tool
+until it reports none left, then `herald migrate down` works as before.
+Both directions are rerun-safe and leave a half-migrated database readable
+by either storage mode.
+
 ### `GET /v1/inbound?limit=&cursor=&status=&q=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
@@ -360,14 +371,85 @@ List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `q` is a simple substring match over sender, any To or Cc address, envelope
 recipient, subject, herald id or the RFC 5322 Message-ID.
 
+### `POST /v1/inbound/:id/reprocess` and `POST /v1/inbound/reprocess`
+
+Reparse a stored message from its raw bytes. The single-message form returns
+the updated summary with `202`. The bulk form takes `{ "status"? }` (default
+`failed`, one of `received|parsed|duplicate|routed|failed`) and reparses the
+oldest matching messages in the project, at most 100 per call, returning
+`202` with `{ "matched", "reprocessed", "results" }`: `matched` is the total
+matching the filter when the call started, `results` the reparsed summaries
+oldest first. Repeat the call to continue once a parser fix changes outcomes.
+Both forms require the `admin` scope; a message whose bytes still fail to
+parse stays `failed`.
+
+## Inbound sources
+
+A source is one configured way mail enters a project. Sources are managed
+per project; the type is one of `push`, `smtp`, `provider` or `imap`. A
+source may bind to one domain (`domain_id`) or serve the whole project.
+
+- `POST /v1/inbound-sources` — `{ "name", "type", "domain_id"?, "enabled"?,
+  "host"?, "port"?, "username"?, "credentials"? }`; requires `admin`. An
+  `imap` source needs `host`. `credentials` (`password`, `api_key`,
+  `signing_secret`) are sealed with the instance secret key, write-only,
+  and never returned; list/get show only `credentials_set`. Duplicate
+  names are `409 inbound_source_exists`.
+- `GET /v1/inbound-sources`, `GET /v1/inbound-sources/:id` — requires
+  `read`; unknown and foreign-project ids are `404`.
+- `PATCH /v1/inbound-sources/:id` — requires `admin`. Partial update; the
+  `type` cannot change. Sending `credentials` replaces the stored secrets;
+  sending `domain_id` as `""` unbinds the domain.
+- `DELETE /v1/inbound-sources/:id` — requires `admin`, `204`. Deleting a
+  push source revokes its token at once; stored messages are kept.
+- `POST /v1/inbound-sources/:id/rotate-token` — requires `admin`. Push
+  sources only; the old token stops working immediately.
+
+A `push` source is live today: creation and rotation return its token
+(`ins_...`) once — herald stores only its SHA-256 and a display prefix.
+Push raw mail to `POST /v1/inbound-sources/:id/push` with
+`Authorization: Bearer ins_...`; the token must belong to the source in
+the path, and a disabled source refuses every push exactly like an
+unknown token. The body shapes, size limit and store-before-acknowledge
+rule are those of `POST /v1/inbound`, and the stored message's events
+name the source id. The classic inbound-scope API-key push keeps working
+and names the generic `push` source. `smtp`, `provider` and `imap` rows
+hold the encrypted configuration their transports consume; a source's
+`cursor` is its transport's resume position.
+
 ## Events
 
-### `GET /v1/events?subject_id=&limit=&cursor=`
+### `GET /v1/events?subject_id=&type=&limit=&cursor=`
 
 Project-scoped event log, cursor-paginated. With `subject_id` events return
-oldest first for that subject; without it they return newest first. The public
+oldest first for that subject; without it they return newest first. `type`
+keeps one event type, or every type under a `prefix.*` filter (for example
+`email.*`), matching the webhook endpoint event filters. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
+
+### `GET /v1/events/stream?type=&subject_id=&after=`
+
+Server-Sent Events tail of the same log (`read` scope): each frame is an
+`id:` line, the event type as the SSE event name, and one `data:` line
+holding the same JSON row as `GET /v1/events`; `: heartbeat` comments keep
+idle streams open. Without `after` only events created after connecting
+stream. Reconnect with `after` set to the last frame's id to replay what
+was missed, oldest first; an id unknown to the project answers
+`400 invalid_cursor` before the stream starts. `type` (including
+`prefix.*`) and `subject_id` filter exactly like the paged list.
+
+### `GET /v1/events/:id/deliveries`
+
+The webhook deliveries one event caused, across every endpoint it fanned out
+to, newest first and cursor-paginated like the per-endpoint delivery log.
+An event id unknown to the project returns `404`.
+
+The dashboard Settings screen is built on these reads plus project info from
+`GET /v1/me` and the retention windows above: the Project tab is read-only,
+the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
+(`admin` scope), and the Audit tab pages `GET /v1/events` newest first with
+the `type` filter.
 
 ## Instance
 
@@ -407,6 +489,13 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Suppressions
 
+- `GET /v1/suppressions?type=bounce|complaint|manual` — JSON list, newest
+  first. `&format=csv` returns the same entries (the `type` filter still
+  applies) as a `text/csv` download (`suppressions.csv`) with columns
+  `address,domain,type,reason,notes,created_at`; fields containing commas,
+  quotes or newlines are quoted, and a missing notes value is an empty
+  field. Any other `format` value is `400 invalid_request`. The CSV needs
+  the same `read` scope as the JSON list — it is the same data.
 - `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
@@ -443,7 +532,15 @@ feedback.
   24 h
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
 - `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
+- `GET /v1/webhook-deliveries/:id` — one delivery by id (attempts, request
+  body, last response); an unknown or foreign-project id is `404 not_found`
+  (v0.2)
 - `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
+- `POST /v1/webhook-endpoints/:id/replay` — replay deliveries matching
+  `{after, before, status}` (`after` inclusive, `before` exclusive, on the
+  delivery's `created_at`) oldest first, at most 100 per call; the response
+  carries `matched`, `replayed` and `truncated`, and `dry_run: true`
+  previews the count without replaying (v0.2)
 
 Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed

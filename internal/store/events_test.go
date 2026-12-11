@@ -34,7 +34,7 @@ func TestListEventsKeepsInsertionOrderAcrossSameMillisecondIDs(t *testing.T) {
 		}
 	}
 
-	timeline, _, err := s.ListEvents(ctx, p.ID, "em_same_ms", "", 50)
+	timeline, _, err := s.ListEvents(ctx, p.ID, "em_same_ms", "", "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,11 +42,11 @@ func TestListEventsKeepsInsertionOrderAcrossSameMillisecondIDs(t *testing.T) {
 		t.Fatalf("subject timeline %v, want %v", got, want)
 	}
 
-	first, next, err := s.ListEvents(ctx, p.ID, "", "", 2)
+	first, next, err := s.ListEvents(ctx, p.ID, "", "", "", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	rest, _, err := s.ListEvents(ctx, p.ID, "", next, 2)
+	rest, _, err := s.ListEvents(ctx, p.ID, "", "", next, 2)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-  import { addDomain, addEmail, addProject, attempt, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -41,6 +41,12 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
     throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
   }
 }
+
+/** Stream cursor key: mock event ids are random, so order by time then id. */
+const keyOfEvent = (e: S["Event"]) => `${e.created_at}\0${e.id}`;
+
+/** Stable event signature for stream diffing: survives settle regeneration (new ids). */
+const sigOfEvent = (e: S["Event"]) => `${e.subject_id}|${e.type}|${e.created_at}`;
 
 function page<T extends { id: string }>(items: T[], url: URL) {
   const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit") ?? 50)));
@@ -499,9 +505,38 @@ const routes: Route[] = [
   ["GET", /^\/v1\/events$/, (_m, req, url) => {
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
-    const email = s.emails.find((e) => e.id === subject);
-    if (email) settle(s, email);
-    return [200, page(s.events.get(subject) ?? [], url)];
+    const type = url.searchParams.get("type") ?? "";
+    const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
+    if (subject) {
+      const email = s.emails.find((e) => e.id === subject);
+      if (email) settle(s, email);
+      return [200, page((s.events.get(subject) ?? []).filter((e) => matchType(e.type)), url)];
+    }
+    for (const e of s.emails) settle(s, e);
+    const all = [...s.events.values()].flat().filter((e) => matchType(e.type));
+    all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+    return [200, page(all, url)];
+  }],
+  ["GET", /^\/v1\/events\/([\w-]+)\/deliveries$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    find([...s.events.values()].flat(), id, "event");
+    return [200, page(s.deliveries.filter((d) => d.event_id === id), url)];
+  }],
+  ["GET", /^\/v1\/settings\/retention$/, (_m, req) => [200, storeFor(req).retention]],
+  ["PATCH", /^\/v1\/settings\/retention$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
+    const next = { ...s.retention };
+    for (const key of ["inbound_days", "outbound_days"] as const) {
+      const v = field(body, key);
+      if (v === undefined) continue;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 36500) throw new HttpError(400, "invalid_request", "Retention days must be between 0 and 36500.");
+      next[key] = v;
+    }
+    if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
+    s.retention = next;
+    return [200, s.retention];
   }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -527,6 +562,19 @@ const routes: Route[] = [
     const s = storeFor(req);
     find(s.inbound, id, "inbound message");
     return [200, s.raw.get(id) ?? "", "message/rfc822"];
+  }],
+  ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const rawStatus = isObj(body) ? field(body, "status") : undefined;
+    const status = typeof rawStatus === "string" && rawStatus !== "" ? rawStatus : "failed";
+    if (!["received", "parsed", "duplicate", "routed", "failed"].includes(status)) {
+      throw new HttpError(400, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.");
+    }
+    // SAFETY: status was checked against the InboundStatus enum values above.
+    const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
+    const summaries = results.map((m) => ({ id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
+    return [202, { matched, reprocessed: summaries.length, results: summaries }];
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -705,6 +753,31 @@ const routes: Route[] = [
     find(s.endpoints, id, "webhook endpoint");
     return [200, page(s.deliveries.filter((d) => d.endpoint_id === id), url)];
   }],
+  ["POST", /^\/v1\/webhook-endpoints\/([\w-]+)\/replay$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.endpoints, id, "webhook endpoint");
+    // SAFETY: readJson returns parsed JSON or {}; every field is validated below before use (status enum, date parse), mirroring the Go handler.
+    const body = (await readJson(req).catch(() => ({}))) as S["BulkWebhookReplayRequest"];
+    const statuses = ["delivered", "retrying", "failed", "pending"];
+    if (body.status !== undefined && !statuses.includes(body.status)) throw new HttpError(400, "invalid_filter", "status must be one of delivered, retrying, failed, pending.");
+    const after = body.after ? new Date(body.after).getTime() : null;
+    const before = body.before ? new Date(body.before).getTime() : null;
+    if ((body.after && Number.isNaN(after)) || (body.before && Number.isNaN(before))) throw new HttpError(400, "invalid_filter", "after and before must be RFC 3339 timestamps.");
+    if (after !== null && before !== null && after >= before) throw new HttpError(400, "invalid_filter", "after must be before before.");
+    const matched = s.deliveries
+      .filter((d) => d.endpoint_id === id)
+      .filter((d) => !body.status || d.status === body.status)
+      .filter((d) => after === null || new Date(d.created_at).getTime() >= after)
+      .filter((d) => before === null || new Date(d.created_at).getTime() < before)
+      .toSorted((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    const replayed = body.dry_run ? 0 : Math.min(matched.length, 100);
+    for (const d of matched.slice(0, replayed)) {
+      d.status = "pending";
+      d.next_attempt_at = iso(Date.now());
+    }
+    return [body.dry_run ? 200 : 202, { matched: matched.length, replayed, truncated: matched.length > 100 }];
+  }],
+  ["GET", /^\/v1\/webhook-deliveries\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).deliveries, id, "delivery")]],
   ["POST", /^\/v1\/webhook-deliveries\/([\w-]+)\/replay$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, attempt(s, find(s.deliveries, id, "delivery"))];
@@ -764,9 +837,86 @@ const routes: Route[] = [
   }],
 ];
 
+/** GET /v1/events/stream: SSE tail over the in-memory log, mirroring the
+ *  Go handler — live-only without `after`, oldest first, `: heartbeat`
+ *  comments, and a 400 invalid_cursor for a resume id this project lacks. */
+function streamEvents(req: IncomingMessage, res: ServerResponse, url: URL) {
+  let s: ProjectStore;
+  try {
+    s = storeFor(req);
+  } catch (e) {
+    if (e instanceof HttpError) send(res, e.status, { error: { code: e.code, message: e.message } });
+    else send(res, 500, { error: { code: "mock_error", message: "Mock failed" } });
+    return;
+  }
+  const collectAll = (): S["Event"][] => {
+    for (const e of s.emails) settle(s, e);
+    const all = [...s.events.values()].flat();
+    all.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return all;
+  };
+  const subject = url.searchParams.get("subject_id") ?? "";
+  const type = url.searchParams.get("type") ?? "";
+  const matches = (e: S["Event"]) =>
+    (subject === "" || e.subject_id === subject) && (type === "" || (type.endsWith(".*") ? e.type.startsWith(type.slice(0, -1)) : e.type === type));
+  // Mock events are regenerated (new ids) as an email settles, and parallel
+  // tests send mail whose settle events carry future timestamps, so a
+  // created_at cursor would skip frames. Diff stable signatures instead:
+  // subject + type + created_at survives regeneration.
+  const initial = collectAll();
+  const seen = new Set<string>();
+  const after = url.searchParams.get("after") ?? "";
+  if (after) {
+    const found = initial.find((e) => e.id === after);
+    if (!found) {
+      send(res, 400, { error: { code: "invalid_cursor", message: "That cursor is unknown or belongs to another project." } });
+      return;
+    }
+    const upto = keyOfEvent(found);
+    for (const e of initial) if (keyOfEvent(e) <= upto) seen.add(sigOfEvent(e));
+  } else {
+    for (const e of initial) seen.add(sigOfEvent(e));
+  }
+  res.statusCode = 200;
+  res.setHeader("content-type", "text/event-stream");
+  res.setHeader("cache-control", "no-cache");
+  res.setHeader("connection", "keep-alive");
+  res.setHeader("x-request-id", `req_mock_${Math.random().toString(36).slice(2, 10)}`);
+  res.write(": connected\n\n");
+  let lastWrite = Date.now();
+  const tick = () => {
+    for (const e of collectAll()) {
+      if (seen.has(sigOfEvent(e))) continue;
+      seen.add(sigOfEvent(e));
+      if (!matches(e)) continue;
+      try {
+        res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
+      } catch {
+        clearInterval(timer);
+        return;
+      }
+      lastWrite = Date.now();
+    }
+    if (Date.now() - lastWrite >= 15_000) {
+      try {
+        res.write(": heartbeat\n\n");
+      } catch {
+        clearInterval(timer);
+        return;
+      }
+      lastWrite = Date.now();
+    }
+  };
+  const timer = setInterval(tick, 250);
+  // res close, not req close: the request side completes as soon as its
+  // (empty) body is read, which would kill the tick under load.
+  res.on("close", () => clearInterval(timer));
+}
+
 const handle: Connect.NextHandleFunction = (req, res, next) => {
   const url = new URL(req.url ?? "/", "http://mock");
   if (!url.pathname.startsWith("/v1/")) return next();
+  if (req.method === "GET" && url.pathname === "/v1/events/stream") return streamEvents(req, res, url);
   const route = routes.find(([m, re]) => m === req.method && re.test(url.pathname));
   if (!route) return send(res, 404, { error: { code: "not_found", message: `${req.method} ${url.pathname} is not in api/openapi.yaml.` } });
   const [, re, fn] = route;

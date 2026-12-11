@@ -391,7 +391,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Per-message `List-Unsubscribe` header passthrough
 
 **Platform**
-- [x] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
+- [x] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea and back (`herald storage-migrate reverse`)
 - [x] Multi-project management in API and UI
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
@@ -401,14 +401,14 @@ test, 14-day Invico run on the tagged release).
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
-- [x] `herald` CLI: config check, send, tail events, replay webhooks, manage keys
+- [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
 - [x] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
 - [x] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
-- [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
+- [x] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
 
 **Packaging**
 - [x] Multi-arch container image (amd64, arm64) on GHCR, signed
@@ -537,7 +537,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
-| **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
+| **Suppressions** | List by reason, add/remove, bulk import, CSV export | v0.2 |
 | **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
 | **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health, project-default provider | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |

@@ -370,6 +370,8 @@ canvas.dither { display: block; color: var(--fg); }
   .table-stack td[data-sm="hide"] { display: none; }
   .table-stack td[data-sm="end"] { text-align: right; color: var(--fg-subtle); font-size: var(--text-sm); }
   .table-stack tbody tr[aria-selected="true"] td:first-child { box-shadow: none; }
+  .event-log td[data-label="Summary"] { grid-column: 1 / -1; }
+  .event-log td[data-label="Event"], .event-log td[data-label="Subject"], .event-log td[data-label="Summary"] { white-space: normal; overflow: visible; }
   .ev { grid-template-columns: 24px minmax(0, 1fr); }
   .ev .when { grid-column: 2; text-align: left; order: -1; }
   .filterbar .search { flex-basis: 100%; max-width: none; }

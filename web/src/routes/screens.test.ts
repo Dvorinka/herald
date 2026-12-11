@@ -3,11 +3,13 @@ import { describe, expect, it } from "vitest";
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
+import { retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
+import { eventTypeParam } from "./events";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -139,5 +141,33 @@ describe("webhook devices", () => {
     expect(ticks.at(-1)?.tincture).toBe("gules");
     expect(ticks.at(-2)?.tincture).toBe("vert");
     expect(ticks.at(-3)?.tincture).toBe("none");
+  });
+});
+
+describe("retentionBody", () => {
+  const cur = { inbound_days: 90, outbound_days: 30 };
+  it("sends only the field that changed", () => {
+    expect(retentionBody(cur, "90", "45")).toEqual({ outbound_days: 45 });
+    expect(retentionBody(cur, "7", "30")).toEqual({ inbound_days: 7 });
+    expect(retentionBody(cur, "0", "0")).toEqual({ inbound_days: 0, outbound_days: 0 });
+  });
+  it("is null when nothing changed or a value is not a whole day count in range", () => {
+    expect(retentionBody(cur, "90", "30")).toBeNull();
+    expect(retentionBody(cur, "90", "-1")).toBeNull();
+    expect(retentionBody(cur, "1.5", "30")).toBeNull();
+    expect(retentionBody(cur, "36501", "30")).toBeNull();
+    expect(retentionBody(cur, "", "30")).toBeNull();
+    expect(retentionInvalid("90", "30")).toBe(false);
+    expect(retentionInvalid("abc", "30")).toBe(true);
+  });
+});
+
+describe("eventTypeParam", () => {
+  it("keeps an offered facet and drops anything else to all events", () => {
+    expect(eventTypeParam("email.*")).toBe("email.*");
+    expect(eventTypeParam("")).toBe("");
+    expect(eventTypeParam(null)).toBe("");
+    expect(eventTypeParam("inbound.failed")).toBe("");
+    expect(eventTypeParam("bogus")).toBe("");
   });
 });

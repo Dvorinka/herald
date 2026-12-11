@@ -50,6 +50,7 @@ export interface ProjectStore {
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
+  retention: S["RetentionSettings"];
 }
 
 export const me: S["Me"] = {
@@ -422,6 +423,14 @@ export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   return m;
 }
 
+export function bulkReprocess(store: ProjectStore, status: S["InboundStatus"]) {
+  const matching = store.inbound
+    .filter((m) => m.status === status)
+    .toSorted((a, b) => a.received_at.localeCompare(b.received_at));
+  const results = matching.slice(0, 100).map((m) => reprocess(store, m));
+  return { matched: matching.length, results };
+}
+
 // ---------- Domains ----------
 function recordsFor(name: string, receiving: boolean): S["DnsRecord"][] {
   if (receiving) {
@@ -470,6 +479,9 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
   store.domains.push(d);
   store.records.set(d.id, recs);
   recount(d, recs);
+  const evType: S["EventType"] = d.status === "verified" ? "domain.verified" : "domain.failed";
+  const evDetail = d.status === "verified" ? "The required DNS records were found" : "The required DNS records were not all found";
+  store.events.set(d.id, [{ id: newId("ev_"), type: evType, subject_id: d.id, created_at: iso(created + 60_000), detail: evDetail, response: null }]);
   return d;
 }
 
@@ -603,6 +615,24 @@ function seedWebhooks(store: ProjectStore) {
         response_body: down ? "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>" : '{"ok":true}',
       });
     }
+  }
+  // One delivery tied to a real seeded event (the pinned email's bounce),
+  // so the Event log inspector can link an event to its deliveries.
+  const bounced = (store.events.get("em_2xK9fQ7mRw4k") ?? []).find((e) => e.type === "email.bounced");
+  if (bounced) {
+    store.deliveries.push({
+      id: newId("wd_"),
+      endpoint_id: billing.id,
+      event_id: bounced.id,
+      event_type: bounced.type,
+      status: "delivered",
+      attempts: [{ n: 1, at: iso(new Date(bounced.created_at).getTime() + 60_000), status_code: 200, duration_ms: 120, error: null }],
+      max_attempts: 8,
+      next_attempt_at: null,
+      created_at: bounced.created_at,
+      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
+      response_body: '{"ok":true}',
+    });
   }
   store.deliveries.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
@@ -845,6 +875,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
+    retention: { inbound_days: 90, outbound_days: 30 },
   };
 }
 

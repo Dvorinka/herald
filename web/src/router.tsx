@@ -14,6 +14,8 @@ const Domains = lazy(() => import("@/routes/domains"));
 const Projects = lazy(() => import("@/routes/projects"));
 const ApiKeys = lazy(() => import("@/routes/api-keys"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
+const Settings = lazy(() => import("@/routes/settings"));
+const EventLog = lazy(() => import("@/routes/events"));
 const Templates = lazy(() => import("@/routes/templates"));
 const Setup = lazy(() => import("@/routes/setup"));
 
@@ -69,6 +71,8 @@ export const router = createBrowserRouter([
           { path: "api-keys", element: <ApiKeys /> },
           { path: "webhooks", element: <Webhooks /> },
           { path: "webhooks/:id", element: <Webhooks /> },
+          { path: "settings", element: <Settings /> },
+          { path: "events", element: <EventLog /> },
           { path: "projects", element: <Projects /> },
           { path: "projects/:slug", element: <Projects /> },
           { path: "templates", element: <Templates /> },
