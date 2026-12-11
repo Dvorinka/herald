@@ -143,11 +143,14 @@ func scanEvent(row pgx.Row) (Event, error) {
 	return e, nil
 }
 
-// ListEventsAfter returns up to limit events oldest first with id > after
-// (all of them when after is empty), for the SSE stream's poll loop. The
-// typ filter keeps the ListEvents `prefix.*` shape. An after id the project
-// does not know is ErrInvalidCursor, so a resume cursor from another
-// project cannot silently replay or skip this project's log.
+// ListEventsAfter returns up to limit events oldest first with seq after
+// the `after` event id (all of them when after is empty), for the SSE
+// stream's poll loop. The typ filter keeps the ListEvents `prefix.*`
+// shape. Resume compares seq, the insertion order, like ListEvents paging:
+// ids minted in one millisecond sort randomly, so an id comparison could
+// skip or reorder same-millisecond events. An after id the project does
+// not know is ErrInvalidCursor, so a resume cursor from another project
+// cannot silently replay or skip this project's log.
 func (s *Store) ListEventsAfter(ctx context.Context, projectID, subjectID, typ, after string, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
@@ -168,21 +171,23 @@ func (s *Store) ListEventsAfter(ctx context.Context, projectID, subjectID, typ, 
 		}
 	}
 	if after != "" {
-		var ok bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`, projectID, after).Scan(&ok); err != nil {
+		// The cursor stays the public event id; resume compares seq, the
+		// insertion order, because ids minted in one millisecond sort randomly.
+		var seq int64
+		if err := s.db.QueryRow(ctx, `SELECT seq FROM events WHERE project_id = $1 AND id = $2`, projectID, after).Scan(&seq); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrInvalidCursor
+			}
 			return nil, err
 		}
-		if !ok {
-			return nil, ErrInvalidCursor
-		}
-		args = append(args, after)
-		where += fmt.Sprintf(" AND id > $%d", len(args))
+		args = append(args, seq)
+		where += fmt.Sprintf(" AND seq > $%d", len(args))
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(ctx, `
 		SELECT id, type, subject_type, subject_id, data, created_at
 		FROM events WHERE `+where+`
-		ORDER BY id ASC LIMIT $`+fmt.Sprint(len(args)), args...)
+		ORDER BY seq ASC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("list events after: %w", err)
 	}
@@ -215,7 +220,7 @@ func (s *Store) ListEventsAfter(ctx context.Context, projectID, subjectID, typ, 
 // events instead of replaying the whole log.
 func (s *Store) LatestEventID(ctx context.Context, projectID string) (string, error) {
 	var id string
-	err := s.db.QueryRow(ctx, `SELECT id FROM events WHERE project_id = $1 ORDER BY id DESC LIMIT 1`, projectID).Scan(&id)
+	err := s.db.QueryRow(ctx, `SELECT id FROM events WHERE project_id = $1 ORDER BY seq DESC LIMIT 1`, projectID).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}

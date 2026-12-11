@@ -364,6 +364,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live stream of project events over Server-Sent Events
+         * @description Streams events created after the connection opens (or after `after`, on reconnect) as SSE frames, oldest first. Each frame carries the event id, the event type as its SSE event name, and one `data:` line holding the same JSON row `GET /v1/events` returns. `: heartbeat` comments keep idle connections visible. The stream closes when the client disconnects; resume with `after` set to the last frame's id.
+         */
+        get: operations["streamEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound": {
         parameters: {
             query?: never;
@@ -3193,6 +3213,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    streamEvents: {
+        parameters: {
+            query?: {
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like `GET /v1/events` */
+                type?: string;
+                subject_id?: string;
+                /** @description Resume after this event id (exclusive, oldest first). Omit to stream only events created after connecting. An id unknown to this project answers `400 invalid_cursor` before the stream starts. */
+                after?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, a never-ending `text/event-stream` of event frames */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
                 };
             };
             default: components["responses"]["Error"];
