@@ -22,6 +22,7 @@ type Email struct {
 	ID                string
 	ProjectID         string
 	Status            string
+	Mode              string
 	Sender            string
 	Subject           string
 	HTML              *string
@@ -44,6 +45,7 @@ type Email struct {
 
 type CreateEmailInput struct {
 	ProjectID      string
+	Mode           string // "test" for a test-mode send; anything else is live
 	Sender         string
 	Subject        string
 	HTML           *string
@@ -66,7 +68,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 	err := row.Scan(
 		&e.ID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
 		&headersRaw, &tagsRaw, &e.Provider, &e.ProviderMessageID, &e.Attempts, &e.NextAttemptAt,
-		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt,
+		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt, &e.Mode,
 	)
 	if err != nil {
 		return Email{}, err
@@ -88,7 +90,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 
 const emailColumns = `id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
-	created_at, updated_at, sent_at, last_event_at`
+	created_at, updated_at, sent_at, last_event_at, mode`
 
 func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipient, error) {
 	rows, err := s.db.Query(ctx, `
@@ -204,15 +206,23 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 		}
 	}
 
+	mode := "live"
+	if in.Mode == "test" {
+		mode = "test"
+	}
 	status := "queued"
-	if in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
+	if mode == "test" {
+		// Test mail is a terminal sandbox record: never queued, never claimed.
+		status = "test"
+	}
+	if status == "queued" && in.ScheduledAt != nil && in.ScheduledAt.After(time.Now()) {
 		status = "scheduled"
 	}
 	if len(in.To)+len(in.CC)+len(in.BCC) == 0 {
 		status = "suppressed"
 	}
 	e := Email{
-		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Sender: in.Sender, Subject: in.Subject,
+		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
 		ScheduledAt: in.ScheduledAt,
 	}
@@ -225,10 +235,10 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	headersRaw, _ := json.Marshal(e.Headers)
 	tagsRaw, _ := json.Marshal(e.Tags)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, mode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt,
+		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.Mode,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
@@ -247,6 +257,10 @@ func (s *Store) CreateEmail(ctx context.Context, in CreateEmailInput) (Email, bo
 	if status == "scheduled" {
 		eventType = "email.scheduled"
 		detail = "Scheduled by the API"
+	}
+	if status == "test" {
+		eventType = "email.test"
+		detail = "Accepted with a test-mode key; recorded in the sandbox and never handed to a provider"
 	}
 	if status == "suppressed" {
 		eventType = "email.suppressed"
@@ -321,8 +335,11 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 }
 
 // EmailFilter carries the exact v0.1 email-list filters plus the free-text q.
+// Mode is "test" for the sandbox inbox; empty or "live" lists live mail only,
+// so test sends never surface in the real log by default.
 type EmailFilter struct {
 	Status   string
+	Mode     string
 	Q        string
 	TagKey   string
 	TagValue string
@@ -342,6 +359,12 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
+	mode := filter.Mode
+	if mode != "test" {
+		mode = "live"
+	}
+	args = append(args, mode)
+	where += fmt.Sprintf(" AND mode = $%d", len(args))
 	if filter.Status != "" {
 		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
@@ -421,7 +444,8 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 // is idempotent because SMTP either accepts the message or the retry is a new
 // attempt the operator can inspect. providerName is the instance provider's
 // name, used in the attempted event unless the sending domain selects a
-// provider row, whose type and id are recorded instead.
+// provider row, whose type and id are recorded instead. Test-mode rows are
+// never claimed, even if one somehow carries a claimable status.
 func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -440,9 +464,9 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		LEFT JOIN domains d ON d.project_id = e.project_id
 			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
 		LEFT JOIN providers p ON p.id = d.provider_id
-		WHERE (e.status = 'queued' AND e.next_attempt_at <= now())
+		WHERE e.mode = 'live' AND ((e.status = 'queued' AND e.next_attempt_at <= now())
 		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
-		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes')
+		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
 		ORDER BY e.next_attempt_at, e.created_at
 		LIMIT 1
 		FOR UPDATE OF e SKIP LOCKED`,

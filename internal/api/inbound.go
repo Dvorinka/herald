@@ -223,7 +223,7 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 }
 
 func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/inbound", need(apikey.Inbound), h.acceptInbound)
+	v1.POST("/inbound", need(apikey.Inbound), needLiveKey(), h.acceptInbound)
 	v1.GET("/inbound", need(apikey.Read), h.listInbound)
 	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
 	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)

@@ -60,6 +60,13 @@ func canonicalBody(in sendEmailRequest) []byte {
 	return b
 }
 
+func emailMode(e store.Email) string {
+	if e.Mode == "" {
+		return string(apikey.Live)
+	}
+	return e.Mode
+}
+
 func emailSummary(e store.Email) gin.H {
 	to := []string{}
 	for _, r := range e.Recipients {
@@ -68,7 +75,7 @@ func emailSummary(e store.Email) gin.H {
 		}
 	}
 	return gin.H{
-		"id": e.ID, "status": e.Status, "from": e.Sender, "to": to, "subject": e.Subject,
+		"id": e.ID, "status": e.Status, "mode": emailMode(e), "from": e.Sender, "to": to, "subject": e.Subject,
 		"tags": e.Tags, "created_at": e.CreatedAt, "last_event_at": e.LastEventAt,
 	}
 }
@@ -178,7 +185,7 @@ func (h *handlers) sendEmail(c *gin.Context) {
 			return
 		}
 		if duplicate {
-			c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
+			c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status, "mode": emailMode(e)})
 			return
 		}
 	}
@@ -201,7 +208,7 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	dropped := hits
 	req.To, req.CC, req.BCC = without(req.To), without(req.CC), without(req.BCC)
 	e, duplicate, err := h.store.CreateEmail(c.Request.Context(), store.CreateEmailInput{
-		ProjectID: projectID, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
+		ProjectID: projectID, Mode: keyOf(c).Mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
 	})
@@ -218,7 +225,7 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	if duplicate {
 		status = http.StatusOK
 	}
-	c.JSON(status, gin.H{"id": e.ID, "status": e.Status})
+	c.JSON(status, gin.H{"id": e.ID, "status": e.Status, "mode": emailMode(e)})
 }
 
 func (h *handlers) getEmail(c *gin.Context) {
@@ -253,6 +260,13 @@ func parseCreatedBound(raw string) (time.Time, error) {
 func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 	filter := store.EmailFilter{
 		Status: c.Query("status"), Q: c.Query("q"), Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
+	if raw, present := c.GetQuery("mode"); present {
+		if raw != string(apikey.Live) && raw != string(apikey.Test) {
+			fail(c, http.StatusBadRequest, "invalid_filter", "mode must be live or test.")
+			return filter, false
+		}
+		filter.Mode = raw
 	}
 	if raw, present := c.GetQuery("tag"); present {
 		key, value, ok := strings.Cut(raw, "=")

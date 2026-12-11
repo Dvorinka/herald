@@ -248,8 +248,12 @@ const routes: Route[] = [
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
+    const modeParam = url.searchParams.get("mode");
+    if (modeParam !== null && modeParam !== "live" && modeParam !== "test") throw new HttpError(400, "invalid_filter", "mode must be live or test.");
+    const mode = modeParam ?? "live";
     const list = s.emails
       .map((e) => settle(s, e))
+      .filter((e) => e.mode === mode)
       .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
@@ -262,7 +266,7 @@ const routes: Route[] = [
         const extra = s.extraRecipients.get(e.id);
         return [e.from, e.subject, ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
-      .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
+      .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
@@ -271,16 +275,18 @@ const routes: Route[] = [
     const fingerprint = canonicalSend(body);
     const key = req.headers["idempotency-key"];
     if (typeof key === "string" && key.length > 255) throw new HttpError(400, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.");
+    const auth = req.headers["authorization"];
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
     const prior = typeof key === "string" && key !== "" ? s.idempotency.get(key) : undefined;
     if (prior && prior.expiresAt > Date.now()) {
       if (prior.body !== fingerprint) throw new HttpError(409, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.");
       const email = s.emails.find((e) => e.id === prior.response.id);
       const status = email ? settle(s, email).status : prior.response.status;
-      return [200, { id: prior.response.id, status } satisfies S["SendEmailResponse"]];
+      return [200, { id: prior.response.id, status, mode: email?.mode ?? prior.response.mode } satisfies S["SendEmailResponse"]];
     }
     if (prior && typeof key === "string") s.idempotency.delete(key);
-    const e = addEmail(s, body);
-    const out: S["SendEmailResponse"] = { id: e.id, status: e.status };
+    const e = addEmail(s, body, mode);
+    const out: S["SendEmailResponse"] = { id: e.id, status: e.status, mode: e.mode };
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
   }],
