@@ -134,6 +134,23 @@ func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string) er
 	return nil
 }
 
+// ReceivingDomainByName resolves the project that owns inbound mail for an
+// MX recipient domain. If duplicate project rows name the same domain, the
+// oldest row wins deterministically; a later duplicate cannot redirect mail.
+func (s *Store) ReceivingDomainByName(ctx context.Context, name string) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `
+		SELECT `+domainColumns+` FROM domains
+		WHERE lower(name) = lower($1) AND receiving
+		ORDER BY created_at ASC, id ASC LIMIT 1`, name))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("read receiving domain by name: %w", err)
+	}
+	return d, nil
+}
+
 func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {

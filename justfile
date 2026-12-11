@@ -42,8 +42,9 @@ init slug name="":
 test:
     go test ./... -race -count=1
 
-# gofmt and go vet.
+# Conflict markers, gofmt and go vet.
 lint:
+    @! git grep -nE '^(<<<<<<<|>>>>>>>) ' || (echo "resolve the merge-conflict markers above"; exit 1)
     @test -z "$(gofmt -l cmd internal migrations scripts web)" || (gofmt -l cmd internal migrations scripts web; echo "run gofmt -w on the files above"; exit 1)
     go vet ./...
 

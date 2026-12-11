@@ -47,6 +47,44 @@ func TestSuppressedAddressesMatchCaseInsensitiveExactAndDomainEntries(t *testing
 	}
 }
 
+func TestListSuppressionsSearchesAddressDomainAndReason(t *testing.T) {
+	ctx := context.Background()
+	st := New(testdb.New(t))
+	project, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := "Blocked@Example.com"
+	if _, err := st.CreateSuppression(ctx, project.ID, "bounce", &address, nil, "hard bounce at provider", nil); err != nil {
+		t.Fatal(err)
+	}
+	domain := "spam.example.org"
+	if _, err := st.CreateSuppression(ctx, project.ID, "manual", nil, &domain, "operator block", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	list := func(q string) []Suppression {
+		t.Helper()
+		got, err := st.ListSuppressions(ctx, project.ID, "", q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := list("blocked@example"); len(got) != 1 || got[0].Address == nil || *got[0].Address != "Blocked@Example.com" {
+		t.Fatalf("q=address rows %+v, want the address entry", got)
+	}
+	if got := list("SPAM.EXAMPLE"); len(got) != 1 || got[0].Domain == nil || *got[0].Domain != domain {
+		t.Fatalf("q=domain rows %+v, want the domain entry", got)
+	}
+	if got := list("hard bounce"); len(got) != 1 || got[0].Reason != "hard bounce at provider" {
+		t.Fatalf("q=reason rows %+v, want the bounce entry", got)
+	}
+	if got := list("nomatch"); len(got) != 0 {
+		t.Fatalf("q=nomatch rows %+v, want none", got)
+	}
+}
+
 func TestSuppressedAddressesAreProjectScoped(t *testing.T) {
 	ctx := context.Background()
 	st := New(testdb.New(t))

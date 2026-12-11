@@ -64,11 +64,43 @@ func TestDownRejectsProviderManagedRows(t *testing.T) {
 	if _, err := p.DownTo(ctx, beforeProviderAware); err == nil || !strings.Contains(err.Error(), "cannot roll back provider-aware DKIM") || !strings.Contains(err.Error(), "ses-only.test") {
 		t.Fatalf("down error = %v; want provider-managed row named in a clear rollback refusal", err)
 	}
-
 	if _, err := pool.Exec(ctx, `DELETE FROM domains WHERE id = 'dom_ses_only'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := p.DownTo(ctx, beforeProviderAware); err != nil {
 		t.Fatalf("down after removing provider-managed row: %v", err)
+	}
+}
+
+func TestDownRejectsTestModeRows(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	if _, err := pool.Exec(ctx, `INSERT INTO projects (id, slug, name) VALUES ('prj_testmode', 'testmode', 'Testmode')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode) VALUES ('key_testmode', 'prj_testmode', 'sandbox', 'hk_test_ab12', decode('01', 'hex'), ARRAY['send'], 'test')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO emails (id, project_id, status, sender, subject, mode) VALUES ('em_testmode', 'prj_testmode', 'test', 'a@b.example', 'Hi', 'test')`); err != nil {
+		t.Fatal(err)
+	}
+
+	p, err := migrations.Provider(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Close()
+	if _, err := p.Down(ctx); err == nil || !strings.Contains(err.Error(), "cannot roll back test-mode") || !strings.Contains(err.Error(), "1 test-mode API keys") {
+		t.Fatalf("down error = %v; want test-mode rows named in a clear rollback refusal", err)
+	}
+
+	if _, err := pool.Exec(ctx, `DELETE FROM emails WHERE id = 'em_testmode'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM api_keys WHERE id = 'key_testmode'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Down(ctx); err != nil {
+		t.Fatalf("down after removing test-mode rows: %v", err)
 	}
 }
