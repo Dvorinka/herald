@@ -353,12 +353,35 @@ row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
 
+To go back, `herald storage-migrate reverse` (again `dry-run` only counts)
+fetches each object, verifies it the same way, writes the bytes back to the
+`bytea` column, clears the pointer, and only then deletes the object; a
+missing or corrupt object is skipped and left object-backed (reported in the
+skipped count), and a crash can at worst orphan an object at its
+deterministic key, never lose a body. The object-storage migration refuses
+to roll back while any object-backed row remains, so run the reverse tool
+until it reports none left, then `herald migrate down` works as before.
+Both directions are rerun-safe and leave a half-migrated database readable
+by either storage mode.
+
 ### `GET /v1/inbound?limit=&cursor=&status=&q=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 `q` is a simple substring match over sender, any To or Cc address, envelope
 recipient, subject, herald id or the RFC 5322 Message-ID.
+
+### `POST /v1/inbound/:id/reprocess` and `POST /v1/inbound/reprocess`
+
+Reparse a stored message from its raw bytes. The single-message form returns
+the updated summary with `202`. The bulk form takes `{ "status"? }` (default
+`failed`, one of `received|parsed|duplicate|routed|failed`) and reparses the
+oldest matching messages in the project, at most 100 per call, returning
+`202` with `{ "matched", "reprocessed", "results" }`: `matched` is the total
+matching the filter when the call started, `results` the reparsed summaries
+oldest first. Repeat the call to continue once a parser fix changes outcomes.
+Both forms require the `admin` scope; a message whose bytes still fail to
+parse stays `failed`.
 
 ## Events
 

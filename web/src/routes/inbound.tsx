@@ -1,12 +1,14 @@
-import { Search } from "lucide-react";
+import { RotateCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
 
-import type { Schemas } from "@/api/client";
-import { useInboundList } from "@/api/queries";
+import { ApiError, type Schemas } from "@/api/client";
+import { useBulkReprocessInbound, useInboundList } from "@/api/queries";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatBytes, formatHour, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -41,6 +43,25 @@ export default function Inbound() {
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
+  const [confirm, setConfirm] = useState(false);
+  const bulk = useBulkReprocessInbound();
+  const facetLabel = FACETS.find((f) => f.value === status)?.label.toLowerCase() ?? "";
+
+  const runBulk = async () => {
+    if (!status) return;
+    try {
+      const res = await bulk.mutateAsync(status);
+      const stillFailed = status === "failed" ? res.results.filter((r) => r.status === "failed").length : 0;
+      const notes = [
+        stillFailed ? `${stillFailed} still fail on the same bytes.` : "",
+        res.matched > res.reprocessed ? "Oldest 100 first; run again for the rest." : "",
+      ].filter(Boolean);
+      toast.success(`Reprocessed ${res.reprocessed} of ${res.matched} ${status} messages`, notes.length ? { description: notes.join(" ") } : undefined);
+      setConfirm(false);
+    } catch (err) {
+      toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    }
+  };
 
   return (
     <>
@@ -99,7 +120,28 @@ export default function Inbound() {
             </button>
           ))}
         </div>
+        {status && rows.length > 0 && (
+          <Button variant="secondary" className="ms-auto" onClick={() => setConfirm(true)} data-testid="reprocess-all">
+            <RotateCw />
+            Reprocess all
+          </Button>
+        )}
       </div>
+
+      <Dialog open={confirm} onOpenChange={setConfirm}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Reprocess all {facetLabel} messages?</DialogTitle>
+            <DialogDescription>
+              Every {facetLabel} message in this project is reparsed from its stored bytes, oldest first, at most 100 per run. Run it again for the rest.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setConfirm(false)}>Cancel</Button>
+            <Button onClick={() => void runBulk()} disabled={bulk.isPending} data-testid="bulk-reprocess-confirm">{bulk.isPending ? "Reprocessing" : "Reprocess"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {list.isError ? (
         <ErrorState error={list.error} retry={() => void list.refetch()} />

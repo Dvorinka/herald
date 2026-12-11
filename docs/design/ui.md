@@ -454,8 +454,8 @@ counter shows failed messages.
 *Copy as cURL*. Bulk *Reprocess* on a filtered list for after a parser fix.
 
 **API.** `GET /v1/inbound`, `GET /v1/inbound/:id` (gap), `GET
-/v1/inbound/:id/raw`, `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4, not
-in api.md), attachment download (gap).
+/v1/inbound/:id/raw`, `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4),
+`POST /v1/inbound/reprocess` (bulk, status filter), attachment download (gap).
 
 [screens/inbound-detail-light.png](screens/inbound-detail-light.png) ·
 [raw](screens/inbound-raw-light.png) ·
@@ -870,7 +870,7 @@ client.
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
 | Cancel scheduled email | `POST /v1/emails/:id/cancel` | Email detail |
 | Inbound detail | `GET /v1/inbound/:id` (parsed metadata, MIME tree, auth results) | Inbound detail |
-| Reprocess | `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4), bulk variant with a filter | Inbound detail and list |
+| Reprocess | `POST /v1/inbound/:id/reprocess` (in ROADMAP §4.4); bulk `POST /v1/inbound/reprocess` with a status filter (oldest first, 100 per call) | Inbound detail and list |
 | Attachments | `GET /v1/inbound/:id/attachments/:attachment_id` | Attachments tab |
 | Ingest tokens | `GET/POST/DELETE /v1/ingest-tokens` | API keys screen |
 | Webhook endpoint detail and edit | `GET/PATCH /v1/webhook-endpoints/:id` | Webhooks |

@@ -843,6 +843,28 @@ paths:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound/reprocess:
+    post:
+      tags: [inbound]
+      operationId: bulkReprocessInbound
+      summary: Reprocess every message matching a status filter, oldest first, up to 100 per call
+      description: The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkReprocessInboundResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound/{id}:
     get:
       tags: [inbound]
@@ -2999,6 +3021,21 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+
+    BulkReprocessInboundRequest:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/InboundStatus"
+          description: Only messages with this status are reprocessed. Defaults to `failed`.
+
+    BulkReprocessInboundResponse:
+      type: object
+      required: [matched, reprocessed, results]
+      properties:
+        matched: { type: integer, description: Messages in this project matching the filter when the call started }
+        reprocessed: { type: integer, description: Messages reparsed by this call (at most 100, oldest first) }
+        results: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
 
     DomainStatus:
       type: string
