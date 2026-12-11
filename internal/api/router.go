@@ -16,6 +16,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	openapi "github.com/Dvorinka/herald/api"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -57,6 +58,7 @@ func New(d Deps) *gin.Engine {
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
+	r.GET("/openapi.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSON()) })
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.

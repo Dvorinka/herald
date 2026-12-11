@@ -397,7 +397,7 @@ test, 14-day Invico run on the tagged release).
 - [ ] Retention settings + nightly sweeper per §4.8
 
 **Developer experience**
-- [ ] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
+- [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [ ] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [ ] `herald` CLI: send, tail events, replay webhooks, manage keys
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
