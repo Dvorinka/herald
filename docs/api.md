@@ -116,7 +116,7 @@ payloads carry the full event fields.
 
 ## Stats
 
-### `GET /v1/stats?range=24h|7d|30d`
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=`
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -128,6 +128,16 @@ suppression events on one email therefore count once. `received` counts logical
 `inbound.received` events in the whole range; exact and shifted duplicates do
 not fire a second one. The response also carries the dashboard alert thresholds
 (`bounce_rate: 0.02`, `complaint_rate: 0.001`).
+
+Two optional filters narrow the aggregation and combine with AND:
+
+- `domain` — exact sender domain (the part after `@` in the sender mailbox),
+  case-insensitive, so `mail.acme.test` does not match `acme.test`. For
+  `received` it follows the inbound envelope sender instead. A value that is
+  not a plain domain name is `400 invalid_filter`.
+- `tag` — one exact tag pair `key=value` on the email subjects. Only email
+  counts carry tags, so `received` is zero while a tag filter is set. A value
+  without an `=` separating a non-empty key and value is `400 invalid_filter`.
 
 ## Suppressions
 

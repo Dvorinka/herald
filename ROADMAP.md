@@ -515,7 +515,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | Area | Screens | From |
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
-| **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
+| **Overview** | Volume and health at a glance (range, domain and tag filters), recent failures, setup checklist | v0.2 |
 | **Emails** | Searchable log, filters (status/tag/domain/date), message detail with event timeline, rendered preview, raw headers, resend | v0.2 |
 | **Inbound** | Log, message detail with parsed view / raw MIME / attachments, reprocess, route that matched | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |

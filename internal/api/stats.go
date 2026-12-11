@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,7 +28,24 @@ func (h *handlers) getStats(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "range must be 24h, 7d or 30d.")
 		return
 	}
-	stats, err := h.store.EmailStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, time.Now())
+	var filter store.StatsFilter
+	if raw, present := c.GetQuery("domain"); present {
+		domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " @/\\<>") {
+			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a plain domain name like mail.example.com.")
+			return
+		}
+		filter.Domain = domain
+	}
+	if raw, present := c.GetQuery("tag"); present {
+		sep := strings.Index(raw, "=")
+		if sep <= 0 || sep == len(raw)-1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "tag must be an exact key=value pair.")
+			return
+		}
+		filter.TagKey, filter.TagValue = raw[:sep], raw[sep+1:]
+	}
+	stats, err := h.store.EmailStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, filter, time.Now())
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "read stats", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")

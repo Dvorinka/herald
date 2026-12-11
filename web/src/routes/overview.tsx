@@ -216,14 +216,18 @@ export default function Overview() {
   const project = useProject();
   const { openSendTest } = useShell();
   const [range, setRange] = useState<Range>("24h");
-  const stats = useStats(range);
+  const [domain, setDomain] = useState("");
+  const [domainDraft, setDomainDraft] = useState("");
+  const [tag, setTag] = useState("");
+  const [tagDraft, setTagDraft] = useState("");
+  const stats = useStats(range, { domain: domain || undefined, tag: tag || undefined });
   const me = useMe();
   const projectName = me.data?.projects.find((p) => p.slug === project)?.name ?? project;
   return (
     <>
       <PageHead
         title="Overview"
-        sub={`${projectName}, all domains`}
+        sub={domain ? `${projectName}, ${domain}` : `${projectName}, all domains`}
         actions={
           <>
             <Seg
@@ -243,6 +247,44 @@ export default function Overview() {
           </>
         }
       />
+      <div className="filterbar">
+        <form
+          className="input search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setDomain(domainDraft.trim());
+          }}
+        >
+          <input
+            value={domainDraft}
+            onChange={(e) => setDomainDraft(e.target.value)}
+            onBlur={() => domainDraft.trim() !== domain && setDomain(domainDraft.trim())}
+            placeholder="Sender domain mail.acme.test"
+            aria-label="Sender domain"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="stats-domain"
+          />
+        </form>
+        <form
+          className="input search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setTag(tagDraft.trim());
+          }}
+        >
+          <input
+            value={tagDraft}
+            onChange={(e) => setTagDraft(e.target.value)}
+            onBlur={() => tagDraft.trim() !== tag && setTag(tagDraft.trim())}
+            placeholder="Tag kind=receipt"
+            aria-label="Tag"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="stats-tag"
+          />
+        </form>
+      </div>
       {stats.isError ? (
         <ErrorState error={stats.error} retry={() => void stats.refetch()} />
       ) : !stats.data ? (

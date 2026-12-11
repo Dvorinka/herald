@@ -234,7 +234,17 @@ const routes: Route[] = [
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";
-    return [200, stats(storeFor(req), range)];
+    let domain: string | undefined;
+    const rawDomain = url.searchParams.get("domain");
+    if (rawDomain !== null) {
+      const d = rawDomain.trim().toLowerCase().replace(/\.$/, "");
+      if (d === "" || d.length > 253 || /[\s@/\\<>]/.test(d)) throw new HttpError(400, "invalid_filter", "domain must be a plain domain name like mail.example.com.");
+      domain = d;
+    }
+    const rawTag = url.searchParams.get("tag");
+    const sep = rawTag?.indexOf("=") ?? -1;
+    if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
+    return [200, stats(storeFor(req), range, domain, rawTag ?? undefined)];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
     const s = storeFor(req);

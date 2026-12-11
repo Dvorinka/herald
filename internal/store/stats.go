@@ -27,6 +27,14 @@ type Stats struct {
 	Buckets  []StatsBucket
 }
 
+// StatsFilter narrows the aggregation. Domain is the exact sender domain
+// (already lowercased by the handler); TagKey/TagValue is one exact tag pair.
+type StatsFilter struct {
+	Domain   string
+	TagKey   string
+	TagValue string
+}
+
 func statsWindow(name string, now time.Time) (start, end time.Time, bucketSeconds int64, bucketCount int, ok bool) {
 	now = now.UTC()
 	switch name {
@@ -48,10 +56,19 @@ func statsWindow(name string, now time.Time) (start, end time.Time, bucketSecond
 	return start, end, bucketSeconds, bucketCount, true
 }
 
+// statsSenderDomain extracts the domain from a stored From value, which keeps
+// the sender exactly as sent ("Acme Billing <billing@mail.acme.test>" or a
+// bare address). The angle form is anchored at the end so a display name
+// containing "<...>" text cannot win over the real address.
+const statsSenderDomain = `lower(substring(coalesce(nullif(substring(%s from '<([^<>]+)>[[:space:]]*$'), ''), %s) from '@([^@]+)$'))`
+
 // EmailStats aggregates message outcomes from the immutable event log. Events
 // are counted in the UTC bucket in which they occurred; repeated recipient-level
 // events for one message count once because the unit is the email subject.
-func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, now time.Time) (Stats, error) {
+// A domain filter matches the sender domain of the email subject, and the
+// envelope sender domain of the inbound subject for `received`; a tag filter
+// matches the email subject's tags and excludes inbound events.
+func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, filter StatsFilter, now time.Time) (Stats, error) {
 	start, end, bucketSeconds, bucketCount, ok := statsWindow(rangeName, now)
 	if !ok {
 		return Stats{}, fmt.Errorf("unknown stats range %q", rangeName)
@@ -64,13 +81,38 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, now
 		out.Buckets = append(out.Buckets, StatsBucket{Start: startAt})
 	}
 
-	rows, err := s.db.Query(ctx, `
-		SELECT (floor(extract(epoch from created_at) / $1) * $1)::bigint, type, count(DISTINCT subject_id)
-		FROM events
+	args := []any{bucketSeconds, projectID, start, end}
+	where := `
 		WHERE project_id = $2
 		  AND created_at >= $3 AND created_at < $4
-		  AND type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'inbound.received')
-		GROUP BY 1, type`, bucketSeconds, projectID, start, end)
+		  AND type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'inbound.received')`
+	if filter.Domain != "" {
+		args = append(args, filter.Domain)
+		senderDomain := fmt.Sprintf(statsSenderDomain, "e.sender", "e.sender")
+		where += fmt.Sprintf(`
+		  AND (
+			(events.subject_type = 'email' AND EXISTS (
+				SELECT 1 FROM emails e WHERE e.id = events.subject_id AND e.project_id = $2
+				  AND %s = lower($%d::text)
+			))
+			OR (events.subject_type = 'inbound' AND EXISTS (
+				SELECT 1 FROM inbound_messages m WHERE m.id = events.subject_id AND m.project_id = $2
+				  AND lower(substring(m.mail_from from '@([^@]+)$')) = lower($%d::text)
+			))
+		  )`, senderDomain, len(args), len(args))
+	}
+	if filter.TagKey != "" {
+		args = append(args, filter.TagKey, filter.TagValue)
+		where += fmt.Sprintf(`
+		  AND events.subject_type = 'email' AND EXISTS (
+			SELECT 1 FROM emails e WHERE e.id = events.subject_id AND e.project_id = $2
+			  AND e.tags ->> $%d::text = $%d::text
+		  )`, len(args)-1, len(args))
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT (floor(extract(epoch from created_at) / $1) * $1)::bigint, type, count(DISTINCT subject_id)
+		FROM events`+where+`
+		GROUP BY 1, type`, args...)
 	if err != nil {
 		return Stats{}, fmt.Errorf("aggregate stats events: %w", err)
 	}

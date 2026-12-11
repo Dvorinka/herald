@@ -20,11 +20,12 @@ export function useHealth() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"]) {
+export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined } = {}) {
   const p = useProject();
   return useQuery({
-    queryKey: [p, "stats", range],
-    queryFn: () => unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range } } })),
+    queryKey: [p, "stats", range, filter],
+    queryFn: () =>
+      unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range, domain: filter.domain || undefined, tag: filter.tag || undefined } } })),
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });

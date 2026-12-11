@@ -2,12 +2,14 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -131,5 +133,92 @@ func TestStatsEndpointAggregatesProjectEvents(t *testing.T) {
 	code, cross := getStats(t, r, "/v1/stats?range=24h", otherKey)
 	if code != http.StatusOK || cross.Totals.Sent != 1 || cross.Received != 0 {
 		t.Fatalf("other project stats status=%d totals=%+v received=%d, want one sent only", code, cross.Totals, cross.Received)
+	}
+}
+
+func TestStatsDomainAndTagFilters(t *testing.T) {
+	d := deps(testdb.New(t))
+	ctx := context.Background()
+	p, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	makeEmail := func(sender string, tags map[string]string) string {
+		t.Helper()
+		e, _, err := d.Store.CreateEmail(ctx, store.CreateEmailInput{
+			ProjectID: p.ID, Sender: sender, Subject: "Hi", Tags: tags,
+			To: []string{"jordan@example.com"},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e.ID
+	}
+	record := func(typ, subjectType, subjectID string) {
+		t.Helper()
+		if _, err := d.Store.RecordEvent(ctx, p.ID, typ, subjectType, subjectID, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receipt := makeEmail("Acme Billing <billing@mail.acme.test>", map[string]string{"kind": "receipt"})
+	record("email.sent", "email", receipt)
+	record("email.delivered", "email", receipt)
+	other := makeEmail("ops@other.example", map[string]string{"kind": "receipt"})
+	record("email.sent", "email", other)
+	record("email.bounced", "email", other)
+	auth := makeEmail("Acme <billing@mail.acme.test>", map[string]string{"kind": "auth"})
+	record("email.sent", "email", auth)
+	record("email.suppressed", "email", auth)
+
+	makeInbound := func(id, mailFrom string) {
+		t.Helper()
+		sum := sha256.Sum256([]byte(id))
+		raw := []byte("raw-" + id)
+		if _, err := d.DB.Exec(ctx, `
+			INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, mail_from, subject, size_bytes, sha256, raw)
+			VALUES ($1, $2, 'parsed', 'push', ARRAY['billing@in.acme.test'], $3, 'Re: Hi', $4, $5, $6)`,
+			id, p.ID, mailFrom, len(raw), sum[:], raw); err != nil {
+			t.Fatal(err)
+		}
+		record("inbound.received", "inbound", id)
+	}
+	makeInbound("in_domain_a", "morgan@mail.acme.test")
+	makeInbound("in_domain_b", "riley@other.example")
+
+	type want struct {
+		sent, delivered, bounced, suppressed, received int
+	}
+	check := func(path string, w want) {
+		t.Helper()
+		code, body := getStats(t, r, path, key)
+		if code != http.StatusOK {
+			t.Fatalf("%s status=%d, want 200", path, code)
+		}
+		got := want{body.Totals.Sent, body.Totals.Delivered, body.Totals.Bounced, body.Totals.Suppressed, body.Received}
+		if got != w {
+			t.Fatalf("%s totals=%+v received=%d, want %+v", path, body.Totals, body.Received, w)
+		}
+	}
+	check("/v1/stats?range=24h", want{sent: 3, delivered: 1, bounced: 1, suppressed: 1, received: 2})
+	check("/v1/stats?range=24h&domain=MAIL.ACME.TEST", want{sent: 2, delivered: 1, suppressed: 1, received: 1})
+	check("/v1/stats?range=24h&domain=other.example", want{sent: 1, bounced: 1, received: 1})
+	check("/v1/stats?range=24h&domain=absent.example", want{})
+	check("/v1/stats?range=24h&tag=kind=receipt", want{sent: 2, delivered: 1, bounced: 1})
+	check("/v1/stats?range=24h&domain=mail.acme.test&tag=kind=receipt", want{sent: 1, delivered: 1})
+	check("/v1/stats?range=24h&tag=kind=auth", want{sent: 1, suppressed: 1})
+
+	for _, path := range []string{
+		"/v1/stats?range=24h&domain=",
+		"/v1/stats?range=24h&domain=bad%20domain.example",
+		"/v1/stats?range=24h&domain=other%40example.com",
+		"/v1/stats?range=24h&tag=kind",
+		"/v1/stats?range=24h&tag==receipt",
+		"/v1/stats?range=24h&tag=kind=",
+	} {
+		if code, _ := getStats(t, r, path, key); code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d, want 400", path, code)
+		}
 	}
 }
