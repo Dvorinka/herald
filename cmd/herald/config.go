@@ -17,6 +17,10 @@ type config struct {
 	secretKey               string     // HERALD_SECRET_KEY, base64 32 bytes, required for serve
 	inboundMaxBytes         int64      // HERALD_INBOUND_MAX_BYTES, default 40 MiB
 	webhookPrivateAllowlist string     // HERALD_WEBHOOK_PRIVATE_ALLOWLIST, comma-separated hosts/IPs/CIDRs
+	mxAddr                  string     // HERALD_SMTP_MX_ADDR; empty disables the MX listener
+	mxDomain                string     // HERALD_SMTP_MX_DOMAIN, default localhost
+	mxTLSCertFile           string     // HERALD_SMTP_MX_TLS_CERT_FILE
+	mxTLSKeyFile            string     // HERALD_SMTP_MX_TLS_KEY_FILE
 
 	provider     string // HERALD_OUTBOUND_PROVIDER: ses | smtp
 	sesRegion    string // HERALD_SES_REGION
@@ -40,6 +44,14 @@ func loadConfig(getenv func(string) string) (config, error) {
 		smtpHost: getenv("HERALD_SMTP_HOST"), smtpUser: getenv("HERALD_SMTP_USERNAME"), smtpPass: getenv("HERALD_SMTP_PASSWORD"),
 		smtpSecurity: strings.ToLower(getenv("HERALD_SMTP_SECURITY")), webhookPrivateAllowlist: getenv("HERALD_WEBHOOK_PRIVATE_ALLOWLIST"),
 		sesTopicARN: strings.TrimSpace(getenv("HERALD_SES_SNS_TOPIC_ARN")),
+		mxAddr:      getenv("HERALD_SMTP_MX_ADDR"), mxDomain: getenv("HERALD_SMTP_MX_DOMAIN"),
+		mxTLSCertFile: getenv("HERALD_SMTP_MX_TLS_CERT_FILE"), mxTLSKeyFile: getenv("HERALD_SMTP_MX_TLS_KEY_FILE"),
+	}
+	if c.mxDomain == "" {
+		c.mxDomain = "localhost"
+	}
+	if (c.mxTLSCertFile == "") != (c.mxTLSKeyFile == "") {
+		return config{}, errors.New("HERALD_SMTP_MX_TLS_CERT_FILE and HERALD_SMTP_MX_TLS_KEY_FILE must be set together")
 	}
 	if port := getenv("HERALD_SMTP_PORT"); port != "" {
 		n, err := strconv.Atoi(port)

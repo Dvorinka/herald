@@ -88,17 +88,19 @@ directly with nothing in between.
 - **Pick it when** you have a host with a public IP and want no third party
   on the inbound path. Inbound port 25 is open on most VPS providers. Clouds
   usually block *outbound* 25, which matters only for `direct` delivery.
-- **Setup:** set `HERALD_SMTP_MX_ADDR` (for example `:2525`), map port 25 to
-  it in Compose so the process never needs root, and publish
-  `MX 10 mx.example.com` for each receiving domain. The domain screen shows
-  the record to publish and checks it, the same way it checks SPF and DKIM.
+- **Setup:** set `HERALD_SMTP_MX_ADDR` (for example `:2525`) and
+  `HERALD_SMTP_MX_DOMAIN`, map port 25 to it in Compose so the process never
+  needs root, and publish `MX 10 mx.example.com` for each receiving domain.
+  `HERALD_SMTP_MX_TLS_CERT_FILE` and `HERALD_SMTP_MX_TLS_KEY_FILE` enable
+  STARTTLS. The domain screen shows the record to publish and checks it, the
+  same way it checks SPF and DKIM.
 - **Acknowledges with** `250` to `DATA`, sent only after the commit. If the
   database is unavailable herald answers `451 4.3.0`, and the sending server
   retries for days, so nothing bounces.
-- **Refuses at the door:** an unknown domain gets `550 5.7.1` (herald is
-  never an open relay), an unknown address on a domain without a catch-all
-  gets `550 5.1.1`, a message over the limit gets `552 5.3.4` (advertised
-  with `SIZE`).
+- **Refuses at the door:** an unknown or non-receiving domain gets `550 5.7.1`
+  (herald is never an open relay). In v0.2 any localpart on a receiving domain
+  is accepted; explicit address routing is v0.4. A message over the limit gets
+  `552 5.3.4` (advertised with `SIZE`).
 - **TLS:** offers STARTTLS with a certificate from files or from ACME. TLS
   is opportunistic by default, as for any MX. Hosting an MTA-STS policy and
   ingesting TLS-RPT reports are in v0.5.

@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -35,6 +36,7 @@ import (
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/smtpd"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/webhook"
 	"github.com/Dvorinka/herald/migrations"
@@ -212,6 +214,25 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	} else {
 		b.start(ctx, log)
 	}
+
+	var mxErrc chan error
+	if cfg.mxAddr != "" {
+		var mxTLS *tls.Config
+		if cfg.mxTLSCertFile != "" {
+			cert, err := tls.LoadX509KeyPair(cfg.mxTLSCertFile, cfg.mxTLSKeyFile)
+			if err != nil {
+				return fmt.Errorf("smtp mx tls: %w", err)
+			}
+			mxTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		}
+		mxErrc = make(chan error, 1)
+		go func() {
+			mxErrc <- smtpd.Serve(ctx, b.store, log, smtpd.Options{
+				Addr: cfg.mxAddr, Domain: cfg.mxDomain, TLSConfig: mxTLS, MaxMessageBytes: cfg.inboundMaxBytes,
+			})
+		}()
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.addr,
 		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold}),
@@ -225,12 +246,28 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	select {
 	case err := <-errc:
 		return err
+	case err := <-mxErrc:
+		if err == nil {
+			return errors.New("smtp mx stopped")
+		}
+		return fmt.Errorf("smtp mx: %w", err)
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
 	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	shutdownErr := srv.Shutdown(shutdown)
+	if mxErrc != nil {
+		select {
+		case mxErr := <-mxErrc:
+			if mxErr != nil {
+				log.Warn("smtp mx shutdown", "error", mxErr)
+			}
+		case <-shutdown.Done():
+			log.Warn("smtp mx did not stop before shutdown deadline")
+		}
+	}
+	return shutdownErr
 }
 
 func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
