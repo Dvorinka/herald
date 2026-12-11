@@ -87,10 +87,16 @@ it in the PR description, and keep moving.
 - Dashboard/site: React, Vite, strict TypeScript, Tailwind, shadcn/ui on Base
   UI, Motion. Dashboard calls only the public API; `web/mock/` exists for dev.
 
-## Current release: v0.1 core pipeline
+## Current release: v0.2 operator experience
 
-The skeleton is merged. Implement the remaining v0.1 tracks in this order,
-each as its own small PR or PR stack:
+v0.1 is shipped on `main` (all tracks below are implemented; the 14-day
+Invico dogfood is deferred past v0.1). v0.2 implementation is in the open
+PR stack (#42–#115); check it and `ROADMAP.md` for what is already
+covered before starting new work — the remaining v0.2 lane is the SMTP
+MX listener (recipient-routing contract: issue #110).
+
+The v0.1 tracks, for reference, were implemented in this order, each as
+its own small PR or PR stack:
 
 1. **Send API**: `POST /v1/emails`, `GET /v1/emails/:id`,
    `GET /v1/emails`; persist `queued`, return 202, honor idempotency.

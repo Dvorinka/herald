@@ -183,7 +183,7 @@ sends whatever credentials it has in cleartext.
   Postfix or Stalwart next to herald and point an `smtp` provider at it, with
   herald signing DKIM. For these domains herald generates an RSA key, stores
   the private key encrypted, advertises the public TXT record, and signs before
-  handoff. v0.2 ships a Compose profile and a guide for this.
+  handoff. v0.2 ships a Compose profile (`docker-compose.mta.yml`, `deploy/mta/`) and a guide for this: [docs/local-mta.md](local-mta.md).
 - **Feedback:** bounces come back as DSNs to a VERP return path on
   `bounces.<your domain>`, which reaches herald through any inbound source
   (v0.2). A provider's own event webhook can be added when its HTTP adapter
@@ -340,7 +340,7 @@ These are MIT or BSD. Name any new dependency in the PR, per
 | `ses`, `smtp` relay | out | v0.1 |
 | `smtp` MX on port 25 | in | v0.2 |
 | `submission` on 587 and 465 | in, for sending | v0.2 |
-| Local MTA profile and guide | out | v0.2 |
+| Local MTA profile and guide | out | v0.2 — shipped, see [local-mta.md](local-mta.md) |
 | DSN feedback through VERP, SES feedback over SNS | feedback | v0.2 |
 | `provider` adapters (SES S3, Mailgun, Postmark, SendGrid) | in | v0.4 |
 | `imap` source | in | v0.4 |

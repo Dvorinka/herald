@@ -4,6 +4,66 @@
  */
 
 export interface paths {
+    "/v1/auth/bootstrap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create the first owner account
+         * @description Creates the first dashboard user and starts their session. This is the only user-creating call that can run without a session, and it works only while the instance has no users; afterwards it returns `409 bootstrap_complete`. On a fresh instance with no projects it needs no credential. When a v0.1 CLI-bootstrapped project already exists, the call must also carry that project's admin API key as `Authorization: Bearer hk_...`; the first user becomes its owner. This keeps deploying the v0.2 upgrade on a public instance from handing an existing project to whoever reaches the setup form first. On success herald sets the `herald_session` cookie (`HttpOnly`, `SameSite=Lax`, `Secure` when served over HTTPS) and the `herald_csrf` cookie (`SameSite=Strict`, `Secure` when served over HTTPS). Mutating session-authenticated calls send the CSRF cookie's value back in `X-Herald-CSRF`.
+         */
+        post: operations["bootstrapAuth"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Log in with email and password
+         * @description Verifies the email and password and starts a dashboard session with the same cookies described by `POST /v1/auth/bootstrap`. Accounts with TOTP enabled also require `totp_code`. A missing or wrong code returns the same `401 invalid_credentials` as a wrong password, so the response is not an oracle for whether the password was correct.
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End the current dashboard session
+         * @description Revokes the session identified by `herald_session` and clears both the session and CSRF cookies.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me": {
         parameters: {
             query?: never;
@@ -11,7 +71,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The signed-in user and the projects they can open */
+        /**
+         * The signed-in user and the projects they can open
+         * @description Returns the current session's user and every project their memberships let them open. Without a valid session this is `401 unauthorized`, except on an instance that has no users yet, where it is `401 bootstrap_required` so first-run setup knows to offer the bootstrap form instead of the login form.
+         */
         get: operations["getMe"];
         put?: never;
         post?: never;
@@ -70,9 +133,29 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`).
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/emails/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue up to 100 emails in one transaction
+         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling. Valid items are created in one transaction; an item that fails validation, idempotency or suppression checks never blocks its neighbours. Results are returned in request order: a created (or idempotent-duplicate) item carries `id` and `status`; a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
+         */
+        post: operations["sendEmailsBatch"];
         delete?: never;
         options?: never;
         head?: never;
@@ -90,6 +173,26 @@ export interface paths {
         get: operations["getEmail"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/emails/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a scheduled email
+         * @description Only an email still in `scheduled` status can be canceled; it moves to `canceled` and an `email.canceled` event is recorded. Emails in any other status (including `queued` or `sent`) return `409 email_not_cancellable`. Unknown ids, and ids from another project, return `404 not_found`.
+         */
+        post: operations["cancelEmail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -206,6 +309,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/suppressions/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-import suppressions
+         * @description Creates up to 1000 suppressions in one call, each validated and normalized exactly like `POST /v1/suppressions`. Entries that are already suppressed for this project are counted as `existing` and left unchanged; invalid entries are reported in `invalid` by index. Valid new entries are committed even when other entries are invalid or already exist, so an import can be retried safely.
+         */
+        post: operations["importSuppressions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/suppressions/{id}": {
         parameters: {
             query?: never;
@@ -254,7 +377,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete a domain
+         * @description Removes the domain, its DNS verification state and its herald DKIM key material. Past emails and events keep their history; the name can be registered again afterwards with a fresh key. While mail from this domain is still scheduled, queued or sending, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature; wait for those messages to finish or cancel them.
+         */
+        delete: operations["deleteDomain"];
         options?: never;
         head?: never;
         /**
@@ -508,6 +635,323 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/feedback/ses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Amazon SES delivery feedback over SNS
+         * @description The endpoint an SNS topic subscription points at for SES delivery
+         *     feedback (bounces, complaints, deliveries). It is not called with an
+         *     API key or session: every request must carry a valid SNS signature,
+         *     and only the topic named by `HERALD_SES_SNS_TOPIC_ARN` is accepted.
+         *     `SubscriptionConfirmation` messages are signature-checked and
+         *     confirmed automatically. Notifications map onto `email.delivered`,
+         *     `email.delayed`, `email.bounced` and `email.complained`; hard bounces
+         *     and complaints suppress the recipient, soft bounces count toward the
+         *     suppression threshold. DSN bounces arriving through any inbound
+         *     source take the same path without SNS.
+         */
+        post: operations["postSesFeedback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List emails (Resend shape)
+         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is accepted for SDK compatibility but rejected with `400 unsupported_option` because herald pages forward only.
+         */
+        get: operations["resendListEmails"];
+        put?: never;
+        /**
+         * Send an email (Resend shape)
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped.
+         */
+        post: operations["resendSendEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send up to 100 emails at once (Resend shape)
+         * @description Resend's `POST /emails/batch`: a JSON array of send requests, one response id per accepted message in the same order. Requires the `send` scope. Herald's own `POST /v1/emails/batch` is a separate v0.2 slice; until it lands this endpoint accepts each message through the same path as `POST /resend/emails`.
+         */
+        post: operations["resendSendBatch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/{email_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one email (Resend shape)
+         * @description Resend's `GET /emails/{email_id}`. Requires the `read` scope. `last_event` is herald's status mapped onto Resend's event names; `message_id` is the RFC 5322 Message-ID header when known.
+         */
+        get: operations["resendGetEmail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/domains": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List domains (Resend shape)
+         * @description Resend's `GET /domains`. Requires the `read` scope. Herald's domain list is not paginated, so `has_more` is always false and `after` / `before` are ignored.
+         */
+        get: operations["resendListDomains"];
+        put?: never;
+        /**
+         * Add a sending domain (Resend shape)
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`, and `capabilities.receiving` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         */
+        post: operations["resendCreateDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/domains/{domain_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Retrieve one domain with its DNS records (Resend shape)
+         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities.receiving` is always `disabled` in v0.2.
+         */
+        get: operations["resendGetDomain"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a domain (Resend shape)
+         * @description Resend's `DELETE /domains/{domain_id}`. Requires the `admin` scope. Removes the domain and its DNS/key material from the project.
+         */
+        delete: operations["resendDeleteDomain"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/domains/{domain_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a domain's DNS records now (Resend shape)
+         * @description Resend's `POST /domains/{domain_id}/verify`. Requires the `admin` scope. Runs the same live DNS check as `POST /v1/domains/{id}/verify` and returns the domain with refreshed record statuses.
+         */
+        post: operations["resendVerifyDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/api-keys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List API keys (Resend shape)
+         * @description Resend's `GET /api-keys`. Requires the `admin` scope. Key material is never returned; `has_more` is always false because herald's key list is not paginated.
+         */
+        get: operations["resendListApiKeys"];
+        put?: never;
+        /**
+         * Create an API key (Resend shape)
+         * @description Resend's `POST /api-keys`. Requires the `admin` scope. `permission` maps onto herald scopes: `full_access` grants `send`/`read`/`inbound`/`admin`, `sending_access` grants `send` only. `domain_id` is rejected with `422 unsupported_option` — herald keys are project-scoped, not domain-scoped. The plaintext `hk_` token is returned once as `token`.
+         */
+        post: operations["resendCreateApiKey"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/api-keys/{api_key_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an API key (Resend shape)
+         * @description Resend's `DELETE /api-keys/{api_key_id}`. Requires the `admin` scope. Revokes rather than deletes; the audit row is kept and the key making the request cannot revoke itself, same as `DELETE /v1/api-keys/{id}`.
+         */
+        delete: operations["resendDeleteApiKey"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Templates in this project, newest first
+         * @description Requires the `read` scope.
+         */
+        get: operations["listTemplates"];
+        put?: never;
+        /**
+         * Create a template at version 1
+         * @description Requires the `admin` scope, like other project configuration. `name` is unique per project.
+         */
+        post: operations["createTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One template at its current version, with content
+         * @description Requires the `read` scope.
+         */
+        get: operations["getTemplate"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a template and its versions
+         * @description Requires the `admin` scope. Emails already sent keep their rendered content, `template_id` and resolved `template_version`; only future sends lose the template.
+         */
+        delete: operations["deleteTemplate"];
+        options?: never;
+        head?: never;
+        /**
+         * Append a new template version
+         * @description Requires the `admin` scope. Omitted fields inherit the current version; the update always creates `version + 1` and never rewrites earlier versions.
+         */
+        patch: operations["updateTemplate"];
+        trace?: never;
+    };
+    "/v1/templates/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every version of a template, newest first, with content
+         * @description Requires the `read` scope.
+         */
+        get: operations["listTemplateVersions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render a template without sending
+         * @description Requires the `read` scope. Creates no email and writes no event; a missing variable is a `400 missing_variables` naming the variables to supply.
+         */
+        post: operations["previewTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/templates/{id}/test-send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Render a template and queue a real email
+         * @description Requires the `send` scope. Runs the normal send path, suppression checks included.
+         */
+        post: operations["testSendTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -523,9 +967,31 @@ export interface components {
         Tags: {
             [key: string]: string;
         };
-        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. */
+        /** @description Custom MIME headers. Names must be RFC 5322 field names and must not replace herald-controlled fields. `List-Unsubscribe` and `List-Unsubscribe-Post` pass through verbatim when well-formed (RFC 2369 / RFC 8058) and are rejected otherwise. */
         Headers: {
             [key: string]: string;
+        };
+        BootstrapRequest: {
+            /** @description Display name for the first owner account. */
+            name: string;
+            /**
+             * Format: email
+             * @description Sign-in email, normalized to lowercase before storage.
+             */
+            email: string;
+            /**
+             * Format: password
+             * @description The account password. herald stores only an Argon2id password hash.
+             */
+            password: string;
+        };
+        LoginRequest: {
+            /** Format: email */
+            email: string;
+            /** Format: password */
+            password: string;
+            /** @description Current six-digit authenticator code, required when the account has TOTP enabled. */
+            totp_code?: string;
         };
         Me: {
             user: {
@@ -612,6 +1078,11 @@ export interface components {
             headers?: components["schemas"]["Header"][];
             html?: string | null;
             text?: string | null;
+            /** @description Template this email was rendered from */
+            template_id?: string | null;
+            /** @description Resolved template version used for this email */
+            template_version?: number | null;
+            variables?: components["schemas"]["TemplateVariables"];
             bounce?: components["schemas"]["Bounce"] | null;
         };
         Bounce: {
@@ -631,10 +1102,11 @@ export interface components {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
         };
+        /** @description `subject` is required unless `template_id` names a template whose subject is used. With `template_id`, `html` and `text` must be omitted (the template provides them, rendered with `variables`); a `subject` given alongside `template_id` is itself rendered with `variables` and overrides the template subject. `variables` without `template_id` is a `400 invalid_request`. */
         SendEmailRequest: {
             from: string;
             to: string[];
-            subject: string;
+            subject?: string;
             html?: string;
             text?: string;
             reply_to?: string;
@@ -644,10 +1116,35 @@ export interface components {
             bcc?: string[];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
+            template_id?: string;
+            /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
+            template_version?: number;
+            variables?: components["schemas"]["TemplateVariables"];
         };
         SendEmailResponse: {
             id: string;
             status: components["schemas"]["EmailStatus"];
+        };
+        BatchEmailItem: components["schemas"]["SendEmailRequest"] & {
+            /** @description Per-item equivalent of the `Idempotency-Key` header on single sends. Unique per project for 24 hours; the same effective payload returns the original email, a changed payload rejects only this item with `idempotency_conflict`. */
+            idempotency_key?: string;
+        };
+        BatchSendRequest: {
+            emails: components["schemas"]["BatchEmailItem"][];
+        };
+        BatchItemError: {
+            code: string;
+            message: string;
+        };
+        /** @description One per requested email, in request order. Exactly one of `id` (created or idempotent duplicate) and `error` (rejected item) is present. */
+        BatchEmailResult: {
+            id?: string;
+            status?: components["schemas"]["EmailStatus"];
+            error?: components["schemas"]["BatchItemError"];
+        };
+        BatchSendResponse: {
+            data: components["schemas"]["BatchEmailResult"][];
         };
         AcceptInboundRequest: {
             /**
@@ -693,6 +1190,23 @@ export interface components {
             domain?: string;
             reason: string;
             notes?: string;
+        };
+        ImportSuppressionsRequest: {
+            entries: components["schemas"]["CreateSuppressionRequest"][];
+        };
+        SuppressionImportResult: {
+            /** @description Entries newly suppressed. */
+            created: number;
+            /** @description Entries already suppressed for this project; unchanged. */
+            existing: number;
+            invalid: components["schemas"]["SuppressionImportError"][];
+        };
+        SuppressionImportError: {
+            /** @description Position of the entry in the request. */
+            index: number;
+            /** @description Stable validation error code. */
+            code: string;
+            message: string;
         };
         CreateWebhookEndpointRequest: {
             /**
@@ -742,7 +1256,7 @@ export interface components {
             key: string;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -1021,6 +1535,324 @@ export interface components {
             data: components["schemas"]["WebhookDelivery"][];
             next_cursor: string | null;
         };
+        ResendError: {
+            /** @description Mirrors the HTTP status */
+            statusCode: number;
+            /** @description Herald's stable error code (for example `not_found`, `unsupported_option`, `invalid_credentials`). */
+            name: string;
+            message: string;
+        };
+        ResendTag: {
+            name: string;
+            value: string;
+        };
+        /** @description One address or a list of them, as Resend accepts. */
+        ResendAddressList: string | string[];
+        ResendSendEmailRequest: {
+            /** @description Sender as `email` or `Name <email>`. */
+            from: string;
+            to: components["schemas"]["ResendAddressList"];
+            subject: string;
+            bcc?: components["schemas"]["ResendAddressList"];
+            cc?: components["schemas"]["ResendAddressList"];
+            /** @description Herald stores one reply-to address; a list of more than one is `422 unsupported_option`. */
+            reply_to?: components["schemas"]["ResendAddressList"];
+            html?: string;
+            text?: string;
+            /** @description Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice. */
+            template?: Record<string, never>;
+            headers?: components["schemas"]["Headers"];
+            /**
+             * Format: date-time
+             * @description ISO 8601 instant; maps to herald's `scheduled_at`.
+             */
+            scheduled_at?: string;
+            /** @description Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice. */
+            attachments?: Record<string, never>[];
+            /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
+            tags?: components["schemas"]["ResendTag"][];
+            /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
+            topic_id?: string;
+        };
+        ResendSendEmailResponse: {
+            id: string;
+        };
+        ResendBatchResponse: {
+            data: {
+                id: string;
+            }[];
+        };
+        /**
+         * @description Herald's status mapped onto Resend's event names. `clicked`/`opened` never occur in v0.2 (no tracking); `sending` maps to `queued`, `delayed` to `delivery_delayed`.
+         * @enum {string}
+         */
+        ResendLastEvent: "bounced" | "canceled" | "clicked" | "complained" | "delivered" | "delivery_delayed" | "failed" | "opened" | "queued" | "scheduled" | "sent" | "suppressed";
+        ResendEmail: {
+            /** @enum {string} */
+            object: "email";
+            id: string;
+            /** @description The RFC 5322 Message-ID header, when the provider reported one. */
+            message_id?: string | null;
+            to: string[];
+            from: string;
+            /** Format: date-time */
+            created_at: string;
+            subject: string;
+            html?: string | null;
+            text?: string | null;
+            bcc?: string[] | null;
+            cc?: string[] | null;
+            reply_to?: string[] | null;
+            last_event: components["schemas"]["ResendLastEvent"];
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            tags?: components["schemas"]["ResendTag"][];
+        };
+        ResendListEmailsItem: {
+            id: string;
+            message_id?: string | null;
+            to: string[];
+            from: string;
+            /** Format: date-time */
+            created_at: string;
+            subject: string;
+            bcc?: string[] | null;
+            cc?: string[] | null;
+            reply_to?: string[] | null;
+            last_event: components["schemas"]["ResendLastEvent"];
+            /** Format: date-time */
+            scheduled_at?: string | null;
+        };
+        ResendEmailList: {
+            /** @enum {string} */
+            object: "list";
+            /** @description True when another page exists; pass the last item's `id` as `after`, as Resend SDKs do. */
+            has_more: boolean;
+            data: components["schemas"]["ResendListEmailsItem"][];
+        };
+        /**
+         * @description Herald's pending/verified/failing mapped onto Resend's status names.
+         * @enum {string}
+         */
+        ResendDomainStatus: "pending" | "verified" | "failed" | "not_started" | "partially_verified" | "partially_failed";
+        ResendDomainRecord: {
+            /**
+             * @description Resend's five record kinds plus `DMARC`, a herald extension — Resend has no DMARC record type and lists the DMARC suggestion only in prose.
+             * @enum {string}
+             */
+            record: "SPF" | "DKIM" | "Receiving" | "Tracking" | "TrackingCAA" | "DMARC";
+            /** @description The DNS host to create the record at */
+            name: string;
+            /** @enum {string} */
+            type: "MX" | "TXT" | "CNAME" | "CAA";
+            /** @description `Auto` — herald does not prescribe a TTL */
+            ttl: string;
+            /**
+             * @description Herald's found/missing/mismatch mapped onto Resend's record states.
+             * @enum {string}
+             */
+            status: "pending" | "verified" | "failed" | "temporary_failure" | "not_started";
+            value: string;
+            /** @description MX preference when applicable */
+            priority?: number;
+        };
+        ResendDomainCapabilities: {
+            /** @enum {string} */
+            sending: "enabled" | "disabled";
+            /**
+             * @description Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+             * @enum {string}
+             */
+            receiving: "enabled" | "disabled";
+        };
+        ResendDomain: {
+            /** @enum {string} */
+            object: "domain";
+            id: string;
+            name: string;
+            status: components["schemas"]["ResendDomainStatus"];
+            /** Format: date-time */
+            created_at: string;
+            /** @description The provider region */
+            region?: string | null;
+            capabilities: components["schemas"]["ResendDomainCapabilities"];
+            /** @description Present on get/create/verify responses. */
+            records?: components["schemas"]["ResendDomainRecord"][];
+            /** @description Always false in v0.2 */
+            open_tracking?: boolean;
+            /** @description Always false in v0.2 */
+            click_tracking?: boolean;
+            tracking_subdomain?: string | null;
+        };
+        ResendListDomainsItem: {
+            id: string;
+            name: string;
+            status: components["schemas"]["ResendDomainStatus"];
+            /** Format: date-time */
+            created_at: string;
+            region?: string | null;
+            open_tracking?: boolean;
+            click_tracking?: boolean;
+            capabilities: components["schemas"]["ResendDomainCapabilities"];
+        };
+        ResendDomainList: {
+            /** @enum {string} */
+            object: "list";
+            /** @enum {boolean} */
+            has_more: false;
+            data: components["schemas"]["ResendListDomainsItem"][];
+        };
+        ResendCreateDomainRequest: {
+            name: string;
+            /**
+             * @description Stored on the domain for setup instructions; the instance's configured provider region governs sending. Ignored on SMTP instances.
+             * @enum {string}
+             */
+            region?: "us-east-1" | "eu-west-1" | "sa-east-1" | "ap-northeast-1";
+            /** @description Accepted only when absent; any value is `422 unsupported_option`. */
+            custom_return_path?: string;
+            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            open_tracking?: boolean;
+            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            click_tracking?: boolean;
+            /**
+             * @description Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
+             * @enum {string}
+             */
+            tls?: "opportunistic" | "enforced";
+            /** @description Accepted only with `sending` enabled and `receiving` disabled (the v0.2 defaults); anything else is `422 unsupported_option`. */
+            capabilities?: {
+                /** @enum {string} */
+                sending?: "enabled" | "disabled";
+                /** @enum {string} */
+                receiving?: "enabled" | "disabled";
+            };
+            /** @description Accepted only when absent; any value is `422 unsupported_option`. */
+            tracking_subdomain?: string;
+        };
+        ResendDeleteResponse: {
+            /** @enum {string} */
+            object: "domain";
+            id: string;
+            /** @enum {boolean} */
+            deleted: true;
+        };
+        ResendApiKey: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+        };
+        ResendApiKeyList: {
+            /** @enum {string} */
+            object: "list";
+            /** @enum {boolean} */
+            has_more: false;
+            data: components["schemas"]["ResendApiKey"][];
+        };
+        ResendCreateApiKeyRequest: {
+            name: string;
+            /**
+             * @description `full_access` maps to all herald scopes; `sending_access` maps to `send` only.
+             * @default full_access
+             * @enum {string}
+             */
+            permission: "full_access" | "sending_access";
+            /** @description Rejected with `422 unsupported_option`; herald keys are project-scoped. */
+            domain_id?: string;
+        };
+        ResendCreateApiKeyResponse: {
+            /** @enum {string} */
+            object: "api_key";
+            id: string;
+            /** @description The plaintext `hk_` key, shown only in this response. */
+            token: string;
+        };
+        ResendDeleteApiKeyResponse: {
+            /** @enum {string} */
+            object: "api_key";
+            id: string;
+            /** @enum {boolean} */
+            deleted: true;
+        };
+        /** @description Flat string values for `{{variable}}` placeholders. Names match `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in the subject and text body both forms insert the raw value. There are no loops, conditionals or nested lookups. */
+        TemplateVariables: {
+            [key: string]: string;
+        };
+        TemplateSummary: {
+            /** @example tp_01JE6X2M8Q */
+            id: string;
+            name: string;
+            /** @description Current version number." */
+            version: number;
+            subject: string;
+            /** @description Variable names the current version uses, in first-use order. */
+            variables: string[];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        Template: components["schemas"]["TemplateSummary"] & {
+            html?: string | null;
+            text?: string | null;
+        };
+        TemplateList: {
+            data: components["schemas"]["TemplateSummary"][];
+        };
+        TemplateVersion: {
+            version: number;
+            subject: string;
+            html?: string | null;
+            text?: string | null;
+            /** @description Variable names this version uses, in first-use order. */
+            variables: string[];
+            /** Format: date-time */
+            created_at: string;
+        };
+        TemplateVersionList: {
+            data: components["schemas"]["TemplateVersion"][];
+        };
+        /** @description At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time. */
+        CreateTemplateRequest: {
+            /** @description Unique per project; reusing a live template's name is a `409 template_exists`. */
+            name: string;
+            subject: string;
+            html?: string;
+            text?: string;
+        };
+        /** @description Omitted fields keep the current version's values; an empty `html` or `text` clears that part. Every successful update appends a new version — earlier versions stay readable and sendable by pinning `template_version`. */
+        UpdateTemplateRequest: {
+            subject?: string;
+            html?: string;
+            text?: string;
+        };
+        PreviewTemplateRequest: {
+            variables?: components["schemas"]["TemplateVariables"];
+            /** @description Version to render. Omitted means the current version." */
+            version?: number;
+        };
+        RenderedTemplate: {
+            subject: string;
+            html?: string | null;
+            text?: string | null;
+            /** @description Variable names the rendered version uses. */
+            variables: string[];
+        };
+        /** @description Renders the template (current version unless `version` pins one) and queues a real email through the normal send path: suppression checks run, the email is stored with its `template_id`, resolved version and `variables`, and the worker delivers it like any other send. */
+        TestSendTemplateRequest: {
+            from: string;
+            to: string[];
+            cc?: string[];
+            bcc?: string[];
+            reply_to?: string;
+            headers?: components["schemas"]["Headers"];
+            tags?: components["schemas"]["Tags"];
+            variables?: components["schemas"]["TemplateVariables"];
+            version?: number;
+        };
     };
     responses: {
         /** @description Error */
@@ -1032,14 +1864,31 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description Error in Resend's shape; `name` is herald's stable error code. */
+        ResendError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ResendError"];
+            };
+        };
     };
     parameters: {
         /** @description Project slug, for sessions that can open several projects. */
         Project: string;
+        /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+        CSRF: string;
         Id: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
         Cursor: string;
+        /** @description Resend's page size. Herald pages are capped at 200 rows. */
+        ResendLimit: number;
+        /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+        ResendAfter: string;
+        /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+        ResendBefore: string;
     };
     requestBodies: never;
     headers: never;
@@ -1047,6 +1896,132 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    bootstrapAuth: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BootstrapRequest"];
+            };
+        };
+        responses: {
+            /** @description Account created and session started */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Existing projects are present but the admin API key is absent or invalid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The supplied API key is not an admin key for an existing project */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The instance already has a user (`bootstrap_complete`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Logged in; session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The email, password, or required TOTP code is not valid */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many authentication attempts; wait and retry */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Logged out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getMe: {
         parameters: {
             query?: never;
@@ -1065,7 +2040,15 @@ export interface operations {
                     "application/json": components["schemas"]["Me"];
                 };
             };
-            401: components["responses"]["Error"];
+            /** @description No valid session (`unauthorized`), or the instance has no users yet (`bootstrap_required`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getInstanceHealth: {
@@ -1202,6 +2185,43 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    sendEmailsBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchSendRequest"];
+            };
+        };
+        responses: {
+            /** @description Batch accepted. `data` has one result per requested email, in request order. Items whose only recipients were suppressed are created with status `suppressed`, exactly as in single sends. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchSendResponse"];
+                };
+            };
+            /** @description The batch envelope is invalid (`invalid_json`, or `invalid_request` when `emails` is empty or holds more than 100 items). Per-item problems are reported per item in the `202` response, not here. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getEmail: {
         parameters: {
             query?: never;
@@ -1223,6 +2243,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Email"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description The email is not scheduled (`email_not_cancellable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];
@@ -1449,6 +2504,34 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    importSuppressions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportSuppressionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Import processed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuppressionImportResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     deleteSuppression: {
         parameters: {
             query?: never;
@@ -1521,6 +2604,30 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Domain"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
@@ -2051,6 +3158,568 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    postSesFeedback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The message was accepted (or confirmed). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    resendListEmails: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendEmailList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendSendEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Resend accepts up to 256 characters; herald enforces its own 255-character limit and canonical-payload comparison. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendSendEmailRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted; returns the queued email id as Resend does. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendSendEmailResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendSendBatch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Same semantics as `POST /resend/emails`. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendSendEmailRequest"][];
+            };
+        };
+        responses: {
+            /** @description OK; one id per message, in request order. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendBatchResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendEmail"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListDomains: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomainList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description Created, with the DNS records to publish. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomain"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendGetDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomain"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDeleteResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendVerifyDomain: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                domain_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The domain and its records after the check */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDomain"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendListApiKeys: {
+        parameters: {
+            query?: {
+                /** @description Resend's page size. Herald pages are capped at 200 rows. */
+                limit?: components["parameters"]["ResendLimit"];
+                /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
+                after?: components["parameters"]["ResendAfter"];
+                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                before?: components["parameters"]["ResendBefore"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendApiKeyList"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCreateApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResendCreateApiKeyRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `token` is shown only in this response. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendCreateApiKeyResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendDeleteApiKey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                api_key_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResendDeleteApiKeyResponse"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    listTemplates: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            /** @description A template with that name already exists in this project (`template_exists`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK, the template at its new current version */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Template"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTemplateVersions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateVersionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreviewTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RenderedTemplate"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testSendTemplate: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestSendTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailResponse"];
+                };
             };
             default: components["responses"]["Error"];
         };

@@ -58,23 +58,17 @@ func TestDownRejectsProviderManagedRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	// Roll back newer migrations (whose guarded Downs pass on empty
-	// tables) until the provider-aware refusal surfaces.
-	var downErr error
-	for range 16 {
-		if _, err := p.Down(ctx); err != nil {
-			downErr = err
-			break
-		}
-	}
-	if downErr == nil || !strings.Contains(downErr.Error(), "cannot roll back provider-aware DKIM") || !strings.Contains(downErr.Error(), "ses-only.test") {
-		t.Fatalf("down error = %v; want provider-managed row named in a clear rollback refusal", downErr)
+	// Step over any migrations newer than provider-aware DKIM
+	// (20261209234915) down to the version right before it.
+	const beforeProviderAware = 20261209233905
+	if _, err := p.DownTo(ctx, beforeProviderAware); err == nil || !strings.Contains(err.Error(), "cannot roll back provider-aware DKIM") || !strings.Contains(err.Error(), "ses-only.test") {
+		t.Fatalf("down error = %v; want provider-managed row named in a clear rollback refusal", err)
 	}
 
 	if _, err := pool.Exec(ctx, `DELETE FROM domains WHERE id = 'dom_ses_only'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Down(ctx); err != nil {
+	if _, err := p.DownTo(ctx, beforeProviderAware); err != nil {
 		t.Fatalf("down after removing provider-managed row: %v", err)
 	}
 }
