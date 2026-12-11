@@ -179,6 +179,64 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /v1/me/preferences:
+    get:
+      tags: [session]
+      operationId: getMyPreferences
+      summary: The signed-in user's personal preferences
+      description: >-
+        Returns the session user's theme, density and time zone preferences,
+        with defaults (`system`, `comfortable`, browser zone) for fields the
+        user has never set. Session cookie only; API keys are not accepted.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "401": { $ref: "#/components/responses/Error" }
+
+    put:
+      tags: [session]
+      operationId: updateMyPreferences
+      summary: Update the signed-in user's personal preferences
+      description: >-
+        Merges the given fields into the user's preferences and returns the
+        full resulting object. Omitted fields keep their current values.
+        `timezone` is an IANA name such as `Europe/Prague`, or empty to mean
+        the browser's zone. Session cookie plus CSRF header only; API keys
+        are not accepted.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreferencesUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "400":
+          description: Unknown theme or density, or timezone is not an IANA name
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
   /v1/members:
     get:
       tags: [session]
@@ -3144,4 +3202,24 @@ components:
       properties:
         key_per_minute: { type: [integer, "null"], minimum: 0 }
         project_per_minute: { type: [integer, "null"], minimum: 0 }
+    Preferences:
+      type: object
+      required: [theme, density, timezone]
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        density: { type: string, enum: [comfortable, compact] }
+        timezone:
+          type: string
+          maxLength: 64
+          description: IANA time zone name, or empty for the browser's zone
+
+    PreferencesUpdate:
+      type: object
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        density: { type: string, enum: [comfortable, compact] }
+        timezone:
+          type: string
+          maxLength: 64
+          description: IANA time zone name, or empty for the browser's zone
 
