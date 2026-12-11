@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -35,6 +36,8 @@ type config struct {
 
 	sesTopicARN         string // HERALD_SES_SNS_TOPIC_ARN: the one SNS topic /feedback/ses accepts
 	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
+
+	publicURL string // HERALD_PUBLIC_URL: base URL for public pages (preference center, opt-in links); empty disables them
 }
 
 func loadConfig(getenv func(string) string) (config, error) {
@@ -102,6 +105,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("HERALD_SOFT_BOUNCE_THRESHOLD %q is not a count between 1 and 100", threshold)
 		}
 		c.softBounceThreshold = n
+	}
+	if v := strings.TrimRight(strings.TrimSpace(getenv("HERALD_PUBLIC_URL")), "/"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return config{}, fmt.Errorf("HERALD_PUBLIC_URL %q must be an http(s) base URL like https://mail.example.com", v)
+		}
+		c.publicURL = v
 	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {
