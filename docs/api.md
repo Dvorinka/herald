@@ -385,12 +385,20 @@ parse stays `failed`.
 
 ## Events
 
-### `GET /v1/events?subject_id=&limit=&cursor=`
+### `GET /v1/events?subject_id=&type=&limit=&cursor=`
 
 Project-scoped event log, cursor-paginated. With `subject_id` events return
-oldest first for that subject; without it they return newest first. The public
+oldest first for that subject; without it they return newest first. `type`
+keeps one event type, or every type under a `prefix.*` filter (for example
+`email.*`), matching the webhook endpoint event filters. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields.
+
+The dashboard Settings screen is built on these reads plus project info from
+`GET /v1/me` and the retention windows above: the Project tab is read-only,
+the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
+(`admin` scope), and the Audit tab pages `GET /v1/events` newest first with
+the `type` filter.
 
 ## Instance
 

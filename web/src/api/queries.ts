@@ -413,6 +413,42 @@ export function useTestWebhook() {
   });
 }
 
+export function useRetentionSettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "retention"],
+    queryFn: () => unwrap(api.GET("/v1/settings/retention", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useUpdateRetentionSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["RetentionSettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/retention", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "retention"], data),
+  });
+}
+
+/** The project-wide audit stream (Settings), newest first; `type` is an exact type or a `prefix.*` filter. */
+export function useAuditEvents(type: string) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "audit-events", type],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useProjects() {
   const p = useProject();
   return useQuery({

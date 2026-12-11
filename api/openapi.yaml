@@ -778,6 +778,10 @@ paths:
         - name: subject_id
           in: query
           schema: { type: string }
+        - name: type
+          in: query
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`)
+          schema: { type: string }
       responses:
         "200":
           description: OK, oldest first when `subject_id` is set, newest first otherwise
