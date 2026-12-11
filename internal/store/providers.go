@@ -1,0 +1,157 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+)
+
+// ErrProviderInUse means a domain still selects the provider.
+var ErrProviderInUse = errors.New("provider is in use")
+
+// Provider is one outbound transport configured in a project. Non-secret
+// routing fields are columns; CredentialsEncrypted holds every secret as
+// one AES-GCM blob (JSON, see ProviderCredentials) and is never returned
+// by the API.
+type Provider struct {
+	ID                   string
+	ProjectID            string
+	Name                 string
+	Type                 string
+	Region               *string
+	Host                 *string
+	Port                 *int
+	Security             *string
+	HELO                 *string
+	CredentialsEncrypted []byte
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+}
+
+// ProviderCredentials is the plaintext inside CredentialsEncrypted. Only
+// the fields the provider type needs are populated.
+type ProviderCredentials struct {
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	SecretAccessKey string `json:"secret_access_key,omitempty"`
+	Username        string `json:"username,omitempty"`
+	Password        string `json:"password,omitempty"`
+}
+
+func (c ProviderCredentials) Marshal() ([]byte, error) {
+	return json.Marshal(c)
+}
+
+func UnmarshalProviderCredentials(plaintext []byte) (ProviderCredentials, error) {
+	var c ProviderCredentials
+	if err := json.Unmarshal(plaintext, &c); err != nil {
+		return ProviderCredentials{}, fmt.Errorf("provider credentials: %w", err)
+	}
+	return c, nil
+}
+
+const providerColumns = `id, project_id, name, type, region, host, port, security, helo,
+	credentials_encrypted, created_at, updated_at`
+
+func scanProvider(row pgx.Row) (Provider, error) {
+	var p Provider
+	err := row.Scan(&p.ID, &p.ProjectID, &p.Name, &p.Type, &p.Region, &p.Host, &p.Port, &p.Security, &p.HELO,
+		&p.CredentialsEncrypted, &p.CreatedAt, &p.UpdatedAt)
+	return p, err
+}
+
+func (s *Store) CreateProvider(ctx context.Context, p Provider) (Provider, error) {
+	p.ID = id.New("pv")
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO providers (id, project_id, name, type, region, host, port, security, helo, credentials_encrypted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING created_at, updated_at`, p.ID, p.ProjectID, p.Name, p.Type, p.Region, p.Host, p.Port, p.Security, p.HELO, p.CredentialsEncrypted,
+	).Scan(&p.CreatedAt, &p.UpdatedAt)
+	if isUniqueViolation(err) {
+		return Provider{}, ErrExists
+	}
+	if err != nil {
+		return Provider{}, fmt.Errorf("create provider: %w", err)
+	}
+	return p, nil
+}
+
+func (s *Store) ListProviders(ctx context.Context, projectID string) ([]Provider, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+providerColumns+` FROM providers WHERE project_id = $1 ORDER BY name`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list providers: %w", err)
+	}
+	defer rows.Close()
+	var out []Provider
+	for rows.Next() {
+		p, err := scanProvider(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan provider: %w", err)
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) GetProvider(ctx context.Context, projectID, providerID string) (Provider, error) {
+	p, err := scanProvider(s.db.QueryRow(ctx, `SELECT `+providerColumns+` FROM providers WHERE project_id = $1 AND id = $2`, projectID, providerID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Provider{}, ErrNotFound
+	}
+	if err != nil {
+		return Provider{}, fmt.Errorf("read provider: %w", err)
+	}
+	return p, err
+}
+
+// UpdateProvider writes the whole row; the handler merges partial input
+// onto the current row first, so omitted fields keep their values.
+func (s *Store) UpdateProvider(ctx context.Context, projectID string, p Provider) (Provider, error) {
+	p, err := scanProvider(s.db.QueryRow(ctx, `
+		UPDATE providers SET name = $3, region = $4, host = $5, port = $6, security = $7, helo = $8,
+			credentials_encrypted = $9, updated_at = now()
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+providerColumns, projectID, p.ID, p.Name, p.Region, p.Host, p.Port, p.Security, p.HELO, p.CredentialsEncrypted))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Provider{}, ErrNotFound
+	}
+	if isUniqueViolation(err) {
+		return Provider{}, ErrExists
+	}
+	if err != nil {
+		return Provider{}, fmt.Errorf("update provider: %w", err)
+	}
+	return p, err
+}
+
+func (s *Store) DeleteProvider(ctx context.Context, projectID, providerID string) error {
+	var inUse int
+	err := s.db.QueryRow(ctx, `SELECT count(*) FROM domains WHERE project_id = $1 AND provider_id = $2`, projectID, providerID).Scan(&inUse)
+	if err != nil {
+		return fmt.Errorf("count domains using provider: %w", err)
+	}
+	if inUse == 0 {
+		// A provider serving as its project's default is in use too; the
+		// FK RESTRICT backs this check against a concurrent set.
+		err = s.db.QueryRow(ctx, `SELECT count(*) FROM projects WHERE id = $1 AND default_provider_id = $2`, projectID, providerID).Scan(&inUse)
+		if err != nil {
+			return fmt.Errorf("count project default using provider: %w", err)
+		}
+	}
+	if inUse > 0 {
+		return ErrProviderInUse
+	}
+	tag, err := s.db.Exec(ctx, `DELETE FROM providers WHERE project_id = $1 AND id = $2`, projectID, providerID)
+	if err != nil {
+		return fmt.Errorf("delete provider: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
