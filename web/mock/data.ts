@@ -497,6 +497,48 @@ export function addDomain(store: ProjectStore, name: string, region?: string) {
   return d;
 }
 
+// ---------- API keys ----------
+function seedApiKeys(store: ProjectStore) {
+  store.apiKeys.push(
+    {
+      id: "key_7Qp2Lm9Xw4Ra",
+      name: "Production sender",
+      prefix: "hk_live_7Qm2",
+      scopes: ["send"],
+      created_at: iso(T0 - 90 * DAY),
+      last_used_at: iso(T0 - 4 * MIN),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Inbound pusher",
+      prefix: "hk_live_Mx41",
+      scopes: ["inbound"],
+      created_at: iso(T0 - 60 * DAY),
+      last_used_at: iso(T0 - 2 * HOUR),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Legacy export reader",
+      prefix: "hk_live_Zx8q",
+      scopes: ["read"],
+      created_at: iso(T0 - 200 * DAY),
+      last_used_at: iso(T0 - 96 * DAY),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Old worker",
+      prefix: "hk_live_Qa52",
+      scopes: ["send", "read"],
+      created_at: iso(T0 - 180 * DAY),
+      last_used_at: iso(T0 - 40 * DAY),
+      revoked_at: iso(T0 - 30 * DAY),
+    },
+  );
+}
+
 // ---------- Webhooks ----------
 function seedWebhooks(store: ProjectStore) {
   const failingSince = T0 - 2 * HOUR - 14 * MIN;
@@ -631,10 +673,7 @@ function seedAcme(): ProjectStore {
     { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
   );
   seedWebhooks(s);
-  s.apiKeys.push(
-    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
-    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
-  );
+  seedApiKeys(s);
   return s;
 }
 
