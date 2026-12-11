@@ -537,7 +537,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
-| **Suppressions** | List by reason, add/remove, bulk import | v0.2 |
+| **Suppressions** | List by reason, add/remove, bulk import, CSV export | v0.2 |
 | **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
 | **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health, project-default provider | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |

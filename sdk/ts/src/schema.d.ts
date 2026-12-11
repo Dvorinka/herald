@@ -443,7 +443,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Suppression list entries */
+        /**
+         * Suppression list entries
+         * @description Without `format`, returns the project's suppressions as JSON, newest first. With `format=csv`, returns the same entries (the `type` filter still applies) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
+         */
         get: operations["listSuppressions"];
         put?: never;
         /**
@@ -3315,6 +3318,8 @@ export interface operations {
         parameters: {
             query?: {
                 type?: components["schemas"]["SuppressionType"];
+                /** @description `csv` returns the list as a CSV download; omit it for JSON. */
+                format?: "csv";
                 /** @description Matches the suppressed address, domain or reason. */
                 q?: string;
             };
@@ -3334,6 +3339,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuppressionList"];
+                    "text/csv": string;
                 };
             };
             default: components["responses"]["Error"];

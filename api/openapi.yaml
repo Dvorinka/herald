@@ -900,12 +900,25 @@ paths:
       tags: [suppressions]
       operationId: listSuppressions
       summary: Suppression list entries
+      description: >-
+        Without `format`, returns the project's suppressions as JSON,
+        newest first. With `format=csv`, returns the same entries (the
+        `type` filter still applies) as a `text/csv` download named
+        `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`;
+        the empty side of address/domain, a missing notes value and
+        `created_at` (RFC 3339) are written as-is, and fields containing
+        commas, quotes or newlines are quoted. The CSV carries the same
+        data as the JSON list, so it needs the same `read` scope.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - name: type
           in: query
           schema: { $ref: "#/components/schemas/SuppressionType" }
+        - name: format
+          in: query
+          description: "`csv` returns the list as a CSV download; omit it for JSON."
+          schema: { type: string, enum: [csv] }
         - name: q
           in: query
           description: Matches the suppressed address, domain or reason.
@@ -916,6 +929,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SuppressionList" }
+            text/csv:
+              schema: { type: string }
         default: { $ref: "#/components/responses/Error" }
     post:
       tags: [suppressions]
