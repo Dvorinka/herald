@@ -1,0 +1,36 @@
+# Static binary releases. Run by .github/workflows/release.yml on v* tags;
+# validate locally with `goreleaser check` and `goreleaser build --snapshot`.
+version: 2
+
+project_name: herald
+
+builds:
+  - id: herald
+    main: ./cmd/herald
+    binary: herald
+    env: [CGO_ENABLED=0]
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: herald
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      - LICENSE
+      - README.md
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+changelog:
+  sort: asc
+  use: github
+  filters:
+    exclude:
+      - "^docs:"
+      - "^chore:"
+      - "^ci:"
