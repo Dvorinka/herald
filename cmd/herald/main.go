@@ -15,6 +15,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -35,7 +36,9 @@ import (
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/smtpd"
 	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/submission"
 	"github.com/Dvorinka/herald/internal/webhook"
 	"github.com/Dvorinka/herald/migrations"
 )
@@ -55,7 +58,10 @@ const usage = `usage:
   herald version                  print the binary version
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
-  herald events tail [--subject ID] [--once]         follow the event log`
+  herald events tail [--subject ID] [--once]         follow the event log
+  herald keys list|create --name N --scopes S|revoke ID   manage API keys
+  herald replay <delivery-id>       re-queue a webhook delivery
+  herald version                  print the binary version`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -86,6 +92,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return sendCLI(ctx, args[1:], getenv, stdout, nil)
 	case "events":
 		return eventsTail(ctx, args[1:], getenv, stdout, nil)
+	case "keys":
+		return keysCLI(ctx, args[1:], getenv, stdout, nil)
+	case "replay":
+		return replayCLI(ctx, args[1:], getenv, stdout, nil)
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {
@@ -160,10 +170,11 @@ func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
 // `serve` and `worker` build it the same way, so a split deployment behaves
 // exactly like the all-in-one one.
 type background struct {
-	store    *store.Store
-	secret   secret.Key
-	provider mailprovider.Provider
-	guard    *netguard.Guard
+	store        *store.Store
+	secret       secret.Key
+	provider     mailprovider.Provider
+	guard        *netguard.Guard
+	bounceDomain string
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -179,11 +190,11 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	return background{store: store.New(pool), secret: key, provider: provider, guard: guard}, nil
+	return background{store: store.New(pool), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain}, nil
 }
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
 }
 
@@ -216,9 +227,34 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	} else {
 		b.start(ctx, log)
 	}
+	workersRunning := 2
+	if noWorker {
+		workersRunning = 0
+	}
+	if err := serveSubmission(ctx, cfg, log, b.store); err != nil {
+		return err
+	}
+
+	var mxErrc chan error
+	if cfg.mxAddr != "" {
+		var mxTLS *tls.Config
+		if cfg.mxTLSCertFile != "" {
+			cert, err := tls.LoadX509KeyPair(cfg.mxTLSCertFile, cfg.mxTLSKeyFile)
+			if err != nil {
+				return fmt.Errorf("smtp mx tls: %w", err)
+			}
+			mxTLS = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+		}
+		mxErrc = make(chan error, 1)
+		go func() {
+			mxErrc <- smtpd.Serve(ctx, b.store, log, smtpd.Options{
+				Addr: cfg.mxAddr, Domain: cfg.mxDomain, TLSConfig: mxTLS, MaxMessageBytes: cfg.inboundMaxBytes,
+			})
+		}()
+	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}
@@ -229,12 +265,28 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	select {
 	case err := <-errc:
 		return err
+	case err := <-mxErrc:
+		if err == nil {
+			return errors.New("smtp mx stopped")
+		}
+		return fmt.Errorf("smtp mx: %w", err)
 	case <-ctx.Done():
 	}
 	log.Info("shutting down")
 	shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	shutdownErr := srv.Shutdown(shutdown)
+	if mxErrc != nil {
+		select {
+		case mxErr := <-mxErrc:
+			if mxErr != nil {
+				log.Warn("smtp mx shutdown", "error", mxErr)
+			}
+		case <-shutdown.Done():
+			log.Warn("smtp mx did not stop before shutdown deadline")
+		}
+	}
+	return shutdownErr
 }
 
 func migrate(ctx context.Context, args []string, pool *pgxpool.Pool, stdout io.Writer) error {
@@ -288,5 +340,44 @@ func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout 
 		return err
 	}
 	fmt.Fprintf(stdout, "Created project %s (%s).\n\nIts admin API key, shown this once. Store it now:\n\n  %s\n\n", p.Slug, p.ID, key)
+	return nil
+}
+
+// serveSubmission starts the opt-in SMTP submission listeners (587
+// STARTTLS and/or 465 implicit TLS) when their addresses are configured.
+// Both need the same certificate/key pair; neither starts without one.
+func serveSubmission(ctx context.Context, cfg config, log *slog.Logger, st *store.Store) error {
+	if cfg.submissionAddr == "" && cfg.submissionTLSAddr == "" {
+		return nil
+	}
+	if cfg.submissionCertFile == "" || cfg.submissionKeyFile == "" {
+		return errors.New("submission listeners need HERALD_SUBMISSION_TLS_CERT_FILE and HERALD_SUBMISSION_TLS_KEY_FILE")
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.submissionCertFile, cfg.submissionKeyFile)
+	if err != nil {
+		return fmt.Errorf("submission tls: %w", err)
+	}
+	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	domain := cfg.submissionDomain
+	if domain == "" {
+		domain = "localhost"
+	}
+	for _, listen := range []struct {
+		addr        string
+		implicitTLS bool
+	}{
+		{cfg.submissionAddr, false},
+		{cfg.submissionTLSAddr, true},
+	} {
+		if listen.addr == "" {
+			continue
+		}
+		opts := submission.Options{Addr: listen.addr, Domain: domain, TLSConfig: tlsCfg, ImplicitTLS: listen.implicitTLS, MaxMessageBytes: cfg.inboundMaxBytes}
+		go func() {
+			if err := submission.Serve(ctx, st, log, opts); err != nil {
+				log.Error("smtp submission listener", "addr", listen.addr, "error", err)
+			}
+		}()
+	}
 	return nil
 }

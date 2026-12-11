@@ -112,7 +112,10 @@ response carries `X-Request-Id`, and the access log line for the request has
 the same id; logs never include headers or bodies.
 
 **Auth.** `/v1` routes accept `Authorization: Bearer hk_...` or the
-`herald_session` cookie from the dashboard. Keys are stored as SHA-256 only
+`herald_session` cookie from the dashboard. Forwarded-client headers are
+ignored unless the direct peer is in `HERALD_TRUSTED_PROXIES` (comma-separated
+reverse-proxy IPs or CIDRs); that keeps login-attempt IP throttling from being
+spoofed on directly exposed instances. Keys are stored as SHA-256 only
 and shown once; scopes are `send`, `read`, `inbound` and `admin` (admin
 passes every check). `herald init` makes the first project and an admin key.
 Dashboard users sign in with `POST /v1/auth/bootstrap` (first account only)
@@ -121,7 +124,9 @@ CSRF tokens are stored as SHA-256 hashes only, login is throttled per IP and
 per email, and project membership roles (`owner`, `admin`, `developer`,
 `viewer`) map onto those same scopes with `Herald-Project` choosing the
 project. Mutating session-authenticated calls must send the `herald_csrf`
-cookie's value in `X-Herald-CSRF`. On an upgraded instance that already has
+cookie's value in `X-Herald-CSRF`. When TLS terminates at a reverse proxy,
+set `HERALD_SECURE_COOKIES=true` so those cookies are marked `Secure` even
+though herald's own listener is plain HTTP. On an upgraded instance that already has
 projects, bootstrap requires one of their admin API keys and makes the first
 user that project's owner; `GET /v1/me` answers `401 bootstrap_required`
 while the instance has no users.
@@ -135,6 +140,25 @@ Against a running server, with `HERALD_API_URL` (default
 ```bash
 herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
 herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
+```
+
+`send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
+oldest-first, de-duplicated across polls, until Ctrl-C (or one page with
+`--once`).
+
+**Operator CLI.** `herald config check` validates the env config (database
+URL, secret key, provider settings) and lists every problem without needing
+a database connection — run it before `herald serve` after editing `.env`.
+Against a running server, with `HERALD_API_URL` (default
+`http://localhost:8080`) and `HERALD_API_KEY` set:
+
+```bash
+herald send --from a@b.co --to c@d.co --subject Hi --text "hello" [--html <p>hello</p>] [--cc x@y.z] [--reply-to r@x.z] [--idempotency-key k]
+herald events tail [--subject <email-or-inbound-id>] [--once] [--interval 2s]
+herald keys list
+herald keys create --name ci --scopes send,read   # prints the key once; store it now
+herald keys revoke <id>
+herald replay <webhook-delivery-id>
 ```
 
 `send` prints `<id> <status>`; `events tail` follows `GET /v1/events`
@@ -174,9 +198,11 @@ obviously fictional data (`example.com`, `acme.test`) so the dashboard runs
 without the Go server. It behaves like the API: projects scoped by the
 `Herald-Project` header, cursor pagination, `Idempotency-Key` on sends, DNS
 records that appear over a few seconds, a webhook endpoint that keeps failing.
-It exists only in `vite dev` and in `vite preview` with `HERALD_MOCK=1`; the
-production bundle never contains it. Web-only switches live in the same
-`.env`: `HERALD_API_URL`, `HERALD_MOCK` and `SITE_BASE` (see `.env.example`).
+It mirrors credential lifecycle too: API keys can be created, shown once,
+listed and revoked in memory. It exists only in `vite dev` and in `vite preview`
+with `HERALD_MOCK=1`; the production bundle never contains it. Web-only
+switches live in the same `.env`: `HERALD_API_URL`, `HERALD_MOCK` and
+`SITE_BASE` (see `.env.example`).
 
 **Tests.** `pnpm test` runs vitest on the pure logic (formatting, MIME part
 numbering, zone files, journeys, the dither field). `pnpm e2e` builds, serves

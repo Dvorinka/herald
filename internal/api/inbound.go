@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 
@@ -40,7 +41,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
-func inboundDetail(m store.InboundMessage) gin.H {
+func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 	out := inboundSummary(m)
 	headers := []gin.H{}
 	for _, h := range m.Headers {
@@ -61,8 +62,17 @@ func inboundDetail(m store.InboundMessage) gin.H {
 	}
 	out["duplicate_of"] = duplicateOf
 	out["sha256"] = hex.EncodeToString(m.SHA256)
+	out["source"] = m.Source
+	out["pusher_api_key_id"] = m.PusherAPIKeyID
+	out["pusher_api_key_name"] = m.PusherAPIKeyName
+	out["pusher_ip"] = m.PusherIP
 	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
-	out["parts"] = []gin.H{}
+	partList := []gin.H{}
+	for _, p := range parts {
+		partList = append(partList, gin.H{"path": p.Path, "content_type": p.ContentType, "charset": p.Charset,
+			"filename": p.Filename, "size_bytes": p.SizeBytes, "depth": p.Depth, "error": p.Error})
+	}
+	out["parts"] = partList
 	out["headers"] = headers
 	out["route"] = nil
 	if m.ParseError != nil {
@@ -81,6 +91,27 @@ func parseRecipientsHeader(v string) []string {
 		}
 	}
 	return out
+}
+
+// pusherKeyID is the api_keys row id behind this push, or "" for a
+// dashboard session (whose synthetic key id is not a key row) — session
+// pushes store no API-key identity.
+func pusherKeyID(c *gin.Context) string {
+	if sessionOf(c).ID != "" {
+		return ""
+	}
+	return keyOf(c).ID
+}
+
+// pusherIP is the TCP peer this push arrived from. RemoteAddr is the
+// address herald accepted the connection from; forwarded headers are
+// never trusted for this fact, so behind a proxy it names the proxy.
+func pusherIP(c *gin.Context) string {
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err != nil || net.ParseIP(host) == nil {
+		return ""
+	}
+	return host
 }
 
 // acceptInbound is push transport v0.1. Its important property is invisible:
@@ -135,14 +166,14 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw)
+	m, duplicate, err := inbound.AcceptPushed(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw, pusherKeyID(c), pusherIP(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")
 		return
 	}
 	if !duplicate {
-		h.processDSN(c.Request.Context(), raw)
+		h.processDSN(c.Request.Context(), keyOf(c).ProjectID, recipients, raw)
 	}
 	out := gin.H{"id": m.ID, "duplicate": duplicate}
 	if m.DuplicateOf != nil {
@@ -152,7 +183,7 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("cursor"), pageLimit(c))
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return
@@ -180,7 +211,16 @@ func (h *handlers) getInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, inboundDetail(m))
+	// The MIME tree is derived from the stored raw bytes on every read, so
+	// it can never drift from them. A missing raw body (retention removed
+	// it) yields an empty tree rather than an error.
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		h.log.ErrorContext(c.Request.Context(), "get inbound raw for parts", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw)))
 }
 
 func (h *handlers) getInboundRaw(c *gin.Context) {
@@ -224,7 +264,7 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		return
 	}
 	// Reprocessing is also the replay path for stored DSNs.
-	h.processDSN(c.Request.Context(), raw)
+	h.processDSN(c.Request.Context(), projectID, m.EnvelopeRecipients, raw)
 	m, _ = h.store.GetInbound(c.Request.Context(), projectID, messageID)
 	c.JSON(http.StatusAccepted, inboundSummary(m))
 }
@@ -233,9 +273,9 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 // any source. It is best-effort: the raw message is already committed, so a
 // failure is logged and never surfaced to the source — the stored raw stays
 // replayable through POST /v1/inbound/:id/reprocess.
-func (h *handlers) processDSN(ctx context.Context, raw []byte) {
-	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold)
-	if err := svc.ProcessDSN(ctx, raw); err != nil {
+func (h *handlers) processDSN(ctx context.Context, projectID string, recipients []string, raw []byte) {
+	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
+	if err := svc.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
 		h.log.WarnContext(ctx, "dsn feedback failed", "error", err)
 	}
 }
