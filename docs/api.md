@@ -77,6 +77,31 @@ or `reply_to` is the same as omitted. Repeating that payload returns the
 original email id and its current status; no duplicate is created. A changed
 effective payload returns `409 idempotency_conflict`.
 
+### `POST /v1/emails/batch`
+
+Up to 100 emails in one transaction, each item following the single-send
+rules above:
+
+```json
+{
+  "emails": [
+    { "from": "…", "to": ["…"], "subject": "…", "text": "…", "idempotency_key": "…" },
+    { "from": "…", "to": ["…"], "subject": "…", "html": "…" }
+  ]
+}
+```
+
+`202 Accepted` → `{ "data": [ … ] }` with one result per requested email, in
+request order. A created (or idempotent-duplicate) item is
+`{ "id": "em_…", "status": "queued" }`; a fully suppressed item reports
+status `suppressed`, exactly as in single sends. A rejected item is
+`{ "error": { "code": "…", "message": "…" } }` carrying the single-send
+error code (`invalid_subject`, `idempotency_conflict`, …) and never blocks
+its neighbours: valid items commit, invalid ones create nothing. Per-item
+idempotency uses the item's `idempotency_key` field with the same
+canonical-payload comparison as the header. An empty batch or one with more
+than 100 items is rejected wholesale with `400 invalid_request`.
+
 ### `GET /v1/emails/:id`
 
 `{ "id", "status", "last_event", "created_at", "sent_at", ... }`

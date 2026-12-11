@@ -382,7 +382,7 @@ test, 14-day Invico run on the tagged release).
       thresholds and asynchronous hard bounces per §4.7
 
 **Content**
-- [ ] `POST /v1/emails/batch` — up to 100 messages, one transaction
+- [x] `POST /v1/emails/batch` — up to 100 messages, one transaction
 - [ ] Attachments: base64 or URL fetch, size limits, stored in object store
 - [ ] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
       `template_id` + `variables` on send
