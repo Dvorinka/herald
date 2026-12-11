@@ -971,7 +971,7 @@ export interface operations {
                 after?: string;
                 /** @description Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
                 before?: string;
-                /** @description Matches recipient, sender, subject or tag value. */
+                /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
             };
             header?: {
@@ -1106,6 +1106,8 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Proposed filter. */
                 status?: components["schemas"]["InboundStatus"];
+                /** @description Matches sender, any To or Cc address, envelope recipient, subject, herald id or the RFC 5322 Message-ID. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -1240,6 +1242,8 @@ export interface operations {
         parameters: {
             query?: {
                 type?: components["schemas"]["SuppressionType"];
+                /** @description Matches the suppressed address, domain or reason. */
+                q?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

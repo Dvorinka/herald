@@ -42,6 +42,7 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  suppressions: S["Suppression"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
@@ -602,6 +603,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    suppressions: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
@@ -616,6 +618,10 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
+  s.suppressions.push(
+    { id: "sup_9Kx2mQ7wR4tA", type: "bounce", address: "jordan.lee@example.com", domain: null, reason: "Hard bounce from provider", notes: null, created_at: iso(T0 - 2 * HOUR) },
+    { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
+  );
   seedWebhooks(s);
   return s;
 }

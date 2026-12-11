@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -333,8 +334,16 @@ type EmailFilter struct {
 	Limit    int
 }
 
-// ListEmails pages newest first. Q is intentionally simple v0.1 search over
-// sender, subject, recipient and tag values; it is not a search engine.
+// likeContains builds a substring ILIKE pattern with wildcards escaped, so a
+// pasted provider id or Message-ID containing % or _ matches literally.
+func likeContains(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(s) + "%"
+}
+
+// ListEmails pages newest first. Q is intentionally simple search over
+// sender, subject, recipient, tag values, herald id and provider message id;
+// it is not a search engine.
 func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
 	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
@@ -365,13 +374,13 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		where += fmt.Sprintf(" AND created_at < $%d", len(args))
 	}
 	if filter.Q != "" {
-		args = append(args, "%"+filter.Q+"%")
+		args = append(args, likeContains(filter.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR EXISTS (
+		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR id ILIKE $%d OR EXISTS (
 			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
 		) OR EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
-		))`, n, n, n, n)
+		))`, n, n, n, n, n, n)
 	}
 	if filter.Cursor != "" {
 		var exists bool
