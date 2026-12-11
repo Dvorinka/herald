@@ -414,6 +414,45 @@ oldest first. Repeat the call to continue once a parser fix changes outcomes.
 Both forms require the `admin` scope; a message whose bytes still fail to
 parse stays `failed`.
 
+## Inbound sources
+
+A source is one configured way mail enters a project. Sources are managed
+per project; the type is one of `push`, `smtp`, `provider` or `imap`. A
+source may bind to one domain (`domain_id`) or serve the whole project.
+
+- `POST /v1/inbound-sources` — `{ "name", "type", "domain_id"?, "enabled"?,
+  "host"?, "port"?, "username"?, "credentials"? }`; requires `admin`. An
+  `imap` source needs `host`. `credentials` (`password`, `api_key`,
+  `signing_secret`) are sealed with the instance secret key, write-only,
+  and never returned; list/get show only `credentials_set`. Duplicate
+  names are `409 inbound_source_exists`.
+- `GET /v1/inbound-sources`, `GET /v1/inbound-sources/:id` — requires
+  `read`; unknown and foreign-project ids are `404`.
+- `PATCH /v1/inbound-sources/:id` — requires `admin`. Partial update; the
+  `type` cannot change. Sending `credentials` replaces the stored secrets;
+  sending `domain_id` as `""` unbinds the domain.
+- `DELETE /v1/inbound-sources/:id` — requires `admin`, `204`. Deleting a
+  push source revokes its token at once; stored messages are kept.
+- `POST /v1/inbound-sources/:id/rotate-token` — requires `admin`. Push
+  sources only; the old token stops working immediately.
+
+A `push` source is live today: creation and rotation return its token
+(`ins_...`) once — herald stores only its SHA-256 and a display prefix.
+Push raw mail to `POST /v1/inbound-sources/:id/push` with
+`Authorization: Bearer ins_...`; the token must belong to the source in
+the path, and a disabled source refuses every push exactly like an
+unknown token. The body shapes, size limit and store-before-acknowledge
+rule are those of `POST /v1/inbound`, and the stored message's events
+name the source id. The classic inbound-scope API-key push keeps working
+and names the generic `push` source. `smtp`, `provider` and `imap` rows
+hold the encrypted configuration their transports consume; a source's
+`cursor` is its transport's resume position.
+
+Dashboard: Deliverability → Providers → Inbound tab is a plain client of
+these endpoints — it creates and edits source rows (blank credential fields
+on edit keep the stored ones), shows a push source's token once in a dialog
+on create and on rotate, and deletes through the same admin endpoints.
+
 ## Events
 
 ### `GET /v1/events?subject_id=&type=&limit=&cursor=`
@@ -529,7 +568,15 @@ feedback.
   24 h
 - `POST /v1/webhook-endpoints/:id/test` — fires a `webhook.test` event
 - `GET /v1/webhook-endpoints/:id/deliveries` — delivery log, newest first
+- `GET /v1/webhook-deliveries/:id` — one delivery by id (attempts, request
+  body, last response); an unknown or foreign-project id is `404 not_found`
+  (v0.2)
 - `POST /v1/webhook-deliveries/:id/replay` — deliver the same event again
+- `POST /v1/webhook-endpoints/:id/replay` — replay deliveries matching
+  `{after, before, status}` (`after` inclusive, `before` exclusive, on the
+  delivery's `created_at`) oldest first, at most 100 per call; the response
+  carries `matched`, `replayed` and `truncated`, and `dry_run: true`
+  previews the count without replaying (v0.2)
 
 Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed
@@ -583,6 +630,13 @@ row, `data.provider_id`. A domain with neither selection nor instance
 provider fails its sends permanently with a "no usable outbound provider"
 failure event — configure a selection or the env default.
 
+Which provider delivers a domain's mail: the domain's selected provider row
+when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
+events for a handoff carry `data.provider` (the type) and, for a selected
+row, `data.provider_id`. A domain with neither selection nor instance
+provider fails its sends permanently with a "no usable outbound provider"
+failure event — configure a selection or the env default.
+
 For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
 
 ## Providers (v0.2)
@@ -603,6 +657,12 @@ routing fields plus `credentials_set`, never the secrets.
   `username` clears it. The `type` cannot be changed
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects, or that is its project's default, is `409 provider_in_use`
+
+Dashboard: Deliverability → Providers is a plain client of these endpoints —
+it creates and edits provider rows (blank credential fields on edit keep the
+stored ones), shows which domains select each row, and refuses deletes the
+API refuses. A domain's selection itself is changed on its Domains screen,
+which PATCHes `provider_id` (or `null` for the instance provider).
 
 An `smtp` provider may point at an internal relay (for example a local MTA
 on loopback): provider configuration is admin-only operator configuration,
@@ -839,4 +899,4 @@ shown once), rename, open, and delete with the protections below.
 
 ## Retention settings
 
-`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.

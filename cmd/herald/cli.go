@@ -302,6 +302,87 @@ func keysCLI(ctx context.Context, args []string, getenv func(string) string, std
 	}
 }
 
+// webhooksCLI replays deliveries to one endpoint in bulk via
+// POST /v1/webhook-endpoints/{id}/replay. Status and the created_at window
+// are optional filters the server validates; --dry-run previews the match
+// count (200) without replaying, a real replay answers 202.
+func webhooksCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {
+	const useReplay = "usage: herald webhooks replay <endpoint-id> [--status failed|delivered|retrying|pending] [--after <RFC3339>] [--before <RFC3339>] [--dry-run]"
+	if len(args) == 0 || args[0] != "replay" {
+		if len(args) > 0 {
+			return fmt.Errorf("unknown webhooks command %q\n%s", args[0], useReplay)
+		}
+		return errors.New(useReplay)
+	}
+	if len(args) < 2 || args[1] == "" || strings.HasPrefix(args[1], "--") {
+		return errors.New(useReplay)
+	}
+	endpoint := args[1]
+	payload := map[string]any{}
+	for i := 2; i < len(args); i++ {
+		a := args[i]
+		name, val, hasVal := strings.TrimPrefix(a, "--"), "", false
+		if n, v, found := strings.Cut(name, "="); found {
+			name, val, hasVal = n, v, true
+		}
+		switch name {
+		case "dry-run":
+			if hasVal {
+				return fmt.Errorf("--dry-run takes no value\n%s", useReplay)
+			}
+			payload["dry_run"] = true
+		case "status", "after", "before":
+			if !hasVal {
+				if i+1 >= len(args) {
+					return fmt.Errorf("--%s needs a value\n%s", name, useReplay)
+				}
+				i++
+				val = args[i]
+			}
+			if val == "" {
+				return fmt.Errorf("--%s needs a value\n%s", name, useReplay)
+			}
+			payload[name] = val
+		default:
+			return fmt.Errorf("unknown flag %q\n%s", a, useReplay)
+		}
+	}
+	raw, _ := json.Marshal(payload)
+	c, err := newAPIClient(getenv)
+	if err != nil {
+		return err
+	}
+	if hc != nil {
+		c.hc = hc
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/v1/webhook-endpoints/"+url.PathEscape(endpoint)+"/replay", bytes.NewReader(raw))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	body, status, err := c.do(req)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusAccepted && status != http.StatusOK {
+		return failBody(body)
+	}
+	var res struct {
+		Matched   int  `json:"matched"`
+		Replayed  int  `json:"replayed"`
+		Truncated bool `json:"truncated"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return fmt.Errorf("decode bulk replay response: %w", err)
+	}
+	line := fmt.Sprintf("matched=%d replayed=%d truncated=%t", res.Matched, res.Replayed, res.Truncated)
+	if payload["dry_run"] == true {
+		line += " (dry run)"
+	}
+	fmt.Fprintln(stdout, line)
+	return nil
+}
+
 // replayCLI re-queues one webhook delivery via
 // POST /v1/webhook-deliveries/{id}/replay and prints the new delivery id.
 func replayCLI(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer, hc *http.Client) error {

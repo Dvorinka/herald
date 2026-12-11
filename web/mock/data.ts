@@ -43,6 +43,12 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  providers: S["Provider"][];
+  /** Mock-only credential store: the API never returns these, only credentials_set. */
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string }>;
+  inboundSources: S["InboundSource"][];
+  /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
+  inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
   apiKeys: S["ApiKey"][];
@@ -474,7 +480,7 @@ export function domainInstructions(d: S["Domain"]): string[] {
   ];
 }
 
-function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string }) {
+function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string }) {
   const recs = recordsFor(name, opts.receiving ?? false);
   for (const i of opts.missing ?? []) {
     const r = recs[i];
@@ -492,6 +498,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     sending: !opts.receiving,
     receiving: opts.receiving ?? false,
     provider: "ses",
+    provider_id: opts.providerId ?? null,
     region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
@@ -536,6 +543,85 @@ export function addDomain(store: ProjectStore, name: string, region?: string) {
   return d;
 }
 
+// ---------- Providers ----------
+export const SES_PROVIDER_ID = "pv_7SesAcme01xY";
+export const SMTP_PROVIDER_ID = "pv_3SmtpRelay9Qw";
+
+function seedProviders(store: ProjectStore) {
+  store.providers.push(
+    {
+      id: SES_PROVIDER_ID,
+      name: "Amazon SES (eu-west-1)",
+      type: "ses",
+      region: "eu-west-1",
+      host: null,
+      port: null,
+      security: null,
+      helo: null,
+      credentials_set: true,
+      created_at: iso(T0 - 200 * DAY),
+      updated_at: iso(T0 - 30 * DAY),
+    },
+    {
+      id: SMTP_PROVIDER_ID,
+      name: "Local relay",
+      type: "smtp",
+      region: null,
+      host: "relay.example.net",
+      port: 587,
+      security: "starttls",
+      helo: "mail.acme.test",
+      credentials_set: true,
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - 12 * DAY),
+    },
+  );
+  store.providerCreds.set(SES_PROVIDER_ID, { access_key_id: "AKIAEXAMPLEMOCK", secret_access_key: "mock-secret" });
+  store.providerCreds.set(SMTP_PROVIDER_ID, { username: "relay-user", password: "mock-password" });
+}
+
+// ---------- Inbound sources ----------
+export const PUSH_SOURCE_ID = "src_7PushAcme01xY";
+export const IMAP_SOURCE_ID = "src_5ImapBox9Qw2";
+
+function seedInboundSources(store: ProjectStore) {
+  store.inboundSources.push(
+    {
+      id: PUSH_SOURCE_ID,
+      name: "Cloudflare Worker push",
+      type: "push",
+      domain_id: null,
+      enabled: true,
+      host: null,
+      port: null,
+      username: null,
+      credentials_set: false,
+      token_prefix: "ins_Ab3d",
+      cursor: "",
+      last_used_at: iso(T0 - 2 * HOUR),
+      created_at: iso(T0 - 90 * DAY),
+      updated_at: iso(T0 - 2 * HOUR),
+    },
+    {
+      id: IMAP_SOURCE_ID,
+      name: "Support mailbox",
+      type: "imap",
+      domain_id: null,
+      enabled: true,
+      host: "imap.example.net",
+      port: 993,
+      username: "support@acme.test",
+      credentials_set: true,
+      token_prefix: null,
+      cursor: "uid:4182",
+      last_used_at: iso(T0 - DAY),
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - DAY),
+    },
+  );
+  store.inboundSourceCreds.set(IMAP_SOURCE_ID, { password: "mock-mailbox-password" });
+}
+
 // ---------- API keys ----------
 function seedApiKeys(store: ProjectStore) {
   store.apiKeys.push(
@@ -544,6 +630,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Production sender",
       prefix: "hk_live_7Qm2",
       mode: "live",
+      
       scopes: ["send"],
       created_at: iso(T0 - 90 * DAY),
       last_used_at: iso(T0 - 4 * MIN),
@@ -554,6 +641,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Inbound pusher",
       prefix: "hk_live_Mx41",
       mode: "live",
+      
       scopes: ["inbound"],
       created_at: iso(T0 - 60 * DAY),
       last_used_at: iso(T0 - 2 * HOUR),
@@ -564,6 +652,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Legacy export reader",
       prefix: "hk_live_Zx8q",
       mode: "live",
+      
       scopes: ["read"],
       created_at: iso(T0 - 200 * DAY),
       last_used_at: iso(T0 - 96 * DAY),
@@ -574,6 +663,7 @@ function seedApiKeys(store: ProjectStore) {
       name: "Old worker",
       prefix: "hk_live_Qa52",
       mode: "live",
+      
       scopes: ["send", "read"],
       created_at: iso(T0 - 180 * DAY),
       last_used_at: iso(T0 - 40 * DAY),
@@ -895,6 +985,10 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    providers: [],
+    providerCreds: new Map(),
+    inboundSources: [],
+    inboundSourceCreds: new Map(),
     templates: [],
     suppressions: [],
     apiKeys: [],
@@ -909,7 +1003,9 @@ function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
-  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
+  seedProviders(s);
+  seedInboundSources(s);
+  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
