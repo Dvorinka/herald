@@ -95,7 +95,11 @@ Configure with `systemctl edit herald` overrides rather than editing the
 shipped unit, so upgrades stay clean. TLS termination follows the same
 rule as everywhere else: herald listens on plain HTTP on `HERALD_ADDR`
 (default `:8080`, bound to loopback in the shipped unit) behind your
-reverse proxy of choice (Caddy, nginx, …).
+reverse proxy of choice (Caddy, nginx, …). Herald ignores forwarded-client
+headers by default so callers cannot spoof the IP used by login throttling;
+when the reverse proxy is the only way traffic reaches herald, set
+`HERALD_TRUSTED_PROXIES` to its exact IP or CIDR (for example `127.0.0.1`
+on the same VM) so the real client IP is used instead.
 
 ## Upgrades and rollback
 

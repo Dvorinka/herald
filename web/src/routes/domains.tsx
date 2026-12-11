@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
-import { Navigate, useNavigate, useParams } from "react-router";
+import { Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
@@ -174,14 +174,24 @@ export default function Domains() {
   const navigate = useNavigate();
   const domains = useDomains();
   const records = useDomainRecords(id);
+  const [params, setParams] = useSearchParams();
+  const q = (params.get("q") ?? "").toLowerCase();
   const list = domains.data?.data ?? [];
+  const shown = q ? list.filter((d) => d.name.toLowerCase().includes(q)) : list;
   const setup = () => void navigate(`/p/${project}/setup`);
 
   if (domains.isError) return <ErrorState error={domains.error} retry={() => void domains.refetch()} />;
   if (!domains.data) return <Loading rows={4} />;
-  if (!id && list.length > 0) {
+  if (q && shown.length === 0 && !id) {
+    return (
+      <Empty title="No domains match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
+        Nothing matching “{params.get("q")}”. Widen the filter to see every domain in this project.
+      </Empty>
+    );
+  }
+  if (!id && shown.length > 0) {
     // Open the domain that needs attention first.
-    const first = list.find((d) => d.status !== "verified") ?? list[0];
+    const first = shown.find((d) => d.status !== "verified") ?? shown[0];
     if (first) return <Navigate to={first.id} replace />;
   }
   // The verify call keeps the list fresh; the records response carries the newest copy.
@@ -197,7 +207,7 @@ export default function Domains() {
       ) : (
         <>
           <nav className="switcher" aria-label="Domains">
-            {list.map((x) => (
+            {shown.map((x) => (
               <button key={x.id} type="button" className="chip" aria-pressed={x.id === id} onClick={() => void navigate(`/p/${project}/domains/${x.id}`, { replace: true })} data-testid="domain-chip">
                 <Mark status={x.status} label="" />
                 {x.name}

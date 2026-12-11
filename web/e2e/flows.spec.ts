@@ -26,6 +26,23 @@ test("density toggle swaps the row height and persists across a reload", async (
   await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
   await page.getByTestId("density-toggle").click();
   await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+test("create an API key, store it once, then revoke it", async ({ page }) => {
+  const name = `E2E sender ${Date.now().toString(36)}`;
+  await page.goto(`${P}/api-keys`);
+  await page.getByTestId("open-create-key").click();
+  await page.getByTestId("key-name").fill(name);
+  await page.getByTestId("scope-read").check();
+  await page.getByTestId("create-key-submit").click();
+  await expect(page.getByTestId("created-key-value")).toContainText("hk_live_");
+  await expect(page.getByTestId("done-create-key")).toBeDisabled();
+  await page.getByTestId("stored-key").check();
+  await page.getByTestId("done-create-key").click();
+  const row = page.getByTestId("api-key-row").filter({ hasText: name });
+  await expect(row).toContainText("send");
+  await expect(row).toContainText("read");
+  await row.getByRole("button", { name: "Revoke" }).click();
+  await page.getByTestId("confirm-revoke-key").click();
+  await expect(row).toContainText("Revoked");
 });
 
 test("an empty project shows the setup checklist, a set-up one does not", async ({ page }) => {
@@ -48,6 +65,37 @@ test("the palette opens an id", async ({ page }) => {
   await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
 });
 
+test("the palette searches emails and suppressions by address", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("jordan.lee@example.com");
+  const email = page.getByTestId("palette-email").filter({ hasText: "INV-2026-0142" }).first();
+  await expect(email).toBeVisible();
+  await expect(page.getByTestId("palette-suppression").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await email.click();
+  await expect(page).toHaveURL(`${P}/emails/em_2xK9fQ7mRw4k`);
+});
+
+test("the palette resolves an RFC 5322 Message-ID to inbound", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("<in_5tg8wq2nhk3c@mail.example.net>");
+  const hit = page.getByTestId("palette-inbound").first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+});
+
+test("the palette finds a domain by name", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await page.getByPlaceholder("Search emails, open an id, or type a command").fill("news.acme.test");
+  const hit = page.getByTestId("palette-domain").filter({ hasText: "news.acme.test" }).first();
+  await expect(hit).toBeVisible();
+  await hit.click();
+  await expect(page).toHaveURL(/\/domains\/dom_/);
+});
+
 test("the raw message is byte-identical to what was stored", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await page.getByTestId("tab-raw").click();
@@ -56,6 +104,23 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
   const download = page.waitForEvent("download");
   await page.getByTestId("download-eml").click();
   expect((await download).suggestedFilename()).toBe("in_5Tg8wQ2nHk3c.eml");
+});
+
+test("the raw viewer wraps and jumps to a line, and the aside lists all fields", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.getByText("utf-8").first()).toBeVisible();
+  await page.getByTestId("inbound-all-fields").click();
+  await expect(page.getByText("Envelope recipients")).toBeVisible();
+  await expect(page.getByText("push", { exact: true })).toBeVisible();
+  await expect(page.getByText("Billing app")).toBeVisible();
+  await expect(page.getByText("Pusher IP")).toBeVisible();
+  await expect(page.getByText("192.0.2.24")).toBeVisible();
+  await page.getByTestId("tab-raw").click();
+  await page.getByTestId("raw-wrap").click();
+  await expect(page.getByTestId("raw-wrap")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("raw-goto-input").fill("5");
+  await page.getByTestId("raw-goto").click();
+  await expect(page.locator("#raw-line-5 .hl")).toContainText("Authentication-Results");
 });
 
 test("reprocessing malformed bytes says it still fails", async ({ page }) => {

@@ -52,6 +52,10 @@ export async function unwrap<T, E>(
     throw new ApiError(0, "network_error", e instanceof Error ? e.message : "The request did not reach herald.");
   }
   const { data, error, response } = res;
+  if (response.status === 204 && error === undefined && data === undefined) {
+    // SAFETY: openapi-fetch represents a successful no-content response as undefined; 204 callers use void.
+    return undefined as T;
+  }
   if (error !== undefined || data === undefined) {
     const rid = response.headers.get("x-request-id") ?? undefined;
     if (isErrorBody(error)) {
