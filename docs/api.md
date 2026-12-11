@@ -7,9 +7,35 @@ errors as `{ "error": { "code": "...", "message": "..." } }` · all timestamps
 RFC 3339.
 
 The machine-readable contract is [`api/openapi.yaml`](../api/openapi.yaml)
-(OpenAPI 3.1). It also carries the endpoints the dashboard needs beyond v0.1;
+(OpenAPI 3.1). A running herald serves the same contract unauthenticated at
+`/openapi.json`. It also carries the endpoints the dashboard needs beyond v0.1;
 each operation says which with `x-herald-since: v0.1` or `proposed`. The
 dashboard's TypeScript client is generated from it, never written by hand.
+
+## Dashboard sessions (proposed v0.2; not implemented yet)
+
+The draft session contract in `api/openapi.yaml` has three operations:
+`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
+Bootstrap is the only user-creating call that can run without a session, and
+only while the instance has no users. A fresh instance with no projects needs no
+credential. When a v0.1 deployment already has a project, the call must carry
+that project's admin API key as `Authorization: Bearer hk_...`; the first user
+then becomes its owner. That keeps a public upgrade deployment from handing the
+existing project to whoever reaches the setup form first. On an instance with
+no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
+ordinary `401 unauthorized`, so the first-run UI knows to offer account
+creation instead of login.
+
+Successful bootstrap and login responses return the `GET /v1/me` shape and set
+two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
+(`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
+read it). Both are `Secure` when herald is served over HTTPS. A
+mutating session-authenticated call sends the CSRF cookie's value back in the
+`X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
+token bound to that session. Passwords are stored only as Argon2id hashes. The
+login request already reserves `totp_code` for accounts with TOTP enabled;
+TOTP enrollment and invite-management operations are separate proposed v0.2
+slices.
 
 ## Outbound
 
@@ -50,6 +76,31 @@ and empty `cc`, `bcc`, `headers` or `tags` are equivalent; empty `html`, `text`
 or `reply_to` is the same as omitted. Repeating that payload returns the
 original email id and its current status; no duplicate is created. A changed
 effective payload returns `409 idempotency_conflict`.
+
+### `POST /v1/emails/batch`
+
+Up to 100 emails in one transaction, each item following the single-send
+rules above:
+
+```json
+{
+  "emails": [
+    { "from": "…", "to": ["…"], "subject": "…", "text": "…", "idempotency_key": "…" },
+    { "from": "…", "to": ["…"], "subject": "…", "html": "…" }
+  ]
+}
+```
+
+`202 Accepted` → `{ "data": [ … ] }` with one result per requested email, in
+request order. A created (or idempotent-duplicate) item is
+`{ "id": "em_…", "status": "queued" }`; a fully suppressed item reports
+status `suppressed`, exactly as in single sends. A rejected item is
+`{ "error": { "code": "…", "message": "…" } }` carrying the single-send
+error code (`invalid_subject`, `idempotency_conflict`, …) and never blocks
+its neighbours: valid items commit, invalid ones create nothing. Per-item
+idempotency uses the item's `idempotency_key` field with the same
+canonical-payload comparison as the header. An empty batch or one with more
+than 100 items is rejected wholesale with `400 invalid_request`.
 
 ### `GET /v1/emails/:id`
 
@@ -210,6 +261,54 @@ passes every scope check and is required for key management.
   `404`. The key making the request cannot revoke itself
   (`400 cannot_revoke_current_key`). Requires `admin`.
 
+## Resend compatibility (proposed v0.2)
+
+`/resend/*` is a translation surface, not herald's native API. It accepts
+Resend's public request and response shapes so an existing Resend
+integration migrates by changing only the base URL and the key — herald
+`hk_` keys go in `Authorization: Bearer` exactly like `re_` keys do on
+Resend. Dashboard sessions are not accepted here.
+
+Covered: `POST /resend/emails`, `GET /resend/emails`,
+`GET /resend/emails/:email_id`, `POST /resend/emails/batch` (≤100),
+`GET`/`POST /resend/domains`, `GET`/`DELETE /resend/domains/:domain_id`,
+`POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
+`/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
+receiving/inbox endpoints, templates, contacts, segments, broadcasts,
+automations, metrics, OAuth — is out of scope and returns `404`.
+
+Differences an integrator should know:
+
+- Errors use Resend's shape `{ "statusCode", "name", "message" }`; `name`
+  is herald's stable error code (`not_found`, `unsupported_option`, …),
+  not Resend's error names.
+- `POST /resend/emails` answers `200 { "id" }` like Resend, not herald's
+  `202`. `Idempotency-Key` keeps herald's canonical-payload semantics.
+- List pagination matches Resend exactly: `after` takes the `id` of the
+  last item (herald's cursor is the same value), `has_more` mirrors
+  `next_cursor`, and `before` returns `400 unsupported_option` — herald
+  pages forward only.
+- Fields herald cannot honor are rejected `422 unsupported_option` rather
+  than silently ignored: `template`, `attachments`, `topic_id`, multi-value
+  `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
+  `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
+  `capabilities.receiving`), `domain_id` on key creation, and `before` on
+  the paginated email list.
+- `tags` travel as Resend's `[{name, value}]` array and map onto herald's
+  `key=value` tag map. `last_event` maps herald statuses onto Resend's
+  event names (`delayed` → `delivery_delayed`, `sending` → `queued`;
+  `clicked`/`opened` never occur without tracking).
+- Domain `records` follow Resend's record shape with one herald
+  extension: `record: "DMARC"`, since Resend has no DMARC record type.
+  `capabilities.receiving` is always `disabled` — herald inbound is not
+  bound to domain verification in v0.2.
+- Timestamps are RFC 3339 (herald's convention), not Resend's
+  `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
+  SDKs.
+- `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
+  `permission: sending_access` maps to the `send` scope only;
+  `full_access` maps to all four scopes.
+
 ## Provider feedback
 
 Delivery status comes back two ways, both landing on the same
@@ -240,6 +339,7 @@ Suppression follows ROADMAP §4.7: complaints and hard bounces suppress the
 address immediately; a `block`-class bounce (policy rejections, provider
 suppression lists) suppresses too; soft bounces suppress after
 `HERALD_SOFT_BOUNCE_THRESHOLD` (default 3) inside 7 days.
+
 
 ## Open questions (resolve during v0.1)
 
