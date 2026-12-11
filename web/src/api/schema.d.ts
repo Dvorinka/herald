@@ -1041,6 +1041,8 @@ export interface components {
             /** @description Resolved template version used for this email */
             template_version?: number | null;
             variables?: components["schemas"]["TemplateVariables"];
+            /** @description Attachment metadata (content is never returned). */
+            attachments?: components["schemas"]["AttachmentInfo"][];
             bounce?: components["schemas"]["Bounce"] | null;
         };
         Bounce: {
@@ -1648,6 +1650,23 @@ export interface components {
             /** @enum {boolean} */
             deleted: true;
         };
+        SendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes
+             */
+            content: string;
+        };
+        AttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
         /** @description Flat string values for `{{variable}}` placeholders. Names match `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in the subject and text body both forms insert the raw value. There are no loops, conditionals or nested lookups. */
         TemplateVariables: {
             [key: string]: string;
@@ -1722,6 +1741,8 @@ export interface components {
             headers?: components["schemas"]["Headers"];
             tags?: components["schemas"]["Tags"];
             variables?: components["schemas"]["TemplateVariables"];
+            /** @description Base64 attachments. Each decodes to at most 5 MiB; the decoded total is at most 10 MiB. */
+            attachments?: components["schemas"]["SendAttachment"][];
             version?: number;
         };
     };

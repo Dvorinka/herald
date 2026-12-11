@@ -81,9 +81,20 @@ slices.
   "reply_to": "faktury@invico.org",
   "headers": { "In-Reply-To": "<...>" },
   "tags": { "invoice": "INV-2026-014" },
-  "scheduled_at": null
+  "scheduled_at": null,
+  "attachments": [
+    { "filename": "invoice.pdf", "content_type": "application/pdf", "content": "<base64>" }
+  ]
 }
 ```
+
+Attachments: at most 10 per email, each decoding from base64 to at most
+5 MiB and 10 MiB in total (`content_type` defaults to
+`application/octet-stream`). `filename` must be a bare printable-ASCII name
+(no path separators). Bytes are stored with the email row and sent as MIME
+parts through the configured provider. `GET /v1/emails/:id` returns
+attachment metadata (`filename`, `content_type`, `size_bytes`) only, never
+the content. URL-fetched attachments are not supported.
 
 `202 Accepted` → `{ "id": "em_...", "status": "queued" }`
 

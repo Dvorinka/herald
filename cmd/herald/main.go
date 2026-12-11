@@ -50,10 +50,12 @@ const usage = `usage:
   herald worker                   run only the background workers
   herald migrate up|down|status   manage the database schema
   herald init <slug> [name]       create the first project and print its API key once
-  herald version                  print the binary version
   herald config check             validate env config (no database needed)
   herald send --from A --to B --subject S --text T   queue one email via the API
-  herald events tail [--subject ID] [--once]         follow the event log`
+  herald events tail [--subject ID] [--once]         follow the event log
+  herald keys list|create --name N --scopes S|revoke ID   manage API keys
+  herald replay <delivery-id>       re-queue a webhook delivery
+  herald version                  print the binary version`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -84,6 +86,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return sendCLI(ctx, args[1:], getenv, stdout, nil)
 	case "events":
 		return eventsTail(ctx, args[1:], getenv, stdout, nil)
+	case "keys":
+		return keysCLI(ctx, args[1:], getenv, stdout, nil)
+	case "replay":
+		return replayCLI(ctx, args[1:], getenv, stdout, nil)
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {
