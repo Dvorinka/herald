@@ -1176,10 +1176,44 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/v1/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's retention windows
+         * @description Requires the `admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep.
+         */
+        get: operations["getRetentionSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's retention windows
+         * @description Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+         */
+        patch: operations["updateRetentionSettings"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        RetentionSettings: {
+            /** @description Days to keep raw inbound MIME before the sweeper nulls it */
+            inbound_days: number;
+            /** @description Days to keep outbound html/text bodies before the sweeper nulls them */
+            outbound_days: number;
+        };
+        RetentionSettingsUpdate: {
+            inbound_days?: number;
+            outbound_days?: number;
+        };
         Error: {
             error: {
                 /**
@@ -3239,6 +3273,15 @@ export interface operations {
                     "message/rfc822": string;
                 };
             };
+            /** @description Raw body removed by the retention sweeper (`raw_expired`); metadata is kept */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             default: components["responses"]["Error"];
         };
     };
@@ -4712,6 +4755,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
                 };
             };
             default: components["responses"]["Error"];

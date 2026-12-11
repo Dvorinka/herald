@@ -746,3 +746,7 @@ shown once), rename, open, and delete with the protections below.
 - Attachments: `attachments: [{ "filename", "content_type", "content_base64" | "url" }]`
   — decide before first implementation pass
 - Rate limits / quotas: single-tenant first — env-configured limits only
+
+## Retention settings
+
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
