@@ -12,6 +12,7 @@ const Inbound = lazy(() => import("@/routes/inbound"));
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
+const Settings = lazy(() => import("@/routes/settings"));
 const Setup = lazy(() => import("@/routes/setup"));
 
 /** "/" opens the first project the user can see. */
@@ -65,6 +66,7 @@ export const router = createBrowserRouter([
           { path: "domains/:id", element: <Domains /> },
           { path: "webhooks", element: <Webhooks /> },
           { path: "webhooks/:id", element: <Webhooks /> },
+          { path: "settings", element: <Settings /> },
           { path: "*", element: <NotFound /> },
         ],
       },

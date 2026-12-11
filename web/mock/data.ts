@@ -46,6 +46,7 @@ export interface ProjectStore {
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
+  retention: S["RetentionSettings"];
 }
 
 export const me: S["Me"] = {
@@ -457,6 +458,9 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
   store.domains.push(d);
   store.records.set(d.id, recs);
   recount(d, recs);
+  const evType: S["EventType"] = d.status === "verified" ? "domain.verified" : "domain.failed";
+  const evDetail = d.status === "verified" ? "The required DNS records were found" : "The required DNS records were not all found";
+  store.events.set(d.id, [{ id: newId("ev_"), type: evType, subject_id: d.id, created_at: iso(created + 60_000), detail: evDetail, response: null }]);
   return d;
 }
 
@@ -605,6 +609,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
+    retention: { inbound_days: 90, outbound_days: 30 },
   };
 }
 

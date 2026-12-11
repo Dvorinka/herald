@@ -1110,6 +1110,8 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`) */
+                type?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

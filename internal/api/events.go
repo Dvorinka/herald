@@ -26,7 +26,7 @@ func eventJSON(e store.Event) gin.H {
 }
 
 func (h *handlers) listEvents(c *gin.Context) {
-	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("cursor"), pageLimit(c))
+	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

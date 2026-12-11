@@ -1,4 +1,4 @@
-import { Globe, Inbox, LayoutDashboard, Send, Webhook, type LucideIcon } from "lucide-react";
+import { Globe, Inbox, LayoutDashboard, Send, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -21,7 +21,13 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   { label: "Deliverability", items: [{ key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" }] },
-  { label: "Developers", items: [{ key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" }] },
+  {
+    label: "Developers",
+    items: [
+      { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
+      { key: "settings", label: "Settings", path: "settings", icon: SettingsIcon, hotkey: "s" },
+    ],
+  },
 ];
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);

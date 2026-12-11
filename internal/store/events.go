@@ -142,8 +142,10 @@ func scanEvent(row pgx.Row) (Event, error) {
 	return e, nil
 }
 
-// ListEvents pages newest first, or oldest first when subjectID is set.
-func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, cursor string, limit int) ([]Event, string, error) {
+// ListEvents pages newest first, or oldest first when subjectID is set. A
+// typ of "prefix.*" matches every type under the prefix (the webhook filter
+// shape); any other typ matches exactly.
+func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, cursor string, limit int) ([]Event, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -152,6 +154,15 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, cursor str
 	if subjectID != "" {
 		args = append(args, subjectID)
 		where += fmt.Sprintf(" AND subject_id = $%d", len(args))
+	}
+	if typ != "" {
+		if strings.HasSuffix(typ, ".*") {
+			args = append(args, strings.TrimSuffix(typ, "*"))
+			where += fmt.Sprintf(" AND starts_with(type, $%d)", len(args))
+		} else {
+			args = append(args, typ)
+			where += fmt.Sprintf(" AND type = $%d", len(args))
+		}
 	}
 	asc := subjectID != ""
 	if cursor != "" {

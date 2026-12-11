@@ -291,9 +291,33 @@ const routes: Route[] = [
   ["GET", /^\/v1\/events$/, (_m, req, url) => {
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
-    const email = s.emails.find((e) => e.id === subject);
-    if (email) settle(s, email);
-    return [200, page(s.events.get(subject) ?? [], url)];
+    const type = url.searchParams.get("type") ?? "";
+    const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
+    if (subject) {
+      const email = s.emails.find((e) => e.id === subject);
+      if (email) settle(s, email);
+      return [200, page((s.events.get(subject) ?? []).filter((e) => matchType(e.type)), url)];
+    }
+    for (const e of s.emails) settle(s, e);
+    const all = [...s.events.values()].flat().filter((e) => matchType(e.type));
+    all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+    return [200, page(all, url)];
+  }],
+  ["GET", /^\/v1\/settings\/retention$/, (_m, req) => [200, storeFor(req).retention]],
+  ["PATCH", /^\/v1\/settings\/retention$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
+    const next = { ...s.retention };
+    for (const key of ["inbound_days", "outbound_days"] as const) {
+      const v = field(body, key);
+      if (v === undefined) continue;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v > 36500) throw new HttpError(400, "invalid_request", "Retention days must be between 0 and 36500.");
+      next[key] = v;
+    }
+    if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
+    s.retention = next;
+    return [200, s.retention];
   }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);

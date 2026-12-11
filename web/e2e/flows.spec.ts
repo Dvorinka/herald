@@ -77,3 +77,37 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await page.getByTestId("add-domain").click();
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
+
+test("settings: project info is read-only and the audit log filters by type", async ({ page }) => {
+  await page.goto(`${P}/settings`);
+  await expect(page.getByTestId("project-info")).toContainText("Acme Billing");
+  await expect(page.getByTestId("project-info")).toContainText("prj_1");
+  await expect(page.getByTestId("project-info")).toContainText("owner");
+  await page.getByRole("tab", { name: "Audit log" }).click();
+  const audit = page.getByTestId("audit-table");
+  await expect(audit).toBeVisible();
+  await expect(audit.locator("tbody tr").first()).toContainText(/(email|inbound|webhook|domain)\./);
+  await page.getByRole("button", { name: "Inbound", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
+  await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await page.getByRole("button", { name: "Domains", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("domain.");
+});
+
+test("settings: retention saves against the API and sticks", async ({ page }) => {
+  const NW = "/p/northwind/settings?tab=retention";
+  await page.goto(NW);
+  const inbound = page.getByTestId("retention-inbound");
+  const outbound = page.getByTestId("retention-outbound");
+  await expect(inbound).toHaveValue("90");
+  await expect(outbound).toHaveValue("30");
+  const save = page.getByTestId("retention-save");
+  await expect(save).toBeDisabled();
+  await outbound.fill("45");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Retention updated")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("retention-outbound")).toHaveValue("45");
+  await expect(inbound).toHaveValue("90");
+});
