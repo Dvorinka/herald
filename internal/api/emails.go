@@ -517,8 +517,27 @@ func nullable(s string) any {
 	return s
 }
 
+func (h *handlers) cancelEmail(c *gin.Context) {
+	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrNotCancellable) {
+		fail(c, http.StatusConflict, "email_not_cancellable", "Only a scheduled email can be canceled.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "cancel email", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not cancel the email. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
+}
+
 func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/emails", need(apikey.Send), h.sendEmail)
 	v1.GET("/emails", need(apikey.Read), h.listEmails)
 	v1.GET("/emails/:id", need(apikey.Read), h.getEmail)
+	v1.POST("/emails/:id/cancel", need(apikey.Send), h.cancelEmail)
 }

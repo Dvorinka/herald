@@ -399,6 +399,13 @@ rendering, so an idempotent replay returns the original email even if the
 template has since changed or been deleted.
 
 
+### `POST /v1/emails/:id/cancel`
+
+Cancels a still-`scheduled` email: `200` with `{ "id", "status": "canceled" }`
+and an `email.canceled` event. Any other status returns
+`409 email_not_cancellable`; an unknown or cross-project id returns
+`404 not_found`. Requires the `send` scope.
+
 ## Open questions (resolve during v0.1)
 
 - Batch send: single `to[]` covers most cases; dedicated `/v1/emails/batch`

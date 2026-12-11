@@ -444,6 +444,45 @@ type EmailFilter struct {
 
 // ListEmails pages newest first. Q is intentionally simple v0.1 search over
 // sender, subject, recipient and tag values; it is not a search engine.
+
+// CancelScheduledEmail moves a scheduled email to canceled in one transaction,
+// locking the row so a worker claim racing the cancel either wins first (then
+// this returns ErrNotCancellable) or sees canceled and never claims it.
+func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID string) (Email, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Email{}, err
+	}
+	defer tx.Rollback(ctx)
+	e, err := scanEmail(tx.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, emailID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, ErrNotFound
+	}
+	if err != nil {
+		return Email{}, err
+	}
+	if e.Status != "scheduled" {
+		return Email{}, ErrNotCancellable
+	}
+	if _, err := tx.Exec(ctx, `UPDATE emails SET status = 'canceled', updated_at = now() WHERE id = $1`, e.ID); err != nil {
+		return Email{}, err
+	}
+	ev, err := insertEventTx(ctx, tx, projectID, "email.canceled", "email", e.ID, map[string]any{"detail": "Canceled by the API before its scheduled time"})
+	if err != nil {
+		return Email{}, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, e.ID, ev.CreatedAt); err != nil {
+		return Email{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Email{}, err
+	}
+	e.Status = "canceled"
+	e.LastEventAt = &ev.CreatedAt
+	e.Recipients, err = s.emailRecipients(ctx, e.ID)
+	return e, err
+}
+
 func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
 	limit := filter.Limit
 	if limit <= 0 || limit > 200 {

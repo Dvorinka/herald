@@ -392,7 +392,7 @@ test, 14-day Invico run on the tagged release).
 - [ ] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
 - [ ] Multi-project management in API and UI
 - [ ] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
-- [ ] Scheduled sends (`scheduled_at`, cancel while scheduled)
+- [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [ ] Rate limits per API key and per project (token bucket in Postgres)
 - [ ] Retention settings + nightly sweeper per §4.8
 
@@ -674,6 +674,7 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `email.complained` | Provider feedback reports a spam complaint | v0.2 |
 | `email.failed` | Herald gave up (retries exhausted, rejected) | v0.1 |
 | `email.suppressed` | Recipient blocked by suppression | v0.1 |
+| `email.canceled` | Scheduled email canceled before send | v0.2 |
 | `email.opened` / `email.clicked` | Tracking enabled only | v0.3 |
 | `email.replied` | Inbound reply matched to this email | v0.4 |
 | `inbound.received` | Raw stored and processed | v0.1 |
