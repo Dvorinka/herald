@@ -9,6 +9,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,7 @@ import (
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/submission"
 	"github.com/Dvorinka/herald/internal/webhook"
 	"github.com/Dvorinka/herald/migrations"
 )
@@ -107,6 +109,9 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 		return err
 	}
 	st := store.New(pool)
+	if err := serveSubmission(ctx, cfg, log, st); err != nil {
+		return err
+	}
 	go outbox.NewWorker(st, provider, log, key).Run(ctx)
 	go webhook.NewDispatcher(st, log, key, webhookGuard).Run(ctx)
 	srv := &http.Server{
@@ -181,5 +186,44 @@ func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout 
 		return err
 	}
 	fmt.Fprintf(stdout, "Created project %s (%s).\n\nIts admin API key, shown this once. Store it now:\n\n  %s\n\n", p.Slug, p.ID, key)
+	return nil
+}
+
+// serveSubmission starts the opt-in SMTP submission listeners (587
+// STARTTLS and/or 465 implicit TLS) when their addresses are configured.
+// Both need the same certificate/key pair; neither starts without one.
+func serveSubmission(ctx context.Context, cfg config, log *slog.Logger, st *store.Store) error {
+	if cfg.submissionAddr == "" && cfg.submissionTLSAddr == "" {
+		return nil
+	}
+	if cfg.submissionCertFile == "" || cfg.submissionKeyFile == "" {
+		return errors.New("submission listeners need HERALD_SUBMISSION_TLS_CERT_FILE and HERALD_SUBMISSION_TLS_KEY_FILE")
+	}
+	cert, err := tls.LoadX509KeyPair(cfg.submissionCertFile, cfg.submissionKeyFile)
+	if err != nil {
+		return fmt.Errorf("submission tls: %w", err)
+	}
+	tlsCfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+	domain := cfg.submissionDomain
+	if domain == "" {
+		domain = "localhost"
+	}
+	for _, listen := range []struct {
+		addr        string
+		implicitTLS bool
+	}{
+		{cfg.submissionAddr, false},
+		{cfg.submissionTLSAddr, true},
+	} {
+		if listen.addr == "" {
+			continue
+		}
+		opts := submission.Options{Addr: listen.addr, Domain: domain, TLSConfig: tlsCfg, ImplicitTLS: listen.implicitTLS, MaxMessageBytes: cfg.inboundMaxBytes}
+		go func() {
+			if err := submission.Serve(ctx, st, log, opts); err != nil {
+				log.Error("smtp submission listener", "addr", listen.addr, "error", err)
+			}
+		}()
+	}
 	return nil
 }
