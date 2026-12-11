@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
 
-import { stores } from "../../mock/data";
+import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
 import { defaultProviderBody, retentionBody, retentionInvalid } from "./settings";
+import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
+import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 
 const acme = stores.get("acme-billing");
@@ -46,6 +48,74 @@ describe("verifyCopy", () => {
   it("says verified when nothing is outstanding", () => {
     const { d, records } = domain("mail.acme.test");
     expect(verifyCopy(d, records).title).toBe("mail.acme.test is verified");
+  });
+});
+
+describe("templates", () => {
+  it("lists variables in first-use order across subject, html and text", () => {
+    expect(templateVariableNames(["Hi {{name}}", "{{amount}} and {{ name }}", "{{{link}}} {{amount}}"])).toEqual(["name", "amount", "link"]);
+  });
+
+  it("escapes double braces in html, inserts triple braces and text parts raw", () => {
+    const out = renderTemplateParts(
+      { subject: "Hi {{name}}", html: "<p>{{name}} {{{html}}}</p>", text: "Hi {{name}} {{{html}}}" },
+      { name: "<Ada & Co>", html: "<b>raw</b>" },
+    );
+    expect(out.subject).toBe("Hi <Ada & Co>");
+    expect(out.html).toBe("<p>&lt;Ada &amp; Co&gt; <b>raw</b></p>");
+    expect(out.text).toBe("Hi <Ada & Co> <b>raw</b>");
+    expect(out.variables).toEqual(["name", "html"]);
+  });
+
+  it("names every missing variable", () => {
+    try {
+      renderTemplateParts({ subject: "{{a}}", html: "{{b}} {{a}}", text: null }, { a: "1" });
+      throw new Error("render should have failed");
+    } catch (e) {
+      expect(e).toBeInstanceOf(MissingVariables);
+      expect(e).toMatchObject({ names: ["b"] });
+    }
+  });
+
+  it("rejects stray braces as malformed", () => {
+    expect(malformedTemplate(["total: {{ amount"])).toBe(true);
+    expect(malformedTemplate(["{{{unclosed}}"])).toBe(true);
+    expect(malformedTemplate(["{{ fine }} and {{{raw}}}"])).toBe(false);
+  });
+
+  it("seeds the invoice template at version 2 with its variables", () => {
+    const t = acme.templates.find((x) => x.name === "invoice-ready");
+    if (!t) throw new Error("invoice template missing");
+    expect(t.versions.map((v) => v.version)).toEqual([2, 1]);
+    expect(t.versions[0]?.variables).toEqual(["invoice", "amount_due", "due_date"]);
+    const cur = t.versions[0];
+    if (!cur) throw new Error("current version missing");
+    const out = renderTemplateParts(cur, { invoice: "INV-2026-0142", amount_due: "1,240.00 EUR", due_date: "20 December 2026" });
+    expect(out.subject).toBe("Your invoice INV-2026-0142 is ready");
+    expect(out.html).toContain("1,240.00 EUR");
+  });
+});
+
+describe("projects", () => {
+  it("accepts the API slug shape and refuses the rest", () => {
+    expect(slugValid("northwind")).toBe(true);
+    expect(slugValid("a")).toBe(true);
+    expect(slugValid("Acme")).toBe(false);
+    expect(slugValid("-acme")).toBe(false);
+    expect(slugValid("acme-")).toBe(false);
+    expect(slugValid("acme_shop")).toBe(false);
+    expect(slugValid("")).toBe(false);
+  });
+  it("blocks deleting the current project and the last one", () => {
+    expect(deleteBlock("acme-billing", "acme-billing", 3)).toContain("project you are in");
+    expect(deleteBlock("northwind", "acme-billing", 1)).toContain("last project");
+    expect(deleteBlock("northwind", "acme-billing", 2)).toBeNull();
+  });
+  it("requires typing the exact project name to delete it (ui.md 2.7)", () => {
+    expect(confirmMatches("Temp Company", "Temp Company")).toBe(true);
+    expect(confirmMatches("temp company", "Temp Company")).toBe(false);
+    expect(confirmMatches("Temp Company ", "Temp Company")).toBe(false);
+    expect(confirmMatches("", "Temp Company")).toBe(false);
   });
 });
 

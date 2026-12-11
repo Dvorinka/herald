@@ -87,7 +87,7 @@ func TestDomainProviderRowDeliversWithItsOwnCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key).ProcessOnce(ctx)
+	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -172,7 +172,7 @@ func TestProjectDefaultProviderDeliversWhenDomainSelectsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key).ProcessOnce(ctx)
+	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -221,7 +221,7 @@ func TestNoProviderConfiguredFailsTheEmail(t *testing.T) {
 	}
 	// A worker with no instance provider and no domain selection still
 	// claims the row, then fails it permanently instead of looping.
-	processed, err := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}).ProcessOnce(ctx)
+	processed, err := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}

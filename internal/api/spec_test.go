@@ -9,9 +9,10 @@ import (
 	"github.com/goccy/go-yaml"
 )
 
-// Every /v1 route must be an operation in api/openapi.yaml: the spec is the
-// contract the dashboard and SDKs are generated from, so the server never
-// grows a route the contract lacks. Change the spec first.
+// Every /v1 and /resend route must be an operation in api/openapi.yaml: the
+// spec is the contract the dashboard, SDKs and Resend migrations are
+// generated from, so the server never grows a route the contract lacks.
+// Change the spec first.
 func TestRoutesAreInTheSpec(t *testing.T) {
 	raw, err := os.ReadFile("../../api/openapi.yaml")
 	if err != nil {
@@ -29,7 +30,7 @@ func TestRoutesAreInTheSpec(t *testing.T) {
 
 	param := regexp.MustCompile(`:([A-Za-z_]+)`)
 	for _, rt := range New(deps(nil)).Routes() {
-		if !strings.HasPrefix(rt.Path, "/v1/") {
+		if !strings.HasPrefix(rt.Path, "/v1/") && !strings.HasPrefix(rt.Path, "/resend/") && !strings.HasPrefix(rt.Path, "/feedback/") {
 			continue
 		}
 		path := param.ReplaceAllString(rt.Path, "{$1}")

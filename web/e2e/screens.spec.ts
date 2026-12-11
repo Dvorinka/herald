@@ -8,10 +8,13 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["inbound", `${P}/inbound`, "inbound-table"],
   ["inbound message", `${P}/inbound/in_5Tg8wQ2nHk3c`, "notice"],
   ["domains", `${P}/domains`, "verify"],
+  ["api keys", `${P}/api-keys`, "api-keys-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["settings", `${P}/settings`, "project-info"],
+  ["projects", `${P}/projects`, "projects-list"],
+  ["templates", `${P}/templates`, "template-editor"],
   ["setup", `${P}/setup`, "setup"],
-  ["empty project", "/p/northwind/overview", "attn-setup"],
+  ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];
 
 function watchErrors(page: Page) {

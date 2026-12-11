@@ -1,7 +1,22 @@
+import { execFileSync } from "node:child_process";
 import { defineConfig, devices } from "@playwright/test";
 
-const PORT = 4317;
-const SITE_PORT = 4318;
+// Self-hosted CI runners can share host networking, so fixed ports collide
+// between concurrent jobs. Pick free ports once in the main process; workers
+// re-evaluate this file but inherit the env, so they see the same ports.
+// HERALD_E2E_PORT / HERALD_E2E_SITE_PORT pin them when needed.
+function freePort(): string {
+  return execFileSync(process.execPath, [
+    "-e",
+    "const s=require('net').createServer();s.listen(0,'127.0.0.1',()=>{process.stdout.write(String(s.address().port));s.close()})",
+  ]).toString();
+}
+process.env["HERALD_E2E_PORT"] ??= freePort();
+while (!process.env["HERALD_E2E_SITE_PORT"] || process.env["HERALD_E2E_SITE_PORT"] === process.env["HERALD_E2E_PORT"]) {
+  process.env["HERALD_E2E_SITE_PORT"] = freePort();
+}
+const PORT = Number(process.env["HERALD_E2E_PORT"]);
+const SITE_PORT = Number(process.env["HERALD_E2E_SITE_PORT"]);
 
 // The dashboard runs against its production build, served by `vite preview`
 // with the dev mock answering /v1 (HERALD_MOCK=1). The landing page runs
