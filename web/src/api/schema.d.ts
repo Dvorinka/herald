@@ -1779,6 +1779,11 @@ export interface components {
                 topic_id: string;
                 status: components["schemas"]["SubscriptionStatus"];
             };
+            /** @description The contact has at least one event of this type: directly on the contact (app events), or on an email sent to this address (for example `email.opened`). Bot-flagged opens and clicks do not count. `within_days` bounds recency when given. */
+            event?: {
+                type: string;
+                within_days?: number;
+            };
         };
         Segment: {
             id: string;

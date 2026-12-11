@@ -2962,6 +2962,17 @@ components:
           properties:
             topic_id: { type: string }
             status: { $ref: "#/components/schemas/SubscriptionStatus" }
+        event:
+          type: object
+          required: [type]
+          description: >-
+            The contact has at least one event of this type: directly on
+            the contact (app events), or on an email sent to this address
+            (for example `email.opened`). Bot-flagged opens and clicks do
+            not count. `within_days` bounds recency when given.
+          properties:
+            type: { type: string, maxLength: 100 }
+            within_days: { type: integer, minimum: 1, maximum: 3650 }
 
     Segment:
       type: object
