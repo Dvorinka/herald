@@ -408,7 +408,7 @@ test, 14-day Invico run on the tagged release).
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
 - [x] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
 - [x] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
-- [ ] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
+- [x] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
 
 **Packaging**
 - [x] Multi-arch container image (amd64, arm64) on GHCR, signed
