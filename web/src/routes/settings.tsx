@@ -3,7 +3,7 @@ import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useAuditEvents, useMe, useRetentionSettings, useUpdateRetentionSettings } from "@/api/queries";
+import { useAuditEvents, useMe, useProjectRateLimits, useRetentionSettings, useSetProjectRateLimits, useUpdateRetentionSettings } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { actorLabel } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
@@ -13,8 +13,9 @@ import { formatRelative } from "@/lib/format";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
-type Tab = "project" | "retention" | "audit";
+type Tab = "project" | "retention" | "rate-limits" | "audit";
 type Retention = Schemas["RetentionSettings"];
+type RateLimits = Schemas["ProjectRateLimits"];
 
 const days = (s: string): number | null => {
   if (!/^\d+$/.test(s.trim())) return null;
@@ -35,6 +36,31 @@ export function retentionBody(cur: Retention, inbound: string, outbound: string)
 
 export function retentionInvalid(inbound: string, outbound: string): boolean {
   return days(inbound) === null || days(outbound) === null;
+}
+
+/** One override field: empty is null (the instance default), digits are the value, anything else is invalid (undefined). */
+const rateValue = (s: string): number | null | undefined => {
+  const v = s.trim();
+  if (v === "") return null;
+  if (!/^\d+$/.test(v)) return undefined;
+  const n = Number(v);
+  return Number.isSafeInteger(n) ? n : undefined;
+};
+
+/** The full-replace PUT body (both fields, explicit nulls), or null when a field is invalid. */
+export function rateLimitBody(key: string, project: string): Schemas["ProjectRateLimitsUpdate"] | null {
+  const k = rateValue(key);
+  const p = rateValue(project);
+  if (k === undefined || p === undefined) return null;
+  return { key_per_minute: k, project_per_minute: p };
+}
+
+export function rateLimitInvalid(key: string, project: string): boolean {
+  return rateValue(key) === undefined || rateValue(project) === undefined;
+}
+
+export function rateLimitsChanged(cur: RateLimits, body: Schemas["ProjectRateLimitsUpdate"]): boolean {
+  return body.key_per_minute !== cur.key_per_minute || body.project_per_minute !== cur.project_per_minute;
 }
 
 function ProjectTab() {
@@ -114,6 +140,70 @@ function RetentionForm({ cur }: { cur: Retention }) {
   );
 }
 
+function RateLimitsTab() {
+  const slug = useProject();
+  const q = useProjectRateLimits(slug);
+  if (q.isError) {
+    // GET /v1/projects/{slug}/rate-limits is admin-only; other roles see why there is no form.
+    if (q.error instanceof ApiError && q.error.status === 403) {
+      return (
+        <p className="sub" data-testid="rate-limits-admin-only">
+          Only project admins can see or change the rate limits.
+        </p>
+      );
+    }
+    return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  }
+  if (!q.data) return <Loading rows={3} />;
+  // key remounts the form when the saved values change, so drafts start from them.
+  return <RateLimitsForm key={`${q.data.key_per_minute ?? ""}/${q.data.project_per_minute ?? ""}`} slug={slug} cur={q.data} />;
+}
+
+function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
+  const save = useSetProjectRateLimits(slug);
+  const [key, setKey] = useState(cur.key_per_minute === null ? "" : String(cur.key_per_minute));
+  const [project, setProject] = useState(cur.project_per_minute === null ? "" : String(cur.project_per_minute));
+
+  const body = rateLimitBody(key, project);
+  const invalid = rateLimitInvalid(key, project);
+  const changed = body !== null && rateLimitsChanged(cur, body);
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!body || !changed || save.isPending) return;
+    save.mutate(body, {
+      onSuccess: () => toast.success("Rate limits updated"),
+      onError: (err) => toast.error("Not saved", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
+  };
+
+  return (
+    <form onSubmit={onSubmit} data-testid="rate-limits-form">
+      <p className="sub">
+        Requests per minute, over the instance defaults. Leave a field empty to use the instance default, enter <span className="mono">0</span> to
+        disable that bucket for this project. Takes effect on the next request; tokens already spent stay spent.
+      </p>
+      <div className="field">
+        <Label htmlFor="rate-limit-key">Per API key</Label>
+        <Input id="rate-limit-key" data-testid="rate-limit-key" type="number" min={0} step={1} inputMode="numeric" placeholder="Instance default" value={key} onChange={(e) => setKey(e.target.value)} />
+      </div>
+      <div className="field">
+        <Label htmlFor="rate-limit-project">Per project</Label>
+        <Input id="rate-limit-project" data-testid="rate-limit-project" type="number" min={0} step={1} inputMode="numeric" placeholder="Instance default" value={project} onChange={(e) => setProject(e.target.value)} />
+      </div>
+      {invalid && (
+        <p className="notice t-gules" role="alert">
+          <span className="text">Each override is empty (instance default) or a whole number of requests per minute from 0 up.</span>
+        </p>
+      )}
+      <div className="actions">
+        <Button type="submit" data-testid="rate-limits-save" disabled={!changed || save.isPending}>
+          {save.isPending ? "Saving…" : "Save rate limits"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 const AUDIT_FILTERS: { value: string; label: string }[] = [
   { value: "", label: "All events" },
   { value: "email.*", label: "Emails" },
@@ -181,16 +271,18 @@ function AuditTab() {
 export default function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "retention" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "retention" || raw === "rate-limits" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title="Settings"
         sub={tab === "retention"
           ? "How long herald keeps message bodies for this project."
-          : tab === "audit"
-            ? "Every event in this project, newest first."
-            : "This project, as the API sees it."}
+          : tab === "rate-limits"
+            ? "Per-project overrides over the instance rate-limit sizes."
+            : tab === "audit"
+              ? "Every event in this project, newest first."
+              : "This project, as the API sees it."}
         actions={tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
       />
       <Tabs
@@ -200,11 +292,13 @@ export default function Settings() {
         tabs={[
           { value: "project", label: "Project" },
           { value: "retention", label: "Retention" },
+          { value: "rate-limits", label: "Rate limits" },
           { value: "audit", label: "Audit log" },
         ]}
       />
       {tab === "project" && <ProjectTab />}
       {tab === "retention" && <RetentionTab />}
+      {tab === "rate-limits" && <RateLimitsTab />}
       {tab === "audit" && <AuditTab />}
     </div>
   );

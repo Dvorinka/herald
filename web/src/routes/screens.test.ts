@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
-import { retentionBody, retentionInvalid } from "./settings";
+import { rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
@@ -258,6 +258,25 @@ describe("retentionBody", () => {
     expect(retentionBody(cur, "", "30")).toBeNull();
     expect(retentionInvalid("90", "30")).toBe(false);
     expect(retentionInvalid("abc", "30")).toBe(true);
+  });
+});
+
+describe("rateLimitBody", () => {
+  const cur = { slug: "acme-billing", key_per_minute: 120, project_per_minute: null };
+  it("sends a full replace with explicit nulls for empty fields", () => {
+    expect(rateLimitBody("120", "")).toEqual({ key_per_minute: 120, project_per_minute: null });
+    expect(rateLimitBody("", "0")).toEqual({ key_per_minute: null, project_per_minute: 0 });
+    expect(rateLimitBody("600", "3000")).toEqual({ key_per_minute: 600, project_per_minute: 3000 });
+  });
+  it("is null when a field is not a whole non-negative count, and change detection compares both buckets", () => {
+    expect(rateLimitBody("-1", "")).toBeNull();
+    expect(rateLimitBody("1.5", "")).toBeNull();
+    expect(rateLimitBody("abc", "")).toBeNull();
+    expect(rateLimitInvalid("", "")).toBe(false);
+    expect(rateLimitInvalid("", "-1")).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: null })).toBe(false);
+    expect(rateLimitsChanged(cur, { key_per_minute: null, project_per_minute: null })).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: 0 })).toBe(true);
   });
 });
 
