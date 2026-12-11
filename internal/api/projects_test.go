@@ -99,3 +99,112 @@ func TestProjectLifecycle(t *testing.T) {
 		t.Fatalf("deleted project's key still works: %d", rec.Code)
 	}
 }
+
+func TestProjectDefaultProvider(t *testing.T) {
+	d := deps(testdb.New(t))
+	adminToken := projectAndKey(t, d)
+	r := New(d)
+	provider := createSMTPProvider(t, r, adminToken)
+
+	type projectBody struct {
+		Slug              string  `json:"slug"`
+		Name              string  `json:"name"`
+		DefaultProviderID *string `json:"default_provider_id"`
+	}
+	get := func() projectBody {
+		t.Helper()
+		rec := jsonRequest(t, r, "GET", "/v1/projects/acme", adminToken, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get project: %d %s", rec.Code, bodyForLog(rec))
+		}
+		var p projectBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := get(); p.DefaultProviderID != nil {
+		t.Fatalf("new project default = %v, want null", *p.DefaultProviderID)
+	}
+
+	// Set the default; the name is untouched.
+	rec := jsonRequest(t, r, "PATCH", "/v1/projects/acme", adminToken, map[string]any{
+		"default_provider_id": provider.ID,
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("set default: %d %s", rec.Code, bodyForLog(rec))
+	}
+	if p := get(); p.DefaultProviderID == nil || *p.DefaultProviderID != provider.ID || p.Name != "Acme" {
+		t.Fatalf("after set: %+v, want default %s and name Acme", p, provider.ID)
+	}
+
+	// A provider that is a project default cannot be deleted.
+	rec = jsonRequest(t, r, "DELETE", "/v1/providers/"+provider.ID, adminToken, nil, nil)
+	if rec.Code != http.StatusConflict || apiKeyErrorCode(t, rec) != "provider_in_use" {
+		t.Fatalf("delete default provider: %d %s", rec.Code, bodyForLog(rec))
+	}
+
+	// Unknown, empty and foreign ids are refused; a foreign provider is one
+	// owned by another project.
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", adminToken, map[string]any{
+		"default_provider_id": "pv_nope",
+	}, nil)
+	if rec.Code != http.StatusBadRequest || apiKeyErrorCode(t, rec) != "invalid_provider_id" {
+		t.Fatalf("unknown default: %d %s", rec.Code, bodyForLog(rec))
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", adminToken, map[string]any{
+		"default_provider_id": "",
+	}, nil)
+	if rec.Code != http.StatusBadRequest || apiKeyErrorCode(t, rec) != "invalid_provider_id" {
+		t.Fatalf("empty default: %d %s", rec.Code, bodyForLog(rec))
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/projects", adminToken, map[string]any{
+		"slug": "other-app", "name": "Other App",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create other project: %d %s", rec.Code, bodyForLog(rec))
+	}
+	var other struct {
+		APIKey struct {
+			Key string `json:"key"`
+		} `json:"api_key"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &other); err != nil {
+		t.Fatal(err)
+	}
+	foreign := createSMTPProvider(t, r, other.APIKey.Key)
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", adminToken, map[string]any{
+		"default_provider_id": foreign.ID,
+	}, nil)
+	if rec.Code != http.StatusBadRequest || apiKeyErrorCode(t, rec) != "invalid_provider_id" {
+		t.Fatalf("foreign default: %d %s", rec.Code, bodyForLog(rec))
+	}
+
+	// An empty patch updates nothing; a name-only patch keeps the default.
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", adminToken, map[string]any{}, nil)
+	if rec.Code != http.StatusBadRequest || apiKeyErrorCode(t, rec) != "invalid_request" {
+		t.Fatalf("empty patch: %d %s", rec.Code, bodyForLog(rec))
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", adminToken, map[string]any{"name": "Acme Two"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("rename: %d %s", rec.Code, bodyForLog(rec))
+	}
+	if p := get(); p.DefaultProviderID == nil || *p.DefaultProviderID != provider.ID || p.Name != "Acme Two" {
+		t.Fatalf("after rename: %+v, want default kept and name Acme Two", p)
+	}
+
+	// Explicit null clears the default; the provider can then be deleted.
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", adminToken, map[string]any{
+		"default_provider_id": nil,
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear default: %d %s", rec.Code, bodyForLog(rec))
+	}
+	if p := get(); p.DefaultProviderID != nil {
+		t.Fatalf("after clear: %+v, want null default", p)
+	}
+	rec = jsonRequest(t, r, "DELETE", "/v1/providers/"+provider.ID, adminToken, nil, nil)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("delete cleared provider: %d %s", rec.Code, bodyForLog(rec))
+	}
+}

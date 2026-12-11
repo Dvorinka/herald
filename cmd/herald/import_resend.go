@@ -28,7 +28,7 @@ type resendDomain struct {
 }
 
 type domainCreator interface {
-	CreateDomain(ctx context.Context, projectID, name string, provider, region *string, privateEncrypted []byte, publicKey *string) (store.Domain, error)
+	CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (store.Domain, error)
 }
 
 // fetchResendDomains reads the domain list from a Resend account API.
@@ -98,7 +98,7 @@ func importResendDomains(ctx context.Context, c domainCreator, projectID, provid
 			pub = &s
 		}
 		prov := provider
-		_, cerr := c.CreateDomain(ctx, projectID, name, &prov, nil, sealed, pub)
+		_, cerr := c.CreateDomain(ctx, projectID, name, &prov, nil, nil, sealed, pub)
 		if errors.Is(cerr, store.ErrExists) {
 			fmt.Fprintf(stdout, "skip %s: already exists\n", name)
 			skipped++

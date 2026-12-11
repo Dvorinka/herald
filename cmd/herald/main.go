@@ -144,7 +144,9 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
 		})
 	case "":
-		return nil, errors.New("HERALD_OUTBOUND_PROVIDER is not set; choose ses or smtp (see .env.example)")
+		// No instance default: every sending domain must select a
+		// provider row (see /v1/providers), or sends fail permanently.
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("HERALD_OUTBOUND_PROVIDER %q: use ses or smtp", cfg.provider)
 	}
@@ -255,6 +257,9 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	if err != nil {
 		return err
 	}
+	if b.provider == nil {
+		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
+	}
 	b.start(ctx, log)
 	log.Info("worker running", "jobs", "outbox + webhook dispatcher", "http", "disabled")
 	<-ctx.Done()
@@ -299,9 +304,15 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 			})
 		}()
 	}
+	providerName := ""
+	if b.provider != nil {
+		providerName = b.provider.Name()
+	} else {
+		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
+	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: b.provider.Name(), SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 2, TrustedProxies: cfg.trustedProxies}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

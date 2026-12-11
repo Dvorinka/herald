@@ -56,10 +56,13 @@ func (w *Worker) Run(ctx context.Context) {
 
 // ProcessOnce handles at most one due email. It reports whether one was claimed.
 func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
-	if w.provider == nil {
-		return false, nil
+	// The instance provider may be nil when every domain selects its own
+	// provider row; the claim label is then only a fallback default.
+	label := "none"
+	if w.provider != nil {
+		label = w.provider.Name()
 	}
-	e, claimed, err := w.store.ClaimEmail(ctx, w.provider.Name())
+	e, claimed, err := w.store.ClaimEmail(ctx, label)
 	if err != nil {
 		return false, err
 	}
@@ -98,20 +101,140 @@ func envelopeSender(from string) (string, string, error) {
 	return a.Address, strings.ToLower(a.Address[at+1:]), nil
 }
 
-func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte) ([]byte, error) {
-	if w.provider != nil && strings.EqualFold(w.provider.Name(), "ses") {
+// resolvedProvider is the transport one email will use, in ROADMAP §4.3
+// order: the sending domain's selected provider row, else the project's
+// default provider row, else the instance provider from the environment.
+type resolvedProvider struct {
+	provider provider.Provider
+	name     string
+	id       string
+	domain   *store.Domain
+}
+
+// errProviderUnusable marks configuration problems (no provider, unreadable
+// credentials, invalid stored config): the email fails permanently instead
+// of retrying. Database read failures are returned plain and the claimed
+// row becomes claimable again, as with other store errors in send.
+var errProviderUnusable = errors.New("provider unusable")
+
+func (w *Worker) resolve(ctx context.Context, e store.Email, senderDomain string) (resolvedProvider, error) {
+	var dom *store.Domain
+	if d, err := w.store.DomainByName(ctx, e.ProjectID, senderDomain); err == nil {
+		dom = &d
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return resolvedProvider{}, err
+	}
+	label := "none"
+	if dom != nil && dom.Provider != nil && *dom.Provider != "" {
+		label = *dom.Provider
+	}
+	if dom != nil && dom.ProviderID != nil {
+		row, err := w.store.GetProvider(ctx, e.ProjectID, *dom.ProviderID)
+		if errors.Is(err, store.ErrNotFound) {
+			return resolvedProvider{name: label, domain: dom}, fmt.Errorf("%w: the domain's provider no longer exists", errProviderUnusable)
+		}
+		if err != nil {
+			return resolvedProvider{}, fmt.Errorf("read domain provider: %w", err)
+		}
+		p, err := w.buildProvider(row)
+		if err != nil {
+			return resolvedProvider{name: row.Type, domain: dom}, err
+		}
+		return resolvedProvider{provider: p, name: row.Type, id: row.ID, domain: dom}, nil
+	}
+	// Step 3: the project's default provider row.
+	defaultID, err := w.store.ProjectDefaultProviderID(ctx, e.ProjectID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return resolvedProvider{}, fmt.Errorf("read project default provider: %w", err)
+	}
+	if defaultID != nil {
+		row, err := w.store.GetProvider(ctx, e.ProjectID, *defaultID)
+		if errors.Is(err, store.ErrNotFound) {
+			return resolvedProvider{name: label, domain: dom}, fmt.Errorf("%w: the project default provider no longer exists", errProviderUnusable)
+		}
+		if err != nil {
+			return resolvedProvider{}, fmt.Errorf("read project default provider: %w", err)
+		}
+		p, err := w.buildProvider(row)
+		if err != nil {
+			return resolvedProvider{name: row.Type, domain: dom}, err
+		}
+		return resolvedProvider{provider: p, name: row.Type, id: row.ID, domain: dom}, nil
+	}
+	if w.provider != nil {
+		return resolvedProvider{provider: w.provider, name: w.provider.Name(), domain: dom}, nil
+	}
+	return resolvedProvider{name: label, domain: dom}, fmt.Errorf("%w: no outbound provider is configured for this domain", errProviderUnusable)
+}
+
+func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
+	plain, err := secret.Open(w.secretKey, row.CredentialsEncrypted)
+	if err != nil {
+		return nil, fmt.Errorf("%w: provider credentials cannot be read with this instance key", errProviderUnusable)
+	}
+	creds, err := store.UnmarshalProviderCredentials(plain)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+	}
+	switch row.Type {
+	case "ses":
+		region := ""
+		if row.Region != nil {
+			region = *row.Region
+		}
+		p, err := provider.NewSES(region, creds.AccessKeyID, creds.SecretAccessKey)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	case "smtp":
+		host := ""
+		if row.Host != nil {
+			host = *row.Host
+		}
+		port := 587
+		if row.Port != nil {
+			port = *row.Port
+		}
+		security := "starttls"
+		if row.Security != nil && *row.Security != "" {
+			security = *row.Security
+		}
+		helo := "localhost"
+		if row.HELO != nil && *row.HELO != "" {
+			helo = *row.HELO
+		}
+		p, err := provider.NewSMTP("smtp", provider.SMTPConfig{
+			Host: host, Port: port, Username: creds.Username, Password: creds.Password, Security: security, HELO: helo,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	default:
+		return nil, fmt.Errorf("%w: unknown provider type %q", errProviderUnusable, row.Type)
+	}
+}
+
+func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, resolved resolvedProvider) ([]byte, error) {
+	// SES signs with Easy DKIM itself; herald never adds a second signature.
+	if strings.EqualFold(resolved.name, "ses") {
 		return raw, nil
 	}
-	_, domain, err := envelopeSender(e.Sender)
-	if err != nil {
-		return nil, err
-	}
-	d, err := w.store.DomainByName(ctx, e.ProjectID, domain)
-	if errors.Is(err, store.ErrNotFound) {
-		return raw, nil
-	}
-	if err != nil {
-		return nil, err
+	d := resolved.domain
+	if d == nil {
+		_, domain, err := envelopeSender(e.Sender)
+		if err != nil {
+			return nil, err
+		}
+		found, err := w.store.DomainByName(ctx, e.ProjectID, domain)
+		if errors.Is(err, store.ErrNotFound) {
+			return raw, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		d = &found
 	}
 	keyPEM, err := secret.Open(w.secretKey, d.DKIMPrivateEncrypted)
 	if err != nil {
@@ -147,7 +270,7 @@ func retryAt(attempts int) (time.Time, bool) {
 }
 
 func (w *Worker) send(ctx context.Context, e store.Email) error {
-	envelopeFrom, _, err := envelopeSender(e.Sender)
+	envelopeFrom, senderDomain, err := envelopeSender(e.Sender)
 	if err != nil {
 		return w.store.MarkEmailFailed(ctx, e.ID, "The From address is not valid RFC 5322.", "invalid_sender")
 	}
@@ -175,6 +298,13 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	if recipientCount == 0 {
 		return w.store.MarkEmailSuppressed(ctx, e.ID, "Every recipient is on the suppression list; the provider was never called")
 	}
+	resolved, err := w.resolve(ctx, e, senderDomain)
+	if err != nil {
+		if errors.Is(err, errProviderUnusable) {
+			return w.store.MarkEmailProviderFailed(ctx, e.ID, resolved.name, "No usable outbound provider is configured for this domain.", err.Error())
+		}
+		return err
+	}
 	if w.bounceDomain != "" && recipientCount == 1 {
 		recipient := ""
 		for _, rcpts := range [][]string{to, cc, bcc} {
@@ -184,40 +314,44 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		}
 		envelopeFrom = bounce.Address(w.secretKey, e.ProjectID, e.ID, recipient, w.bounceDomain)
 	}
-	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, map[string]any{
+	suppressionData := map[string]any{
 		"detail":   fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),
 		"attempt":  e.Attempts,
-		"provider": w.provider.Name(),
-	}); err != nil {
+		"provider": resolved.name,
+	}
+	if resolved.id != "" {
+		suppressionData["provider_id"] = resolved.id
+	}
+	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, suppressionData); err != nil {
 		return fmt.Errorf("record suppression check: %w", err)
 	}
 	raw, err := provider.BuildMIME(e, to, cc)
 	if err != nil {
 		return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")
 	}
-	raw, err = w.signIfDomain(ctx, e, raw)
+	raw, err = w.signIfDomain(ctx, e, raw, resolved)
 	if err != nil {
 		return w.store.MarkEmailFailed(ctx, e.ID, "The domain signing key could not be used.", "dkim_error")
 	}
-	providerID, err := w.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: raw})
+	providerID, err := resolved.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: raw})
 	if err == nil {
 		if providerID == "" {
-			providerID = w.provider.Name() + ":" + e.ID
+			providerID = resolved.name + ":" + e.ID
 		}
-		return w.store.MarkEmailSent(ctx, e.ID, w.provider.Name(), providerID, providerID)
+		return w.store.MarkEmailSent(ctx, e.ID, resolved.name, providerID, providerID)
 	}
 	if provider.IsTransient(err) {
 		if next, ok := retryAt(e.Attempts); ok {
-			return w.store.MarkEmailRetry(ctx, e.ID, w.provider.Name(), err.Error(), next)
+			return w.store.MarkEmailRetry(ctx, e.ID, resolved.name, err.Error(), next)
 		}
-		return w.store.MarkEmailProviderFailed(ctx, e.ID, w.provider.Name(), "The provider could not be reached after every retry.", err.Error())
+		return w.store.MarkEmailProviderFailed(ctx, e.ID, resolved.name, "The provider could not be reached after every retry.", err.Error())
 	}
 	if recipient := provider.RejectedRecipient(err); recipient != "" {
 		if err := w.autoSuppressBounce(ctx, e.ProjectID, recipient, err.Error()); err != nil {
 			w.log.ErrorContext(ctx, "create bounce suppression", "email_id", e.ID, "error", err)
 		}
 	}
-	return w.store.MarkEmailProviderFailed(ctx, e.ID, w.provider.Name(), "The provider rejected the message.", err.Error())
+	return w.store.MarkEmailProviderFailed(ctx, e.ID, resolved.name, "The provider rejected the message.", err.Error())
 }
 
 func (w *Worker) autoSuppressBounce(ctx context.Context, projectID, recipient, response string) error {

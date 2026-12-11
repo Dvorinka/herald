@@ -493,7 +493,7 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 		}
 		region = &trimmed
 	}
-	d, rerr := h.insertDomain(c.Request.Context(), keyOf(c).ProjectID, name, h.outboundProvider, region)
+	d, rerr := h.insertDomain(c.Request.Context(), keyOf(c).ProjectID, name, h.outboundProvider, nil, region)
 	if rerr != nil {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return

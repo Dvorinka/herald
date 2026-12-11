@@ -81,8 +81,9 @@ func TestLoadConfig(t *testing.T) {
 }
 
 func TestOutboundProviderConfig(t *testing.T) {
-	if _, err := outboundProvider(config{}); err == nil {
-		t.Fatal("missing provider accepted")
+	// No instance provider is allowed: domains then select provider rows.
+	if p, err := outboundProvider(config{}); err != nil || p != nil {
+		t.Fatalf("empty provider: %v %#v, want nil provider and no error", err, p)
 	}
 	if _, err := outboundProvider(config{provider: "carrier-pigeon"}); err == nil {
 		t.Fatal("unknown provider accepted")
