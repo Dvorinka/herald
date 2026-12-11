@@ -177,7 +177,8 @@ test("settings: members can be re-roled, invited once, and revoked", async ({ pa
   await page.getByTestId("invite-send").click();
   const notice = page.getByTestId("invite-token-notice");
   await expect(notice).toBeVisible();
-  await expect(notice.locator("pre")).not.toBeEmpty();
+  await expect(notice.locator("pre").first()).not.toBeEmpty();
+  await expect(notice).toContainText("/invite?token=");
   const invites = page.getByTestId("invites-table");
   await expect(invites).toContainText("new.person@example.com");
   await expect(invites).toContainText("jordan.lee@example.com");
@@ -195,4 +196,55 @@ test("settings: a developer sees members but not the invite form", async ({ page
   await expect(page.getByTestId("members-table")).toContainText("marta.kowal@example.com");
   await expect(page.getByTestId("invites-admin-only")).toBeVisible();
   await expect(page.getByTestId("invite-form")).toHaveCount(0);
+});
+
+// Fully-parallel e2e shares one mock store, so every invite test below
+// invites a unique address through the mock API and never touches the
+// seeded jordan.lee invite the settings test revokes.
+test("invite: without an account the token creates one and joins the project", async ({ page }) => {
+  const email = `invited-${Math.random().toString(36).slice(2, 10)}@example.com`;
+  const created = await page.request.post("/v1/invites", {
+    headers: { "Herald-Project": "acme-billing" },
+    data: { email, role: "viewer" },
+  });
+  expect(created.ok()).toBe(true);
+  const token: string = (await created.json()).token;
+  expect(token).not.toBe("");
+
+  await page.goto("/invite");
+  await page.context().addCookies([{ name: "herald_mock_state", value: "out", url: page.url() }]);
+  await page.goto(`/invite?token=${token}`);
+  await expect(page.getByTestId("invite-name")).toBeVisible();
+  await expect(page.getByTestId("invite-token")).toHaveValue(token);
+  await page.getByTestId("invite-name").fill("New Person");
+  await page.getByTestId("invite-password").fill("correct horse battery");
+  await page.getByTestId("invite-submit").click();
+  const joined = page.getByTestId("invite-joined");
+  await expect(joined).toBeVisible();
+  await expect(joined).toContainText(email);
+  await expect(joined).toContainText("Acme Billing");
+});
+
+test("invite: signed in as a different email is refused with the server message", async ({ page }) => {
+  const email = `other-${Math.random().toString(36).slice(2, 10)}@example.com`;
+  const created = await page.request.post("/v1/invites", {
+    headers: { "Herald-Project": "acme-billing" },
+    data: { email, role: "viewer" },
+  });
+  expect(created.ok()).toBe(true);
+  const token: string = (await created.json()).token;
+
+  await page.goto(`/invite?token=${token}`);
+  await expect(page.getByTestId("invite-signed-in")).toContainText("sam.ortiz@example.com");
+  await expect(page.getByTestId("invite-name")).toHaveCount(0);
+  await page.getByTestId("invite-submit").click();
+  await expect(page.getByTestId("invite-error")).toContainText(email);
+  await expect(page.getByTestId("invite-error")).toContainText("Sign in as that user");
+});
+
+test("invite: an unknown token gets the not-an-oracle answer", async ({ page }) => {
+  await page.goto("/invite?token=not-a-real-token");
+  await expect(page.getByTestId("invite-form")).toBeVisible();
+  await page.getByTestId("invite-submit").click();
+  await expect(page.getByTestId("invite-error")).toContainText("not valid or has expired");
 });

@@ -7,6 +7,7 @@ import { canManageMember, retentionBody, retentionInvalid } from "./settings";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import { fuseDays, slots } from "./webhooks";
+import { acceptInviteBody } from "./invite-accept";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -108,5 +109,14 @@ describe("canManageMember", () => {
     expect(canManageMember("developer", me.id, dev)).toBe(false);
     expect(canManageMember("viewer", me.id, dev)).toBe(false);
     expect(canManageMember("", me.id, dev)).toBe(false);
+  });
+});
+
+describe("acceptInviteBody", () => {
+  it("sends the token alone when signed in", () => {
+    expect(acceptInviteBody("tok", "Ignored Name", "ignored-password", true)).toEqual({ token: "tok" });
+  });
+  it("adds the trimmed name and password when creating an account", () => {
+    expect(acceptInviteBody("tok", "  Sam Ortiz  ", "correct horse battery", false)).toEqual({ token: "tok", name: "Sam Ortiz", password: "correct horse battery" });
   });
 });

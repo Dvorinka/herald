@@ -59,6 +59,11 @@ function storeFor(req: IncomingMessage): ProjectStore {
   return s;
 }
 
+/** The herald_mock_state=out fixture: no signed-in user, as on the login branch's mock. */
+function signedOut(req: IncomingMessage): boolean {
+  return (req.headers.cookie ?? "").split(";").some((p) => p.trim() === "herald_mock_state=out");
+}
+
 const MEMBER_ROLES: readonly string[] = ["owner", "admin", "developer", "viewer"];
 const isAdminRole = (role: string): boolean => role === "admin" || role === "owner";
 
@@ -238,7 +243,10 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
 type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
 
 const routes: Route[] = [
-  ["GET", /^\/v1\/me$/, () => [200, me]],
+  ["GET", /^\/v1\/me$/, (_m, req) => {
+    if (signedOut(req)) throw new HttpError(401, "unauthorized", "Sign in to continue.");
+    return [200, me];
+  }],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
@@ -388,8 +396,10 @@ const routes: Route[] = [
     if (s.invites.some((i) => i.email.toLowerCase() === email && Date.parse(i.expires_at) > now)) throw new HttpError(409, "invite_exists", `${email} already has a pending invite. Revoke it first, or let it expire.`);
     // SAFETY: the includes check above proves role is one of the four Member roles.
     const inv: S["Invite"] = { id: newId("inv_"), email, role: role as S["Member"]["role"], expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(), created_at: new Date(now).toISOString() };
+    const token = randomBytes(32).toString("base64url");
     s.invites = [...s.invites.filter((i) => i.email.toLowerCase() !== email), inv];
-    return [201, { ...inv, token: randomBytes(32).toString("base64url") }];
+    s.inviteTokens.set(token, inv.id);
+    return [201, { ...inv, token }];
   }],
   ["DELETE", /^\/v1\/invites\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -397,7 +407,57 @@ const routes: Route[] = [
     const inv = s.invites.find((i) => i.id === id && Date.parse(i.expires_at) > Date.now());
     if (!inv) throw new HttpError(404, "invite_not_found", `No pending invite with id ${id} in this project.`);
     s.invites = s.invites.filter((i) => i.id !== id);
+    for (const [tok, invId] of s.inviteTokens) {
+      if (invId === id) s.inviteTokens.delete(tok);
+    }
     return [204, "", "text/plain"];
+  }],
+  // Mirrors the real handler: the token is the credential. Signed in (the
+  // mock's sam.ortiz) joins the existing account when the emails match;
+  // signed out (herald_mock_state=out) creates the account from name and
+  // password. Unknown, revoked (mapping gone) and expired tokens all
+  // answer the same invalid_invite, so the response is not an oracle.
+  ["POST", /^\/v1\/invites\/accept$/, async (_m, req) => {
+    const body = await readJson(req);
+    const token = isObj(body) && typeof field(body, "token") === "string" ? field(body, "token") : "";
+    if (typeof token !== "string" || token === "" || token.length > 256) throw new HttpError(400, "invalid_request", "An invite token is required.");
+    let hit: ProjectStore | undefined;
+    let inv: S["Invite"] | undefined;
+    for (const s of stores.values()) {
+      const id = s.inviteTokens.get(token);
+      inv = id === undefined ? undefined : s.invites.find((i) => i.id === id);
+      if (inv) {
+        hit = s;
+        break;
+      }
+    }
+    if (!hit || !inv || Date.parse(inv.expires_at) <= Date.now()) throw new HttpError(400, "invalid_invite", "This invite link is not valid or has expired.");
+    const consume = () => {
+      hit.invites = hit.invites.filter((i) => i.id !== inv.id);
+      hit.inviteTokens.delete(token);
+    };
+    if (!signedOut(req)) {
+      if (inv.email.toLowerCase() !== me.user.email.toLowerCase()) throw new HttpError(403, "invite_email_mismatch", `This invite is for ${inv.email}. Sign in as that user to accept it.`);
+      consume();
+      if (!hit.members.some((m) => m.email.toLowerCase() === inv.email.toLowerCase())) {
+        hit.members.push({ id: me.user.id, name: me.user.name, email: inv.email, role: inv.role, created_at: iso(Date.now()) });
+      }
+      return [200, me];
+    }
+    const rawName = isObj(body) ? field(body, "name") : undefined;
+    const rawPassword = isObj(body) ? field(body, "password") : undefined;
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (name === "" || [...name].length > 120 || [...password].length < 12 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "A name and a password of 12 to 1024 characters are required to create your account, or sign in as the invited user.");
+    }
+    if (inv.email.toLowerCase() === me.user.email.toLowerCase()) throw new HttpError(409, "email_taken", "An account with this email already exists. Sign in as that account and accept the invite again.");
+    consume();
+    const user = { id: newId("usr_"), name, email: inv.email };
+    if (!hit.members.some((m) => m.email.toLowerCase() === inv.email.toLowerCase())) {
+      hit.members.push({ id: user.id, name, email: inv.email, role: inv.role, created_at: iso(Date.now()) });
+    }
+    return [201, { user, projects: [{ ...hit.project, role: inv.role }] } satisfies S["Me"]];
   }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);

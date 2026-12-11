@@ -50,6 +50,8 @@ export interface ProjectStore {
   retention: S["RetentionSettings"];
   members: S["Member"][];
   invites: S["Invite"][];
+  /** Invite token (shown once, like the real API) to the pending invite id. */
+  inviteTokens: Map<string, string>;
 }
 
 export const me: S["Me"] = {
@@ -621,6 +623,7 @@ function emptyStore(project: S["Project"]): ProjectStore {
     retention: { inbound_days: 90, outbound_days: 30 },
     members: [],
     invites: [],
+    inviteTokens: new Map(),
   };
 }
 
@@ -651,9 +654,9 @@ function seedAcme(): ProjectStore {
     member("Tom Becker", "tom.becker@example.net", "developer", 90),
     member("Ana Ruiz", "ana.ruiz@example.org", "viewer", 12),
   ];
-  s.invites = [
-    { id: newId("inv_"), email: "jordan.lee@example.com", role: "developer", expires_at: iso(T0 + 5 * DAY), created_at: iso(T0 - 2 * DAY) },
-  ];
+  const seededInvite: S["Invite"] = { id: newId("inv_"), email: "jordan.lee@example.com", role: "developer", expires_at: iso(T0 + 5 * DAY), created_at: iso(T0 - 2 * DAY) };
+  s.invites = [seededInvite];
+  s.inviteTokens.set("mock-invite-token-acme-developer", seededInvite.id);
   return s;
 }
 

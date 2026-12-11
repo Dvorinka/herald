@@ -684,7 +684,9 @@ follow the chart rules in system.md §3.4.
 - **Project** (v0.2): name, slug, default provider, test-mode behaviour,
   delete project.
 - **Members** (v0.2): invite by email with a role, pending invites, change
-  role, remove.
+  role, remove. The invitee accepts on a standalone `/invite` screen (no
+  project in the URL): token from the link or pasted, name+password to
+  create the account, token alone when signed in as the invited email.
 - **Security** (v0.2): the user's password, TOTP 2FA, sessions with revoke;
   SSO via OIDC in v1.0.
 - **Retention** (v0.2): raw inbound days, outbound body days, with what the

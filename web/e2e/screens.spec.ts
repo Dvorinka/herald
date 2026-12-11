@@ -12,6 +12,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["settings", `${P}/settings`, "project-info"],
   ["settings members", `${P}/settings?tab=members`, "members-table"],
   ["setup", `${P}/setup`, "setup"],
+  ["invite", "/invite", "invite-form"],
   ["empty project", "/p/northwind/overview", "setup-checklist"],
 ];
 

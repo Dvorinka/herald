@@ -134,13 +134,15 @@ function RetentionForm({ cur }: { cur: Retention }) {
 
 /** An invite token is shown exactly once, at creation. */
 function TokenNotice({ token }: { token: string }) {
+  const link = `${window.location.origin}/invite?token=${token}`;
   return (
     <div className="notice" role="alert" data-testid="invite-token-notice">
       <div className="title"><KeyRound size={16} /> Invite token — copy it now, it will not be shown again</div>
       <pre className="code mt-2">{token}</pre>
+      <pre className="code mt-2">{link}</pre>
       <p className="subtle mt-2">
-        Send it to the invitee. They accept at <span className="mono">POST /v1/invites/accept</span> with this token alone
-        if they have no account yet, or signed in as the invited email. Herald stores only its hash; the invite expires in 7 days.
+        Send the token or the link to the invitee. The link opens the accept screen, which calls <span className="mono">POST /v1/invites/accept</span> with this token alone
+        if they have no account yet (plus a name and password to create one), or signed in as the invited email. Herald stores only its hash; the invite expires in 7 days.
       </p>
     </div>
   );

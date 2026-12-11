@@ -14,6 +14,7 @@ const Domains = lazy(() => import("@/routes/domains"));
 const Webhooks = lazy(() => import("@/routes/webhooks"));
 const Settings = lazy(() => import("@/routes/settings"));
 const Setup = lazy(() => import("@/routes/setup"));
+const InviteAccept = lazy(() => import("@/routes/invite-accept"));
 
 /** "/" opens the first project the user can see. */
 function Home() {
@@ -46,6 +47,7 @@ function NotFound() {
 
 export const router = createBrowserRouter([
   { path: "/", element: <Home /> },
+  { path: "/invite", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><InviteAccept /></Suspense>, errorElement: <Crashed /> },
   { path: "/p/:project/setup", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Setup /></Suspense>, errorElement: <Crashed /> },
   {
     path: "/p/:project",

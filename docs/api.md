@@ -110,8 +110,16 @@ email and role only, never a token.
 
 The dashboard Settings screen has a Members tab over these calls:
 the member list with per-row role selects and remove, the invite form
-(which shows the token once), and the pending invites with revoke.
+(which shows the token once, as a bare token and as an invite link),
+and the pending invites with revoke.
 Non-admin members see the list and a note that invites are admin-only.
+
+The invitee accepts on the dashboard's `/invite` screen, which reads
+the token from `?token=` (or a pasted token) and calls accept: signed
+in as the invited email it sends the token alone, and anyone else
+adds a name and password to create their account. A successful accept
+lists the projects the account can now open, each linking into its
+overview.
 
 ## Outbound
 
