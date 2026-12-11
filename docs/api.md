@@ -33,7 +33,7 @@ instead of the app; the API under `/v1` works either way.
 
 The session contract in `api/openapi.yaml` has three operations:
 `POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`,
-plus the TOTP enrollment operations described below.
+plus the TOTP enrollment, password and session operations described below.
 Bootstrap is the only user-creating call that can run without a session, and
 only while the instance has no users. A fresh instance with no projects needs no
 credential. When a v0.1 deployment already has a project, the call must carry
@@ -74,6 +74,21 @@ requires `totp_code` — a current authenticator code or one unused recovery
 code — and a missing or wrong code returns the same
 `401 invalid_credentials` as a wrong password. Invite-management operations
 remain a separate proposed v0.2 slice.
+
+The signed-in user's own password and sessions are managed the same way
+(session + CSRF; API keys are never accepted):
+
+- `GET /v1/me/sessions` — the user's live sessions, newest first, with the
+  requesting session marked `current`. Tokens are never returned.
+- `DELETE /v1/me/sessions/{sessionId}` — revokes one of the user's sessions
+  (`404 not_found` for an unknown or other user's id). Revoking the current
+  session also clears both cookies, like logout. `204` on success.
+- `POST /v1/me/sessions/revoke-others` — revokes every live session except
+  the current one and answers `{ "revoked": n }`.
+- `PUT /v1/me/password` — `{ "current_password", "new_password" }`; a wrong
+  current password is `401 invalid_current_password`, a new password outside
+  12–1024 characters is `400 invalid_request`. On success every other
+  session is revoked, so other devices must sign in again. `204`.
 
 ## Outbound
 

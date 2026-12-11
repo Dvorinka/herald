@@ -92,6 +92,56 @@ export function useTotpDisable() {
   });
 }
 
+export function useMySessions() {
+  return useQuery({
+    queryKey: ["me-sessions"],
+    queryFn: () => unwrap(api.GET("/v1/me/sessions")),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useRevokeSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (sessionId: string) => {
+      const { error, response } = await api.DELETE("/v1/me/sessions/{sessionId}", {
+        params: { path: { sessionId }, header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not revoke that session.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me-sessions"] });
+    },
+  });
+}
+
+export function useRevokeOtherSessions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/me/sessions/revoke-others", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me-sessions"] }),
+  });
+}
+
+export function useChangePassword() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: Schemas["PasswordChangeRequest"]) => {
+      const { error, response } = await api.PUT("/v1/me/password", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+        body,
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not change your password.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me-sessions"] });
+    },
+  });
+}
+
 function isAuthError(v: unknown): { code: string; message: string } | undefined {
   if (typeof v !== "object" || v === null || !("error" in v)) return undefined;
   const e = v.error;

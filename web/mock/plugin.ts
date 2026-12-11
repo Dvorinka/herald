@@ -284,6 +284,18 @@ const mockTotpStateHeaders = (enabled: boolean) => ({
     enabled ? "herald_mock_state=totp; Path=/; SameSite=Lax" : "herald_mock_state=; Path=/; Max-Age=0",
   ],
 });
+/** Mock sessions for the Security dialog; revoking mutates this list like the other stores. */
+const MOCK_CURRENT_SESSION = "ses_mockCurrent1";
+let mockSessions: S["SessionInfo"][] = [
+  { id: MOCK_CURRENT_SESSION, created_at: iso(Date.now() - 2 * 60 * 60_000), last_seen_at: iso(Date.now() - 5 * 60_000), expires_at: iso(Date.now() + 29 * 24 * 60 * 60_000), current: true },
+  { id: "ses_mockOther12", created_at: iso(Date.now() - 2 * 24 * 60 * 60_000), last_seen_at: iso(Date.now() - 26 * 60 * 60_000), expires_at: iso(Date.now() + 27 * 24 * 60 * 60_000), current: false },
+];
+const mockRequireSignedIn = (req: IncomingMessage) => {
+  const state = cookieValue(req, "herald_mock_state");
+  if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
+  if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+};
+
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
 const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
@@ -375,6 +387,47 @@ const routes: Route[] = [
     const code = isObj(v) ? field(v, "code") : undefined;
     if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(400, "invalid_totp_code", "That code is not right.");
     return [204, null, undefined, mockTotpStateHeaders(false)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["GET", /^\/v1\/me\/sessions$/, (_m, req) => {
+    mockRequireSignedIn(req);
+    return [200, { sessions: [...mockSessions] } satisfies S["SessionListResponse"]];
+  }],
+  ["DELETE", /^\/v1\/me\/sessions\/([^/]+)$/, (m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const id = m[1];
+    if (!mockSessions.some((s) => s.id === id)) throw new HttpError(404, "not_found", "There is no session with that id for this account.");
+    mockSessions = mockSessions.filter((s) => s.id !== id);
+    if (id === MOCK_CURRENT_SESSION) {
+      return [204, null, undefined, {
+        "set-cookie": [
+          "herald_session=; Path=/; Max-Age=0; HttpOnly",
+          "herald_csrf=; Path=/; Max-Age=0",
+          "herald_mock_state=out; Path=/; SameSite=Lax",
+        ],
+      }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    }
+    return [204, null];
+  }],
+  ["POST", /^\/v1\/me\/sessions\/revoke-others$/, (_m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const revoked = mockSessions.filter((s) => !s.current).length;
+    mockSessions = mockSessions.filter((s) => s.current);
+    return [200, { revoked } satisfies S["RevokeOtherSessionsResponse"]];
+  }],
+  ["PUT", /^\/v1\/me\/password$/, async (_m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const current = field(v, "current_password");
+    const next = field(v, "new_password");
+    if (current !== "correct horse battery") throw new HttpError(401, "invalid_current_password", "That current password is not right.");
+    if (typeof next !== "string" || [...next].length < 12 || [...next].length > 1024) throw new HttpError(400, "invalid_request", "The new password must be 12 to 1024 characters.");
+    // Like the server, a password change revokes every other session.
+    mockSessions = mockSessions.filter((s) => s.current);
+    return [204, null];
   }],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {

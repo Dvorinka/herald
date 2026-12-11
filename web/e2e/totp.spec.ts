@@ -28,6 +28,25 @@ test("security dialog: enroll with a wrong code, then confirm and see recovery c
   await expect(page.getByTestId("totp-enabled")).toBeVisible();
 });
 
+test("security dialog: revoke another session and change the password", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.getByTestId("security-open").click();
+  await expect(page.getByTestId("security-dialog")).toBeVisible();
+  await expect(page.getByTestId("session-row")).toHaveCount(2);
+  await expect(page.getByTestId("revoke-others")).toBeVisible();
+  await page.getByTestId("revoke-session").first().click();
+  await expect(page.getByTestId("session-row")).toHaveCount(1);
+  await expect(page.getByTestId("revoke-others")).toBeHidden();
+
+  await page.getByTestId("pwd-current").fill("not the password");
+  await page.getByTestId("pwd-new").fill("a brand new password");
+  await page.getByTestId("pwd-submit").click();
+  await expect(page.getByTestId("pwd-error")).toContainText("not right");
+  await page.getByTestId("pwd-current").fill("correct horse battery");
+  await page.getByTestId("pwd-submit").click();
+  await expect(page.getByTestId("pwd-done")).toBeVisible();
+});
+
 test("login with TOTP on: password alone fails, the code field signs in", async ({ page }) => {
   await mockAuth(page, "totpout");
   await page.goto("/login");
