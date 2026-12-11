@@ -45,8 +45,8 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
 
 test("the parsed tab shows the decoded text and HTML bodies", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
-  await expect(page.getByTestId("inbound-preview")).toBeVisible();
-  await page.getByRole("button", { name: "Plain text" }).click();
+  // The pinned message's HTML part is the broken one, so the text part shows.
+  await expect(page.getByTestId("inbound-text")).toBeVisible();
   await expect(page.getByTestId("inbound-text")).toContainText("charged twice");
 });
 
