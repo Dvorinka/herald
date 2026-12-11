@@ -1044,6 +1044,10 @@ export interface components {
              * @description Stored body size in bytes — html and text parts plus attachment sizes.
              */
             size_bytes?: number;
+            /** @description Id of the API key that sent this email, or null when the send carried no API-key identity (a dashboard session, or a row stored before this field existed). */
+            api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever api_key_id is null. */
+            api_key_name?: string | null;
         };
         EmailRecipient: {
             /** @enum {string} */
