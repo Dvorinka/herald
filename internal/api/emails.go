@@ -790,6 +790,16 @@ func nullable(s string) any {
 	return s
 }
 
+func (h *handlers) clearSandbox(c *gin.Context) {
+	deleted, err := h.store.ClearTestEmails(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "clear sandbox", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not clear the sandbox. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": deleted})
+}
+
 func (h *handlers) cancelEmail(c *gin.Context) {
 	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
@@ -812,6 +822,7 @@ func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/emails", need(apikey.Send), h.sendEmail)
 	v1.GET("/emails", need(apikey.Read), h.listEmails)
 	v1.GET("/emails/:id", need(apikey.Read), h.getEmail)
+	v1.POST("/emails/clear-sandbox", need(apikey.Admin), needLiveKey(), h.clearSandbox)
 	v1.POST("/emails/:id/cancel", need(apikey.Send), h.cancelEmail)
 	v1.POST("/emails/batch", need(apikey.Send), h.sendEmailsBatch)
 }

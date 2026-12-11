@@ -53,6 +53,20 @@ describe("inboundJourney", () => {
   });
 });
 
+describe("sandbox fixtures", () => {
+  it("seeds test-mode mail outside the live list, evented as email.test", () => {
+    const testMail = acme.emails.filter((x) => x.mode === "test");
+    expect(testMail.map((x) => x.id)).toEqual(["em_7TstBoxA1b2C", "em_8TstBoxD3e4F", "em_9TstBoxG5h6I"]);
+    for (const e of testMail) {
+      expect(e.status).toBe("test");
+      expect(e.provider).toBeNull();
+      expect(acme.events.get(e.id)?.map((ev) => ev.type)).toEqual(["email.test"]);
+    }
+    const live = acme.emails.filter((x) => x.mode !== "test");
+    expect(live.some((x) => testMail.some((t) => t.id === x.id))).toBe(false);
+  });
+});
+
 const domain = (name: string) => {
   const d = acme.domains.find((x) => x.name === name);
   if (!d) throw new Error(`${name} missing`);
