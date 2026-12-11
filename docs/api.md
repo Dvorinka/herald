@@ -254,6 +254,19 @@ message. Distinct content under the same Message-ID is accepted and processed as
 Messages are limited to 40 MiB by default. Operators can tune the byte limit
 with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
+### `GET /v1/inbound/:id`
+
+Detail: the summary fields plus `message_id`, `in_reply_to`, `duplicate_of`
+(the canonical message for a stored shifted copy, else `null`), `sha256`,
+`source` (the transport that accepted the message, `push` for HTTPS push),
+auth results, all parsed `headers`, and `parts` — the MIME tree derived
+from the stored raw bytes on every read. Each part carries `path`
+(`""` for the root, `1.1` for the second child of the first), `content_type`,
+`charset` (the Content-Type charset parameter, else `null`), `filename`,
+`size_bytes`, `depth` and `error` (why that part failed to parse — for
+example invalid base64 — else `null`). A part error marks the tree; it does
+not change the message's own status.
+
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).

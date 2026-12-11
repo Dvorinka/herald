@@ -2474,6 +2474,7 @@ components:
         size_bytes: { type: integer }
         depth: { type: integer, minimum: 0 }
         filename: { type: [string, "null"] }
+        charset: { type: [string, "null"], description: The charset parameter of the part's Content-Type, when present }
         error: { type: [string, "null"], description: Why this part failed to parse }
 
     Inbound:
@@ -2488,6 +2489,7 @@ components:
               type: [string, "null"]
               description: The canonical inbound message when this row is a stored shifted duplicate copy
             sha256: { type: string, description: Of the stored raw message }
+            source: { type: string, description: "The inbound source that accepted the message (push for the HTTPS push transport)", examples: [push] }
             auth:
               type: object
               required: [spf, dkim, dmarc]

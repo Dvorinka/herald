@@ -1442,6 +1442,8 @@ export interface components {
             size_bytes: number;
             depth: number;
             filename?: string | null;
+            /** @description The charset parameter of the part's Content-Type */
+            charset?: string | null;
             /** @description Why this part failed to parse */
             error?: string | null;
         };
@@ -1452,6 +1454,11 @@ export interface components {
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
             sha256: string;
+            /**
+             * @description The inbound source that accepted the message (push for the HTTPS push transport)
+             * @example push
+             */
+            source?: string;
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
