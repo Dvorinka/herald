@@ -8,6 +8,7 @@ package api
 
 import (
 	"context"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -16,10 +17,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	openapi "github.com/Dvorinka/herald/api"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/migrations"
+	"github.com/Dvorinka/herald/web"
 )
 
 type Deps struct {
@@ -31,16 +34,52 @@ type Deps struct {
 	WebhookGuard     *netguard.Guard
 	OutboundProvider string
 	LookupTXT        func(context.Context, string) ([]string, error)
+	// WebFS is the dashboard asset tree (its index.html at the root);
+	// nil embeds web/dist from the production build (web/webui.go).
+	WebFS               fs.FS
+	SESTopicARN         string
+	SoftBounceThreshold int
+	BounceDomain        string
+	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
+	// certificate fetches and subscription confirmation; tests inject a fake.
+	FeedbackHTTPClient *http.Client
+	// RateLimitKeyPerMinute and RateLimitProjectPerMinute size the token
+	// buckets in requests per minute; zero disables that bucket.
+	RateLimitKeyPerMinute     int
+	RateLimitProjectPerMinute int
+	// SecureCookies marks dashboard cookies Secure even when the plain-HTTP
+	// listener sits behind a reverse proxy whose public URL is HTTPS.
+	SecureCookies bool
+	// Version and the worker counts describe this process for
+	// GET /v1/instance/health; cmd/herald fills them from its build version
+	// and the background loops it started. Zero values report "dev" and
+	// no workers.
+	Version        string
+	WorkersRunning int
+	WorkersTotal   int
+	// TrustedProxies lists reverse-proxy IPs/CIDRs whose forwarded-client
+	// headers are trusted. Nil trusts none; unlike gin's default, herald
+	// never trusts every peer because that makes client IPs spoofable.
+	TrustedProxies []string
 }
 
 type handlers struct {
-	log              *slog.Logger
-	store            *store.Store
-	secretKey        secret.Key
-	inboundMaxBytes  int64
-	webhookGuard     *netguard.Guard
-	outboundProvider string
-	lookupTXT        func(context.Context, string) ([]string, error)
+	log                 *slog.Logger
+	store               *store.Store
+	secretKey           secret.Key
+	inboundMaxBytes     int64
+	webhookGuard        *netguard.Guard
+	outboundProvider    string
+	lookupTXT           func(context.Context, string) ([]string, error)
+	throttle            *loginThrottle
+	sesTopicARN         string
+	softBounceThreshold int
+	bounceDomain        string
+	feedbackClient      *http.Client
+	secureCookies       bool
+	version             string
+	workersRunning      int
+	workersTotal        int
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -48,19 +87,34 @@ const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
 func New(d Deps) *gin.Engine {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
+	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil {
+		panic(err) // cmd validates operator config; an invalid Deps value is a programmer error
+	}
 	r.HandleMethodNotAllowed = true
 	r.Use(requestID(), accessLog(d.Log), recovery(d.Log))
-	r.NoRoute(func(c *gin.Context) { fail(c, http.StatusNotFound, "not_found", "There is no such route.") })
+	webFS := d.WebFS
+	if webFS == nil {
+		sub, err := fs.Sub(webui.FS, "dist")
+		if err != nil {
+			panic(err) // web/dist is embedded; Sub only fails on a bad pattern
+		}
+		webFS = sub
+	}
+	r.NoRoute(dashboardHandler(webFS))
 	r.NoMethod(func(c *gin.Context) {
 		fail(c, http.StatusMethodNotAllowed, "method_not_allowed", "This route does not take "+c.Request.Method+".")
 	})
 
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
+	r.GET("/openapi.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSON()) })
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.
-	v1 := r.Group("/v1", authenticate(d.Log, d.Store))
+	v1 := r.Group("/v1", authenticate(d.Log, d.Store, store.RateLimit{
+		KeyPerMinute:     d.RateLimitKeyPerMinute,
+		ProjectPerMinute: d.RateLimitProjectPerMinute,
+	}))
 	inboundMaxBytes := d.InboundMaxBytes
 	if inboundMaxBytes <= 0 {
 		inboundMaxBytes = defaultInboundMaxBytes
@@ -73,15 +127,36 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
 	h.registerEmailRoutes(v1)
+	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
+	h.registerStatsRoutes(v1)
 	h.registerInboundRoutes(v1)
 	h.registerSuppressionRoutes(v1)
 	h.registerWebhookRoutes(v1)
 	h.registerDomainRoutes(v1)
+	h.registerProviderRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
 	h.registerRetentionRoutes(v1)
+	h.registerProjectRoutes(v1)
+	h.registerTemplateRoutes(v1)
+	h.registerProjectRateLimitRoutes(v1)
+	h.registerAuthRoutes(r)
+	h.registerMemberRoutes(r, v1)
+
+	// Provider feedback arrives signed, not keyed: the SNS signature and the
+	// configured topic ARN are the credentials.
+	r.POST("/feedback/ses", h.sesFeedback)
+
+	// The Resend compatibility surface speaks Resend's request/response
+	// shapes over the same store paths. Same apiKey auth, same scopes —
+	// dashboard sessions are not accepted here.
+	resend := r.Group("/resend", authenticateWith(d.Log, d.Store, store.RateLimit{
+		KeyPerMinute:     d.RateLimitKeyPerMinute,
+		ProjectPerMinute: d.RateLimitProjectPerMinute,
+	}, resendFail, false))
+	h.registerResendRoutes(resend)
 
 	return r
 }

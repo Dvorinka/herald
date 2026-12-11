@@ -1,0 +1,553 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+type resendError struct {
+	StatusCode int    `json:"statusCode"`
+	Name       string `json:"name"`
+	Message    string `json:"message"`
+}
+
+func resendErr(t *testing.T, recBody []byte) resendError {
+	t.Helper()
+	var e resendError
+	if err := json.Unmarshal(recBody, &e); err != nil || e.Name == "" {
+		t.Fatalf("not a resend error shape: %s", recBody)
+	}
+	return e
+}
+
+func resendKey(t *testing.T, d Deps, scopes ...apikey.Scope) string {
+	t.Helper()
+	_, _, key, err := d.Store.CreateProject(context.Background(), "resend-"+string(scopes[0]), "Resend", scopes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestResendSendGetAndListEmail(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.LookupTXT = missingTXT
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "Billing <billing@example.com>", "to": "customer@example.com",
+		"subject": "Your invoice", "html": "<p>hi</p>", "text": "hi",
+		"reply_to": "support@example.com",
+		"headers":  map[string]string{"X-Campaign": "spring"},
+		"tags":     []map[string]string{{"name": "invoice", "value": "INV-1"}},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend send: %d %s", rec.Code, rec.Body)
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sent); err != nil || sent.ID == "" {
+		t.Fatalf("send response %q", rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails/"+sent.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend get: %d %s", rec.Code, rec.Body)
+	}
+	var email struct {
+		Object    string   `json:"object"`
+		ID        string   `json:"id"`
+		To        []string `json:"to"`
+		From      string   `json:"from"`
+		Subject   string   `json:"subject"`
+		HTML      string   `json:"html"`
+		ReplyTo   []string `json:"reply_to"`
+		LastEvent string   `json:"last_event"`
+		Tags      []struct {
+			Name  string `json:"name"`
+			Value string `json:"value"`
+		} `json:"tags"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &email); err != nil {
+		t.Fatal(err)
+	}
+	if email.Object != "email" || email.ID != sent.ID || len(email.To) != 1 || email.To[0] != "customer@example.com" ||
+		email.Subject != "Your invoice" || email.HTML != "<p>hi</p>" || email.LastEvent != "queued" ||
+		len(email.ReplyTo) != 1 || email.ReplyTo[0] != "support@example.com" || len(email.Tags) != 1 || email.Tags[0].Name != "invoice" {
+		t.Fatalf("resend email %+v", email)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails?limit=10", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend list: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Object  string `json:"object"`
+		HasMore bool   `json:"has_more"`
+		Data    []struct {
+			ID        string   `json:"id"`
+			To        []string `json:"to"`
+			LastEvent string   `json:"last_event"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if list.Object != "list" || list.HasMore || len(list.Data) != 1 || list.Data[0].ID != sent.ID {
+		t.Fatalf("resend list %+v", list)
+	}
+}
+
+func TestResendSendIdempotency(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := resendKey(t, d, apikey.Send)
+	r := New(d)
+	payload := map[string]any{
+		"from": "a@example.com", "to": []string{"b@example.com"}, "subject": "Hi", "text": "body",
+	}
+	headers := map[string]string{"Idempotency-Key": "resend-idem-1"}
+	first := jsonRequest(t, r, "POST", "/resend/emails", key, payload, headers)
+	second := jsonRequest(t, r, "POST", "/resend/emails", key, payload, headers)
+	if first.Code != http.StatusOK || second.Code != http.StatusOK {
+		t.Fatalf("resend idempotent sends: %d %s / %d %s", first.Code, first.Body, second.Code, second.Body)
+	}
+	var a, b struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &a); err != nil || json.Unmarshal(second.Body.Bytes(), &b) != nil {
+		t.Fatal("bad send response")
+	}
+	if a.ID == "" || a.ID != b.ID {
+		t.Fatalf("idempotent resend ids %q and %q", a.ID, b.ID)
+	}
+	payload["subject"] = "Changed"
+	conflict := jsonRequest(t, r, "POST", "/resend/emails", key, payload, headers)
+	if conflict.Code != http.StatusConflict {
+		t.Fatalf("changed payload same key: %d %s", conflict.Code, conflict.Body)
+	}
+	e := resendErr(t, conflict.Body.Bytes())
+	if e.StatusCode != 409 || e.Name != "idempotency_conflict" {
+		t.Fatalf("conflict error %+v", e)
+	}
+}
+
+func TestResendUnsupportedFieldsRejected(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := resendKey(t, d, apikey.Send)
+	r := New(d)
+	base := map[string]any{"from": "a@example.com", "to": "b@example.com", "subject": "Hi", "text": "body"}
+	cases := []struct {
+		name   string
+		mutate func(map[string]any)
+	}{
+		{"template", func(p map[string]any) { p["template"] = map[string]any{"id": "tmpl_1"} }},
+		{"attachments", func(p map[string]any) { p["attachments"] = []any{map[string]any{"filename": "a.pdf"}} }},
+		{"topic_id", func(p map[string]any) { p["topic_id"] = "topic_1" }},
+		{"multi reply_to", func(p map[string]any) { p["reply_to"] = []string{"a@x.com", "b@x.com"} }},
+	}
+	for _, tc := range cases {
+		payload := map[string]any{}
+		for k, v := range base {
+			payload[k] = v
+		}
+		tc.mutate(payload)
+		rec := jsonRequest(t, r, "POST", "/resend/emails", key, payload, nil)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%s: %d %s", tc.name, rec.Code, rec.Body)
+		}
+		e := resendErr(t, rec.Body.Bytes())
+		if e.StatusCode != 422 || e.Name != "unsupported_option" {
+			t.Fatalf("%s error %+v", tc.name, e)
+		}
+	}
+}
+
+func TestResendBatch(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := resendKey(t, d, apikey.Send)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{
+		{"from": "a@example.com", "to": "b@example.com", "subject": "One", "text": "1"},
+		{"from": "a@example.com", "to": []string{"c@example.com", "d@example.com"}, "subject": "Two", "html": "<p>2</p>"},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("batch: %d %s", rec.Code, rec.Body)
+	}
+	var out struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Data) != 2 || out.Data[0].ID == "" || out.Data[1].ID == "" {
+		t.Fatalf("batch response %q", rec.Body)
+	}
+
+	// A bad item rejects the whole batch — nothing is queued.
+	rec = jsonRequest(t, r, "POST", "/resend/emails/batch", key, []map[string]any{
+		{"from": "a@example.com", "to": "b@example.com", "subject": "Good", "text": "1"},
+		{"from": "a@example.com", "subject": "Missing to"},
+	}, nil)
+	if rec.Code == http.StatusOK {
+		t.Fatalf("batch with invalid item succeeded: %s", rec.Body)
+	}
+	var count int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM emails`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("emails after rejected batch=%d, want 2", count)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/resend/emails/batch", key, []any{}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("empty batch: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResendListEmailsPagination(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := resendKey(t, d, apikey.Send, apikey.Read)
+	r := New(d)
+	for _, subject := range []string{"first", "second"} {
+		rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+			"from": "a@example.com", "to": "b@example.com", "subject": subject, "text": "x",
+		}, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("send %s: %d %s", subject, rec.Code, rec.Body)
+		}
+	}
+
+	rec := jsonRequest(t, r, "GET", "/resend/emails?limit=1", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("page 1: %d %s", rec.Code, rec.Body)
+	}
+	var page struct {
+		HasMore bool `json:"has_more"`
+		Data    []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Data) != 1 || !page.HasMore {
+		t.Fatalf("page 1 %+v", page)
+	}
+	first := page.Data[0].ID
+
+	// after= is the last item's id and maps onto the internal cursor.
+	rec = jsonRequest(t, r, "GET", "/resend/emails?limit=1&after="+first, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("page 2: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Data) != 1 || page.Data[0].ID == first || page.HasMore {
+		t.Fatalf("page 2 %+v", page)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails?before=x", key, nil, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("before cursor: %d %s", rec.Code, rec.Body)
+	}
+	e := resendErr(t, rec.Body.Bytes())
+	if e.Name != "unsupported_option" {
+		t.Fatalf("before error %+v", e)
+	}
+}
+
+func TestResendDomains(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.LookupTXT = missingTXT
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
+		"name": "resend.example.com", "region": "eu-west-1",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("resend create domain: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		Object  string `json:"object"`
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Status  string `json:"status"`
+		Region  string `json:"region"`
+		Records []struct {
+			Record string `json:"record"`
+			Name   string `json:"name"`
+			Type   string `json:"type"`
+			Status string `json:"status"`
+			Value  string `json:"value"`
+		} `json:"records"`
+		Capabilities struct {
+			Sending   string `json:"sending"`
+			Receiving string `json:"receiving"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Object != "domain" || created.Name != "resend.example.com" || created.Status != "not_started" ||
+		created.Region != "eu-west-1" || len(created.Records) != 3 || created.Capabilities.Sending != "enabled" {
+		t.Fatalf("created domain %+v", created)
+	}
+	for _, rec := range created.Records {
+		if rec.Status != "not_started" || rec.Type != "TXT" {
+			t.Fatalf("record %+v", rec)
+		}
+	}
+
+	// GET runs a live DNS check for the records but keeps the stored domain
+	// status: never verified stays not_started until POST .../verify.
+	rec = jsonRequest(t, r, "GET", "/resend/domains/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend get domain: %d %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		Status  string `json:"status"`
+		Records []struct {
+			Status string `json:"status"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "not_started" || len(got.Records) != 3 {
+		t.Fatalf("checked domain %+v", got)
+	}
+	for _, record := range got.Records {
+		if record.Status != "pending" {
+			t.Fatalf("record status %q, want pending", record.Status)
+		}
+	}
+
+	rec = jsonRequest(t, r, "POST", "/resend/domains/"+created.ID+"/verify", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend verify: %d %s", rec.Code, rec.Body)
+	}
+	var verified struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &verified); err != nil || verified.Status != "failed" {
+		t.Fatalf("verify response %q", rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/domains", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend list domains: %d %s", rec.Code, rec.Body)
+	}
+	var domains struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Status string `json:"status"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &domains); err != nil {
+		t.Fatal(err)
+	}
+	if domains.Object != "list" || len(domains.Data) != 1 || domains.Data[0].ID != created.ID || domains.Data[0].Status != "failed" {
+		t.Fatalf("domain list %+v", domains)
+	}
+
+	rec = jsonRequest(t, r, "DELETE", "/resend/domains/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend delete domain: %d %s", rec.Code, rec.Body)
+	}
+	var del struct {
+		Deleted bool `json:"deleted"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &del); err != nil || !del.Deleted {
+		t.Fatalf("delete response %q", rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/resend/domains/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("get after delete: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResendDomainUnsupportedOptions(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	for _, field := range []map[string]any{
+		map[string]any{"open_tracking": true},
+		map[string]any{"click_tracking": true},
+		map[string]any{"tls": "enforced"},
+		map[string]any{"custom_return_path": "bounce.example.com"},
+		map[string]any{"tracking_subdomain": "track.example.com"},
+		map[string]any{"capabilities": map[string]string{"sending": "disabled"}},
+	} {
+		payload := map[string]any{"name": "x.example.com"}
+		for k, v := range field {
+			payload[k] = v
+		}
+		rec := jsonRequest(t, r, "POST", "/resend/domains", key, payload, nil)
+		if rec.Code != http.StatusUnprocessableEntity {
+			t.Fatalf("%v: %d %s", field, rec.Code, rec.Body)
+		}
+		e := resendErr(t, rec.Body.Bytes())
+		if e.Name != "unsupported_option" {
+			t.Fatalf("%v error %+v", field, e)
+		}
+	}
+	// Resend-default values are accepted.
+	rec := jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
+		"name": "ok.example.com", "open_tracking": false, "click_tracking": false,
+		"tls": "opportunistic", "capabilities": map[string]string{"sending": "enabled", "receiving": "disabled"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("defaults should be accepted: %d %s", rec.Code, rec.Body)
+	}
+	// Bad region.
+	rec = jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{"name": "bad.example.com", "region": "mars-1"}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad region: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResendAPIKeys(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/resend/api-keys", key, map[string]any{
+		"name": "prod", "permission": "full_access",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create key: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		Object string `json:"object"`
+		ID     string `json:"id"`
+		Token  string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Object != "api_key" || created.ID == "" || created.Token == "" {
+		t.Fatalf("created key %+v", created)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/api-keys", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list keys: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Object string `json:"object"`
+		Data   []struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 2 { // projectAndKey's bootstrap key + prod
+		t.Fatalf("keys %+v", list.Data)
+	}
+
+	// The new token works against /resend.
+	rec = jsonRequest(t, r, "GET", "/resend/emails", created.Token, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("new key on resend list: %d %s", rec.Code, rec.Body)
+	}
+
+	// sending_access cannot list keys (needs admin) but can send.
+	rec = jsonRequest(t, r, "POST", "/resend/api-keys", key, map[string]any{
+		"name": "send-only", "permission": "sending_access",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create send-only key: %d %s", rec.Code, rec.Body)
+	}
+	var sendOnly struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sendOnly); err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/resend/api-keys", sendOnly.Token, nil, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("send-only key listing keys: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "POST", "/resend/emails", sendOnly.Token, map[string]any{
+		"from": "a@example.com", "to": "b@example.com", "subject": "S", "text": "x",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("send-only key sending: %d %s", rec.Code, rec.Body)
+	}
+
+	// Self-revoke is refused; revoke through the admin key works.
+	rec = jsonRequest(t, r, "DELETE", "/resend/api-keys/"+created.ID, created.Token, nil, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("self revoke: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "DELETE", "/resend/api-keys/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/resend/emails", created.Token, nil, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("revoked key still works: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResendRequiresAPIKey(t *testing.T) {
+	d := deps(testdb.New(t))
+	projectAndKey(t, d)
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/resend/emails", "", map[string]any{
+		"from": "a@example.com", "to": "b@example.com", "subject": "S", "text": "x",
+	}, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("no token: %d %s", rec.Code, rec.Body)
+	}
+	e := resendErr(t, rec.Body.Bytes())
+	if e.StatusCode != 401 {
+		t.Fatalf("unauthenticated error %+v", e)
+	}
+	// Herbad-shaped keys are rejected the same way /v1 rejects them.
+	rec = jsonRequest(t, r, "GET", "/resend/emails", "not-a-key", nil, nil)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("bad token: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResendBatchIdempotency(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := resendKey(t, d, apikey.Send)
+	r := New(d)
+	payload := []map[string]any{
+		{"from": "a@example.com", "to": "b@example.com", "subject": "One", "text": "1"},
+		{"from": "a@example.com", "to": "c@example.com", "subject": "Two", "text": "2"},
+	}
+	headers := map[string]string{"Idempotency-Key": "batch-key-1"}
+	first := jsonRequest(t, r, "POST", "/resend/emails/batch", key, payload, headers)
+	second := jsonRequest(t, r, "POST", "/resend/emails/batch", key, payload, headers)
+	if first.Code != http.StatusOK || second.Code != http.StatusOK {
+		t.Fatalf("batch sends: %d / %d", first.Code, second.Code)
+	}
+	var a, b struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(first.Body.Bytes(), &a); err != nil || json.Unmarshal(second.Body.Bytes(), &b) != nil {
+		t.Fatal("bad batch response")
+	}
+	if len(a.Data) != 2 || len(b.Data) != 2 || a.Data[0].ID != b.Data[0].ID || a.Data[1].ID != b.Data[1].ID {
+		t.Fatalf("batch retry produced different ids: %v vs %v", a.Data, b.Data)
+	}
+}
