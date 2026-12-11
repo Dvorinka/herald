@@ -20,7 +20,7 @@ type fakeCreator struct {
 	sealed   []byte
 }
 
-func (f *fakeCreator) CreateDomain(_ context.Context, _, name string, _, _ *string, sealed []byte, pub *string) (store.Domain, error) {
+func (f *fakeCreator) CreateDomain(_ context.Context, _, name string, _, _, _ *string, sealed []byte, pub *string) (store.Domain, error) {
 	if f.existing[name] {
 		return store.Domain{}, store.ErrExists
 	}

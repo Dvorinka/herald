@@ -31,7 +31,7 @@ func createProject(t *testing.T, st *store.Store, slug string) store.Project {
 
 func createDomain(t *testing.T, pool *pgxpool.Pool, st *store.Store, projectID, name string, receiving bool) {
 	t.Helper()
-	_, err := st.CreateDomain(context.Background(), projectID, name, nil, nil, nil, nil)
+	_, err := st.CreateDomain(context.Background(), projectID, name, nil, nil, nil, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
