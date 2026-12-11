@@ -20,6 +20,8 @@ import (
 const (
 	PurposeConfirm = "confirm"
 	PurposeContact = "contact"
+	PurposeOpen    = "open"
+	PurposeClick   = "click"
 )
 
 var ErrInvalid = errors.New("invalid token")
@@ -29,6 +31,8 @@ type Claims struct {
 	ProjectID string `json:"pr"`
 	ContactID string `json:"c"`
 	TopicID   string `json:"t,omitempty"`
+	EmailID   string `json:"e,omitempty"`
+	URL       string `json:"u,omitempty"`
 	ExpiresAt int64  `json:"x"`
 }
 

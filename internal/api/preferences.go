@@ -32,6 +32,8 @@ func (h *handlers) registerPublicRoutes(r *gin.Engine) {
 		c.Redirect(http.StatusSeeOther, "/preferences/"+c.Param("token"))
 	})
 	r.POST("/unsubscribe/:token", h.oneClickUnsubscribe)
+	r.GET("/t/o/:token", h.trackOpen)
+	r.GET("/t/c/:token", h.trackClick)
 }
 
 func publicPage(title, body string) string {
