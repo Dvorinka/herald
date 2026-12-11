@@ -54,6 +54,13 @@ func TestLoadConfig(t *testing.T) {
 	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_LOG_LEVEL": "loud"})); err == nil {
 		t.Fatal("bad HERALD_LOG_LEVEL accepted")
 	}
+	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_SMTP_MX_ADDR": ":2525"}))
+	if err != nil || c.mxAddr != ":2525" || c.mxDomain != "localhost" {
+		t.Fatalf("mx defaults: %+v, %v", c, err)
+	}
+	if _, err := loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_SMTP_MX_TLS_CERT_FILE": "cert.pem"})); err == nil {
+		t.Fatal("unpaired MX TLS cert accepted")
+	}
 	c, err = loadConfig(env(map[string]string{"HERALD_DATABASE_URL": url, "HERALD_BOUNCE_DOMAIN": "Bounces.EXAMPLE.com"}))
 	if err != nil || c.bounceDomain != "bounces.example.com" {
 		t.Fatalf("bounce domain override: %+v, %v", c, err)
