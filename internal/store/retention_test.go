@@ -30,7 +30,7 @@ func TestRetentionSweepNullsExpiredBodiesKeepsMetadata(t *testing.T) {
 
 	raw := []byte("Subject: hi\r\n\r\nbody")
 	sha := sha256.Sum256(raw)
-	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil)
+	in, _, err := s.StoreInboundRaw(ctx, p.ID, "push", []string{"in@x.test"}, raw, sha[:], sha[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
