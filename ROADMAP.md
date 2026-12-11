@@ -392,7 +392,7 @@ test, 14-day Invico run on the tagged release).
 
 **Platform**
 - [ ] Object storage backend (S3/R2/MinIO) for raw MIME and attachments, migration tool from bytea
-- [ ] Multi-project management in API and UI (project CRUD API shipped; dashboard screen pending)
+- [x] Multi-project management in API and UI
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [x] Rate limits per API key and per project (token bucket in Postgres)
