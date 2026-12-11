@@ -1112,6 +1112,11 @@ export interface components {
             provider_message_id?: string | null;
             /**
              * Format: date-time
+             * @description When this email row last changed (status, attempts, provider handoff, or event bookkeeping); the stored updated_at.
+             */
+            updated_at?: string;
+            /**
+             * Format: date-time
              * @description When the worker next attempts (or last scheduled) this email's provider handoff; the stored outbox due time, refreshed on each retryable failure.
              */
             next_attempt_at?: string;
@@ -1538,6 +1543,11 @@ export interface components {
             next_attempt_at?: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description When this delivery row last changed (attempt recorded, retry scheduled, or replay); the stored updated_at.
+             */
+            updated_at: string;
             /** @description The JSON body as signed and sent */
             request_body: string;
             /** @description The last response */

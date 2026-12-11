@@ -1837,6 +1837,12 @@ components:
             sent_at: { type: [string, "null"], format: date-time }
             provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
+            updated_at:
+              type: string
+              format: date-time
+              description: >-
+                When this email row last changed (status, attempts, provider
+                handoff, or event bookkeeping); the stored updated_at.
             next_attempt_at:
               type: string
               format: date-time
@@ -2500,7 +2506,7 @@ components:
 
     WebhookDelivery:
       type: object
-      required: [id, endpoint_id, event_id, event_type, status, attempts, created_at, request_body]
+      required: [id, endpoint_id, event_id, event_type, status, attempts, created_at, updated_at, request_body]
       properties:
         id: { type: string, examples: [wd_01JE71] }
         endpoint_id: { type: string }
@@ -2511,6 +2517,12 @@ components:
         max_attempts: { type: integer, default: 8 }
         next_attempt_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
+        updated_at:
+          type: string
+          format: date-time
+          description: >-
+            When this delivery row last changed (attempt recorded, retry
+            scheduled, or replay); the stored updated_at.
         request_body: { type: string, description: The JSON body as signed and sent }
         response_body: { type: [string, "null"], description: The last response, truncated to 4 KB }
 

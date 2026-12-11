@@ -204,6 +204,7 @@ function Inspector({ d }: { d: Delivery }) {
             <dl className="kv">
               <dt>event</dt><dd>{d.event_id}</dd>
               <dt>created</dt><dd>{d.created_at}</dd>
+              <dt>updated</dt><dd>{d.updated_at}</dd>
             </dl>
             <pre className="code">{d.request_body}</pre>
           </>
