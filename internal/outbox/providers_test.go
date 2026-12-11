@@ -118,6 +118,88 @@ func TestDomainProviderRowDeliversWithItsOwnCredentials(t *testing.T) {
 	}
 }
 
+func TestProjectDefaultProviderDeliversWhenDomainSelectsNone(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	_, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var projectID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM projects WHERE slug = 'acme'`).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	key := secret.Key{}
+	sink := startSMTPSink(t)
+
+	plain, err := store.ProviderCredentials{Username: "relayuser", Password: "relaypass"}.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealedCreds, err := secret.Seal(key, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	security := "none"
+	row, err := st.CreateProvider(ctx, store.Provider{
+		ProjectID: projectID, Name: "local relay", Type: "smtp",
+		Host: &sink.host, Port: &sink.port, Security: &security, CredentialsEncrypted: sealedCreds,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateProject(ctx, "acme", "Acme", &row.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The sending domain exists but selects no provider of its own.
+	smtpType := "smtp"
+	sealedDKIM, publicKey := sealedTestDKIM(t, key)
+	if _, err := st.CreateDomain(ctx, projectID, "example.com", &smtpType, nil, nil, sealedDKIM, &publicKey); err != nil {
+		t.Fatal(err)
+	}
+	text := "via project default provider"
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: "sender@example.com", Subject: "Project default", Text: &text, To: []string{"to@example.net"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The instance provider points at a dead port; only the project
+	// default row can deliver.
+	dead, err := provider.NewSMTP("smtp", provider.SMTPConfig{Host: "127.0.0.1", Port: 9, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	processed, err := NewWorker(st, dead, slog.New(slog.NewTextHandler(io.Discard, nil)), key).ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	select {
+	case raw := <-sink.raw:
+		if !strings.Contains(raw, "Subject: Project default") || !strings.HasPrefix(raw, "DKIM-Signature:") {
+			t.Fatalf("unexpected message via project default provider:\n%s", raw)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("project default provider sink received no message")
+	}
+	got, err := st.GetEmail(ctx, projectID, e.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "sent" {
+		t.Fatalf("email status=%s, want sent", got.Status)
+	}
+	var attemptedProviderID string
+	if err := pool.QueryRow(ctx, `SELECT data->>'provider_id' FROM events WHERE subject_id = $1 AND type = 'email.attempted'`, e.ID).Scan(&attemptedProviderID); err != nil {
+		t.Fatal(err)
+	}
+	if attemptedProviderID != row.ID {
+		t.Fatalf("attempted provider_id=%q, want %q", attemptedProviderID, row.ID)
+	}
+}
+
 func TestNoProviderConfiguredFailsTheEmail(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)

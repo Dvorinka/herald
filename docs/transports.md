@@ -281,9 +281,11 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
 - **Providers shipped (v0.2):** `POST/GET/PATCH/DELETE /v1/providers` manage
   project-scoped `ses`/`smtp` rows with AES-GCM-encrypted, write-only
   credentials; a domain selects one with `provider_id` (create or
-  `PATCH /v1/domains/:id`) and sends through it, falling back to the env
-  instance provider. Inbound sources stay env/push-only until their v0.4
-  adapters.
+  `PATCH /v1/domains/:id`) and sends through it. A project may also name a
+  default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,
+  ROADMAP §4.3 step 3) for domains that select none; only domains with no
+  selection and no project default fall back to the env instance provider.
+  Inbound sources stay env/push-only until their v0.4 adapters.
 
 ## Building a transport
 

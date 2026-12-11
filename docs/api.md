@@ -218,7 +218,7 @@ routing fields plus `credentials_set`, never the secrets.
   and credentials; omitted fields keep their values, an empty `password` or
   `username` clears it. The `type` cannot be changed
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
-  selects is `409 provider_in_use`
+  selects, or that is its project's default, is `409 provider_in_use`
 
 An `smtp` provider may point at an internal relay (for example a local MTA
 on loopback): provider configuration is admin-only operator configuration,
@@ -255,7 +255,15 @@ Scoped keys see only their own project through their routes.
   `["admin"]`. Slug must match `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`;
   a duplicate slug is `409 already_exists`. Requires `admin`.
 - `GET /v1/projects/:slug` — one project. Requires `admin`.
-- `PATCH /v1/projects/:slug` — `{ "name" }`. Requires `admin`.
+- `PATCH /v1/projects/:slug` — `{ "name"?, "default_provider_id"? }`.
+  `default_provider_id` names a provider row in this project to use as the
+  project default (resolution step 3: a sending domain's own `provider_id`
+  wins, then the project default, then the instance env provider);
+  explicit `null` clears it. An id naming no provider in this project is
+  `400 invalid_provider_id`. At least one field must be present. Requires
+  `admin`. Project responses carry `default_provider_id` (`null` when
+  unset), and a provider that is a project default cannot be deleted
+  (`409 provider_in_use`) until the default is cleared or changed.
 - `DELETE /v1/projects/:slug` — deletes the project and everything in it
   (cascade) → `204`. The caller's own project is refused
   (`400 cannot_delete_current_project`, so use a key from another project)

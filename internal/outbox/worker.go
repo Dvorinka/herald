@@ -99,9 +99,9 @@ func envelopeSender(from string) (string, string, error) {
 	return a.Address, strings.ToLower(a.Address[at+1:]), nil
 }
 
-// resolvedProvider is the transport one email will use: the sending
-// domain's selected provider row when it has one, else the instance
-// provider from the environment.
+// resolvedProvider is the transport one email will use, in ROADMAP §4.3
+// order: the sending domain's selected provider row, else the project's
+// default provider row, else the instance provider from the environment.
 type resolvedProvider struct {
 	provider provider.Provider
 	name     string
@@ -133,6 +133,25 @@ func (w *Worker) resolve(ctx context.Context, e store.Email, senderDomain string
 		}
 		if err != nil {
 			return resolvedProvider{}, fmt.Errorf("read domain provider: %w", err)
+		}
+		p, err := w.buildProvider(row)
+		if err != nil {
+			return resolvedProvider{name: row.Type, domain: dom}, err
+		}
+		return resolvedProvider{provider: p, name: row.Type, id: row.ID, domain: dom}, nil
+	}
+	// Step 3: the project's default provider row.
+	defaultID, err := w.store.ProjectDefaultProviderID(ctx, e.ProjectID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return resolvedProvider{}, fmt.Errorf("read project default provider: %w", err)
+	}
+	if defaultID != nil {
+		row, err := w.store.GetProvider(ctx, e.ProjectID, *defaultID)
+		if errors.Is(err, store.ErrNotFound) {
+			return resolvedProvider{name: label, domain: dom}, fmt.Errorf("%w: the project default provider no longer exists", errProviderUnusable)
+		}
+		if err != nil {
+			return resolvedProvider{}, fmt.Errorf("read project default provider: %w", err)
 		}
 		p, err := w.buildProvider(row)
 		if err != nil {

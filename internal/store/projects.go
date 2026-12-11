@@ -13,10 +13,19 @@ import (
 )
 
 type Project struct {
-	ID        string
-	Slug      string
-	Name      string
-	CreatedAt time.Time
+	ID                string
+	Slug              string
+	Name              string
+	DefaultProviderID *string
+	CreatedAt         time.Time
+}
+
+const projectColumns = `id, slug, name, default_provider_id, created_at`
+
+func scanProject(row pgx.Row) (Project, error) {
+	var p Project
+	err := row.Scan(&p.ID, &p.Slug, &p.Name, &p.DefaultProviderID, &p.CreatedAt)
+	return p, err
 }
 
 // CreateProject makes a project and its first API key in one statement, so
@@ -49,15 +58,15 @@ func (s *Store) CreateProject(ctx context.Context, slug, name string, scopes []a
 }
 
 func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, slug, name, created_at FROM projects ORDER BY created_at, slug`)
+	rows, err := s.db.Query(ctx, `SELECT `+projectColumns+` FROM projects ORDER BY created_at, slug`)
 	if err != nil {
 		return nil, fmt.Errorf("list projects: %w", err)
 	}
 	defer rows.Close()
 	var out []Project
 	for rows.Next() {
-		var p Project
-		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.CreatedAt); err != nil {
+		p, err := scanProject(rows)
+		if err != nil {
 			return nil, fmt.Errorf("list projects: %w", err)
 		}
 		out = append(out, p)
@@ -66,29 +75,38 @@ func (s *Store) ListProjects(ctx context.Context) ([]Project, error) {
 }
 
 func (s *Store) GetProject(ctx context.Context, slug string) (Project, error) {
-	var p Project
-	err := s.db.QueryRow(ctx, `SELECT id, slug, name, created_at FROM projects WHERE slug = $1`, slug).
-		Scan(&p.ID, &p.Slug, &p.Name, &p.CreatedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Project{}, ErrNotFound
-		}
-		return Project{}, err
+	p, err := scanProject(s.db.QueryRow(ctx, `SELECT `+projectColumns+` FROM projects WHERE slug = $1`, slug))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
 	}
-	return p, nil
+	return p, err
 }
 
-func (s *Store) RenameProject(ctx context.Context, slug, name string) (Project, error) {
-	var p Project
-	err := s.db.QueryRow(ctx, `UPDATE projects SET name = $2 WHERE slug = $1 RETURNING id, slug, name, created_at`, slug, name).
-		Scan(&p.ID, &p.Slug, &p.Name, &p.CreatedAt)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Project{}, ErrNotFound
-		}
-		return Project{}, err
+// UpdateProject writes the merged row; the handler merges partial input
+// onto the current project first, so omitted fields keep their values and
+// a nil defaultProviderID clears the project default.
+func (s *Store) UpdateProject(ctx context.Context, slug, name string, defaultProviderID *string) (Project, error) {
+	p, err := scanProject(s.db.QueryRow(ctx, `
+		UPDATE projects SET name = $2, default_provider_id = $3 WHERE slug = $1
+		RETURNING `+projectColumns, slug, name, defaultProviderID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
 	}
-	return p, nil
+	return p, err
+}
+
+// ProjectDefaultProviderID returns the project's default provider row id,
+// or nil when the project has none (sends then use the instance provider).
+func (s *Store) ProjectDefaultProviderID(ctx context.Context, projectID string) (*string, error) {
+	var id *string
+	err := s.db.QueryRow(ctx, `SELECT default_provider_id FROM projects WHERE id = $1`, projectID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read project default provider: %w", err)
+	}
+	return id, nil
 }
 
 // DeleteProject cascades to everything the project owns. It refuses to

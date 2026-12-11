@@ -431,15 +431,17 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 	var emailID, priorStatus, projectID, providerID, providerType string
 	// The attempted event names the provider that will be resolved for
 	// this row: the sending domain's selected provider when it has one,
-	// otherwise the instance provider passed in. The sender domain is the
-	// text after the last '@' up to any '>' (senders are validated
-	// addresses at insert, so this is the envelope domain).
+	// else the project's default provider, otherwise the instance provider
+	// passed in. The sender domain is the text after the last '@' up to
+	// any '>' (senders are validated addresses at insert, so this is the
+	// envelope domain).
 	err = tx.QueryRow(ctx, `
 		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, '')
 		FROM emails e
 		LEFT JOIN domains d ON d.project_id = e.project_id
 			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
-		LEFT JOIN providers p ON p.id = d.provider_id
+		LEFT JOIN projects pr ON pr.id = e.project_id
+		LEFT JOIN providers p ON p.id = coalesce(d.provider_id, pr.default_provider_id)
 		WHERE (e.status = 'queued' AND e.next_attempt_at <= now())
 		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
 		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes')
