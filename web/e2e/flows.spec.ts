@@ -46,6 +46,34 @@ test("create, edit and delete a provider; an in-use provider refuses to delete",
   await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
 });
 
+test("test a provider connection from its row", async ({ page }) => {
+  await page.goto(`${P}/providers`);
+  const row = page.getByTestId("provider-row").filter({ hasText: "Local relay" });
+  await page.getByTestId("test-connection-pv_3SmtpRelay9Qw").click();
+  await expect(page.getByText("Connection succeeded")).toBeVisible();
+  await expect(row).toBeVisible();
+});
+
+test("a failed provider connection test reports the failure detail", async ({ page }) => {
+  const name = `E2E unreachable ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers`);
+  await page.getByTestId("open-create-provider").click();
+  await page.getByTestId("provider-name").fill(name);
+  await page.getByRole("button", { name: "SMTP", exact: true }).click();
+  await page.getByTestId("provider-host").fill("unreachable-e2e.example.net");
+  await page.getByTestId("create-provider-submit").click();
+  const row = page.getByTestId("provider-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  // SAFETY: the row's own test button is the only match inside this row.
+  await row.getByRole("button", { name: "Test" }).click();
+  await expect(page.getByText("Connection failed")).toBeVisible();
+  await expect(page.getByText(/connection refused/)).toBeVisible();
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-provider").click();
+  await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
+});
+
 test("a domain selects and clears its provider row", async ({ page }) => {
   // acme.test is touched by no other test; mail.acme.test keeps its SES row so
   // the provider test above stays deterministic under fullyParallel mock sharing.

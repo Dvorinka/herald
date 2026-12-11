@@ -241,6 +241,14 @@ export function useDeleteProvider() {
   });
 }
 
+export function useTestProviderConnection() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/providers/{id}/test-connection", { params: { header: scoped(p), path: { id } } })),
+  });
+}
+
 export function useUpdateDomainProvider() {
   const p = useProject();
   const qc = useQueryClient();

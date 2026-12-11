@@ -504,6 +504,16 @@ const routes: Route[] = [
     s.providerCreds.set(p.id, parsed.creds);
     return [201, providerOut(s, p)];
   }],
+  ["POST", /^\/v1\/providers\/([\w-]+)\/test-connection$/, ([, id = ""], req) => {
+    // The mock cannot dial: ordinary hosts report a successful probe and a
+    // host named "unreachable" reports the ok:false dial-failure shape.
+    const s = storeFor(req);
+    const p = find(s.providers, id, "provider");
+    if (p.type === "smtp" && (p.host ?? "").includes("unreachable")) {
+      return [200, { provider_id: p.id, ok: false, latency_ms: 250, detail: `connect smtp: dial tcp ${p.host}:${p.port ?? 587}: connection refused` }];
+    }
+    return [200, { provider_id: p.id, ok: true, latency_ms: 25 }];
+  }],
   ["GET", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, providerOut(s, find(s.providers, id, "provider"))];
