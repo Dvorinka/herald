@@ -292,6 +292,33 @@ test("settings: project info is read-only and the audit log filters by type", as
   await expect(audit.locator("tbody tr").first()).toContainText("domain.");
 });
 
+test("event log: type facet, subject search, live tail and inspector", async ({ page }) => {
+  await page.goto(`${P}/events`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  await expect(table.locator("tbody tr").first()).toContainText(/(email|inbound|webhook|domain)\./);
+  await page.getByRole("button", { name: "Inbound", exact: true }).click();
+  await expect(table.locator("tbody tr").first()).toContainText("inbound.");
+  await expect(table.locator("tbody tr").first().locator("a")).toContainText("in_");
+
+  const live = page.getByTestId("event-live");
+  await expect(live).toHaveAttribute("aria-pressed", "false");
+  await live.click();
+  await expect(live).toHaveAttribute("aria-pressed", "true");
+
+  await table.locator("tbody tr").first().getByRole("button", { name: "Inspect" }).click();
+  const json = page.getByTestId("event-json");
+  await expect(json).toContainText("inbound.");
+  await expect(json).toContainText("subject_id");
+  await page.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(json).toBeHidden();
+
+  await page.getByTestId("event-subject").fill("in_5Tg8wQ2nHk3c");
+  await page.getByTestId("event-subject").press("Enter");
+  await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);
+  await expect(table.locator("tbody tr").first()).toContainText("in_5Tg8wQ2nHk3c");
+});
+
 test("settings: retention saves against the API and sticks", async ({ page }) => {
   const NW = "/p/northwind/settings?tab=retention";
   await page.goto(NW);

@@ -1,0 +1,168 @@
+import { Radio, Search } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Link, useSearchParams } from "react-router";
+
+import type { Schemas } from "@/api/client";
+import { useEventLog } from "@/api/queries";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { formatRelative } from "@/lib/format";
+import { useProject } from "@/lib/project";
+import { routeForId } from "@/shell/nav";
+
+type EventRow = Schemas["Event"];
+
+const TYPES: { value: string; label: string }[] = [
+  { value: "", label: "All" },
+  { value: "email.*", label: "Emails" },
+  { value: "inbound.*", label: "Inbound" },
+  { value: "webhook.*", label: "Webhooks" },
+  { value: "domain.*", label: "Domains" },
+];
+
+/** The `type` URL param, narrowed to a facet the screen offers. */
+export function eventTypeParam(v: string | null): string {
+  return TYPES.some((t) => t.value === v) ? (v ?? "") : "";
+}
+
+export default function EventLog() {
+  const project = useProject();
+  const [params, setParams] = useSearchParams();
+  const type = eventTypeParam(params.get("type"));
+  const subject = params.get("subject") ?? "";
+  const [draft, setDraft] = useState(subject);
+  const [seenSubject, setSeenSubject] = useState(subject);
+  if (seenSubject !== subject) {
+    setSeenSubject(subject);
+    setDraft(subject);
+  }
+  const [live, setLive] = useState(false);
+  const [selected, setSelected] = useState<EventRow | null>(null);
+  const q = useEventLog(type, subject, live);
+  const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
+
+  const setFilter = (k: string, v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    setParams(next, { replace: true });
+  };
+  const onSearch = (e: FormEvent) => {
+    e.preventDefault();
+    setFilter("subject", draft.trim());
+  };
+
+  const query = new URLSearchParams({
+    limit: "50",
+    ...(type ? { type } : {}),
+    ...(subject ? { subject_id: subject } : {}),
+  });
+  const subjectRoute = selected ? routeForId(selected.subject_id) : null;
+
+  return (
+    <>
+      <PageHead
+        title="Event log"
+        sub={subject ? `Events for ${subject}, oldest first.` : "Every event in this project, newest first. The stream behind timelines and webhooks."}
+        actions={
+          <>
+            <CurlButton path={`/v1/events?${query.toString()}`} />
+            <Button variant={live ? "primary" : "secondary"} aria-pressed={live} data-testid="event-live" onClick={() => setLive((v) => !v)}>
+              <Radio />{live ? "Live tail on" : "Live tail"}
+            </Button>
+          </>
+        }
+      />
+      <div className="filterbar">
+        <form className="input search" role="search" onSubmit={onSearch}>
+          <Search size={18} className="text-fg-subtle" />
+          <input
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => draft.trim() !== subject && setFilter("subject", draft.trim())}
+            placeholder="Subject id, e.g. em_…"
+            aria-label="Filter by subject id"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="event-subject"
+          />
+        </form>
+        <div className="facets basis-full" role="group" aria-label="Event type">
+          {TYPES.map((t) => (
+            <button key={t.label} type="button" className="chip" aria-pressed={type === t.value} onClick={() => setFilter("type", t.value)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {q.isError ? (
+        <ErrorState error={q.error} retry={() => void q.refetch()} />
+      ) : !q.data ? (
+        <Loading rows={5} />
+      ) : events.length === 0 ? (
+        <Empty
+          title="No events match"
+          action={type || subject ? <Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</Button> : undefined}
+        >
+          <p>Nothing has happened{subject ? ` for ${subject}` : ""}{type ? ` matching ${type}` : ""} in this project.</p>
+        </Empty>
+      ) : (
+        <>
+          <table className="table table-stack event-log" aria-label="Event log" data-testid="event-table">
+            <thead>
+              <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Summary</th><th scope="col"><span className="sr-only">Inspect</span></th></tr>
+            </thead>
+            <tbody>
+              {events.map((e) => {
+                const route = routeForId(e.subject_id);
+                return (
+                  <tr key={e.id}>
+                    <td data-label="When" className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
+                    <td data-label="Event" className="mono break-all">{e.type}</td>
+                    <td data-label="Subject" className="mono break-all">
+                      {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
+                    </td>
+                    <td data-label="Summary">{e.detail ?? ""}</td>
+                    <td data-label="Inspect">
+                      <Button variant="ghost" size="sm" onClick={() => setSelected(e)}>Inspect</Button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {q.hasNextPage && (
+            <div className="actions">
+              <Button variant="secondary" data-testid="event-more" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
+                {q.isFetchingNextPage ? "Loading…" : "Load more events"}
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+
+      <Dialog open={selected !== null} onOpenChange={(o) => { if (!o) setSelected(null); }}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg">
+          {selected && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="font-mono text-lg font-semibold">{selected.type}</DialogTitle>
+                <DialogDescription>
+                  <span className="mono">{selected.subject_id}</span> · <time title={selected.created_at}>{formatRelative(selected.created_at)}</time>
+                  {subjectRoute && (
+                    <> · <Link className="link" to={`/p/${project}/${subjectRoute}`} onClick={() => setSelected(null)}>Open subject</Link></>
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+              <pre className="max-h-[50vh] overflow-auto rounded-md bg-bg-hover p-3 font-mono text-xs whitespace-pre-wrap break-all" data-testid="event-json">
+                {JSON.stringify(selected, null, 2)}
+              </pre>
+              <DialogFooter showCloseButton className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0" />
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}

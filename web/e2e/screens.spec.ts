@@ -11,6 +11,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["api keys", `${P}/api-keys`, "api-keys-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["settings", `${P}/settings`, "project-info"],
+  ["event log", `${P}/events`, "event-table"],
   ["projects", `${P}/projects`, "projects-list"],
   ["templates", `${P}/templates`, "template-editor"],
   ["setup", `${P}/setup`, "setup"],

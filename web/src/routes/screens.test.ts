@@ -9,6 +9,7 @@ import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
+import { eventTypeParam } from "./events";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -158,5 +159,15 @@ describe("retentionBody", () => {
     expect(retentionBody(cur, "", "30")).toBeNull();
     expect(retentionInvalid("90", "30")).toBe(false);
     expect(retentionInvalid("abc", "30")).toBe(true);
+  });
+});
+
+describe("eventTypeParam", () => {
+  it("keeps an offered facet and drops anything else to all events", () => {
+    expect(eventTypeParam("email.*")).toBe("email.*");
+    expect(eventTypeParam("")).toBe("");
+    expect(eventTypeParam(null)).toBe("");
+    expect(eventTypeParam("inbound.failed")).toBe("");
+    expect(eventTypeParam("bogus")).toBe("");
   });
 });
