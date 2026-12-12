@@ -39,6 +39,11 @@ type Domain struct {
 	// no longer resolve to their expected values.
 	DNSDrift     bool
 	DNSCheckedAt *time.Time
+	// Blocklisted and BlocklistCheckedAt are written only by the daily
+	// blocklist check: the zones the sending domain (or an IP it resolves
+	// to) is listed on at its last pass; empty means clean.
+	Blocklisted        []string
+	BlocklistCheckedAt *time.Time
 	// MtaStsMode is the MTA-STS hosting switch for a receiving domain:
 	// off, testing or enforce (see GET /v1/domains/{id}/mta-sts.txt).
 	MtaStsMode string
@@ -48,19 +53,22 @@ type Domain struct {
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.ProviderID, &d.Region,
-		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.MtaStsMode, &d.CreatedAt, &d.ProviderChain)
+		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.MtaStsMode, &d.CreatedAt, &d.ProviderChain, &d.Blocklisted, &d.BlocklistCheckedAt)
 	if err == nil && d.ProviderChain == nil {
 		d.ProviderChain = []string{}
+	}
+	if err == nil && d.Blocklisted == nil {
+		d.Blocklisted = []string{}
 	}
 	return d, err
 }
 
 const domainColumns = `id, project_id, name, status, sending, receiving, provider, provider_id, region, dkim_selector,
-	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at, provider_chain`
+	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at, provider_chain, blocklisted, blocklist_checked_at`
 
 func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
-		Provider: provider, ProviderID: providerID, ProviderChain: []string{}, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off"}
+		Provider: provider, ProviderID: providerID, ProviderChain: []string{}, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off", Blocklisted: []string{}}
 	err := s.db.QueryRow(ctx, `
 		INSERT INTO domains (id, project_id, name, provider, provider_id, region, dkim_private_encrypted, dkim_public_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -316,6 +324,37 @@ func (s *Store) DriftingDomainNames(ctx context.Context, projectID string) ([]st
 		var name string
 		if err := rows.Scan(&name); err != nil {
 			return nil, fmt.Errorf("scan drifting domain: %w", err)
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
+}
+
+// SetDomainBlocklist records one blocklist-check pass for a domain: the
+// zones it is listed on (empty when clean) and when the check ran.
+func (s *Store) SetDomainBlocklist(ctx context.Context, domainID string, zones []string, checkedAt time.Time) error {
+	if zones == nil {
+		zones = []string{}
+	}
+	if _, err := s.db.Exec(ctx, `UPDATE domains SET blocklisted = $2, blocklist_checked_at = $3 WHERE id = $1`, domainID, zones, checkedAt); err != nil {
+		return fmt.Errorf("set domain blocklist: %w", err)
+	}
+	return nil
+}
+
+// BlocklistedDomainNames returns the names of a project's domains currently
+// listed on at least one blocklist, name-ordered for stable alert text.
+func (s *Store) BlocklistedDomainNames(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := s.db.Query(ctx, `SELECT name FROM domains WHERE project_id = $1 AND cardinality(blocklisted) > 0 ORDER BY name`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list blocklisted domains: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan blocklisted domain: %w", err)
 		}
 		out = append(out, name)
 	}

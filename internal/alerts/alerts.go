@@ -1,7 +1,8 @@
-// Package alerts evaluates per-project bounce/complaint thresholds and DNS
-// drift and delivers breach notices (ROADMAP v0.5). Rates reuse the stats
-// overview definitions over the trailing 24h window: bounced/sent and
-// complained/sent from the same EmailStats aggregation the gauges read.
+// Package alerts evaluates per-project bounce/complaint thresholds, DNS
+// drift and DNS blocklist listings and delivers breach notices (ROADMAP
+// v0.5). Rates reuse the stats overview definitions over the trailing 24h
+// window: bounced/sent and complained/sent from the same EmailStats
+// aggregation the gauges read.
 // DNS drift fires while any of the project's domains is flagged by the
 // domain health checker. One notice fires per breach episode
 // (alert_states dedup); clearing an episode sends nothing.
@@ -30,6 +31,10 @@ const (
 	// at least one of the project's domains; it carries no rate threshold
 	// (breach = any drifting domain) but shares the episode dedup.
 	KindDNSDrift = "dns_drift"
+	// KindDomainBlocklisted fires when the daily blocklist check has at
+	// least one of the project's sending domains listed on a DNS
+	// blocklist; like dns_drift it carries no rate threshold.
+	KindDomainBlocklisted = "domain_blocklisted"
 
 	windowName      = "24h"
 	defaultInterval = 5 * time.Minute
@@ -93,7 +98,8 @@ type firing struct {
 	count     int
 	sent      int
 	firedAt   time.Time
-	// domains names the drifting domains for a dns_drift firing.
+	// domains names the flagged domains for a dns_drift or
+	// domain_blocklisted firing.
 	domains []string
 }
 
@@ -141,6 +147,9 @@ func (e *Evaluator) evaluateProject(ctx context.Context, target store.AlertTarge
 	if err := e.evaluateDrift(ctx, target, now); err != nil {
 		e.log.ErrorContext(ctx, "alert evaluation", "project_id", target.ProjectID, "kind", KindDNSDrift, "error", err)
 	}
+	if err := e.evaluateBlocklisted(ctx, target, now); err != nil {
+		e.log.ErrorContext(ctx, "alert evaluation", "project_id", target.ProjectID, "kind", KindDomainBlocklisted, "error", err)
+	}
 	return nil
 }
 
@@ -153,6 +162,21 @@ func (e *Evaluator) evaluateDrift(ctx context.Context, target store.AlertTarget,
 		return fmt.Errorf("list drifting domains: %w", err)
 	}
 	f := firing{target: target, kind: KindDNSDrift, threshold: 0, count: len(domains), firedAt: now, domains: domains}
+	if len(domains) > 0 {
+		f.rate = 1
+	}
+	return e.evaluateKind(ctx, f)
+}
+
+// evaluateBlocklisted maps the blocklist checker's per-domain listings onto
+// the shared episode machinery: any listed domain is a breach (rate 1 over
+// a zero threshold), none listed clears the episode silently.
+func (e *Evaluator) evaluateBlocklisted(ctx context.Context, target store.AlertTarget, now time.Time) error {
+	domains, err := e.store.BlocklistedDomainNames(ctx, target.ProjectID)
+	if err != nil {
+		return fmt.Errorf("list blocklisted domains: %w", err)
+	}
+	f := firing{target: target, kind: KindDomainBlocklisted, threshold: 0, count: len(domains), firedAt: now, domains: domains}
 	if len(domains) > 0 {
 		f.rate = 1
 	}
@@ -210,6 +234,8 @@ func rateLabel(kind string) string {
 		return "Bounce rate"
 	case KindDNSDrift:
 		return "DNS drift"
+	case KindDomainBlocklisted:
+		return "Domain blocklisted"
 	}
 	return "Complaint rate"
 }
@@ -219,6 +245,10 @@ func rateLabel(kind string) string {
 func (f firing) noticeText() string {
 	if f.kind == KindDNSDrift {
 		return fmt.Sprintf("[herald] DNS drift alert for %s (%s): %d domain(s) no longer publish their verified DNS records: %s.",
+			f.target.Name, f.target.Slug, f.count, strings.Join(f.domains, ", "))
+	}
+	if f.kind == KindDomainBlocklisted {
+		return fmt.Sprintf("[herald] Domain blocklisted alert for %s (%s): %d domain(s) listed on DNS blocklists: %s.",
 			f.target.Name, f.target.Slug, f.count, strings.Join(f.domains, ", "))
 	}
 	return fmt.Sprintf("[herald] %s alert for %s (%s): %.2f%% over %.2f%% threshold over the last 24h (%d of %d sent).",
@@ -241,6 +271,11 @@ func (e *Evaluator) deliverEmail(ctx context.Context, f firing) error {
 		subject = fmt.Sprintf("[herald] DNS drift alert for %s: %d domain(s) changed", f.target.Slug, f.count)
 		lead = fmt.Sprintf("The daily DNS check found published records no longer match what was verified for project %s (%s, %s).", f.target.Name, f.target.Slug, f.target.ProjectID)
 		detail = fmt.Sprintf("Drifting domains: %s", strings.Join(f.domains, ", "))
+	}
+	if f.kind == KindDomainBlocklisted {
+		subject = fmt.Sprintf("[herald] Domain blocklisted alert for %s: %d domain(s) listed", f.target.Slug, f.count)
+		lead = fmt.Sprintf("The daily blocklist check found a sending domain listed on a DNS blocklist for project %s (%s, %s).", f.target.Name, f.target.Slug, f.target.ProjectID)
+		detail = fmt.Sprintf("Blocklisted domains: %s", strings.Join(f.domains, ", "))
 	}
 	text := fmt.Sprintf(`%s
 
@@ -314,7 +349,8 @@ type webhookPayload struct {
 	Rate      float64 `json:"rate"`
 	Threshold float64 `json:"threshold"`
 	FiredAt   string  `json:"fired_at"`
-	// Domains names the drifting domains; present only for dns_drift.
+	// Domains names the flagged domains; present only for dns_drift and
+	// domain_blocklisted.
 	Domains []string `json:"domains,omitempty"`
 	// Text is the Slack-compatible message body; Slack incoming webhooks
 	// render it and ignore the remaining fields.

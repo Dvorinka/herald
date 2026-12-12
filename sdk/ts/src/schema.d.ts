@@ -3910,6 +3910,13 @@ export interface components {
              * @description When the daily domain health check last ran for this domain; null until its first pass.
              */
             dns_checked_at?: string | null;
+            /** @description DNS blocklist zones (for example `zen.spamhaus.org`) on which this sending domain — or an IP it resolves to (its A records or its MX hosts) — was listed at the last daily blocklist check; empty when clean or not yet checked. */
+            blocklisted?: string[];
+            /**
+             * Format: date-time
+             * @description When the daily blocklist check last ran for this domain; null until its first pass.
+             */
+            blocklist_checked_at?: string | null;
             /**
              * @description MTA-STS policy hosting for this receiving domain: `off` publishes no policy, `testing`/`enforce` serve one at `GET /v1/domains/{id}/mta-sts.txt` for the operator to publish via a proxy on the `mta-sts` subdomain.
              * @enum {string}

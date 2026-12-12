@@ -15,10 +15,17 @@ import (
 )
 
 // fakeResolver serves TXT values from a mutable map; a missing host is a
-// DNS not-found, and failAll simulates a resolver outage.
+// DNS not-found, and failAll simulates a resolver outage. The blocklist
+// maps are keyed the same way (IP/MX expansion hosts, and DNSBL query
+// hosts for A answers); failBlocklist makes every blocklist lookup fail
+// the way a resolver outage does.
 type fakeResolver struct {
-	values  map[string][]string
-	failAll bool
+	values        map[string][]string
+	failAll       bool
+	ips           map[string][]net.IP
+	mx            map[string][]*net.MX
+	a             map[string][]net.IP
+	failBlocklist bool
 }
 
 func (f *fakeResolver) lookup(_ context.Context, host string) ([]string, error) {
@@ -30,6 +37,43 @@ func (f *fakeResolver) lookup(_ context.Context, host string) ([]string, error) 
 		return nil, &net.DNSError{IsNotFound: true, Name: host}
 	}
 	return values, nil
+}
+
+func (f *fakeResolver) blocklistResolver() BlocklistResolver {
+	return BlocklistResolver{LookupIP: f.lookupIP, LookupMX: f.lookupMX, LookupA: f.lookupA}
+}
+
+func (f *fakeResolver) lookupIP(_ context.Context, host string) ([]net.IP, error) {
+	if f.failBlocklist {
+		return nil, errors.New("servfail")
+	}
+	ips, ok := f.ips[host]
+	if !ok {
+		return nil, &net.DNSError{IsNotFound: true, Name: host}
+	}
+	return ips, nil
+}
+
+func (f *fakeResolver) lookupMX(_ context.Context, host string) ([]*net.MX, error) {
+	if f.failBlocklist {
+		return nil, errors.New("servfail")
+	}
+	mxs, ok := f.mx[host]
+	if !ok {
+		return nil, &net.DNSError{IsNotFound: true, Name: host}
+	}
+	return mxs, nil
+}
+
+func (f *fakeResolver) lookupA(_ context.Context, host string) ([]net.IP, error) {
+	if f.failBlocklist {
+		return nil, errors.New("servfail")
+	}
+	ips, ok := f.a[host]
+	if !ok {
+		return nil, &net.DNSError{IsNotFound: true, Name: host}
+	}
+	return ips, nil
 }
 
 func TestCheckOnceDetectsAndClearsDrift(t *testing.T) {
@@ -59,7 +103,7 @@ func TestCheckOnceDetectsAndClearsDrift(t *testing.T) {
 		"mail.acme.test":                   {"v=spf1 mx ~all"},
 		"herald._domainkey.mail.acme.test": {"v=DKIM1; k=rsa; p=test-public-key"},
 	}}
-	c := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), "", resolver.lookup)
+	c := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), "", resolver.lookup, resolver.blocklistResolver())
 
 	health := func(id string) store.Domain {
 		t.Helper()
