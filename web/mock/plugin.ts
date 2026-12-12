@@ -1467,10 +1467,33 @@ const routes: Route[] = [
     const body = await readJson(req);
     const bounce = isObj(body) ? field(body, "bounce_rate") : undefined;
     const complaint = isObj(body) ? field(body, "complaint_rate") : undefined;
-    if (bounce === undefined && complaint === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
+    const emails = isObj(body) ? field(body, "alert_emails") : undefined;
+    const webhook = isObj(body) ? field(body, "alert_webhook_url") : undefined;
+    if (bounce === undefined && complaint === undefined && emails === undefined && webhook === undefined) throw new HttpError(400, "invalid_request", "bounce_rate, complaint_rate, alert_emails and/or alert_webhook_url are required.");
     if (!validRate(bounce) || !validRate(complaint)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    // Delivery targets mirror the server: plain addresses, lowercased and
+    // deduplicated (at most 20), and an http(s) webhook URL ("" clears).
+    let nextEmails: string[] | undefined;
+    if (emails !== undefined) {
+      if (!Array.isArray(emails) || emails.length > 20 || emails.some((e) => typeof e !== "string" || ![...e].length || [...e].length > 320 || /[<>]/.test(e) || !/^[^@\s]+@[^@\s]+$/.test(e.trim()))) {
+        throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.");
+      }
+      nextEmails = [...new Set(emails.map((e) => String(e).trim().toLowerCase()))];
+    }
+    let nextWebhook: string | undefined;
+    if (webhook !== undefined) {
+      if (typeof webhook !== "string" || (webhook !== "" && webhookURL(webhook))) {
+        if (typeof webhook === "string" && webhook !== "" && webhookURL(webhook) === "invalid_webhook_url") {
+          throw new HttpError(400, "invalid_webhook_url", "The alert webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.");
+        }
+        throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.");
+      }
+      nextWebhook = webhook;
+    }
     if (typeof bounce === "number") s.thresholds.bounce_rate = bounce;
     if (typeof complaint === "number") s.thresholds.complaint_rate = complaint;
+    if (nextEmails !== undefined) s.thresholds.alert_emails = nextEmails;
+    if (nextWebhook !== undefined) s.thresholds.alert_webhook_url = nextWebhook;
     return [200, s.thresholds];
   }],
   ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
