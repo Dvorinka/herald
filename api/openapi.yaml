@@ -6765,7 +6765,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, brevo]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -6826,7 +6826,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, brevo]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct]
 
     Provider:
       type: object
@@ -6932,7 +6932,7 @@ components:
         helo:
           type: string
           maxLength: 255
-          description: SMTP only.
+          description: SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO.
 
     UpdateProviderRequest:
       type: object

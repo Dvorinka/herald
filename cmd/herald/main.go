@@ -11,6 +11,7 @@
 //	herald events tail [--subject]  follow the event log
 //	herald webhooks replay <id>     replay matching deliveries in bulk
 //	herald backup verify [--json]   read-only post-restore checks (see docs/backup.md)
+//	herald doctor direct            preflight checks for direct delivery (port 25, rDNS, HELO, SPF, DKIM, blocklists)
 //
 // Configuration comes from the environment; see .env.example.
 package main
@@ -78,6 +79,7 @@ const usage = `usage:
   herald replay <delivery-id>       re-queue a webhook delivery
   herald webhooks replay <endpoint-id> [--status failed] [--after RFC3339] [--before RFC3339] [--dry-run]   replay matching deliveries in bulk
   herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
+  herald doctor direct [--json] [--domain D] [--helo H] [--ip IP]   preflight checks for direct delivery (docs/transports.md)
   herald version                  print the binary version`
 
 func main() {
@@ -115,6 +117,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return replayCLI(ctx, args[1:], getenv, stdout, nil)
 	case "webhooks":
 		return webhooksCLI(ctx, args[1:], getenv, stdout, nil)
+	case "doctor":
+		return doctorCLI(ctx, args[1:], getenv, stdout)
 	}
 	cfg, err := loadConfig(getenv)
 	if err != nil {
@@ -169,12 +173,14 @@ func outboundProvider(cfg config) (mailprovider.Provider, error) {
 		return mailprovider.NewSMTP("smtp", mailprovider.SMTPConfig{
 			Host: cfg.smtpHost, Port: cfg.smtpPort, Username: cfg.smtpUser, Password: cfg.smtpPass, Security: cfg.smtpSecurity,
 		})
+	case "direct":
+		return mailprovider.NewDirect(mailprovider.DirectConfig{HELO: cfg.directHELO})
 	case "":
 		// No instance default: every sending domain must select a
 		// provider row (see /v1/providers), or sends fail permanently.
 		return nil, nil
 	default:
-		return nil, fmt.Errorf("HERALD_OUTBOUND_PROVIDER %q: use ses or smtp", cfg.provider)
+		return nil, fmt.Errorf("HERALD_OUTBOUND_PROVIDER %q: use ses, smtp or direct", cfg.provider)
 	}
 }
 
@@ -353,6 +359,7 @@ type background struct {
 	guard           *netguard.Guard
 	bounceDomain    string
 	publicURL       string
+	directHELO      string
 	inboundMaxBytes int64
 	// tracerProvider is nil unless tracing is configured (see
 	// setupTracing); the workers treat nil as their no-op tracer.
@@ -376,7 +383,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, inboundMaxBytes: cfg.inboundMaxBytes}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, inboundMaxBytes: cfg.inboundMaxBytes}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
@@ -386,7 +393,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 const backgroundLoops = 7
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)

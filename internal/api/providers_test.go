@@ -28,6 +28,7 @@ type providerResponse struct {
 	Host           *string `json:"host"`
 	Port           *int    `json:"port"`
 	Security       *string `json:"security"`
+	HELO           *string `json:"helo"`
 	CredentialsSet bool    `json:"credentials_set"`
 }
 
@@ -248,6 +249,68 @@ type providerTestResult struct {
 	OK         bool   `json:"ok"`
 	LatencyMS  int64  `json:"latency_ms"`
 	Detail     string `json:"detail"`
+}
+
+func TestDirectProviderRowAndDomainSelection(t *testing.T) {
+	d := deps(testdb.New(t)) // instance provider is smtp
+	key := projectAndKey(t, d)
+	r := New(d)
+	ctx := context.Background()
+
+	// A direct provider needs no credentials and no host.
+	rec := jsonRequest(t, r, "POST", "/v1/providers", key, map[string]any{
+		"name": "direct mx", "type": "direct", "helo": "mail.example.com",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create direct provider: %d %s", rec.Code, rec.Body)
+	}
+	var direct providerResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &direct); err != nil {
+		t.Fatal(err)
+	}
+	if direct.Type != "direct" || direct.CredentialsSet || direct.HELO == nil || *direct.HELO != "mail.example.com" {
+		t.Fatalf("direct provider: %+v", direct)
+	}
+
+	// HELO is patchable without any credential fields.
+	rec = jsonRequest(t, r, "PATCH", "/v1/providers/"+direct.ID, key, map[string]any{"helo": "mx.example.com"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch direct provider: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &direct); err != nil {
+		t.Fatal(err)
+	}
+	if direct.HELO == nil || *direct.HELO != "mx.example.com" {
+		t.Fatalf("patched direct provider: %+v", direct)
+	}
+
+	// A domain selecting the direct row gets a herald DKIM keypair:
+	// direct delivery signs with it, so SPF + DKIM records are required.
+	rec = jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{
+		"name": "directdom.example.com", "provider_id": direct.ID,
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create domain on direct row: %d %s", rec.Code, rec.Body)
+	}
+	var domain struct {
+		ID              string  `json:"id"`
+		Provider        *string `json:"provider"`
+		ProviderID      *string `json:"provider_id"`
+		RecordsRequired int     `json:"records_required"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &domain); err != nil {
+		t.Fatal(err)
+	}
+	if domain.Provider == nil || *domain.Provider != "direct" || domain.ProviderID == nil || *domain.ProviderID != direct.ID || domain.RecordsRequired != 2 {
+		t.Fatalf("domain on direct row: %+v", domain)
+	}
+	var privateKey []byte
+	if err := d.DB.QueryRow(ctx, `SELECT dkim_private_encrypted FROM domains WHERE id = $1`, domain.ID).Scan(&privateKey); err != nil {
+		t.Fatal(err)
+	}
+	if len(privateKey) == 0 {
+		t.Fatal("direct-selected domain stored no herald DKIM key")
+	}
 }
 
 func TestProviderTestConnection(t *testing.T) {
