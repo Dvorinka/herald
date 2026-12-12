@@ -710,6 +710,28 @@ Reads need the `read` scope; writes and imports need `admin`. Every create/updat
 writes a `contact.created` / `contact.updated` / `contact.deleted` event (with the
 webhook fan-out that implies) in the same transaction as the change.
 
+- `GET /v1/topics`, `POST /v1/topics`, `GET/PATCH/DELETE /v1/topics/:id` — subscription
+  topics, names unique per project (`409 topic_exists`). Deleting a topic removes its
+  subscription rows; contacts are kept
+- `GET /v1/contacts/:id/subscriptions` — the contact's explicit per-topic states
+  (`subscribed` / `unsubscribed`); a topic with no row is unset, which is neither
+- `PUT /v1/contacts/:id/subscriptions/:topic_id` — `{ "status": "subscribed" | "unsubscribed" }`;
+  idempotent, and an actual change writes `contact.subscribed` / `contact.unsubscribed`
+- `GET /v1/segments`, `POST /v1/segments`, `GET/PATCH/DELETE /v1/segments/:id` — saved
+  contact filters, names unique per project (`409 segment_exists`); reads carry the live
+  `contact_count` the definition currently matches
+- `POST /v1/segments/preview` — `{ "definition", "limit"? }` → `{ "count", "contacts" }`:
+  evaluates an unsaved definition (the live count a filter builder shows)
+- `GET /v1/segments/:id/contacts` — cursor-paged contacts matching the segment now
+
+A segment definition is `{ "email_contains"?, "properties"?, "topic"? }` and every
+present condition must hold: `email_contains` is a case-insensitive address substring;
+`properties` maps a key to exactly one of `{ "equals": <value> }` or
+`{ "exists": true|false }`; `topic` is `{ "topic_id", "status" }` and matches only
+contacts with an explicit subscription row in that state (an unsubscribe condition
+never matches contacts that simply have no row). Unknown keys or operators answer
+`400 invalid_request`. Segment/topic writes need `admin`; reads and previews need `read`.
+
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
