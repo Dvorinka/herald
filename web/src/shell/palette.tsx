@@ -1,6 +1,5 @@
 import { Command } from "cmdk";
-import { ArrowRight, CornerDownLeft, Globe, Moon, Search, Send, Sun, Webhook } from "lucide-react";
-import { ArrowRight, CornerDownLeft, FlaskConical, Globe, Moon, Search, Send, Sun } from "lucide-react";
+import { ArrowRight, CornerDownLeft, FlaskConical, Globe, Moon, Search, Send, Sun, Webhook } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
