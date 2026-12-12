@@ -61,6 +61,20 @@ func (h *handlers) listEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
 }
 
+func (h *handlers) getEvent(c *gin.Context) {
+	e, err := h.store.GetEvent(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no event with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the event. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, eventJSON(e))
+}
+
 func (h *handlers) registerEventRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/events", need(apikey.Read), h.listEvents)
+	v1.GET("/events/:id", need(apikey.Read), h.getEvent)
 }

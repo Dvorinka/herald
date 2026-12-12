@@ -206,6 +206,21 @@ func scanEvent(row pgx.Row) (Event, error) {
 	return e, nil
 }
 
+// GetEvent reads one event by id within a project.
+func (s *Store) GetEvent(ctx context.Context, projectID, eventID string) (Event, error) {
+	row := s.db.QueryRow(ctx, `
+		SELECT `+eventColumns+`
+		`+eventJoins+` WHERE e.project_id = $1 AND e.id = $2`, projectID, eventID)
+	e, err := scanEvent(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Event{}, ErrNotFound
+		}
+		return Event{}, fmt.Errorf("get event: %w", err)
+	}
+	return e, nil
+}
+
 // ListEvents pages newest first, or oldest first when subjectID is set.
 // eventType is an exact match when non-empty.
 func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, eventType, cursor string, limit int) ([]Event, string, error) {

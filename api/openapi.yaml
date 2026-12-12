@@ -435,6 +435,26 @@ paths:
               schema: { $ref: "#/components/schemas/EventList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/events/{id}:
+    get:
+      tags: [events]
+      operationId: getEvent
+      summary: One event by id, for deep links to a row older than the loaded list page
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound:
     get:
       tags: [inbound]

@@ -272,6 +272,12 @@ event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+
+### `GET /v1/events/{id}`
+
+One event by id (`read` scope, v0.2), same row shape as the list - for deep
+links to an event older than the loaded list page. Unknown or foreign-project
+ids are a 404 `not_found`.
 Webhook payloads carry the same four actor fields in `data`; there the names
 resolve when the delivery is queued, inside the event transaction, so a
 later key or user rename does not rewrite a queued body.

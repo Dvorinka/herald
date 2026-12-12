@@ -392,6 +392,14 @@ const routes: Route[] = [
     const list = type ? (s.events.get(subject) ?? []).filter((e) => e.type === type) : (s.events.get(subject) ?? []);
     return [200, page(list, url)];
   }],
+  ["GET", /^\/v1\/events\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    for (const list of s.events.values()) {
+      const ev = list.find((e) => e.id === id);
+      if (ev) return [200, ev];
+    }
+    throw new HttpError(404, "not_found", "There is no event with that id in this project.");
+  }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
