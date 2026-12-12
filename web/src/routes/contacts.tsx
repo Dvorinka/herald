@@ -1,14 +1,14 @@
 import { Download, Pencil, Plus, Search, Trash2, Upload, Users } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { useSearchParams } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import {
   useContacts,
+  useContactTimeline,
   useCreateContact,
   useDeleteContact,
-  useEvents,
   useExportContacts,
   useImportContactsCsv,
   useUpdateContact,
@@ -20,7 +20,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, propertyColumns, propertyValueText } from "@/lib/contacts";
-import { formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { formatDateTime, formatRelative } from "@/lib/format";
+import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 
 type Contact = Schemas["Contact"];
 
@@ -171,39 +173,96 @@ function ContactFormDialog({
   );
 }
 
+type TimelineItem = Schemas["TimelineItem"];
+
 const EVENT_LABEL = new Map<string, string>([
   ["contact.created", "Contact created"],
   ["contact.updated", "Contact updated"],
   ["contact.deleted", "Contact deleted"],
+  ["contact.subscribed", "Subscribed"],
+  ["contact.unsubscribed", "Unsubscribed"],
 ]);
 const EVENT_MARK = new Map<string, string>([
   ["contact.created", "found"],
   ["contact.updated", "sent"],
   ["contact.deleted", "disabled"],
+  ["contact.subscribed", "enabled"],
+  ["contact.unsubscribed", "disabled"],
 ]);
 
-/** The contact's own events (contact.created/updated/deleted), oldest first. */
+export interface ContactTimelineRow {
+  summary: string;
+  meta: string;
+  mark: string;
+  detail: string | null;
+}
+
+/** One unified-timeline item as its row reads: events by label and type, emails by subject, status and sender. */
+export function contactTimelineRow(item: TimelineItem): ContactTimelineRow {
+  if (item.kind === "email") {
+    const status = item.status ?? "";
+    return {
+      summary: item.subject?.trim() ? item.subject : "(no subject)",
+      meta: statusOf(status).label || status,
+      mark: status || "none",
+      detail: item.sender?.trim() ? item.sender : null,
+    };
+  }
+  const type = item.type ?? "";
+  return {
+    summary: EVENT_LABEL.get(type) ?? (type || "Event"),
+    meta: type,
+    mark: EVENT_MARK.get(type) ?? "none",
+    detail: null,
+  };
+}
+
+/** The contact's unified timeline (its own events plus the emails sent to it), newest first as the API returns it. */
 function ContactTimeline({ contact }: { contact: Contact }) {
-  const events = useEvents(contact.id);
-  if (events.isPending) return <p className="text-sm text-fg-muted" role="status">Loading the timeline</p>;
-  if (events.isError) return <ErrorState error={events.error} retry={() => void events.refetch()} />;
-  const list = events.data?.data ?? [];
-  if (list.length === 0) return <p className="text-sm text-fg-muted">No events recorded for this contact yet.</p>;
+  const project = useProject();
+  const timeline = useContactTimeline(contact.id);
+  if (timeline.isPending) return <p className="text-sm text-fg-muted" role="status">Loading the timeline</p>;
+  if (timeline.isError) return <ErrorState error={timeline.error} retry={() => void timeline.refetch()} />;
+  const list = timeline.data?.pages.flatMap((p) => p.data) ?? [];
+  if (list.length === 0) return <p className="text-sm text-fg-muted">No events or emails recorded for this contact yet.</p>;
   return (
-    <ol className="timeline" data-testid="contact-timeline">
-      {list.map((ev) => (
-        <li key={ev.id} className="ev">
-          <div className="rail"><Mark status={EVENT_MARK.get(ev.type) ?? "none"} /></div>
-          <div className="min-w-0">
-            <div className="head">
-              <span className="summary">{ev.detail ?? EVENT_LABEL.get(ev.type) ?? ev.type}</span>
-              <span className="type">{ev.type}</span>
-            </div>
-          </div>
-          <div className="when" title={formatDateTime(ev.created_at)}>{formatTime(ev.created_at)}</div>
-        </li>
-      ))}
-    </ol>
+    <>
+      <ol className="timeline" data-testid="contact-timeline">
+        {list.map((item) => {
+          const row = contactTimelineRow(item);
+          return (
+            <li key={`${item.kind}:${item.id}`} className="ev">
+              <div className="rail"><Mark status={row.mark} /></div>
+              <div className="min-w-0">
+                <div className="head">
+                  {item.kind === "email" ? (
+                    <Link className="summary link" to={`/p/${project}/emails/${item.id}`} data-testid="contact-timeline-email">{row.summary}</Link>
+                  ) : (
+                    <span className="summary">{row.summary}</span>
+                  )}
+                  {row.meta && <span className="type">{row.meta}</span>}
+                </div>
+                {row.detail && <div className="detail mono" title={row.detail}>{row.detail}</div>}
+              </div>
+              <div className="when" title={formatDateTime(item.occurred_at)}>{formatRelative(item.occurred_at)}</div>
+            </li>
+          );
+        })}
+      </ol>
+      {timeline.hasNextPage && (
+        <p className="mt-1">
+          <button
+            type="button"
+            className="link underline decoration-border-strong underline-offset-3"
+            onClick={() => void timeline.fetchNextPage()}
+            disabled={timeline.isFetchingNextPage}
+            data-testid="load-more-contact-timeline"
+          >
+            {timeline.isFetchingNextPage ? "Loading" : "Load more"}
+          </button>
+        </p>
+      )}
+    </>
   );
 }
 
@@ -253,7 +312,7 @@ function ContactDetailDialog({
           </section>
           <section aria-labelledby="contact-timeline-heading">
             <h3 id="contact-timeline-heading" className="mb-3 text-md font-semibold">Timeline</h3>
-            <p className="mb-3 text-sm text-fg-muted">Events recorded against this contact.</p>
+            <p className="mb-3 text-sm text-fg-muted">Events and emails for this contact, newest first.</p>
             {contact && <ContactTimeline contact={contact} />}
           </section>
         </div>
