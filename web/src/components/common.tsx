@@ -1,8 +1,9 @@
 import { Terminal } from "lucide-react";
 import { motion } from "motion/react";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 
+import type { EventStreamState } from "@/api/queries";
 import { ApiError } from "@/api/client";
 import { QuietTrumpet } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
@@ -125,6 +126,16 @@ export function Loading({ rows = 3 }: { rows?: number }) {
   );
 }
 
+/** The SSE connection state for a live list (ui.md section 2.10): the list keeps working on its poll while the stream reconnects. */
+export function LiveIndicator({ state, testId }: { state: EventStreamState; testId: string }) {
+  const label = state === "live" ? "Live" : state === "connecting" ? "Connecting…" : state === "reconnecting" ? "Reconnecting…" : "Paused";
+  return (
+    <span className="live ms-auto" role="status" data-testid={testId} data-state={state}>
+      {label}
+    </span>
+  );
+}
+
 /** Copy as cURL: the API call behind what is on screen (ui.md section 2). */
 export function CurlButton({ method = "GET", path, body }: { method?: string; path: string; body?: unknown }) {
   const project = useProject();
@@ -137,6 +148,7 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
   ].join(" \\\n");
   return (
     <Button
+      type="button"
       variant="secondary"
       size="icon"
       className="hide-sm"
@@ -154,4 +166,31 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
       <Terminal />
     </Button>
   );
+}
+
+/** `message (code)` for an ApiError, plain words otherwise. */
+export function errorText(err: unknown): string {
+  return err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.";
+}
+
+/** J/K/Enter// for a list screen (ui.md section 1.5); returns the selected row index. */
+export function useListKeys(count: number, onEnter: (index: number) => void, searchRef?: RefObject<HTMLInputElement | null>) {
+  const [sel, setSel] = useState(0);
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input, textarea, select, [role='dialog'], [role='listbox'], [role='menu']"))) return;
+      if (e.key === "/" && searchRef) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key === "j") setSel((i) => Math.min(Math.max(0, count - 1), i + 1));
+      else if (e.key === "k") setSel((i) => Math.max(0, i - 1));
+      else if (e.key === "Enter" && count > 0 && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) {
+        onEnter(Math.min(sel, count - 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [count, sel, onEnter, searchRef]);
+  return [sel, setSel] as const;
 }

@@ -20,6 +20,7 @@ const key = (over: Partial<Schemas["ApiKey"]>): Schemas["ApiKey"] => ({
   id: "key_1",
   name: "Billing app",
   prefix: "hk_live_9f2c1a",
+  mode: "live",
   scopes: ["send", "read"],
   created_at: "2026-12-01T00:00:00Z",
   ...over,
@@ -51,8 +52,7 @@ describe("setupSteps", () => {
     expect(byKey.get("domain")?.to).toBe("/p/northwind/setup");
     expect(byKey.get("webhook")?.to).toBe("/p/northwind/webhooks");
     expect(byKey.get("inbound")?.to).toBe("/p/northwind/inbound");
-    // No API keys screen on this release yet: the step carries no link.
-    expect(byKey.get("api-key")?.to).toBeUndefined();
+    expect(byKey.get("api-key")?.to).toBe("/p/northwind/api-keys");
   });
 
   it("marks every step done for a set-up project", () => {
