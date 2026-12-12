@@ -1830,8 +1830,25 @@ const routes: Route[] = [
       if (!selected) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
       if (requestedProvider !== undefined && requestedProvider !== selected.type) throw new HttpError(422, "provider_mismatch", `provider does not match the selected provider's type ${selected.type}.`);
     }
+    const rawChain = isObj(body) ? field(body, "provider_chain") : undefined;
+    let chain: string[] = [];
+    if (rawChain !== undefined) {
+      if (!Array.isArray(rawChain) || rawChain.length > 5 || rawChain.some((v) => typeof v !== "string" || v.trim() === "")) {
+        throw new HttpError(400, "invalid_provider_chain", "provider_chain must be an array of at most five provider ids in this project.");
+      }
+      chain = [...new Set((rawChain as string[]).map((v) => v.trim()))];
+      for (const id of chain) {
+        if (!s.providers.some((p) => p.id === id)) throw new HttpError(400, "invalid_provider_chain", "provider_chain must list providers in this project.");
+      }
+      if (chain.length > 0) {
+        const first = s.providers.find((p) => p.id === chain[0]);
+        if (selected && selected.id !== chain[0]) throw new HttpError(400, "invalid_provider_chain", "provider_id must name the first entry of provider_chain.");
+        selected = first;
+      }
+    }
     if (s.domains.some((d) => d.name === name)) throw new HttpError(409, "domain_exists", `${name} is already in this project.`);
     const created = addDomain(s, name, region || undefined);
+    created.provider_chain = chain;
     if (selected) {
       created.provider_id = selected.id;
       created.provider = selected.type;
@@ -1854,11 +1871,33 @@ const routes: Route[] = [
     const body = await readJson(req);
     if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const hasProvider = "provider_id" in body;
+    const hasChain = "provider_chain" in body;
     const sending = field(body, "sending");
     const receiving = field(body, "receiving");
     const mtaStsMode = field(body, "mta_sts_mode");
-    if (!hasProvider && sending === undefined && receiving === undefined && mtaStsMode === undefined) {
-      throw new HttpError(400, "invalid_request", "Send at least one of provider_id, sending, receiving or mta_sts_mode.");
+    if (!hasProvider && !hasChain && sending === undefined && receiving === undefined && mtaStsMode === undefined) {
+      throw new HttpError(400, "invalid_request", "Send at least one of provider_id, provider_chain, sending, receiving or mta_sts_mode.");
+    }
+    let chain: string[] | undefined;
+    if (hasChain) {
+      const rawChain = field(body, "provider_chain");
+      if (rawChain === null) {
+        chain = [];
+      } else {
+        if (!Array.isArray(rawChain) || rawChain.length > 5 || rawChain.some((v: unknown) => typeof v !== "string" || v.trim() === "")) {
+          throw new HttpError(400, "invalid_provider_chain", "provider_chain must be an array of at most five provider ids in this project.");
+        }
+        chain = [...new Set((rawChain as string[]).map((v) => v.trim()))];
+        for (const id of chain) {
+          if (!s.providers.some((p) => p.id === id)) throw new HttpError(400, "invalid_provider_chain", "provider_chain must list providers in this project.");
+        }
+      }
+      if (hasProvider && chain.length > 0) {
+        const rawPid = field(body, "provider_id");
+        if (rawPid === null || typeof rawPid !== "string" || rawPid.trim() !== chain[0]) {
+          throw new HttpError(400, "invalid_provider_chain", "provider_id must name the first entry of provider_chain.");
+        }
+      }
     }
     if (mtaStsMode !== undefined) {
       if (typeof mtaStsMode !== "string") throw new HttpError(400, "invalid_request", "mta_sts_mode must be a string.");
@@ -1885,6 +1924,22 @@ const routes: Route[] = [
       // Mirror the server: a provider switch returns the domain to pending.
       d.status = "pending";
       d.checked_at = iso(Date.now());
+    }
+    if (hasChain && chain) {
+      if (!hasProvider && chain.length > 0 && d.provider_id !== chain[0]) {
+        const first = s.providers.find((p) => p.id === chain[0]);
+        if (first) {
+          d.provider_id = first.id;
+          d.provider = first.type;
+          if (first.type === "ses") d.region = first.region ?? d.region;
+          d.status = "pending";
+          d.checked_at = iso(Date.now());
+        }
+      }
+      d.provider_chain = chain;
+    } else if (hasProvider) {
+      // A lone provider_id change clears any failover chain (server rule).
+      d.provider_chain = [];
     }
     if (typeof sending === "boolean") d.sending = sending;
     if (typeof receiving === "boolean") d.receiving = receiving;
@@ -1956,7 +2011,7 @@ const routes: Route[] = [
   ["DELETE", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     find(s.providers, id, "provider");
-    if (s.domains.some((d) => d.provider_id === id)) throw new HttpError(409, "provider_in_use", "A domain still selects this provider; change the domain's provider selection first.");
+    if (s.domains.some((d) => d.provider_id === id || (d.provider_chain ?? []).includes(id))) throw new HttpError(409, "provider_in_use", "A domain still selects this provider; change the domain's provider selection first.");
     s.providers = s.providers.filter((p) => p.id !== id);
     s.providerCreds.delete(id);
     return [204, "", "text/plain"];

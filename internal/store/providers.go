@@ -131,7 +131,7 @@ func (s *Store) UpdateProvider(ctx context.Context, projectID string, p Provider
 
 func (s *Store) DeleteProvider(ctx context.Context, projectID, providerID string) error {
 	var inUse int
-	err := s.db.QueryRow(ctx, `SELECT count(*) FROM domains WHERE project_id = $1 AND provider_id = $2`, projectID, providerID).Scan(&inUse)
+	err := s.db.QueryRow(ctx, `SELECT count(*) FROM domains WHERE project_id = $1 AND (provider_id = $2 OR $2 = ANY(provider_chain))`, projectID, providerID).Scan(&inUse)
 	if err != nil {
 		return fmt.Errorf("count domains using provider: %w", err)
 	}

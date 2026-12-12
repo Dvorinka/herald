@@ -26,22 +26,60 @@ import (
 )
 
 type createDomainRequest struct {
-	Name       string  `json:"name"`
-	Provider   *string `json:"provider"`
-	ProviderID *string `json:"provider_id"`
-	Region     *string `json:"region"`
+	Name          string   `json:"name"`
+	Provider      *string  `json:"provider"`
+	ProviderID    *string  `json:"provider_id"`
+	ProviderChain []string `json:"provider_chain"`
+	Region        *string  `json:"region"`
 }
 
 // updateDomainRequest is decoded from a raw field probe (see updateDomain):
 // provider_id distinguishes omitted (keep), null (clear) and a value;
-// Sending/Receiving are nil when omitted (keep).
+// Sending/Receiving are nil when omitted (keep). ProviderChain is the raw
+// failover chain when HasChain is set (null decodes to an empty clear).
 type updateDomainRequest struct {
 	HasProvider bool
 	Clear       bool
 	ProviderID  string
+	HasChain    bool
+	Chain       []string
 	Sending     *bool
 	Receiving   *bool
 	MtaStsMode  *string
+}
+
+// resolveProviderChain validates a failover chain against the project:
+// raw length is capped first, then ids are trimmed, empties rejected,
+// duplicates dropped with order preserved, and every id must name a
+// provider row in this project. It returns the cleaned chain and the rows
+// by id (the caller needs the primary's type/region).
+func (h *handlers) resolveProviderChain(ctx context.Context, projectID string, raw []string) ([]string, map[string]store.Provider, *requestError) {
+	if len(raw) > store.MaxProviderChainLength {
+		return nil, nil, &requestError{status: http.StatusBadRequest, code: "invalid_provider_chain", msg: "provider_chain must list at most five providers."}
+	}
+	chain := []string{}
+	rows := map[string]store.Provider{}
+	seen := map[string]bool{}
+	for _, id := range raw {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return nil, nil, &requestError{status: http.StatusBadRequest, code: "invalid_provider_chain", msg: "provider_chain must list providers in this project."}
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		p, err := h.store.GetProvider(ctx, projectID, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, nil, &requestError{status: http.StatusBadRequest, code: "invalid_provider_chain", msg: "provider_chain must list providers in this project."}
+		}
+		if err != nil {
+			return nil, nil, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the providers. Try again shortly."}
+		}
+		chain = append(chain, id)
+		rows[id] = p
+	}
+	return chain, rows, nil
 }
 
 var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
@@ -77,8 +115,12 @@ func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 	if mtaStsMode == "" {
 		mtaStsMode = "off"
 	}
+	chain := d.ProviderChain
+	if chain == nil {
+		chain = []string{}
+	}
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
-		"provider": d.Provider, "provider_id": d.ProviderID, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
+		"provider": d.Provider, "provider_id": d.ProviderID, "provider_chain": chain, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
 		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
 		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "mta_sts_mode": mtaStsMode, "created_at": d.CreatedAt}
 }
@@ -218,6 +260,19 @@ func (h *handlers) createDomain(c *gin.Context) {
 	}
 	projectID := keyOf(c).ProjectID
 	var selected *store.Provider
+	var chain []string
+	if req.ProviderChain != nil {
+		resolved, rows, rerr := h.resolveProviderChain(c.Request.Context(), projectID, req.ProviderChain)
+		if rerr != nil {
+			fail(c, rerr.status, rerr.code, rerr.msg)
+			return
+		}
+		chain = resolved
+		if len(chain) > 0 {
+			p := rows[chain[0]]
+			selected = &p
+		}
+	}
 	if req.ProviderID != nil && strings.TrimSpace(*req.ProviderID) != "" {
 		p, err := h.store.GetProvider(c.Request.Context(), projectID, strings.TrimSpace(*req.ProviderID))
 		if errors.Is(err, store.ErrNotFound) {
@@ -226,6 +281,10 @@ func (h *handlers) createDomain(c *gin.Context) {
 		}
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+			return
+		}
+		if len(chain) > 0 && chain[0] != p.ID {
+			fail(c, http.StatusBadRequest, "invalid_provider_chain", "provider_id must name the first entry of provider_chain.")
 			return
 		}
 		selected = &p
@@ -280,12 +339,21 @@ func (h *handlers) createDomain(c *gin.Context) {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
+	if len(chain) > 0 {
+		updated, err := h.store.SetDomainProviderChain(c.Request.Context(), projectID, d.ID, chain)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save the domain's provider chain. Try again shortly.")
+			return
+		}
+		d = updated
+	}
 	c.JSON(http.StatusCreated, h.domainJSON(d, 0))
 }
 
 // decodeUpdateDomain reads fields raw so omitted (keep), explicit null
-// (clear, provider_id only) and a value stay distinct. At least one of
-// provider_id, sending, receiving or mta_sts_mode must be present.
+// (clear, provider_id / provider_chain only) and a value stay distinct. At
+// least one of provider_id, provider_chain, sending, receiving or
+// mta_sts_mode must be present.
 func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
 	data, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -309,6 +377,15 @@ func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
 				return updateDomainRequest{}, false
 			}
 			req.ProviderID = strings.TrimSpace(id)
+		}
+	}
+	if field, present := probe["provider_chain"]; present {
+		req.HasChain = true
+		if string(field) == "null" {
+			req.Chain = []string{}
+		} else if err := json.Unmarshal(field, &req.Chain); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_provider_chain", "provider_chain must be an array of provider ids or null.")
+			return updateDomainRequest{}, false
 		}
 	}
 	for _, tc := range []struct {
@@ -342,8 +419,8 @@ func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
 		}
 		req.MtaStsMode = &mode
 	}
-	if !req.HasProvider && req.Sending == nil && req.Receiving == nil && req.MtaStsMode == nil {
-		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of provider_id, sending, receiving or mta_sts_mode.")
+	if !req.HasProvider && !req.HasChain && req.Sending == nil && req.Receiving == nil && req.MtaStsMode == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of provider_id, provider_chain, sending, receiving or mta_sts_mode.")
 		return updateDomainRequest{}, false
 	}
 	return req, true
@@ -366,40 +443,87 @@ func (h *handlers) updateDomain(c *gin.Context) {
 		return
 	}
 	updated := d
-	if req.HasProvider {
-		var providerID, providerType, region *string
-		region = d.Region
-		if !req.Clear {
-			p, err := h.store.GetProvider(ctx, projectID, req.ProviderID)
-			if errors.Is(err, store.ErrNotFound) {
-				fail(c, http.StatusBadRequest, "invalid_provider_id", "provider_id does not name a provider in this project.")
+	if req.HasProvider || req.HasChain {
+		// Validate the chain first: every entry must name a provider in
+		// this project regardless of which path below stores it.
+		var chain []string
+		var chainRows map[string]store.Provider
+		if req.HasChain {
+			resolved, rows, rerr := h.resolveProviderChain(ctx, projectID, req.Chain)
+			if rerr != nil {
+				fail(c, rerr.status, rerr.code, rerr.msg)
 				return
 			}
-			if err != nil {
-				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
-				return
-			}
-			providerID = &p.ID
-			providerType = &p.Type
-			if p.Type == "ses" {
-				region = p.Region
-			}
-		} else if h.outboundProvider != "" {
-			// Clearing the selection falls back to the instance provider.
-			providerType = &h.outboundProvider
+			chain, chainRows = resolved, rows
 		}
-		var sealed []byte
-		var publicKey *string
-		if (providerType == nil || *providerType != "ses") && d.DKIMPrivateEncrypted == nil {
-			generated, public, err := generateDKIM(h.secretKey)
-			if err != nil {
-				fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")
+		// Both fields together must agree: a clearing provider_id cannot
+		// coexist with a selecting chain, and a selecting provider_id
+		// must be the chain's primary.
+		if req.HasProvider && req.HasChain {
+			if req.Clear && len(chain) > 0 {
+				fail(c, http.StatusBadRequest, "invalid_provider_chain", "provider_id clears the selection while provider_chain selects a provider; send one or the other.")
 				return
 			}
-			sealed = generated
-			publicKey = &public
+			if !req.Clear && len(chain) > 0 && chain[0] != req.ProviderID {
+				fail(c, http.StatusBadRequest, "invalid_provider_chain", "provider_id must name the first entry of provider_chain.")
+				return
+			}
 		}
-		updated, err = h.store.SetDomainProvider(ctx, projectID, domainID, providerID, providerType, region, sealed, publicKey)
+		// The full provider-setting path (pending reset, DKIM generation)
+		// runs for an explicit provider_id change and for a chain whose
+		// primary differs from the current selection. A chain edit that
+		// keeps the primary only rewrites the chain column.
+		viaSetProvider := req.HasProvider
+		if req.HasChain && len(chain) > 0 && !viaSetProvider {
+			viaSetProvider = d.ProviderID == nil || *d.ProviderID != chain[0]
+		}
+		if viaSetProvider {
+			var providerID, providerType, region *string
+			region = d.Region
+			effectiveChain := []string{}
+			switch {
+			case req.HasChain && len(chain) > 0:
+				p := chainRows[chain[0]]
+				providerID = &p.ID
+				providerType = &p.Type
+				if p.Type == "ses" {
+					region = p.Region
+				}
+				effectiveChain = chain
+			case !req.Clear:
+				p, err := h.store.GetProvider(ctx, projectID, req.ProviderID)
+				if errors.Is(err, store.ErrNotFound) {
+					fail(c, http.StatusBadRequest, "invalid_provider_id", "provider_id does not name a provider in this project.")
+					return
+				}
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+					return
+				}
+				providerID = &p.ID
+				providerType = &p.Type
+				if p.Type == "ses" {
+					region = p.Region
+				}
+			case h.outboundProvider != "":
+				// Clearing the selection falls back to the instance provider.
+				providerType = &h.outboundProvider
+			}
+			var sealed []byte
+			var publicKey *string
+			if (providerType == nil || *providerType != "ses") && d.DKIMPrivateEncrypted == nil {
+				generated, public, err := generateDKIM(h.secretKey)
+				if err != nil {
+					fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")
+					return
+				}
+				sealed = generated
+				publicKey = &public
+			}
+			updated, err = h.store.SetDomainProvider(ctx, projectID, domainID, providerID, providerType, region, sealed, publicKey, effectiveChain)
+		} else {
+			updated, err = h.store.SetDomainProviderChain(ctx, projectID, domainID, chain)
+		}
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 			return
