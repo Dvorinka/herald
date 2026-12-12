@@ -19,6 +19,7 @@ const (
 	InboundSourceSMTP     = "smtp"
 	InboundSourceProvider = "provider"
 	InboundSourceIMAP     = "imap"
+	InboundSourceSES      = "ses"
 )
 
 // InboundSource is one configured way mail enters a project. Non-secret
@@ -26,6 +27,8 @@ const (
 // one AES-GCM blob (see InboundSourceCredentials) and is never returned by
 // the API. A push source authenticates with TokenHash instead of
 // credentials: only the token's SHA-256 and a display prefix are stored.
+// A ses source uses both: its token names its SNS endpoint (like push)
+// and its credentials hold the AWS keys that read the receipt bucket.
 type InboundSource struct {
 	ID                   string
 	ProjectID            string
@@ -51,6 +54,11 @@ type InboundSourceCredentials struct {
 	Password      string `json:"password,omitempty"`
 	APIKey        string `json:"api_key,omitempty"`
 	SigningSecret string `json:"signing_secret,omitempty"`
+	// SES receipt-bucket access (ses sources only). Region is not secret
+	// but rides in the same sealed blob so one write replaces all of it.
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	SecretAccessKey string `json:"secret_access_key,omitempty"`
+	Region          string `json:"region,omitempty"`
 }
 
 func (c InboundSourceCredentials) Marshal() ([]byte, error) {
@@ -66,7 +74,8 @@ func UnmarshalInboundSourceCredentials(plaintext []byte) (InboundSourceCredentia
 }
 
 func (c InboundSourceCredentials) empty() bool {
-	return c.Password == "" && c.APIKey == "" && c.SigningSecret == ""
+	return c.Password == "" && c.APIKey == "" && c.SigningSecret == "" &&
+		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == ""
 }
 
 const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,
@@ -129,11 +138,17 @@ func (s *Store) GetInboundSource(ctx context.Context, projectID, sourceID string
 }
 
 // GetInboundSourceByTokenHash resolves a push source by its token hash.
-// Disabled sources and non-push types answer ErrNotFound, so a token can
-// never tell them apart from an unknown token.
 func (s *Store) GetInboundSourceByTokenHash(ctx context.Context, tokenHash []byte) (InboundSource, error) {
+	return s.GetInboundSourceByTokenHashAndType(ctx, tokenHash, InboundSourcePush)
+}
+
+// GetInboundSourceByTokenHashAndType resolves an enabled source of one
+// token-bearing type (push, ses) by its token hash. Disabled sources and
+// other types answer ErrNotFound, so a token can never tell them apart
+// from an unknown token.
+func (s *Store) GetInboundSourceByTokenHashAndType(ctx context.Context, tokenHash []byte, typ string) (InboundSource, error) {
 	src, err := scanInboundSource(s.db.QueryRow(ctx, `SELECT `+inboundSourceColumns+`
-		FROM inbound_sources WHERE token_hash = $1 AND type = 'push' AND enabled`, tokenHash))
+		FROM inbound_sources WHERE token_hash = $1 AND type = $2 AND enabled`, tokenHash, typ))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return InboundSource{}, ErrNotFound
 	}

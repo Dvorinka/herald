@@ -44,6 +44,9 @@ type InboundMessage struct {
 	PusherAPIKeyID   *string
 	PusherAPIKeyName *string
 	PusherIP         *string
+	// RouteRuleID is the inbound routing rule that matched at ingest
+	// (null when no enabled rule matched); detail reads surface it.
+	RouteRuleID *string
 	// RawRetentionDays is the project's inbound retention window at read
 	// time and RawPresent reports whether the raw MIME is still stored (the
 	// sweeper nulls it). Detail reads only.
@@ -53,14 +56,14 @@ type InboundMessage struct {
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
 	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at, blob_key,
-	pusher_api_key_id, pusher_ip`
+	pusher_api_key_id, pusher_ip, route_rule_id`
 
 func scanInbound(row pgx.Row) (InboundMessage, error) {
 	var m InboundMessage
 	var headersRaw []byte
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.To, &m.Cc, &m.Subject,
 		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt, &m.BlobKey,
-		&m.PusherAPIKeyID, &m.PusherIP)
+		&m.PusherAPIKeyID, &m.PusherIP, &m.RouteRuleID)
 	if err != nil {
 		return InboundMessage{}, err
 	}
@@ -91,6 +94,16 @@ func scanInbound(row pgx.Row) (InboundMessage, error) {
 // (session pushes, keyless transports). A byte-identical retry returns the
 // existing row, so its first pusher stands.
 func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha, dedupeHash []byte, messageID *string, pusherAPIKeyID, pusherIP string) (InboundMessage, bool, error) {
+	return s.StoreInboundRawRouted(ctx, projectID, source, recipients, raw, sha, dedupeHash, messageID, pusherAPIKeyID, pusherIP, nil)
+}
+
+// StoreInboundRawRouted is StoreInboundRaw with the routing rule the
+// caller already matched for this message (nil for no match). The rule
+// narrows the inbound.stored/duplicate webhook fan-out exactly as
+// CompleteInboundParse narrows inbound.received, and stamps
+// route_rule_id on the new row. The parse-completion evaluation stays
+// authoritative for the received event and the final status.
+func (s *Store) StoreInboundRawRouted(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha, dedupeHash []byte, messageID *string, pusherAPIKeyID, pusherIP string, route *InboundRoute) (InboundMessage, bool, error) {
 	if existing, err := s.inboundExact(ctx, projectID, sha); err == nil {
 		return existing, true, nil
 	} else if !errors.Is(err, ErrNotFound) {
@@ -102,11 +115,14 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 		return InboundMessage{}, false, err
 	}
 	m := inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID, pusherAPIKeyID, pusherIP)
+	if route != nil {
+		m.RouteRuleID = &route.ID
+	}
 	if duplicateOf != "" {
 		m.Status = "duplicate"
 		m.DuplicateOf = &duplicateOf
 	}
-	if err := s.insertInboundRaw(ctx, &m); err == nil {
+	if err := s.insertInboundRaw(ctx, &m, route); err == nil {
 		return m, m.DuplicateOf != nil, nil
 	} else if !isUniqueViolation(err) {
 		return InboundMessage{}, false, err
@@ -129,9 +145,12 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 		return InboundMessage{}, false, fmt.Errorf("store inbound raw: unique violation without a matching duplicate key: %w", err)
 	}
 	m = inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID, pusherAPIKeyID, pusherIP)
+	if route != nil {
+		m.RouteRuleID = &route.ID
+	}
 	m.Status = "duplicate"
 	m.DuplicateOf = &canonicalID
-	if err := s.insertInboundRaw(ctx, &m); err == nil {
+	if err := s.insertInboundRaw(ctx, &m, route); err == nil {
 		return m, true, nil
 	} else if isUniqueViolation(err) {
 		if existing, exactErr := s.inboundExact(ctx, projectID, sha); exactErr == nil {
@@ -160,7 +179,22 @@ func inboundBlobKey(projectID, inboundID string) string {
 	return "inbound/" + projectID + "/" + inboundID
 }
 
-func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage) error {
+// routeFanout narrows an event's webhook fan-out for a matched rule:
+// store/drop suppress it, webhook restricts it to the rule's endpoint.
+func routeFanout(route *InboundRoute) (onlyEndpoint string, suppress bool) {
+	if route == nil {
+		return "", false
+	}
+	switch route.Action {
+	case "store", "drop":
+		return "", true
+	case "webhook":
+		return route.ActionConfig.EndpointID, false
+	}
+	return "", false
+}
+
+func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage, route *InboundRoute) error {
 	// Object storage mode: the object lands before the row commits, exactly
 	// like the bytea write did, so the source is still acknowledged only
 	// after the bytes are durable. A failed insert deletes the object again.
@@ -178,38 +212,47 @@ func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage) error {
 		}()
 		m.BlobKey = &key
 		rawParam = nil
-		return s.insertInboundRawRow(ctx, m, rawParam, &committed)
+		return s.insertInboundRawRow(ctx, m, rawParam, &committed, route)
 	}
 	committed := true
-	return s.insertInboundRawRow(ctx, m, rawParam, &committed)
+	return s.insertInboundRawRow(ctx, m, rawParam, &committed, route)
 }
 
-func (s *Store) insertInboundRawRow(ctx context.Context, m *InboundMessage, rawParam any, committed *bool) error {
+func (s *Store) insertInboundRawRow(ctx context.Context, m *InboundMessage, rawParam any, committed *bool, route *InboundRoute) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw, blob_key, pusher_api_key_id, pusher_ip)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, rawParam, m.BlobKey, m.PusherAPIKeyID, m.PusherIP,
+		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw, blob_key, pusher_api_key_id, pusher_ip, route_rule_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, rawParam, m.BlobKey, m.PusherAPIKeyID, m.PusherIP, m.RouteRuleID,
 	).Scan(&m.ReceivedAt)
 	if err != nil {
 		return fmt.Errorf("store inbound raw: %w", err)
 	}
-	if _, err := insertEventTx(ctx, tx, m.ProjectID, "inbound.stored", "inbound", m.ID, map[string]any{
+	onlyEndpoint, suppress := routeFanout(route)
+	storedData := map[string]any{
 		"detail": "Raw message stored before the source was acknowledged",
 		"source": m.Source,
-	}); err != nil {
+	}
+	if route != nil {
+		storedData["route_rule_id"] = route.ID
+	}
+	if _, err := insertEventRoutedTx(ctx, tx, m.ProjectID, "inbound.stored", "inbound", m.ID, storedData, EventActor{}, onlyEndpoint, suppress); err != nil {
 		return err
 	}
 	if m.DuplicateOf != nil {
-		if _, err := insertEventTx(ctx, tx, m.ProjectID, "inbound.duplicate", "inbound", m.ID, map[string]any{
+		dupData := map[string]any{
 			"detail":       "Shifted copy stored; its end-to-end content matches an earlier inbound message",
 			"source":       m.Source,
 			"duplicate_of": *m.DuplicateOf,
-		}); err != nil {
+		}
+		if route != nil {
+			dupData["route_rule_id"] = route.ID
+		}
+		if _, err := insertEventRoutedTx(ctx, tx, m.ProjectID, "inbound.duplicate", "inbound", m.ID, dupData, EventActor{}, onlyEndpoint, suppress); err != nil {
 			return err
 		}
 	}
@@ -275,7 +318,12 @@ func normalizedParsed(parsed InboundParsed) InboundParsed {
 }
 
 // CompleteInboundParse records the parse result after the raw commit. A parse
-// failure never deletes or mutates the raw bytes.
+// failure never deletes or mutates the raw bytes. On a clean parse the
+// project's routing rules evaluate here (first match wins): a drop match
+// lands status dropped with no inbound.received event, a store match
+// emits the event with no webhook fan-out, and a webhook match emits it
+// to the rule's endpoint only. Reprocessing re-evaluates against the
+// current rules.
 func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, parsed InboundParsed) error {
 	parsed = normalizedParsed(parsed)
 	tx, err := s.db.Begin(ctx)
@@ -289,22 +337,34 @@ func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, pars
 		status = "failed"
 	}
 	var projectID, source, previous string
-	err = tx.QueryRow(ctx, `SELECT project_id, source, status FROM inbound_messages WHERE id = $1 FOR UPDATE`, messageID).Scan(&projectID, &source, &previous)
+	var envelope []string
+	err = tx.QueryRow(ctx, `SELECT project_id, source, status, envelope_recipients FROM inbound_messages WHERE id = $1 FOR UPDATE`, messageID).Scan(&projectID, &source, &previous, &envelope)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
 	if err != nil {
 		return fmt.Errorf("lock inbound parse: %w", err)
 	}
+	route, err := matchInboundRouteTx(ctx, tx, projectID, envelope, parsed)
+	if err != nil {
+		return err
+	}
+	var routeRuleID any
+	if route != nil {
+		routeRuleID = route.ID
+		if route.Action == "drop" {
+			status = "dropped"
+		}
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE inbound_messages SET status = $2, mail_from = $3, mail_to = $4, mail_cc = $5, subject = $6, message_id = $7,
-			in_reply_to = $8, header_date = $9, headers = $10, parse_error = $11, processed_at = now()
+			in_reply_to = $8, header_date = $9, headers = $10, parse_error = $11, processed_at = now(), route_rule_id = $12
 		WHERE id = $1`,
-		messageID, status, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
+		messageID, status, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError, routeRuleID,
 	); err != nil {
 		return fmt.Errorf("complete inbound parse: %w", err)
 	}
-	if previous != status {
+	if status != "dropped" && previous != status {
 		typ := "inbound.received"
 		detail := "Raw message stored and parsed"
 		eventData := map[string]any{"detail": detail, "inbound_id": messageID, "source": source}
@@ -314,7 +374,11 @@ func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, pars
 			eventData["detail"] = detail
 			eventData["response"] = *parsed.ParseError
 		}
-		if _, err := insertEventTx(ctx, tx, projectID, typ, "inbound", messageID, eventData); err != nil {
+		if route != nil {
+			eventData["route_rule_id"] = route.ID
+		}
+		onlyEndpoint, suppress := routeFanout(route)
+		if _, err := insertEventRoutedTx(ctx, tx, projectID, typ, "inbound", messageID, eventData, EventActor{}, onlyEndpoint, suppress); err != nil {
 			return err
 		}
 	}

@@ -192,7 +192,7 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 		name   string
 		mutate func(map[string]any)
 	}{
-		{"template", func(p map[string]any) { p["template"] = map[string]any{"id": "tmpl_1"} }},
+		{"template alias", func(p map[string]any) { p["template"] = map[string]any{"alias": "invoice"} }},
 		{"topic_id", func(p map[string]any) { p["topic_id"] = "topic_1" }},
 	}
 	for _, tc := range cases {
@@ -209,6 +209,53 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 		if e.StatusCode != 422 || e.Name != "unsupported_option" {
 			t.Fatalf("%s error %+v", tc.name, e)
 		}
+	}
+}
+
+func TestResendSendWithTemplate(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	tmpl := createTemplateViaAPI(t, r, key, map[string]any{
+		"name": "invoice", "subject": "Invoice {{number}}",
+		"html": "<p>Hi {{name}}</p>", "text": "Hi {{name}}",
+	})
+	// No subject/html/text: the template provides them, rendered with the
+	// scalar variables (number/bool stringified from their JSON literals).
+	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "billing@example.com", "to": "customer@example.com",
+		"template": map[string]any{"id": tmpl.ID, "variables": map[string]any{"name": "Ada", "number": 42}},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend template send: %d %s", rec.Code, rec.Body)
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sent); err != nil || sent.ID == "" {
+		t.Fatalf("send response %q", rec.Body)
+	}
+	got := jsonRequest(t, r, "GET", "/resend/emails/"+sent.ID, key, nil, nil)
+	if got.Code != http.StatusOK {
+		t.Fatalf("resend get template email: %d %s", got.Code, got.Body)
+	}
+	var email struct {
+		Subject string `json:"subject"`
+		Text    string `json:"text"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &email); err != nil {
+		t.Fatal(err)
+	}
+	if email.Subject != "Invoice 42" || email.Text != "Hi Ada" {
+		t.Fatalf("rendered = %q / %q, want Invoice 42 / Hi Ada", email.Subject, email.Text)
+	}
+	// Nested variable values have no herald form.
+	bad := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "billing@example.com", "to": "customer@example.com",
+		"template": map[string]any{"id": tmpl.ID, "variables": map[string]any{"name": map[string]any{"x": 1}, "number": 42}},
+	}, nil)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("nested variable: %d %s, want 400", bad.Code, bad.Body)
 	}
 }
 
@@ -491,14 +538,33 @@ func TestResendListEmailsPagination(t *testing.T) {
 	if len(page.Data) != 1 || page.Data[0].ID == first || page.HasMore {
 		t.Fatalf("page 2 %+v", page)
 	}
+	second := page.Data[0].ID
+
+	// before= is the first item of the current page and returns the page
+	// immediately newer than it, newest first.
+	rec = jsonRequest(t, r, "GET", "/resend/emails?limit=1&before="+second, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("before page: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Data) != 1 || page.Data[0].ID != first || page.HasMore {
+		t.Fatalf("before page %+v", page)
+	}
 
 	rec = jsonRequest(t, r, "GET", "/resend/emails?before=x", key, nil, nil)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("before cursor: %d %s", rec.Code, rec.Body)
+		t.Fatalf("bogus before cursor: %d %s", rec.Code, rec.Body)
 	}
 	e := resendErr(t, rec.Body.Bytes())
-	if e.Name != "unsupported_option" {
-		t.Fatalf("before error %+v", e)
+	if e.Name != "invalid_cursor" {
+		t.Fatalf("bogus before error %+v", e)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails?after="+first+"&before="+second, key, nil, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("after+before: %d %s", rec.Code, rec.Body)
 	}
 }
 

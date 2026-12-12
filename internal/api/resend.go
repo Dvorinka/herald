@@ -77,12 +77,21 @@ type resendSendEmailRequest struct {
 	ReplyTo     resendRecipients   `json:"reply_to"`
 	HTML        *string            `json:"html"`
 	Text        *string            `json:"text"`
-	Template    json.RawMessage    `json:"template"`
+	Template    *resendTemplate    `json:"template"`
 	Headers     map[string]string  `json:"headers"`
 	ScheduledAt *time.Time         `json:"scheduled_at"`
 	Attachments []resendAttachment `json:"attachments"`
 	Tags        []resendTag        `json:"tags"`
 	TopicID     *string            `json:"topic_id"`
+}
+
+// resendTemplate is Resend's template input: {id, variables}. Resend also
+// accepts an alias in place of id; herald templates have no alias, so an
+// alias-only input is rejected rather than silently ignored.
+type resendTemplate struct {
+	ID        string                     `json:"id"`
+	Alias     string                     `json:"alias"`
+	Variables map[string]json.RawMessage `json:"variables"`
 }
 
 func unsupportedOption(msg string) *requestError {
@@ -92,8 +101,8 @@ func unsupportedOption(msg string) *requestError {
 // unsupported lists the Resend fields herald cannot honor in v0.2. They are
 // rejected, never silently dropped.
 func (r resendSendEmailRequest) unsupported() *requestError {
-	if len(r.Template) > 0 && string(r.Template) != "null" {
-		return unsupportedOption("template is not supported yet; send html or text.")
+	if r.Template != nil && strings.TrimSpace(r.Template.Alias) != "" && strings.TrimSpace(r.Template.ID) == "" {
+		return unsupportedOption("template alias is not supported; send the template id.")
 	}
 	if r.TopicID != nil && *r.TopicID != "" {
 		return unsupportedOption("topic_id is not supported; herald has no topics.")
@@ -138,13 +147,43 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 			Content: a.Content, URL: a.Path,
 		})
 	}
-	return sendEmailRequest{
+	out := sendEmailRequest{
 		From: r.From, To: []string(r.To), Subject: r.Subject,
 		CC: []string(r.CC), BCC: []string(r.BCC),
 		HTML: r.HTML, Text: r.Text, ReplyTo: replyTo,
 		Headers: r.Headers, Tags: tags, ScheduledAt: r.ScheduledAt,
 		Attachments: attachments,
-	}, nil
+	}
+	if r.Template != nil {
+		id := strings.TrimSpace(r.Template.ID)
+		if id == "" {
+			return sendEmailRequest{}, badRequest("invalid_request", "template id is required; send the template id.")
+		}
+		vars := make(map[string]string, len(r.Template.Variables))
+		for name, raw := range r.Template.Variables {
+			var s string
+			if err := json.Unmarshal(raw, &s); err == nil {
+				vars[name] = s
+				continue
+			}
+			// Numbers and booleans render as their JSON literal; nested
+			// values and null have no herald variable form.
+			lit := strings.TrimSpace(string(raw))
+			if lit == "null" || strings.HasPrefix(lit, "{") || strings.HasPrefix(lit, "[") {
+				return sendEmailRequest{}, badRequest("invalid_variables", "template variables must be strings, numbers or booleans.")
+			}
+			var n json.Number
+			dec := json.NewDecoder(strings.NewReader(lit))
+			dec.UseNumber()
+			if err := dec.Decode(&n); err != nil && lit != "true" && lit != "false" {
+				return sendEmailRequest{}, badRequest("invalid_variables", "template variables must be strings, numbers or booleans.")
+			}
+			vars[name] = lit
+		}
+		out.TemplateID = id
+		out.Variables = vars
+	}
+	return out, nil
 }
 
 // batchIdemKey derives a per-position idempotency key from the batch's
@@ -308,8 +347,8 @@ func resendEmailJSON(e store.Email) gin.H {
 }
 
 func (h *handlers) resendListEmails(c *gin.Context) {
-	if before := c.Query("before"); before != "" {
-		resendFail(c, http.StatusBadRequest, "unsupported_option", "before is not supported; herald pages forward only — pass the last item's id as after.")
+	if c.Query("before") != "" && c.Query("after") != "" {
+		resendFail(c, http.StatusBadRequest, "invalid_request", "Pass either after or before, not both.")
 		return
 	}
 	limit := 20
@@ -322,7 +361,7 @@ func (h *handlers) resendListEmails(c *gin.Context) {
 		limit = n
 	}
 	emails, next, err := h.store.ListEmails(c.Request.Context(), keyOf(c).ProjectID, store.EmailFilter{
-		Cursor: c.Query("after"), Limit: limit,
+		Cursor: c.Query("after"), BeforeCursor: c.Query("before"), Limit: limit,
 	})
 	if errors.Is(err, store.ErrInvalidCursor) {
 		resendFail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
@@ -381,7 +420,9 @@ func resendRecordStatus(r gin.H) string {
 			return "verified"
 		case "mismatch":
 			return "failed"
-		case "missing":
+		case "missing", "error":
+			// error = herald could not look the record up; not yet
+			// verified, but not known-wrong either.
 			return "pending"
 		}
 	}
@@ -568,7 +609,7 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 }
 
 func (h *handlers) resendGetDomain(c *gin.Context) {
-	d, records, _, rerr := h.domainWithRecords(c.Request.Context(), keyOf(c).ProjectID, c.Param("domain_id"))
+	d, records, _, _, rerr := h.domainWithRecords(c.Request.Context(), keyOf(c).ProjectID, c.Param("domain_id"))
 	if rerr != nil {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
@@ -679,11 +720,32 @@ func (h *handlers) resendDeleteAPIKey(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"object": "api_key", "id": id, "deleted": true})
 }
 
+// resendCancelEmail cancels a scheduled email through the same store path
+// as POST /v1/emails/:id/cancel, answering in Resend's envelope.
+func (h *handlers) resendCancelEmail(c *gin.Context) {
+	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("email_id"), actorOf(c))
+	if errors.Is(err, store.ErrNotFound) {
+		resendFail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrNotCancellable) {
+		resendFail(c, http.StatusConflict, "email_not_cancellable", "Only a scheduled email can be canceled.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend cancel email", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not cancel the email. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "email", "id": e.ID, "status": resendLastEvent(e.Status)})
+}
+
 func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
 	g.POST("/emails", needWith(apikey.Send, resendFail), h.resendSendEmail)
 	g.GET("/emails", needWith(apikey.Read, resendFail), h.resendListEmails)
 	g.POST("/emails/batch", needWith(apikey.Send, resendFail), h.resendSendBatch)
 	g.GET("/emails/:email_id", needWith(apikey.Read, resendFail), h.resendGetEmail)
+	g.POST("/emails/:email_id/cancel", needWith(apikey.Send, resendFail), h.resendCancelEmail)
 	g.GET("/domains", needWith(apikey.Read, resendFail), h.resendListDomains)
 	g.POST("/domains", needWith(apikey.Admin, resendFail), h.resendCreateDomain)
 	g.GET("/domains/:domain_id", needWith(apikey.Read, resendFail), h.resendGetDomain)

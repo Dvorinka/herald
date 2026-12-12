@@ -480,6 +480,15 @@ tree that failed to decode in `part`, derived at read time from the same
 walk; `part` is null when no part carries an error or the raw body was
 swept.
 
+### `GET /v1/emails/:id/attachments/:index`
+
+Returns one stored outbound attachment's bytes at its zero-based `index`
+from the detail read's `attachments` list (each entry carries its own
+`index`), with the stored content type and a `Content-Disposition` naming
+the file — the outbound mirror of the inbound attachment download below.
+An unknown or foreign email, or an out-of-range or malformed index, is a
+`404`. The listed `size_bytes` is exactly what this endpoint returns.
+
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
@@ -812,7 +821,39 @@ lowercase:
 
 Recipient matching resolves exact address first, then plus-addressing base,
 then wildcard. Reads need the `read` scope; creates and deletes need
-`admin`. Routing rules that act on a match arrive in a later v0.4 slice.
+`admin`.
+
+## Inbound routing rules (v0.4)
+
+Ordered rules evaluated at ingest, after the raw message is stored and
+parsed; the first enabled match wins. All present conditions must match
+(AND): `recipient` (exact mailbox, case-insensitive, against the envelope
+recipients and the To header), `sender` (exact mailbox), `sender_domain`,
+`subject_contains` (case-insensitive substring) and `header`
+(`{ "name", "value_contains"? }`, name case-insensitive, value a
+case-insensitive substring). An empty `conditions` object matches every
+message. Unknown condition or config keys are rejected with
+`400 invalid_request`.
+
+Actions: `webhook` delivers the standard `inbound.received` payload to
+`action_config.endpoint_id` only (the endpoint must belong to this
+project; the message is still stored, `inbound.received` is still emitted,
+and the detail read carries `route_rule_id`); `store` stores the message,
+emits `inbound.received` and queues no webhook delivery; `drop` stores
+the raw message with status `dropped` and emits no `inbound.received`
+event or webhook (the raw bytes stay until the retention sweep). With no
+matching rule the default fan-out applies. Forwarding is a later slice.
+
+- `GET /v1/inbound-routes` — every rule in evaluation order (`position`,
+  then `created_at`, then `id`); needs `admin`
+- `POST /v1/inbound-routes` — `{ "name", "position"?, "enabled"?, "conditions"?, "action", "action_config"? }`;
+  `position` defaults to one past the project maximum, `enabled` to
+  `true`; `webhook` requires `action_config.endpoint_id` in this project
+- `GET /v1/inbound-routes/:id`
+- `PATCH /v1/inbound-routes/:id` — partial update; the merged rule is
+  re-validated
+- `DELETE /v1/inbound-routes/:id` — `204` on success; messages already
+  routed keep their recorded `route_rule_id` value cleared to null
 
 ## Contacts (v0.3)
 
@@ -1121,7 +1162,8 @@ integration migrates by changing only the base URL and the key — herald
 Resend. Dashboard sessions are not accepted here.
 
 Covered: `POST /resend/emails`, `GET /resend/emails`,
-`GET /resend/emails/:email_id`, `POST /resend/emails/batch` (≤100),
+`GET /resend/emails/:email_id`, `POST /resend/emails/:email_id/cancel`,
+`POST /resend/emails/batch` (≤100),
 `GET`/`POST /resend/domains`, `GET`/`DELETE /resend/domains/:domain_id`,
 `POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
 `/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
@@ -1173,6 +1215,10 @@ Differences an integrator should know:
 - Timestamps are RFC 3339 (herald's convention), not Resend's
   `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
   SDKs.
+- `POST /resend/emails/:email_id/cancel` cancels a still-`scheduled` email
+  (`200 { "object": "email", "id", "status": "canceled" }`), mirroring
+  `POST /v1/emails/:id/cancel`; any other status returns
+  `409 email_not_cancellable`, an unknown id `404 not_found`.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.

@@ -491,6 +491,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/emails/{id}/attachments/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One stored attachment of an outbound email, by index
+         * @description The attachment at the given zero-based `index` (from the detail read's `attachments[].index`), with its stored bytes. Unknown email, another project's email, or an out-of-range index is a 404.
+         */
+        get: operations["getEmailAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails/clear-sandbox": {
         parameters: {
             query?: never;
@@ -601,13 +621,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -674,8 +694,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a push source's token
-         * @description Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+         * Replace a push or ses source's token
+         * @description Requires the `admin` scope. Push and ses sources only. The old token stops working at once; the new one is shown only in this response.
          */
         post: operations["rotateInboundSourceToken"];
         delete?: never;
@@ -698,6 +718,26 @@ export interface paths {
          * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
          */
         post: operations["pushToInboundSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/ses/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SES receipt notification over SNS for one ses source
+         * @description The endpoint an SES receipt rule's SNS topic subscription points at for one `ses` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation), and every request must carry a valid SNS signature. `SubscriptionConfirmation` messages are signature-checked and confirmed automatically. A `Notification` whose SES payload is a `Received` receipt with an S3 action (`receipt.action.bucketName`/`objectKey`) makes herald fetch the raw message from that bucket with the source's AWS credentials and store it through the one inbound accept path (source `ses`, envelope recipients `receipt.recipients`) before answering `200`; an S3 fetch failure answers `503` so SNS retries, and nothing is stored. The SES setup-test notification is answered `200` and ignored. Unknown, disabled or non-ses tokens answer `404`.
+         */
+        post: operations["sesInboundNotification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -853,6 +893,58 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound routing rules in evaluation order
+         * @description Requires the `admin` scope. Rules are ordered by `position`, then `created_at`, then `id`; evaluation is first-match-wins over the enabled rules in that order.
+         */
+        get: operations["listInboundRoutes"];
+        put?: never;
+        /**
+         * Create an inbound routing rule
+         * @description Requires the `admin` scope. All present conditions must match (AND); an empty `conditions` object matches every message. The first matching enabled rule applies: `webhook` delivers the standard `inbound.received` payload only to `action_config.endpoint_id` (which must be a webhook endpoint in this project), `store` stores the message and emits `inbound.received` with no webhook delivery, and `drop` stores the raw message with status `dropped` and emits no `inbound.received` event or webhook. With no matching rule the default fan-out applies. `position` defaults to one past the project's current maximum; `enabled` defaults to `true`.
+         */
+        post: operations["createInboundRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-routes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One inbound routing rule
+         * @description Requires the `admin` scope.
+         */
+        get: operations["getInboundRoute"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove an inbound routing rule
+         * @description Requires the `admin` scope.
+         */
+        delete: operations["deleteInboundRoute"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an inbound routing rule
+         * @description Requires the `admin` scope. Partial update: only the fields present are changed, and the merged rule is re-validated (a `webhook` action still needs a project-local `endpoint_id`).
+         */
+        patch: operations["updateInboundRoute"];
         trace?: never;
     };
     "/v1/suppressions": {
@@ -1766,7 +1858,7 @@ export interface paths {
         };
         /**
          * List emails (Resend shape)
-         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is accepted for SDK compatibility but rejected with `400 unsupported_option` because herald pages forward only.
+         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is the `id` of the first email of the current page and returns the page immediately newer than it (newest first); `has_more` then reports whether a further page exists in that direction. `after` and `before` together are `400 invalid_request`.
          */
         get: operations["resendListEmails"];
         put?: never;
@@ -1815,6 +1907,26 @@ export interface paths {
         get: operations["resendGetEmail"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/{email_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a scheduled email (Resend shape)
+         * @description Resend's `POST /emails/{email_id}/cancel`. Requires the `send` scope. Cancels a still-`scheduled` email, mirroring `POST /v1/emails/{id}/cancel`: `200` with the canceled email's id and Resend-mapped status. Any other status returns `409 email_not_cancellable`; an unknown or cross-project id returns `404 not_found`.
+         */
+        post: operations["resendCancelEmail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2594,6 +2706,8 @@ export interface components {
             url?: string;
         };
         AttachmentInfo: {
+            /** @description Zero-based position; the download path segment for this attachment */
+            index: number;
             filename: string;
             content_type: string;
             /** Format: int64 */
@@ -2928,12 +3042,18 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap";
-        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned. */
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses";
+        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             password?: string;
             api_key?: string;
             signing_secret?: string;
+            /** @description AWS access key id a `ses` source reads its receipt bucket with */
+            access_key_id?: string;
+            /** @description AWS secret access key for a `ses` source */
+            secret_access_key?: string;
+            /** @description AWS region of the receipt bucket for a `ses` source; default `us-east-1` */
+            region?: string;
         };
         InboundSource: {
             id: string;
@@ -2945,7 +3065,7 @@ export interface components {
             port?: number | null;
             username?: string | null;
             credentials_set: boolean;
-            /** @description Display prefix of a push source's token; the token itself is never returned after creation or rotation */
+            /** @description Display prefix of a push or ses source's token; the token itself is never returned after creation or rotation */
             token_prefix?: string | null;
             /** @description The transport's resume position */
             cursor: string;
@@ -2970,7 +3090,7 @@ export interface components {
             credentials?: components["schemas"]["InboundSourceCredentials"];
         };
         CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
-            /** @description A push source's token */
+            /** @description A push or ses source's token */
             token: string | null;
         };
         UpdateInboundSourceRequest: {
@@ -3165,7 +3285,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed";
+        InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed" | "dropped";
         /** @enum {string} */
         AuthResult: "pass" | "fail" | "softfail" | "none";
         /** @enum {string} */
@@ -3252,6 +3372,8 @@ export interface components {
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;
+            /** @description Id of the inbound routing rule (`inr_...`) that matched this message at ingest, or null when no enabled rule matched. Set for `webhook`, `store` and `drop` matches alike; see `status` for the `drop` outcome. */
+            route_rule_id?: string | null;
             /** @description This project's raw inbound retention window in days at read time (see `GET /v1/settings/retention`). `0` means the sweeper may null raw bodies of any age. */
             raw_retention_days: number;
             /** @description False once the retention sweeper has nulled the raw MIME; metadata and events are kept, and the raw and reprocess endpoints answer `410 raw_expired`. */
@@ -3291,6 +3413,77 @@ export interface components {
         CreateInboundAddressRequest: {
             /** @description Full email address, plus-addressing base, or wildcard (`*@domain`). Display-name forms and bare domains are rejected. The domain must be a receiving domain in this project. */
             address: string;
+        };
+        /**
+         * @description What happens when the rule is the first match: `webhook` delivers the standard inbound payload to one endpoint only, `store` keeps the message without any webhook delivery, `drop` stores the raw message as `dropped` with no `inbound.received` event or webhook. Forwarding is not an action yet.
+         * @enum {string}
+         */
+        InboundRouteAction: "webhook" | "store" | "drop";
+        InboundRouteHeaderCondition: {
+            /** @description Header name, matched case-insensitively */
+            name: string;
+            /** @description Case-insensitive substring of the header value. Omit (or empty) to match on the header's presence alone. */
+            value_contains?: string;
+        };
+        /** @description All present conditions must match (AND); an empty object matches every message. Unknown keys are rejected. */
+        InboundRouteConditions: {
+            /**
+             * Format: email
+             * @description Exact mailbox, case-insensitive, against the envelope recipients and the parsed To header.
+             */
+            recipient?: string;
+            /**
+             * Format: email
+             * @description Exact sender mailbox (From), case-insensitive; a display name is ignored.
+             */
+            sender?: string;
+            /** @description Exact sender domain (part after `@` in the sender mailbox), case-insensitive. */
+            sender_domain?: string;
+            /** @description Case-insensitive substring of the parsed subject. */
+            subject_contains?: string;
+            header?: components["schemas"]["InboundRouteHeaderCondition"];
+        };
+        /** @description Action-specific configuration. `webhook` requires `endpoint_id`; `store` and `drop` take no configuration. */
+        InboundRouteActionConfig: {
+            /** @description Id of a webhook endpoint in this project. The standard `inbound.received` payload is delivered to this endpoint only for a `webhook` rule. */
+            endpoint_id?: string;
+        };
+        InboundRoute: {
+            /** @example inr_01JE6Y0B2K */
+            id: string;
+            /** @description Evaluation order; lower evaluates first. Ties break by created_at, then id. */
+            position: number;
+            enabled: boolean;
+            name: string;
+            conditions: components["schemas"]["InboundRouteConditions"];
+            action: components["schemas"]["InboundRouteAction"];
+            action_config: components["schemas"]["InboundRouteActionConfig"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InboundRouteList: {
+            data: components["schemas"]["InboundRoute"][];
+        };
+        CreateInboundRouteRequest: {
+            name: string;
+            /** @description Explicit evaluation position; omit for one past the project's maximum. */
+            position?: number;
+            /** @description Defaults to `true` */
+            enabled?: boolean;
+            conditions?: components["schemas"]["InboundRouteConditions"];
+            action: components["schemas"]["InboundRouteAction"];
+            action_config?: components["schemas"]["InboundRouteActionConfig"];
+        };
+        /** @description Partial update; at least one field is required. The merged rule is re-validated. */
+        UpdateInboundRouteRequest: {
+            name?: string;
+            position?: number;
+            enabled?: boolean;
+            conditions?: components["schemas"]["InboundRouteConditions"];
+            action?: components["schemas"]["InboundRouteAction"];
+            action_config?: components["schemas"]["InboundRouteActionConfig"];
         };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";
@@ -3437,8 +3630,11 @@ export interface components {
             host: string;
             value: string;
             required: boolean;
-            /** @enum {string} */
-            state: "found" | "missing" | "mismatch";
+            /**
+             * @description `error` means the lookup itself failed (resolver down, timeout, SERVFAIL) — an instance problem, not a missing record. Verify persists no status change while a required record is `error`.
+             * @enum {string}
+             */
+            state: "found" | "missing" | "mismatch" | "error";
             /** @description The value herald found at the host, when it differs or the record is optional. */
             found?: string | null;
         };
@@ -3564,14 +3760,14 @@ export interface components {
             /** @description Sender as `email` or `Name <email>`. */
             from: string;
             to: components["schemas"]["ResendAddressList"];
-            subject: string;
+            subject?: string;
             bcc?: components["schemas"]["ResendAddressList"];
             cc?: components["schemas"]["ResendAddressList"];
             /** @description One address or a list; herald stores the joined RFC 5322 header value. */
             reply_to?: components["schemas"]["ResendAddressList"];
             html?: string;
             text?: string;
-            /** @description Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice. */
+            /** @description Resend template input {id, variables} renders the herald template (subject/bodies; omit html/text). Alias without id is 422 unsupported_option. */
             template?: Record<string, never>;
             headers?: components["schemas"]["Headers"];
             /**
@@ -3937,7 +4133,7 @@ export interface components {
         ResendLimit: number;
         /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
         ResendAfter: string;
-        /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+        /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
         ResendBefore: string;
     };
     requestBodies: never;
@@ -5124,6 +5320,34 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getEmailAttachment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description Zero-based position in the email's attachment order */
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored attachment bytes, with the filename in Content-Disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     clearSandbox: {
         parameters: {
             query?: never;
@@ -5338,7 +5562,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created; a push source's `token` is shown only in this response */
+            /** @description Created; a push or ses source's `token` is shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -5512,6 +5736,44 @@ export interface operations {
                 };
             };
             default: components["responses"]["Error"];
+        };
+    };
+    sesInboundNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ses source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Confirmed, stored, or ignored (setup test / non-Received) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                        /** @description Stored inbound message id */
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listInbound: {
@@ -5838,6 +6100,138 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listInboundRoutes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRouteList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRoute"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRoute"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInboundRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRoute"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -7719,7 +8113,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;
@@ -7819,6 +8213,35 @@ export interface operations {
             default: components["responses"]["ResendError"];
         };
     };
+    resendCancelEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example email */
+                        object: string;
+                        id: string;
+                        /** @example canceled */
+                        status: string;
+                    };
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
     resendListDomains: {
         parameters: {
             query?: {
@@ -7826,7 +8249,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;
@@ -7948,7 +8371,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;

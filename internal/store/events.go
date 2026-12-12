@@ -59,6 +59,15 @@ func insertEventTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectType, 
 }
 
 func insertEventActorTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectType, subjectID string, data map[string]any, actor EventActor) (Event, error) {
+	return insertEventRoutedTx(ctx, tx, projectID, typ, subjectType, subjectID, data, actor, "", false)
+}
+
+// insertEventRoutedTx is insertEventActorTx with the webhook fan-out
+// narrowed for inbound routing rules: suppressFanout queues no deliveries
+// (the store action), and a non-empty onlyEndpoint queues deliveries to
+// that endpoint only (the webhook action). The event row is always
+// written; callers that must emit no event simply do not call this.
+func insertEventRoutedTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectType, subjectID string, data map[string]any, actor EventActor, onlyEndpoint string, suppressFanout bool) (Event, error) {
 	if data == nil {
 		data = map[string]any{}
 	}
@@ -84,27 +93,29 @@ func insertEventActorTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectT
 
 	// Fan out here, inside the same transaction as the state change. The
 	// dispatcher only reads webhook_deliveries; no handler can forget to notify.
-	rows, err := tx.Query(ctx, `
-		SELECT id, events FROM webhook_endpoints
-		WHERE project_id = $1 AND status <> 'disabled'`, projectID)
-	if err != nil {
-		return Event{}, fmt.Errorf("event webhooks: %w", err)
-	}
-	defer rows.Close()
 	type endpoint struct {
 		id      string
 		filters []string
 	}
 	var endpoints []endpoint
-	for rows.Next() {
-		var ep endpoint
-		if err := rows.Scan(&ep.id, &ep.filters); err != nil {
-			return Event{}, fmt.Errorf("scan webhook endpoint: %w", err)
+	if !suppressFanout {
+		rows, err := tx.Query(ctx, `
+			SELECT id, events FROM webhook_endpoints
+			WHERE project_id = $1 AND status <> 'disabled'`, projectID)
+		if err != nil {
+			return Event{}, fmt.Errorf("event webhooks: %w", err)
 		}
-		endpoints = append(endpoints, ep)
-	}
-	if err := rows.Err(); err != nil {
-		return Event{}, err
+		defer rows.Close()
+		for rows.Next() {
+			var ep endpoint
+			if err := rows.Scan(&ep.id, &ep.filters); err != nil {
+				return Event{}, fmt.Errorf("scan webhook endpoint: %w", err)
+			}
+			endpoints = append(endpoints, ep)
+		}
+		if err := rows.Err(); err != nil {
+			return Event{}, err
+		}
 	}
 	// The delivery body is fixed at insert time, so the actor names
 	// resolve here in the fan-out transaction instead of by join at read
@@ -131,11 +142,14 @@ func insertEventActorTx(ctx context.Context, tx pgx.Tx, projectID, typ, subjectT
 		}
 	}
 	for _, ep := range endpoints {
+		if onlyEndpoint != "" && ep.id != onlyEndpoint {
+			continue
+		}
 		if typ == "webhook.test" {
 			if ep.id != subjectID {
 				continue
 			}
-		} else if !eventMatches(ep.filters, typ) {
+		} else if onlyEndpoint == "" && !eventMatches(ep.filters, typ) {
 			continue
 		}
 		deliveryID := id.New("wd")

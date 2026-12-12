@@ -668,12 +668,105 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   return out;
 }
 
-type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string };
+interface ParsedInboundRoute {
+  name?: string; position?: number; enabled?: boolean;
+  conditions?: S["InboundRouteConditions"]; action?: S["InboundRouteAction"]; actionConfig?: S["InboundRouteActionConfig"];
+}
+
+const ROUTE_CONDITION_KEYS = ["recipient", "sender", "sender_domain", "subject_contains", "header"];
+
+/** Validates a create (existing undefined) or partial update the way the Go handler does. */
+function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRoute"] | undefined): ParsedInboundRoute {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound route JSON.");
+  const partial = existing !== undefined;
+  const out: ParsedInboundRoute = {};
+  const nameRaw = field(v, "name");
+  if (nameRaw !== undefined) {
+    if (typeof nameRaw !== "string" || nameRaw.trim() === "" || [...nameRaw.trim()].length > 120) throw new HttpError(400, "invalid_request", "name must be between 1 and 120 characters.");
+    out.name = nameRaw.trim();
+  }
+  const posRaw = field(v, "position");
+  if (posRaw !== undefined) {
+    if (typeof posRaw !== "number" || !Number.isInteger(posRaw)) throw new HttpError(400, "invalid_request", "position must be an integer.");
+    out.position = posRaw;
+  }
+  const enabledRaw = field(v, "enabled");
+  if (enabledRaw !== undefined) {
+    if (typeof enabledRaw !== "boolean") throw new HttpError(400, "invalid_request", "enabled must be a boolean.");
+    out.enabled = enabledRaw;
+  }
+  const condRaw = field(v, "conditions");
+  if (condRaw !== undefined) {
+    if (!isObj(condRaw)) throw new HttpError(400, "invalid_request", "conditions must be a JSON object.");
+    for (const k of Object.keys(condRaw)) {
+      if (!ROUTE_CONDITION_KEYS.includes(k)) throw new HttpError(400, "invalid_request", `conditions has an unknown condition: ${k}.`);
+    }
+    const cond: S["InboundRouteConditions"] = {};
+    for (const k of ["recipient", "sender"] as const) {
+      const x = field(condRaw, k);
+      if (x !== undefined) {
+        if (typeof x !== "string" || !MAILBOX_RE.test(x.trim())) throw new HttpError(400, "invalid_request", `conditions.${k} must be an email address.`);
+        cond[k] = x.trim().toLowerCase();
+      }
+    }
+    const dom = field(condRaw, "sender_domain");
+    if (dom !== undefined) {
+      if (typeof dom !== "string" || !/^[a-z0-9.-]+$/i.test(dom.trim()) || dom.includes("@")) throw new HttpError(400, "invalid_request", "conditions.sender_domain must be a domain name.");
+      cond.sender_domain = dom.trim().toLowerCase();
+    }
+    const subj = field(condRaw, "subject_contains");
+    if (subj !== undefined) {
+      if (typeof subj !== "string" || [...subj].length > 200) throw new HttpError(400, "invalid_request", "conditions.subject_contains must be at most 200 characters.");
+      cond.subject_contains = subj;
+    }
+    const hdr = field(condRaw, "header");
+    if (hdr !== undefined) {
+      if (!isObj(hdr)) throw new HttpError(400, "invalid_request", "conditions.header must be an object.");
+      for (const k of Object.keys(hdr)) {
+        if (k !== "name" && k !== "value_contains") throw new HttpError(400, "invalid_request", `conditions.header has an unknown field: ${k}.`);
+      }
+      const hn = field(hdr, "name");
+      const hv = field(hdr, "value_contains");
+      if (typeof hn !== "string" || hn.trim() === "" || /[\s:]/.test(hn)) throw new HttpError(400, "invalid_request", "conditions.header.name is required.");
+      if (hv !== undefined && typeof hv !== "string") throw new HttpError(400, "invalid_request", "conditions.header.value_contains must be a string.");
+      cond.header = hv === undefined ? { name: hn.trim() } : { name: hn.trim(), value_contains: hv };
+    }
+    out.conditions = cond;
+  }
+  const actionRaw = field(v, "action");
+  if (actionRaw !== undefined) {
+    if (actionRaw !== "webhook" && actionRaw !== "store" && actionRaw !== "drop") throw new HttpError(400, "invalid_request", "action must be webhook, store or drop.");
+    out.action = actionRaw;
+  }
+  const cfgRaw = field(v, "action_config");
+  if (cfgRaw !== undefined) {
+    if (!isObj(cfgRaw)) throw new HttpError(400, "invalid_request", "action_config must be a JSON object.");
+    for (const k of Object.keys(cfgRaw)) {
+      if (k !== "endpoint_id") throw new HttpError(400, "invalid_request", `action_config has an unknown field: ${k}.`);
+    }
+    const eid = field(cfgRaw, "endpoint_id");
+    if (eid !== undefined && typeof eid !== "string") throw new HttpError(400, "invalid_request", "action_config.endpoint_id must be a string.");
+    out.actionConfig = typeof eid === "string" && eid.trim() !== "" ? { endpoint_id: eid.trim() } : {};
+  }
+  const action = out.action ?? existing?.action;
+  const cfg = out.actionConfig ?? existing?.action_config ?? {};
+  if (!partial && action === undefined) throw new HttpError(400, "invalid_request", "action must be webhook, store or drop.");
+  if (!partial && out.name === undefined) throw new HttpError(400, "invalid_request", "name must be between 1 and 120 characters.");
+  if (action === "webhook") {
+    if (!cfg.endpoint_id) throw new HttpError(400, "invalid_request", "action_config.endpoint_id is required for the webhook action.");
+    if (!s.endpoints.some((e) => e.id === cfg.endpoint_id)) throw new HttpError(400, "invalid_request", "action_config.endpoint_id must be a webhook endpoint in this project.");
+  } else if (action !== undefined && cfg.endpoint_id) {
+    throw new HttpError(400, "invalid_request", "action_config.endpoint_id is only valid for the webhook action.");
+  }
+  return out;
+}
+
+type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
   const push = src.type === "push";
-  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret) };
+  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret || c?.access_key_id || c?.secret_access_key || c?.region) };
 }
 
 interface ParsedInboundSource {
@@ -681,7 +774,7 @@ interface ParsedInboundSource {
   host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
 }
 
-const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap"];
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses"];
 
 /** Validates a create (existing undefined) or partial update the way the Go handler does. */
 function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
@@ -693,15 +786,15 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   const typeRaw = field(v, "type");
   if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
   const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
-  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap or ses are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
-    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap or ses are required.");
   }
   if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   }
   const checkedType: S["InboundSourceType"] | undefined =
-    type === "push" || type === "smtp" || type === "provider" || type === "imap" ? type : undefined;
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" ? type : undefined;
   const kind = existing?.type ?? checkedType;
   const out: ParsedInboundSource = { creds: null };
   if (name !== undefined) out.name = name;
@@ -748,7 +841,7 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "api_key", "signing_secret"] as const) {
+    for (const k of ["password", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
       if (typeof raw !== "string" || [...raw].length > 512) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
@@ -1275,6 +1368,13 @@ const routes: Route[] = [
     const s = storeFor(req);
     return [200, settle(s, find(s.emails, id, "email"))];
   }],
+  ["GET", /^\/v1\/emails\/([\w-]+)\/attachments\/(\d+)$/, ([, id = "", index = "0"], req) => {
+    const s = storeFor(req);
+    const e = settle(s, find(s.emails, id, "email"));
+    const a = (e.attachments ?? [])[Number(index)];
+    if (!a) throw new HttpError(404, "not_found", "There is no attachment at that index on this email.");
+    return [200, `%PDF-mock-attachment-${a.filename}\n`, a.content_type];
+  }],
   ["GET", /^\/v1\/events$/, (_m, req, url) => {
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
@@ -1584,7 +1684,7 @@ const routes: Route[] = [
     const limit = typeof rawLimit === "number" ? rawLimit : 100;
     const rawAfter = isObj(body) ? field(body, "after") : undefined;
     const after = typeof rawAfter === "string" ? rawAfter : undefined;
-    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
+    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed", "dropped"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed, dropped.");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
     if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That cursor is unknown or belongs to another project.");
     const matching = s.inbound.filter((m) => (status === undefined || m.status === status) && (after === undefined || m.id > after));
@@ -1760,6 +1860,54 @@ const routes: Route[] = [
     s.providerCreds.delete(id);
     return [204, "", "text/plain"];
   }],
+  ["GET", /^\/v1\/inbound-routes$/, (_m, req) => {
+    const s = storeFor(req);
+    const data = [...s.inboundRoutes].sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return [200, { data }];
+  }],
+  ["POST", /^\/v1\/inbound-routes$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parsed = parseInboundRoute(s, await readJson(req), undefined);
+    const now = iso(Date.now());
+    const route: S["InboundRoute"] = {
+      id: newId("inr_"),
+      position: parsed.position ?? (s.inboundRoutes.reduce((max, r) => Math.max(max, r.position), 0) + (s.inboundRoutes.length > 0 ? 1 : 0)),
+      enabled: parsed.enabled ?? true,
+      name: parsed.name ?? "",
+      conditions: parsed.conditions ?? {},
+      action: parsed.action ?? "store",
+      action_config: parsed.actionConfig ?? {},
+      created_at: now,
+      updated_at: now,
+    };
+    s.inboundRoutes.push(route);
+    return [201, route];
+  }],
+  ["GET", /^\/v1\/inbound-routes\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inboundRoutes, id, "inbound route")]],
+  ["PATCH", /^\/v1\/inbound-routes\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const route = find(s.inboundRoutes, id, "inbound route");
+    const parsed = parseInboundRoute(s, await readJson(req), route);
+    if (parsed.name === undefined && parsed.position === undefined && parsed.enabled === undefined && parsed.conditions === undefined && parsed.action === undefined && parsed.actionConfig === undefined) {
+      throw new HttpError(400, "invalid_request", "Give at least one field to update.");
+    }
+    Object.assign(route, {
+      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+      ...(parsed.position !== undefined ? { position: parsed.position } : {}),
+      ...(parsed.enabled !== undefined ? { enabled: parsed.enabled } : {}),
+      ...(parsed.conditions !== undefined ? { conditions: parsed.conditions } : {}),
+      ...(parsed.action !== undefined ? { action: parsed.action } : {}),
+      ...(parsed.actionConfig !== undefined ? { action_config: parsed.actionConfig } : {}),
+      updated_at: iso(Date.now()),
+    });
+    return [200, route];
+  }],
+  ["DELETE", /^\/v1\/inbound-routes\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.inboundRoutes, id, "inbound route");
+    s.inboundRoutes = s.inboundRoutes.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
   ["GET", /^\/v1\/inbound-sources$/, (_m, req) => {
     const s = storeFor(req);
     return [200, { data: s.inboundSources.map((src) => inboundSourceOut(s, src)) }];
@@ -1770,7 +1918,8 @@ const routes: Route[] = [
     if (s.inboundSources.some((x) => x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
     const now = iso(Date.now());
     const isPush = parsed.type === "push";
-    const { token, prefix } = isPush ? newSourceToken() : { token: null, prefix: null };
+    const tokenBearing = isPush || parsed.type === "ses";
+    const { token, prefix } = tokenBearing ? newSourceToken() : { token: null, prefix: null };
     const src: S["InboundSource"] = {
       id: newId("src_"),
       name: parsed.name ?? "",
@@ -1821,7 +1970,7 @@ const routes: Route[] = [
   ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const src = find(s.inboundSources, id, "inbound source");
-    if (src.type !== "push") throw new HttpError(400, "invalid_request", "Only a push source has a token to rotate.");
+    if (src.type !== "push" && src.type !== "ses") throw new HttpError(400, "invalid_request", "Only a push or ses source has a token to rotate.");
     const { token, prefix } = newSourceToken();
     src.token_prefix = prefix;
     src.updated_at = iso(Date.now());

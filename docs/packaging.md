@@ -5,10 +5,11 @@ How herald artifacts are built and published. Both channels are produced by
 
 ## Static binaries (GoReleaser)
 
-`.goreleaser.yaml` builds CGO-free `herald` binaries for
-linux/darwin × amd64/arm64, each stamped with the release version
-(`-X main.version=<tag>`, runnable as `herald version`), packaged as
-tar.gz with `LICENSE`/`README.md`, plus a sha256 `checksums.txt`.
+`.goreleaser.yaml` builds CGO-free `herald` and `herald-mcp` (the MCP
+server, see `docs/mcp.md`) binaries for linux/darwin × amd64/arm64, each
+stamped with the release version (`-X main.version=<tag>`, runnable as
+`herald version`), packaged together as tar.gz with
+`LICENSE`/`README.md`, plus a sha256 `checksums.txt`.
 Verify a download with `sha256sum -c checksums.txt` (or `shasum -a 256 -c`).
 
 Local checks:
