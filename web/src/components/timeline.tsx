@@ -1,6 +1,7 @@
 import type { Schemas } from "@/api/client";
 import { Mark } from "@/components/brand/marks";
 import { formatTime } from "@/lib/format";
+import { statusOf } from "@/lib/status";
 
 type Ev = Schemas["Event"];
 
@@ -17,6 +18,7 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "email.complained": ["Marked as spam", "complained"],
   "email.failed": ["Failed", "failed"],
   "email.suppressed": ["Not sent: the address is suppressed", "suppressed"],
+  "email.test": ["Accepted in test mode, never delivered", "test"],
   "email.canceled": ["Canceled before send", "canceled"],
   "inbound.received": ["Received", "received"],
   "inbound.stored": ["Stored, 202 returned", "ok"],
@@ -43,14 +45,92 @@ export function formatDelta(ms: number): string {
   return `+${Math.floor(m / 60)} h ${m % 60} m`;
 }
 
+// The status each email event moves the message to. Events not listed
+// (suppression check, inbound, domain and webhook bookkeeping) never move it.
+const STATUS_OF_EVENT: Partial<Record<Ev["type"], string>> = {
+  "email.queued": "queued",
+  "email.scheduled": "scheduled",
+  "email.attempted": "sending",
+  "email.sent": "sent",
+  "email.delivered": "delivered",
+  "email.delayed": "delayed",
+  "email.bounced": "bounced",
+  "email.complained": "complained",
+  "email.failed": "failed",
+  "email.suppressed": "suppressed",
+  "email.canceled": "canceled",
+};
+
+const TERMINAL = new Set(["bounced", "complained", "failed", "suppressed", "canceled"]);
+
+// Whether target may follow current without regressing the status. Mirrors
+// the store's delivery edges: delivered may still go bounced or complained,
+// the terminal states never move again (ROADMAP section 4.2).
+function forward(current: string, target: string): boolean {
+  if (TERMINAL.has(current)) return false;
+  switch (target) {
+    case "delivered":
+      return current === "sent" || current === "delayed" || current === "delivered";
+    case "delayed":
+      return current === "sent" || current === "delayed";
+    case "bounced":
+    case "complained":
+      return current === "sent" || current === "delayed" || current === "delivered";
+    case "sent":
+      return current === "queued" || current === "sending";
+    case "sending":
+      return current === "queued" || current === "scheduled" || current === "sending" || current === "delayed";
+    case "failed":
+    case "suppressed":
+      return current === "queued" || current === "sending";
+    case "canceled":
+      return current === "scheduled" || current === "queued";
+    case "queued":
+      return current === "scheduled" || current === "queued";
+    default:
+      return false;
+  }
+}
+
+/**
+ * Late notes per event id: an event that arrives when the email already
+ * reached a status it cannot move forward to is recorded audit data, and
+ * the timeline says the status stayed put (ui.md section 3.3). Tracked per
+ * subject, so a mixed event log never reads one email's events as another's.
+ */
+export function lateNotes(events: Ev[]): Map<string, string> {
+  const notes = new Map<string, string>();
+  const current = new Map<string, string>();
+  for (const ev of events) {
+    const target = STATUS_OF_EVENT[ev.type];
+    if (!target) continue;
+    const cur = current.get(ev.subject_id);
+    if (cur && !forward(cur, target)) {
+      notes.set(ev.id, `Arrived after a final status. Recorded; status stays ${statusOf(cur).label}.`);
+      continue;
+    }
+    current.set(ev.subject_id, target);
+  }
+  return notes;
+}
+
+/** Who performed the action, snapshotted on the event at insert time. */
+export function actorLabel(ev: Ev): string | null {
+  if (ev.actor_api_key_id || ev.actor_api_key_name) return `by API key ${ev.actor_api_key_name ?? ev.actor_api_key_id}`;
+  if (ev.actor_user_id || ev.actor_user_name) return `by ${ev.actor_user_name ?? ev.actor_user_id}`;
+  return null;
+}
+
 export function Timeline({ events }: { events: Ev[] }) {
+  const late = lateNotes(events);
   return (
     <ol className="timeline" data-testid="timeline">
       {events.map((ev, i) => {
         const [summary, status] = SUMMARY[ev.type];
         const prev = events[i - 1];
+        const note = late.get(ev.id);
         return (
-          <li key={ev.id} className={`ev ${QUIET.has(ev.type) ? "quiet" : ""}`}>
+          <li key={ev.id} className={`ev ${QUIET.has(ev.type) ? "quiet" : ""}${note ? " late" : ""}`}>
             <div className="rail"><Mark status={status} /></div>
             <div className="min-w-0">
               <div className="head">
@@ -58,7 +138,9 @@ export function Timeline({ events }: { events: Ev[] }) {
                 <span className="type">{ev.type}</span>
               </div>
               {ev.detail && <div className="detail">{ev.detail}</div>}
+              {actorLabel(ev) && <div className="actor">{actorLabel(ev)}</div>}
               {ev.response && <div className="resp">{ev.response}</div>}
+              {note && <span className="note">{note}</span>}
             </div>
             <div className="when" title={ev.created_at}>
               {formatTime(ev.created_at)}

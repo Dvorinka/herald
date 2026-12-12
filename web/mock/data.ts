@@ -32,6 +32,7 @@ export const newId = (prefix: string) => prefix + Array.from({ length: 12 }, () 
 
 export interface ProjectStore {
   project: S["Project"];
+  created_at: string;
   emails: S["Email"][];
   events: Map<string, S["Event"][]>;
   inbound: S["Inbound"][];
@@ -42,15 +43,25 @@ export interface ProjectStore {
   dnsClock: Map<string, number>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
+  providers: S["Provider"][];
+  /** Mock-only credential store: the API never returns these, only credentials_set. */
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string }>;
+  inboundSources: S["InboundSource"][];
+  /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
+  inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
+  templates: TemplateRecord[];
+  suppressions: S["Suppression"][];
   apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
+  retention: S["RetentionSettings"];
+  rateLimits: S["ProjectRateLimits"];
 }
 
 export const me: S["Me"] = {
-  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com" },
+  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com", totp_enabled: false },
   projects: [],
 };
 
@@ -60,20 +71,28 @@ const recipient = () => `${pick(FIRST)}@${pick(HOSTS)}`;
 
 // ---------- Emails ----------
 function emailEvents(e: S["Email"], created: number): S["Event"][] {
-  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null): S["Event"] => ({
+  const actor = {
+    actor_api_key_id: e.api_key_id ?? null,
+    actor_api_key_name: e.api_key_name ?? null,
+    actor_user_id: null,
+    actor_user_name: null,
+  };
+  const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null, withActor = false): S["Event"] => ({
     id: newId("ev_"),
     type,
     subject_id: e.id,
     created_at: iso(created + dt),
     detail,
     response,
+    ...(withActor ? actor : { actor_api_key_id: null, actor_api_key_name: null, actor_user_id: null, actor_user_name: null }),
   });
   const to = e.to[0] ?? "";
   const host = to.split("@")[1] ?? "example.com";
-  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API")];
-  const out = [ev("email.queued", 0, "Accepted by the API")];
+  if (e.status === "test") return [ev("email.test", 0, "Accepted with a test-mode key; recorded in the sandbox, never handed to a provider", null, true)];
+  if (e.status === "scheduled") return [ev("email.scheduled", 0, "Scheduled by the API", null, true)];
+  const out = [ev("email.queued", 0, "Accepted by the API", null, true)];
   if (e.status === "suppressed") {
-    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`));
+    out.push(ev("email.suppressed", 300, `${to} is on the suppression list (hard bounce, Nov 2), so herald did not send it`, null, true));
     return out;
   }
   if (e.status !== "queued") {
@@ -123,6 +142,7 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
   const e: S["Email"] = {
     id,
     status,
+    mode: "live",
     from,
     to: [to],
     subject,
@@ -153,6 +173,11 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
         ? { type: "hard", smtp_code: "550 5.1.1", diagnostic: `Recipient address rejected: User unknown in virtual mailbox table`, suppressed: true }
         : null,
     recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
+    attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    idempotency_key: null,
+    size_bytes: html.length + text.length,
+    api_key_id: "key_7Hq2mPx4K9",
+    api_key_name: "Billing app",
   };
   return e;
 }
@@ -179,6 +204,7 @@ function seedEmails(store: ProjectStore) {
   };
   // The email the design follows: a hard bounce two hours ago.
   const pinned = makeEmail("em_2xK9fQ7mRw4k", "bounced", T0 - 2 * HOUR - 7 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0142 is ready", { invoice: "INV-2026-0142", customer: "cus_8812" });
+  pinned.idempotency_key = "invoice-2026-0142-send";
   for (let k = 0; k < 160; k++) {
     const created = T0 - Math.floor((k + 1) * 9 * MIN * (0.6 + rand() * 0.8));
     let status = statusOf();
@@ -190,9 +216,35 @@ function seedEmails(store: ProjectStore) {
   store.emails.push(pinned);
   // Pinned scheduled email: the cancel action on its detail page.
   store.emails.push(makeEmail("em_2xK9fQ7mRw4l", "scheduled", T0 - 5 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0143 is ready", { invoice: "INV-2026-0143", customer: "cus_8812" }));
+  // Sandbox fixtures: test-mode sends, recorded but never delivered (ui.md section 3.18).
+  const sandbox: [string, number, string, string, S["Tags"]][] = [
+    ["em_7TstBoxA1b2C", T0 - 26 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0151 is ready", { invoice: "INV-2026-0151" }],
+    ["em_8TstBoxD3e4F", T0 - 3 * HOUR, "morgan.diaz@example.net", "Welcome to Acme Billing", { kind: "welcome" }],
+    ["em_9TstBoxG5h6I", T0 - DAY - 2 * HOUR, "alex.kim@example.org", "Reset your password", { kind: "auth" }],
+  ];
+  for (const [id, at, to, subject, tags] of sandbox) {
+    const e = makeEmail(id, "test", at, to, subject, tags);
+    e.mode = "test";
+    e.sent_at = null;
+    e.provider = null;
+    e.provider_message_id = null;
+    store.emails.push(e);
+  }
   store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
   for (const e of store.emails) {
     const evs = emailEvents(e, new Date(e.created_at).getTime());
+    if (e.id === pinned.id) {
+      // A delivery confirmation that lands after the bounce: recorded on
+      // the timeline as late audit data, the status stays bounced.
+      evs.push({
+        id: newId("ev_"),
+        type: "email.delivered",
+        subject_id: e.id,
+        created_at: iso(new Date(e.created_at).getTime() + 3600_000),
+        detail: "Late delivery confirmation from the provider",
+        response: "250 2.0.0 OK",
+      });
+    }
     store.events.set(e.id, evs);
     e.last_event_at = evs.at(-1)?.created_at ?? null;
   }
@@ -215,11 +267,17 @@ export function settle(store: ProjectStore, e: S["Email"]) {
   return e;
 }
 
-export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["Email"] {
+export function addEmail(store: ProjectStore, body: S["SendEmailRequest"], mode: S["Mode"] = "live"): S["Email"] {
   const now = Date.now();
-  // subject is optional when template_id provides it; the mock does not
-  // render templates, so a template send shows an empty subject in dev.
-  const e = makeEmail(newId("em_"), "queued", now, body.to[0] ?? "", body.subject ?? "", body.tags ?? {});
+  // Template sends arrive already rendered (the plugin applies the template
+  // before calling this, mirroring the server's queueEmail).
+  const e = makeEmail(newId("em_"), mode === "test" ? "test" : "queued", now, body.to[0] ?? "", body.subject ?? "", body.tags ?? {});
+  if (mode === "test") {
+    e.mode = "test";
+    e.sent_at = null;
+    e.provider = null;
+    e.provider_message_id = null;
+  }
   e.from = body.from;
   e.to = body.to;
   e.html = body.html ?? null;
@@ -236,7 +294,7 @@ export function addEmail(store: ProjectStore, body: S["SendEmailRequest"]): S["E
   ];
   store.emails.unshift(e);
   store.extraRecipients.set(e.id, { cc: body.cc ?? [], bcc: body.bcc ?? [] });
-  store.outcomes.set(e.id, { at: now });
+  if (mode === "live") store.outcomes.set(e.id, { at: now });
   store.events.set(e.id, emailEvents(e, now).slice(0, 1));
   return e;
 }
@@ -361,11 +419,11 @@ function inboundEvents(m: S["Inbound"]): S["Event"][] {
 function makeInbound(store: ProjectStore, id: string, at: number, from: string, to: string, subject: string, kind: "ok" | "broken" | "route") {
   const raw = rawMessage({ from, to, subject, date: at, id, broken: kind === "broken" });
   const parts: S["MimePart"][] = [
-    { path: "", content_type: "multipart/mixed", size_bytes: raw.length, depth: 0, filename: null, error: null },
-    { path: "1", content_type: "multipart/alternative", size_bytes: 612, depth: 1, filename: null, error: null },
-    { path: "1.1", content_type: "text/plain", size_bytes: 92, depth: 2, filename: null, error: null },
-    { path: "1.2", content_type: "text/html", size_bytes: 148, depth: 2, filename: null, error: kind === "broken" ? "Invalid base64 at byte 1,184" : null },
-    { path: "2", content_type: "application/pdf", size_bytes: 148_210, depth: 1, filename: "INV-2026-0139.pdf", error: null },
+    { path: "", content_type: "multipart/mixed", size_bytes: raw.length, depth: 0, filename: null, charset: null, error: null },
+    { path: "1", content_type: "multipart/alternative", size_bytes: 612, depth: 1, filename: null, charset: null, error: null },
+    { path: "1.1", content_type: "text/plain", size_bytes: 92, depth: 2, filename: null, charset: "utf-8", error: null },
+    { path: "1.2", content_type: "text/html", size_bytes: 148, depth: 2, filename: null, charset: "utf-8", error: kind === "broken" ? "Invalid base64" : null },
+    { path: "2", content_type: "application/pdf", size_bytes: 148_210, depth: 1, filename: "INV-2026-0139.pdf", charset: null, error: null },
   ];
   const headers = raw.split("\r\n\r\n")[0]?.replace(/\r\n\t/g, " ").split("\r\n").map((l) => {
     const i = l.indexOf(":");
@@ -385,6 +443,10 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
+    source: "push",
+    pusher_api_key_id: "key_7Hq2mPx4K9",
+    pusher_api_key_name: "Billing app",
+    pusher_ip: "192.0.2.24",
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
     parts,
     headers,
@@ -399,6 +461,46 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   store.inbound.push(m);
   store.raw.set(id, raw);
   store.events.set(id, inboundEvents(m));
+}
+
+const addresses = (v: string) => v.split(",").map((a) => a.trim()).filter(Boolean);
+
+/** A pushed raw message (POST /v1/inbound): stored byte for byte, headers
+ *  parsed for the list and detail views, inbound.received recorded so the
+ *  SSE tail emits it like the real server. */
+export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) {
+  const id = newId("in_");
+  const at = Date.now();
+  const headers = raw.split(/\r\n\r\n|\n\n/)[0]?.replace(/\r\n[ \t]/g, " ").replace(/\n[ \t]/g, " ").split(/\r\n|\n/).flatMap((line) => {
+    const i = line.indexOf(":");
+    return i > 0 ? [{ name: line.slice(0, i), value: line.slice(i + 1).trim() }] : [];
+  }) ?? [];
+  const header = (name: string) => headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+  const m: S["Inbound"] = {
+    id,
+    status: "routed",
+    from: header("from"),
+    to: addresses(header("to")).length > 0 ? addresses(header("to")) : [rcptTo],
+    cc: addresses(header("cc")),
+    recipients: [rcptTo],
+    subject: header("subject"),
+    date: iso(at),
+    size_bytes: Buffer.byteLength(raw),
+    received_at: iso(at),
+    message_id: header("message-id") || `<${id.toLowerCase()}@mail.example.net>`,
+    in_reply_to: header("in-reply-to"),
+    sha256: createHash("sha256").update(raw).digest("hex"),
+    auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
+    parts: [{ path: "", content_type: "text/plain", size_bytes: Buffer.byteLength(raw), depth: 0, filename: null, error: null }],
+    headers,
+    route: null,
+    error: null,
+  };
+  store.inbound.push(m);
+  store.raw.set(id, raw);
+  store.events.set(id, inboundEvents(m));
+  store.inbound.sort((a, b) => b.received_at.localeCompare(a.received_at));
+  return m;
 }
 
 function seedInbound(store: ProjectStore) {
@@ -432,6 +534,14 @@ export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   return m;
 }
 
+export function bulkReprocess(store: ProjectStore, status: S["InboundStatus"]) {
+  const matching = store.inbound
+    .filter((m) => m.status === status)
+    .toSorted((a, b) => a.received_at.localeCompare(b.received_at));
+  const results = matching.slice(0, 100).map((m) => reprocess(store, m));
+  return { matched: matching.length, results };
+}
+
 // ---------- Domains ----------
 function recordsFor(name: string, receiving: boolean): S["DnsRecord"][] {
   if (receiving) {
@@ -453,7 +563,7 @@ export function domainInstructions(d: S["Domain"]): string[] {
   ];
 }
 
-function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string }) {
+function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string }) {
   const recs = recordsFor(name, opts.receiving ?? false);
   for (const i of opts.missing ?? []) {
     const r = recs[i];
@@ -471,6 +581,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     sending: !opts.receiving,
     receiving: opts.receiving ?? false,
     provider: "ses",
+    provider_id: opts.providerId ?? null,
     region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
@@ -480,6 +591,9 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
   store.domains.push(d);
   store.records.set(d.id, recs);
   recount(d, recs);
+  const evType: S["EventType"] = d.status === "verified" ? "domain.verified" : "domain.failed";
+  const evDetail = d.status === "verified" ? "The required DNS records were found" : "The required DNS records were not all found";
+  store.events.set(d.id, [{ id: newId("ev_"), type: evType, subject_id: d.id, created_at: iso(created + 60_000), detail: evDetail, response: null }]);
   return d;
 }
 
@@ -510,6 +624,135 @@ export function addDomain(store: ProjectStore, name: string, region?: string) {
   store.dnsClock.set(d.id, Date.now());
   checkDns(store, d);
   return d;
+}
+
+// ---------- Providers ----------
+export const SES_PROVIDER_ID = "pv_7SesAcme01xY";
+export const SMTP_PROVIDER_ID = "pv_3SmtpRelay9Qw";
+
+function seedProviders(store: ProjectStore) {
+  store.providers.push(
+    {
+      id: SES_PROVIDER_ID,
+      name: "Amazon SES (eu-west-1)",
+      type: "ses",
+      region: "eu-west-1",
+      host: null,
+      port: null,
+      security: null,
+      helo: null,
+      credentials_set: true,
+      created_at: iso(T0 - 200 * DAY),
+      updated_at: iso(T0 - 30 * DAY),
+    },
+    {
+      id: SMTP_PROVIDER_ID,
+      name: "Local relay",
+      type: "smtp",
+      region: null,
+      host: "relay.example.net",
+      port: 587,
+      security: "starttls",
+      helo: "mail.acme.test",
+      credentials_set: true,
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - 12 * DAY),
+    },
+  );
+  store.providerCreds.set(SES_PROVIDER_ID, { access_key_id: "AKIAEXAMPLEMOCK", secret_access_key: "mock-secret" });
+  store.providerCreds.set(SMTP_PROVIDER_ID, { username: "relay-user", password: "mock-password" });
+}
+
+// ---------- Inbound sources ----------
+export const PUSH_SOURCE_ID = "src_7PushAcme01xY";
+export const IMAP_SOURCE_ID = "src_5ImapBox9Qw2";
+
+function seedInboundSources(store: ProjectStore) {
+  store.inboundSources.push(
+    {
+      id: PUSH_SOURCE_ID,
+      name: "Cloudflare Worker push",
+      type: "push",
+      domain_id: null,
+      enabled: true,
+      host: null,
+      port: null,
+      username: null,
+      credentials_set: false,
+      token_prefix: "ins_Ab3d",
+      cursor: "",
+      last_used_at: iso(T0 - 2 * HOUR),
+      created_at: iso(T0 - 90 * DAY),
+      updated_at: iso(T0 - 2 * HOUR),
+    },
+    {
+      id: IMAP_SOURCE_ID,
+      name: "Support mailbox",
+      type: "imap",
+      domain_id: null,
+      enabled: true,
+      host: "imap.example.net",
+      port: 993,
+      username: "support@acme.test",
+      credentials_set: true,
+      token_prefix: null,
+      cursor: "uid:4182",
+      last_used_at: iso(T0 - DAY),
+      created_at: iso(T0 - 60 * DAY),
+      updated_at: iso(T0 - DAY),
+    },
+  );
+  store.inboundSourceCreds.set(IMAP_SOURCE_ID, { password: "mock-mailbox-password" });
+}
+
+// ---------- API keys ----------
+function seedApiKeys(store: ProjectStore) {
+  store.apiKeys.push(
+    {
+      id: "key_7Qp2Lm9Xw4Ra",
+      name: "Production sender",
+      prefix: "hk_live_7Qm2",
+      mode: "live",
+      
+      scopes: ["send"],
+      created_at: iso(T0 - 90 * DAY),
+      last_used_at: iso(T0 - 4 * MIN),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Inbound pusher",
+      prefix: "hk_live_Mx41",
+      mode: "live",
+      
+      scopes: ["inbound"],
+      created_at: iso(T0 - 60 * DAY),
+      last_used_at: iso(T0 - 2 * HOUR),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Legacy export reader",
+      prefix: "hk_live_Zx8q",
+      mode: "live",
+      
+      scopes: ["read"],
+      created_at: iso(T0 - 200 * DAY),
+      last_used_at: iso(T0 - 96 * DAY),
+      revoked_at: null,
+    },
+    {
+      id: newId("key_"),
+      name: "Old worker",
+      prefix: "hk_live_Qa52",
+      mode: "live",
+      
+      scopes: ["send", "read"],
+      created_at: iso(T0 - 180 * DAY),
+      last_used_at: iso(T0 - 40 * DAY),
+      revoked_at: iso(T0 - 30 * DAY),
+    },
+  );
 }
 
 // ---------- Webhooks ----------
@@ -572,6 +815,24 @@ function seedWebhooks(store: ProjectStore) {
       });
     }
   }
+  // One delivery tied to a real seeded event (the pinned email's bounce),
+  // so the Event log inspector can link an event to its deliveries.
+  const bounced = (store.events.get("em_2xK9fQ7mRw4k") ?? []).find((e) => e.type === "email.bounced");
+  if (bounced) {
+    store.deliveries.push({
+      id: newId("wd_"),
+      endpoint_id: billing.id,
+      event_id: bounced.id,
+      event_type: bounced.type,
+      status: "delivered",
+      attempts: [{ n: 1, at: iso(new Date(bounced.created_at).getTime() + 60_000), status_code: 200, duration_ms: 120, error: null }],
+      max_attempts: 8,
+      next_attempt_at: null,
+      created_at: bounced.created_at,
+      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
+      response_body: '{"ok":true}',
+    });
+  }
   store.deliveries.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
@@ -612,10 +873,192 @@ export function testDelivery(store: ProjectStore, ep: S["WebhookEndpoint"]) {
   return d;
 }
 
+// ---------- Templates ----------
+// Mirrors internal/render: {{name}} HTML-escapes in the html part and inserts
+// raw in subject/text, {{{name}}} is always raw, every placeholder needs a
+// value, and a stray {{ is malformed. Flat strings only.
+
+export interface TemplateVersionRecord {
+  version: number;
+  subject: string;
+  html: string | null;
+  text: string | null;
+  variables: string[];
+  created_at: string;
+}
+
+export interface TemplateRecord {
+  id: string;
+  name: string;
+  created_at: string;
+  versions: TemplateVersionRecord[];
+}
+
+const PLACEHOLDER = /\{\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}\}|\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
+
+/** Placeholder names across the parts, in first-use order, deduplicated. */
+export function templateVariables(parts: readonly (string | null | undefined)[]): string[] {
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part) continue;
+    for (const m of part.matchAll(PLACEHOLDER)) {
+      const name = m[1] ?? m[2] ?? "";
+      if (!out.includes(name)) out.push(name);
+    }
+  }
+  return out;
+}
+
+/** True when a part holds a {{ or {{{ that is not a complete placeholder. */
+export function malformedTemplate(parts: readonly (string | null | undefined)[]): boolean {
+  for (const part of parts) {
+    if (!part) continue;
+    const tripleStarts = new Set<number>();
+    for (const m of part.matchAll(PLACEHOLDER)) {
+      if (part.startsWith("{{{", m.index)) tripleStarts.add(m.index);
+    }
+    for (let i = 0; i + 3 <= part.length; i++) {
+      if (part.startsWith("{{{", i) && !tripleStarts.has(i)) return true;
+    }
+    if (part.replace(PLACEHOLDER, "").includes("{{")) return true;
+  }
+  return false;
+}
+
+export class MissingVariables extends Error {
+  readonly names: string[];
+  constructor(names: string[]) {
+    super(`missing values for variables: ${names.join(", ")}`);
+    this.names = names;
+  }
+}
+
+const escapeHtml = (s: string) =>
+  s.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&#34;").replaceAll("'", "&#39;");
+
+function substitute(s: string, vars: Record<string, string>, escape: boolean): string {
+  return s.replace(PLACEHOLDER, (_m, raw: string | undefined, named: string | undefined) => {
+    const name = raw ?? named ?? "";
+    const v = vars[name] ?? "";
+    return escape && raw === undefined ? escapeHtml(v) : v;
+  });
+}
+
+export interface RenderedParts {
+  subject: string;
+  html: string | null;
+  text: string | null;
+  variables: string[];
+}
+
+/** Render one version's parts, or throw MissingVariables naming the gaps. */
+export function renderTemplateParts(
+  input: { subject: string; html: string | null; text: string | null },
+  vars: Record<string, string>,
+): RenderedParts {
+  const used = templateVariables([input.subject, input.html, input.text]);
+  const missing = used.filter((n) => !(n in vars));
+  if (missing.length > 0) throw new MissingVariables(missing);
+  return {
+    subject: substitute(input.subject, vars, false),
+    html: input.html === null ? null : substitute(input.html, vars, true),
+    text: input.text === null ? null : substitute(input.text, vars, false),
+    variables: used,
+  };
+}
+
+export function templateSummary(t: TemplateRecord): S["TemplateSummary"] {
+  const cur = t.versions[0];
+  if (!cur) throw new Error(`template ${t.id} has no versions`);
+  return {
+    id: t.id,
+    name: t.name,
+    version: cur.version,
+    subject: cur.subject,
+    variables: cur.variables,
+    created_at: t.created_at,
+    updated_at: cur.created_at,
+  };
+}
+
+export function templateOut(t: TemplateRecord): S["Template"] {
+  const cur = t.versions[0];
+  if (!cur) throw new Error(`template ${t.id} has no versions`);
+  return { ...templateSummary(t), html: cur.html, text: cur.text };
+}
+
+/** The current version (version 0) or a pinned one; undefined when absent. */
+export function templateVersion(t: TemplateRecord, version: number): TemplateVersionRecord | undefined {
+  return version === 0 ? t.versions[0] : t.versions.find((v) => v.version === version);
+}
+
+function seedTemplates(store: ProjectStore) {
+  const invoiceV1 = {
+    subject: "Your invoice {{invoice}} is ready",
+    html: `<!doctype html><html><body style="font-family:Inter,Arial,sans-serif;color:#111;margin:0;padding:32px"><h1 style="font-size:20px;margin:0 0 12px">Your invoice {{invoice}} is ready</h1><p style="margin:0 0 16px;color:#5c5c5c">Hi, your invoice {{invoice}} for {{{amount_due}}} is ready. It is due on {{due_date}}.</p><p style="margin:0;color:#6b6b6b;font-size:13px">Acme Billing, 1 Example Street</p></body></html>`,
+    text: "Hi, your invoice {{invoice}} for {{amount_due}} is ready. It is due on {{due_date}}.\n\nAcme Billing, 1 Example Street",
+  };
+  const invoiceV2 = {
+    ...invoiceV1,
+    html: invoiceV1.html.replace(
+      "<p style=\"margin:0 0 16px;color:#5c5c5c\">Hi,",
+      "<p style=\"margin:0 0 16px;color:#5c5c5c\">Hello,",
+    ),
+    text: invoiceV1.text.replace("Hi,", "Hello,"),
+  };
+  const mk = (v: typeof invoiceV1, version: number, at: number): TemplateVersionRecord => ({
+    version,
+    subject: v.subject,
+    html: v.html,
+    text: v.text,
+    variables: templateVariables([v.subject, v.html, v.text]),
+    created_at: iso(at),
+  });
+  store.templates.push(
+    {
+      id: "tp_invoiceReady1",
+      name: "invoice-ready",
+      created_at: iso(T0 - 60 * DAY),
+      versions: [mk(invoiceV2, 2, T0 - 3 * DAY), mk(invoiceV1, 1, T0 - 60 * DAY)],
+    },
+    {
+      id: "tp_welcomeAcme01",
+      name: "welcome",
+      created_at: iso(T0 - 30 * DAY),
+      versions: [
+        {
+          version: 1,
+          subject: "Welcome to Acme Billing",
+          html: null,
+          text: "Hi {{name}},\n\nWelcome aboard. Your workspace is ready.\n\nAcme Billing",
+          variables: ["name"],
+          created_at: iso(T0 - 30 * DAY),
+        },
+      ],
+    },
+    {
+      id: "tp_resetPass001",
+      name: "password-reset",
+      created_at: iso(T0 - 12 * DAY),
+      versions: [
+        {
+          version: 1,
+          subject: "Reset your password",
+          html: `<!doctype html><html><body style="font-family:Inter,Arial,sans-serif;color:#111;margin:0;padding:32px"><p style="margin:0 0 16px">Reset your password:</p><p style="margin:0"><a href="{{{reset_url}}}">Choose a new password</a></p></body></html>`,
+          text: "Reset your password: {{reset_url}}\n\nIf you did not ask for this, ignore this email.",
+          variables: ["reset_url"],
+          created_at: iso(T0 - 12 * DAY),
+        },
+      ],
+    },
+  );
+}
+
 // ---------- Projects ----------
-function emptyStore(project: S["Project"]): ProjectStore {
+function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
   return {
     project,
+    created_at: createdAt,
     emails: [],
     events: new Map(),
     inbound: [],
@@ -625,31 +1068,70 @@ function emptyStore(project: S["Project"]): ProjectStore {
     dnsClock: new Map(),
     endpoints: [],
     deliveries: [],
+    providers: [],
+    providerCreds: new Map(),
+    inboundSources: [],
+    inboundSourceCreds: new Map(),
+    templates: [],
+    suppressions: [],
     apiKeys: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
+    retention: { inbound_days: 90, outbound_days: 30 },
+    rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
   };
 }
 
 function seedAcme(): ProjectStore {
-  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 });
+  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
-  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, {});
+  seedProviders(s);
+  seedInboundSources(s);
+  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
-  seedWebhooks(s);
-  s.apiKeys.push(
-    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
-    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+  s.suppressions.push(
+    { id: "sup_9Kx2mQ7wR4tA", type: "bounce", address: "jordan.lee@example.com", domain: null, reason: "Hard bounce from provider", notes: null, created_at: iso(T0 - 2 * HOUR) },
+    { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
   );
+  seedWebhooks(s);
+  s.rateLimits = { slug: s.project.slug, key_per_minute: 120, project_per_minute: null };
+  s.apiKeys.push(
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", mode: "live", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", mode: "live", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+  );
+  seedTemplates(s);
+  seedApiKeys(s);
   return s;
 }
 
 export const stores = new Map<string, ProjectStore>();
-for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 })]) {
+for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 }, iso(T0 - 30 * DAY))]) {
   stores.set(s.project.slug, s);
   me.projects.push(s.project);
+}
+
+// ---------- Project management (mirrors internal/api/projects.go) ----------
+export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
+  id: s.project.id,
+  slug: s.project.slug,
+  name: s.project.name,
+  created_at: s.created_at,
+});
+
+/** Creates the store and registers the project like POST /v1/projects. */
+export function addProject(slug: string, name: string): ProjectStore {
+  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0 }, iso(Date.now()));
+  stores.set(slug, s);
+  me.projects.push(s.project);
+  return s;
+}
+
+export function removeProject(slug: string) {
+  stores.delete(slug);
+  const i = me.projects.findIndex((p) => p.slug === slug);
+  if (i >= 0) me.projects.splice(i, 1);
 }

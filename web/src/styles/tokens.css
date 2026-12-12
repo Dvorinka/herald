@@ -38,7 +38,7 @@
 
   /* Density */
   --row-compact: 44px;
-  --row: 56px;          /* two-line list rows */
+  --row: 56px;          /* two-line list rows; the comfortable density */
   --row-comfortable: 64px;
   --control-sm: 30px;
   --control: 36px;
@@ -97,6 +97,17 @@
   --sable: var(--fg);                            /* ink: the expected, the brand */
   --chart-base: #8f8f8f; /* argent in charts: the expected outcome, >= 3:1 */
   --tint-strength: 7%;
+}
+
+/* Density preference (ui.md P11): compact swaps the row token. Phones always
+   use the comfortable row (system.md section 7). */
+:root[data-density="compact"] {
+  --row: var(--row-compact);
+}
+@media (max-width: 760px) {
+  :root[data-density="compact"] {
+    --row: 56px;
+  }
 }
 
 /* Dark: a peer, not an inversion. public/theme.js always sets data-theme before first paint. */
