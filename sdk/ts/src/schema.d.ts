@@ -841,7 +841,7 @@ export interface paths {
         };
         /**
          * Suppression list entries
-         * @description Without `format`, returns the project's suppressions as JSON, newest first. With `format=csv`, returns the same entries (the `type` filter still applies) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
+         * @description Without `format`, returns the project's suppressions as JSON, newest first, cursor-paginated (`limit`/`cursor`, `next_cursor` in the response). With `format=csv`, returns the same entries (the `type` and `q` filters still apply; `limit`/`cursor` are ignored) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
          */
         get: operations["listSuppressions"];
         put?: never;
@@ -2943,6 +2943,7 @@ export interface components {
         };
         SuppressionList: {
             data: components["schemas"]["Suppression"][];
+            next_cursor: string | null;
         };
         CreateSuppressionRequest: {
             /** @description Optional. Omitted entries are created as manual suppressions. */
@@ -5698,6 +5699,9 @@ export interface operations {
                 format?: "csv";
                 /** @description Matches the suppressed address, domain or reason. */
                 q?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
