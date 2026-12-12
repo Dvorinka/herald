@@ -108,11 +108,11 @@ func TestTemplateScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, readKey, err := d.Store.CreateAPIKey(ctx, p.ID, "reader", []apikey.Scope{apikey.Read})
+	_, readKey, err := d.Store.CreateAPIKey(ctx, p.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, sendKey, err := d.Store.CreateAPIKey(ctx, p.ID, "sender", []apikey.Scope{apikey.Send})
+	_, sendKey, err := d.Store.CreateAPIKey(ctx, p.ID, "sender", []apikey.Scope{apikey.Send}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

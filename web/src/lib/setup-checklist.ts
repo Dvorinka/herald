@@ -58,7 +58,7 @@ export function setupSteps(project: string, input: SetupInputs): SetupStep[] | n
     steps.push(
       active.length > 0
         ? { key: "api-key", title: "Create an API key", detail: `${active.length} active ${active.length === 1 ? "key authenticates" : "keys authenticate"} your app.`, done: true }
-        : { key: "api-key", title: "Create an API key", detail: "Keys authenticate your app. Create one with the API or the herald CLI.", done: false },
+        : { key: "api-key", title: "Create an API key", detail: "Keys authenticate your app. Use the narrowest scopes that work.", done: false, to: `/p/${project}/api-keys`, go: "Create key" },
     );
   }
 

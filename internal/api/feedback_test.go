@@ -21,6 +21,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/bounce"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -324,37 +326,101 @@ func TestSesFeedbackSubscriptionConfirmation(t *testing.T) {
 	}
 }
 
-func TestDSNViaInboundBouncesEmail(t *testing.T) {
-	d := deps(testdb.New(t))
-	key := projectAndKey(t, d)
-	r := New(d)
-	id := sentEmailID(t, d, key, "dsn@example.com")
-	markSent(t, d, id)
-
-	dsn := "From: Mail Delivery System <mailer-daemon@mx.example.net>\r\n" +
+func testDSN(emailID, recipient string) string {
+	return "From: Mail Delivery System <mailer-daemon@mx.example.net>\r\n" +
 		"To: sender@example.com\r\nSubject: Undelivered Mail Returned to Sender\r\n" +
 		"MIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=\"b1\"\r\n\r\n" +
 		"--b1\r\nContent-Type: message/delivery-status\r\n\r\n" +
 		"Reporting-MTA: dns; mx.example.net\r\n\r\n" +
-		"Final-Recipient: rfc822;dsn@example.com\r\nAction: failed\r\nStatus: 5.1.1\r\n" +
+		"Final-Recipient: rfc822;" + recipient + "\r\nAction: failed\r\nStatus: 5.1.1\r\n" +
 		"Diagnostic-Code: smtp; 550 5.1.1 user unknown\r\n\r\n" +
 		"--b1\r\nContent-Type: message/rfc822-headers\r\n\r\n" +
-		"From: sender@example.com\r\nTo: dsn@example.com\r\nMessage-ID: <" + id + "@mail.example.com>\r\n\r\n" +
+		"From: sender@example.com\r\nTo: " + recipient + "\r\nMessage-ID: <" + emailID + "@mail.example.com>\r\n\r\n" +
 		"--b1--\r\n"
+}
 
+func postInboundDSN(t *testing.T, h http.Handler, key, envelopeRecipient, dsn string) *httptest.ResponseRecorder {
+	t.Helper()
 	req := httptest.NewRequest("POST", "/v1/inbound", strings.NewReader(dsn))
 	req.Header.Set("Authorization", "Bearer "+key)
 	req.Header.Set("Content-Type", "message/rfc822")
-	req.Header.Set("X-Herald-Rcpt-To", "sender@example.com")
+	req.Header.Set("X-Herald-Rcpt-To", envelopeRecipient)
 	rec := httptest.NewRecorder()
-	r.ServeHTTP(rec, req)
+	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("inbound DSN accept: %d %s", rec.Code, rec.Body)
 	}
+	return rec
+}
+
+func emailProjectID(t *testing.T, d Deps, emailID string) string {
+	t.Helper()
+	var projectID string
+	if err := d.DB.QueryRow(context.Background(), `SELECT project_id FROM emails WHERE id = $1`, emailID).Scan(&projectID); err != nil {
+		t.Fatal(err)
+	}
+	return projectID
+}
+
+func TestDSNViaInboundBouncesEmail(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.BounceDomain = "bounces.example.com"
+	key := projectAndKey(t, d)
+	r := New(d)
+	id := sentEmailID(t, d, key, "dsn@example.com")
+	markSent(t, d, id)
+	proof := bounce.Address(secret.Key{}, emailProjectID(t, d, id), id, "dsn@example.com", d.BounceDomain)
+
+	postInboundDSN(t, r, key, proof, testDSN(id, "dsn@example.com"))
 	if got := emailRowStatus(t, d, id); got != "bounced" {
 		t.Fatalf("status after DSN = %q, want bounced", got)
 	}
 	if n := suppressionCount(t, d, "dsn@example.com"); n != 1 {
 		t.Fatalf("suppressions after DSN = %d, want 1", n)
+	}
+}
+
+func TestDSNViaInboundRejectsCopiedRecipientTokenForAnotherAddress(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.BounceDomain = "bounces.example.com"
+	key := projectAndKey(t, d)
+	r := New(d)
+	id := sentEmailID(t, d, key, "attacker@example.com")
+	markSent(t, d, id)
+	projectID := emailProjectID(t, d, id)
+	copiedProof := bounce.Address(secret.Key{}, projectID, id, "attacker@example.com", d.BounceDomain)
+
+	postInboundDSN(t, r, key, copiedProof, testDSN(id, "victim-never-sent@example.net"))
+	if got := emailRowStatus(t, d, id); got != "sent" {
+		t.Fatalf("status after forged DSN = %q, want sent", got)
+	}
+	if n := suppressionCount(t, d, "victim-never-sent@example.net"); n != 0 {
+		t.Fatalf("forged victim suppressions = %d, want 0", n)
+	}
+	var events int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE type = 'email.bounced' AND subject_id = $1`, id).Scan(&events); err != nil {
+		t.Fatal(err)
+	}
+	if events != 0 {
+		t.Fatalf("forged DSN wrote %d bounce events, want 0", events)
+	}
+}
+
+func TestDSNViaInboundRejectsUninvolvedRecipientEvenWithMatchingToken(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.BounceDomain = "bounces.example.com"
+	key := projectAndKey(t, d)
+	r := New(d)
+	id := sentEmailID(t, d, key, "attacker@example.com")
+	markSent(t, d, id)
+	projectID := emailProjectID(t, d, id)
+	victimProof := bounce.Address(secret.Key{}, projectID, id, "victim-never-sent@example.net", d.BounceDomain)
+
+	postInboundDSN(t, r, key, victimProof, testDSN(id, "victim-never-sent@example.net"))
+	if got := emailRowStatus(t, d, id); got != "sent" {
+		t.Fatalf("status after unbound DSN = %q, want sent", got)
+	}
+	if n := suppressionCount(t, d, "victim-never-sent@example.net"); n != 0 {
+		t.Fatalf("unbound victim suppressions = %d, want 0", n)
 	}
 }
