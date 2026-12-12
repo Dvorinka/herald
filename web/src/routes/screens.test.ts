@@ -2,12 +2,22 @@ import { describe, expect, it } from "vitest";
 
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
+import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { verifyCopy } from "./domains";
-import { createProviderBody, emptyProviderForm, routingSummary, updateProviderBody } from "./providers";
-import { retentionBody, retentionInvalid } from "./settings";
+import { rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
+import {
+  createInboundSourceBody,
+  createProviderBody,
+  emptyInboundSourceForm,
+  emptyProviderForm,
+  inboundSummary,
+  routingSummary,
+  updateInboundSourceBody,
+  updateProviderBody,
+} from "./providers";
 import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { eventTypeParam } from "./events";
@@ -20,8 +30,17 @@ describe("emailJourney", () => {
     const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4k");
     if (!e) throw new Error("pinned email missing");
     const steps = emailJourney(e, acme.events.get(e.id) ?? []);
-    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sent", "Bounced"]);
+    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sending", "Sent", "Bounced"]);
+    expect(steps[2]).toMatchObject({ state: "done", meta: "attempt 1" });
     expect(steps.at(-1)).toMatchObject({ state: "terminal", tincture: "gules", meta: "550 5.1.1, hard" });
+  });
+
+  it("leaves Sending unreached on a scheduled email", () => {
+    const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4l");
+    if (!e) throw new Error("pinned scheduled email missing");
+    const steps = emailJourney(e, acme.events.get(e.id) ?? []);
+    expect(steps.map((s) => s.label)).toEqual(["Scheduled", "Not suppressed", "Sending", "Sent", "Delivered"]);
+    expect(steps[2]).toMatchObject({ state: "pending" });
   });
 });
 
@@ -35,11 +54,35 @@ describe("inboundJourney", () => {
   });
 });
 
+describe("sandbox fixtures", () => {
+  it("seeds test-mode mail outside the live list, evented as email.test", () => {
+    const testMail = acme.emails.filter((x) => x.mode === "test");
+    expect(testMail.map((x) => x.id)).toEqual(["em_7TstBoxA1b2C", "em_8TstBoxD3e4F", "em_9TstBoxG5h6I"]);
+    for (const e of testMail) {
+      expect(e.status).toBe("test");
+      expect(e.provider).toBeNull();
+      expect(acme.events.get(e.id)?.map((ev) => ev.type)).toEqual(["email.test"]);
+    }
+    const live = acme.emails.filter((x) => x.mode !== "test");
+    expect(live.some((x) => testMail.some((t) => t.id === x.id))).toBe(false);
+  });
+});
+
 const domain = (name: string) => {
   const d = acme.domains.find((x) => x.name === name);
   if (!d) throw new Error(`${name} missing`);
   return { d, records: acme.records.get(d.id) ?? [] };
 };
+
+describe("contacts seed", () => {
+  it("seeds the pinned contact with properties the table can column", () => {
+    const jordan = acme.contacts.find((c) => c.email_address === "jordan.lee@example.com");
+    if (!jordan) throw new Error("pinned contact missing");
+    expect(propertiesOf(jordan)).toMatchObject({ name: "Jordan Lee", plan: "pro", customer: "cus_8812" });
+    expect(propertyColumns(acme.contacts)).toContain("plan");
+    expect(acme.events.get(jordan.id)?.map((e) => e.type)).toContain("contact.created");
+  });
+});
 
 describe("verifyCopy", () => {
   it("names the one missing record", () => {
@@ -50,6 +93,72 @@ describe("verifyCopy", () => {
   it("says verified when nothing is outstanding", () => {
     const { d, records } = domain("mail.acme.test");
     expect(verifyCopy(d, records).title).toBe("mail.acme.test is verified");
+  });
+});
+
+describe("providers", () => {
+  const ses = acme.providers.find((p) => p.type === "ses");
+  const smtp = acme.providers.find((p) => p.type === "smtp");
+
+  it("summarizes routing as the SES region or host:port (security)", () => {
+    if (!ses || !smtp) throw new Error("pinned providers missing");
+    expect(routingSummary(ses)).toBe("eu-west-1");
+    expect(routingSummary(smtp)).toBe("relay.example.net:587 (starttls)");
+  });
+
+  it("builds an smtp create body, omitting empty optional credentials", () => {
+    const body = createProviderBody({ ...emptyProviderForm, name: " Relay ", type: "smtp", host: " relay2.example.net ", port: "2525", security: "tls" });
+    expect(body).toMatchObject({ name: "Relay", type: "smtp", host: "relay2.example.net", port: 2525, security: "tls" });
+    expect(body).not.toHaveProperty("username");
+    expect(body).not.toHaveProperty("password");
+    expect(body).not.toHaveProperty("helo");
+  });
+
+  it("builds partial updates: changed fields only, blank credentials keep the stored ones", () => {
+    if (!smtp) throw new Error("pinned smtp provider missing");
+    const form = { ...emptyProviderForm, name: smtp.name, type: "smtp" as const, host: "new-relay.example.net", port: "587", security: smtp.security ?? "starttls" };
+    expect(updateProviderBody(smtp, form)).toEqual({ host: "new-relay.example.net" });
+    expect(updateProviderBody(smtp, { ...form, host: smtp.host ?? "" })).toEqual({});
+  });
+});
+
+describe("inboundSources", () => {
+  const push = acme.inboundSources.find((s) => s.type === "push");
+  const imap = acme.inboundSources.find((s) => s.type === "imap");
+
+  it("summarizes a push source by token prefix and others by host:port", () => {
+    if (!push || !imap) throw new Error("pinned inbound sources missing");
+    expect(inboundSummary(push)).toBe("Push token ins_Ab3d...");
+    expect(inboundSummary(imap)).toBe("imap.example.net:993");
+  });
+
+  it("builds a push create body with no routing or credentials", () => {
+    const body = createInboundSourceBody({ ...emptyInboundSourceForm, name: " Worker push ", host: "ignored.example.net", password: "ignored" });
+    expect(body).toEqual({ name: "Worker push", type: "push", enabled: true });
+  });
+
+  it("builds an imap create body with trimmed routing and only the filled credential", () => {
+    const body = createInboundSourceBody({
+      ...emptyInboundSourceForm, name: "Mailbox", type: "imap", domainId: "dom_1",
+      host: " imap2.example.net ", port: "993", username: " support@acme.test ", password: "secret",
+    });
+    expect(body).toEqual({
+      name: "Mailbox", type: "imap", enabled: true, domain_id: "dom_1",
+      host: "imap2.example.net", port: 993, username: "support@acme.test",
+      credentials: { password: "secret" },
+    });
+  });
+
+  it("builds partial updates: domain unbinds with an empty string, blank credentials keep the stored ones", () => {
+    if (!imap) throw new Error("pinned imap source missing");
+    const form = { ...emptyInboundSourceForm, name: imap.name, type: "imap" as const, host: imap.host ?? "", port: "993", username: imap.username ?? "" };
+    expect(updateInboundSourceBody(imap, form)).toEqual({});
+    expect(updateInboundSourceBody(imap, { ...form, domainId: "dom_9" })).toEqual({ domain_id: "dom_9" });
+    expect(updateInboundSourceBody(imap, { ...form, password: "new-secret" })).toEqual({ credentials: { password: "new-secret" } });
+    if (!push) throw new Error("pinned push source missing");
+    const bound = { ...push, domain_id: "dom_9" };
+    const pushForm = { ...emptyInboundSourceForm, name: bound.name, type: "push" as const, enabled: bound.enabled };
+    expect(updateInboundSourceBody(bound, pushForm)).toEqual({ domain_id: "" });
   });
 });
 
@@ -186,6 +295,25 @@ describe("retentionBody", () => {
     expect(retentionBody(cur, "", "30")).toBeNull();
     expect(retentionInvalid("90", "30")).toBe(false);
     expect(retentionInvalid("abc", "30")).toBe(true);
+  });
+});
+
+describe("rateLimitBody", () => {
+  const cur = { slug: "acme-billing", key_per_minute: 120, project_per_minute: null };
+  it("sends a full replace with explicit nulls for empty fields", () => {
+    expect(rateLimitBody("120", "")).toEqual({ key_per_minute: 120, project_per_minute: null });
+    expect(rateLimitBody("", "0")).toEqual({ key_per_minute: null, project_per_minute: 0 });
+    expect(rateLimitBody("600", "3000")).toEqual({ key_per_minute: 600, project_per_minute: 3000 });
+  });
+  it("is null when a field is not a whole non-negative count, and change detection compares both buckets", () => {
+    expect(rateLimitBody("-1", "")).toBeNull();
+    expect(rateLimitBody("1.5", "")).toBeNull();
+    expect(rateLimitBody("abc", "")).toBeNull();
+    expect(rateLimitInvalid("", "")).toBe(false);
+    expect(rateLimitInvalid("", "-1")).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: null })).toBe(false);
+    expect(rateLimitsChanged(cur, { key_per_minute: null, project_per_minute: null })).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: 0 })).toBe(true);
   });
 });
 

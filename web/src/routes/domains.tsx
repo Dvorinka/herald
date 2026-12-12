@@ -4,10 +4,10 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainRecords, useDomains, useProviders, useUpdateDomainProvider } from "@/api/queries";
+import { useDeleteDomain, useDomainRecords, useDomains, useProviders, useUpdateDomain, useUpdateDomainProvider } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -15,14 +15,14 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { outstanding } from "@/lib/dns";
 import { useProject } from "@/lib/project";
-import { statusOf } from "@/lib/status";
 
 import { routingSummary } from "./providers";
+import { statusOf } from "@/lib/status";
 
 type Domain = Schemas["Domain"];
 type Rec = Schemas["DnsRecord"];
 
-const role = (d: Domain) => (d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : "sending");
+const role = (d: Domain) => (d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : d.sending ? "sending" : "paused");
 
 export interface VerifyCopy {
   title: string;
@@ -72,9 +72,132 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
         </div>
         <h2>{copy.title}</h2>
         <p>{copy.text}</p>
+        {d.dkim_public_key && d.dkim_selector ? (
+          <p className="subtle text-sm">DKIM: {d.dkim_selector}._domainkey.{d.name}</p>
+        ) : null}
         <div className="mt-6">
           <DnsActions id={d.id} records={records} checkedAt={d.checked_at} every={done ? null : 60_000} />
         </div>
+      </div>
+    </section>
+  );
+}
+
+/** Sending/receiving switches for this domain (Edit sending dialog). The
+ * provider selection itself lives in the Outbound provider section below;
+ * this dialog only carries the two switches, so a save that changes neither
+ * field the operator toggled never resets DNS verification. */
+function SendingSettings({ d }: { d: Domain }) {
+  const update = useUpdateDomain();
+  const [open, setOpen] = useState(false);
+  const [sending, setSending] = useState(d.sending);
+  const [receiving, setReceiving] = useState(d.receiving);
+  const openDialog = () => {
+    setSending(d.sending);
+    setReceiving(d.receiving);
+    setOpen(true);
+  };
+  const body: Schemas["UpdateDomainRequest"] = {};
+  if (sending !== d.sending) body.sending = sending;
+  if (receiving !== d.receiving) body.receiving = receiving;
+  const save = () =>
+    update.mutate(
+      { id: d.id, body },
+      {
+        onSuccess: () => {
+          setOpen(false);
+          toast.success("Domain updated", { description: d.name });
+        },
+        onError: (err) => toast.error("Update failed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      },
+    );
+  return (
+    <section className="section" data-testid="sending-settings">
+      <div className="section-head">
+        <h2>Sending settings</h2>
+        <span className="meta">{role(d)}</span>
+        <Button variant="secondary" size="sm" onClick={openDialog} data-testid="edit-sending">Edit sending</Button>
+      </div>
+      <p className="field-help">
+        Sending {d.sending ? "on" : "off"}: {d.sending ? "live sends from this domain are accepted." : "live sends are refused at acceptance and queued mail fails at handoff; test-mode sends still record in the sandbox."}{" "}
+        Receiving {d.receiving ? "on" : "off"}: {d.receiving ? "pushed inbound is stored." : "pushes to this domain are refused before storage, so the pusher keeps the message."}
+      </p>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="domain-edit-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Edit sending for {d.name}</DialogTitle>
+            <DialogDescription>The domain name cannot change. Turning sending or receiving off takes effect on the next send or push.</DialogDescription>
+          </DialogHeader>
+          <div className="field">
+            <span className="field-label">Sending</span>
+            <Seg label="Sending" value={sending ? "on" : "off"} onChange={(v) => setSending(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+            <span className="field-help">Off refuses live-key sends from this domain. Test-mode sends still record in the sandbox.</span>
+          </div>
+          <div className="field">
+            <span className="field-label">Receiving</span>
+            <Seg label="Receiving" value={receiving ? "on" : "off"} onChange={(v) => setReceiving(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+            <span className="field-help">Off refuses pushed inbound for this domain before storage; the pusher keeps the message and can retry.</span>
+          </div>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={save} disabled={update.isPending || Object.keys(body).length === 0} data-testid="domain-edit-save">{update.isPending ? "Saving" : "Save changes"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}
+
+/**
+ * Which provider row delivers this domain's mail, or the instance provider when
+ * none is selected. Changing the selection resets the domain to pending until
+ * DNS is re-checked (PATCH /v1/domains/:id).
+ */
+function DomainProvider({ d }: { d: Domain }) {
+  const project = useProject();
+  const providers = useProviders();
+  const update = useUpdateDomainProvider();
+  const [error, setError] = useState<string | null>(null);
+  const list = providers.data?.data ?? [];
+  const selected = list.find((p) => p.id === d.provider_id);
+  const apply = (providerId: string | null) => {
+    setError(null);
+    update.mutate(
+      { id: d.id, providerId },
+      {
+        onSuccess: () => toast.success("Provider selection updated", { description: d.name }),
+        onError: (err) => {
+          setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+          toast.error("Selection not saved", { description: err instanceof ApiError ? err.message : "The request failed." });
+        },
+      },
+    );
+  };
+  return (
+    <section className="section" aria-label="Outbound provider" data-testid="domain-provider">
+      <div className="section-head">
+        <h2>Outbound provider</h2>
+        <span className="meta">
+          {selected ? `${selected.name} - ${routingSummary(selected)}` : `Instance provider${d.provider ? ` (${d.provider.toUpperCase()})` : ""}`}
+        </span>
+      </div>
+      <div className="grid max-w-xl gap-2">
+        <label className="field-label" htmlFor="domain-provider-select">Deliver {d.name} through</label>
+        <select
+          id="domain-provider-select"
+          className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50"
+          value={d.provider_id ?? ""}
+          disabled={providers.isPending || update.isPending}
+          onChange={(e) => apply(e.target.value === "" ? null : e.target.value)}
+          data-testid="domain-provider-select"
+        >
+          <option value="">Instance provider</option>
+          {list.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()}, {routingSummary(p)})</option>)}
+        </select>
+        <p className="field-help">
+          Manage rows on the <Link className="link" to={`/p/${project}/providers`}>Providers</Link> screen. Changing the selection resets this domain to pending until DNS is re-checked.
+        </p>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
       </div>
     </section>
   );
@@ -170,60 +293,6 @@ function DeleteDomain({ d }: { d: Domain }) {
   );
 }
 
-/**
- * Which provider row delivers this domain's mail, or the instance provider when
- * none is selected. Changing the selection resets the domain to pending until
- * DNS is re-checked (PATCH /v1/domains/:id).
- */
-function DomainProvider({ d }: { d: Domain }) {
-  const project = useProject();
-  const providers = useProviders();
-  const update = useUpdateDomainProvider();
-  const [error, setError] = useState<string | null>(null);
-  const list = providers.data?.data ?? [];
-  const selected = list.find((p) => p.id === d.provider_id);
-  const apply = (providerId: string | null) => {
-    setError(null);
-    update.mutate(
-      { id: d.id, providerId },
-      {
-        onSuccess: () => toast.success("Provider selection updated", { description: d.name }),
-        onError: (err) => {
-          setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
-          toast.error("Selection not saved", { description: err instanceof ApiError ? err.message : "The request failed." });
-        },
-      },
-    );
-  };
-  return (
-    <section className="section" aria-label="Outbound provider" data-testid="domain-provider">
-      <div className="section-head">
-        <h2>Outbound provider</h2>
-        <span className="meta">
-          {selected ? `${selected.name} - ${routingSummary(selected)}` : `Instance provider${d.provider ? ` (${d.provider.toUpperCase()})` : ""}`}
-        </span>
-      </div>
-      <div className="grid max-w-xl gap-2">
-        <label className="field-label" htmlFor="domain-provider-select">Deliver {d.name} through</label>
-        <select
-          id="domain-provider-select"
-          className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50"
-          value={d.provider_id ?? ""}
-          disabled={providers.isPending || update.isPending}
-          onChange={(e) => apply(e.target.value === "" ? null : e.target.value)}
-          data-testid="domain-provider-select"
-        >
-          <option value="">Instance provider</option>
-          {list.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()}, {routingSummary(p)})</option>)}
-        </select>
-        <p className="field-help">
-          Manage rows on the <Link className="link" to={`/p/${project}/providers`}>Providers</Link> screen. Changing the selection resets this domain to pending until DNS is re-checked.
-        </p>
-        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
-      </div>
-    </section>
-  );
-}
 
 export default function Domains() {
   const { id } = useParams();
@@ -283,6 +352,7 @@ export default function Domains() {
             <>
               <Verify d={d} records={records.data.records} />
               {d.sending && <DomainProvider d={d} />}
+              <SendingSettings d={d} />
               <ProviderInstructions instructions={records.data.instructions} />
               <section className="section">
                 <div className="section-head">

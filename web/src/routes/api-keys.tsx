@@ -60,7 +60,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     e.preventDefault();
     setError(null);
     try {
-      const key = await create.mutateAsync({ name: name.trim(), scopes });
+      const key = await create.mutateAsync({ name: name.trim(), scopes, mode: "live" });
       setCreated(key);
     } catch (err) {
       setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");

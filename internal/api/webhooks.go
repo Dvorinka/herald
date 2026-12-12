@@ -54,7 +54,7 @@ func deliveryJSON(d store.WebhookDelivery) gin.H {
 	}
 	return gin.H{"id": d.ID, "endpoint_id": d.EndpointID, "event_id": d.EventID, "event_type": d.EventType,
 		"status": d.Status, "attempts": attempts, "max_attempts": d.MaxAttempts,
-		"next_attempt_at": d.NextAttemptAt, "created_at": d.CreatedAt, "request_body": d.RequestBody,
+		"next_attempt_at": d.NextAttemptAt, "created_at": d.CreatedAt, "updated_at": d.UpdatedAt, "request_body": d.RequestBody,
 		"response_body": d.ResponseBody}
 }
 
@@ -71,7 +71,7 @@ func validEventFilter(v string) bool {
 	}
 	if parts[0] == "email" {
 		switch parts[1] {
-		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled":
+		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test":
 			return true
 		}
 	}

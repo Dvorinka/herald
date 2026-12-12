@@ -402,7 +402,9 @@ picker. Rows with several recipients show the first and "+2". `J`/`K` moves,
 
 **Actions.** *Send again* (creates a new email with the same content; ROADMAP
 §6 calls it *Resend*, see decision D9), *Cancel* while scheduled, *Copy as
-cURL*.
+cURL*. When the retention sweeper has removed the stored bodies
+(`body_present` false), *Send again* is disabled with a note - there is no
+content left to copy, and a send with neither part would be rejected.
 
 **API.** `GET /v1/emails` with filters (gap), `GET /v1/emails/:id`, events
 for a subject (gap), content and headers (gap), `POST /v1/emails/:id/cancel`
@@ -560,7 +562,9 @@ that caused it), added, added by.
 **Actions.** *Add suppression* (address or domain, reason, notes), *Remove*
 (the dialog warns when the reason is a complaint: "Sending to someone who
 marked you as spam hurts every sender on this domain."), *Import CSV* with a
-preview of rows to add, skip and reject, *Export*.
+preview of rows to add, skip and reject, *Export*. The list takes the §1.5
+keyboard map: J/K move the selection, Enter opens *Remove* for the selected
+row, / focuses search, R refreshes, C then I copies the row id.
 
 **API.** `GET/POST/DELETE /v1/suppressions`, CSV export with
 `GET /v1/suppressions?format=csv`; search and bulk import (gaps).
@@ -687,7 +691,11 @@ follow the chart rules in system.md §3.4.
   delete project.
 - **Members** (v0.2): invite by email with a role, pending invites, change
   role, remove.
-- **Security** (v0.2): the user's password, TOTP 2FA, sessions with revoke;
+- **Security** (v0.2): the user's password (change, which signs out other
+  sessions), TOTP 2FA (enroll, confirm, recovery codes, disable), sessions
+  with revoke and their sign-in provenance (peer IP and user agent; the
+  provenance line is omitted for sessions that predate provenance) — all
+  shipped in the sidebar Security dialog until the Settings screen lands;
   SSO via OIDC in v1.0.
 - **Retention** (v0.2): raw inbound days, outbound body days, with what the
   sweeper will remove next.
@@ -708,8 +716,10 @@ follow the chart rules in system.md §3.4.
 emails (to, subject, time) and the rendered message with headers. Nothing
 here was delivered, and the page says so in its description.
 
-**Actions.** *Clear sandbox*, *Open as email* (goes to the email detail with
-the timeline).
+**Actions.** *Clear sandbox* (confirms first; `POST
+/v1/emails/clear-sandbox` hard-deletes the test-mode emails, recipients and
+idempotency records, and the event log keeps its `email.test` rows as the
+audit record), *Open as email* (goes to the email detail with the timeline).
 
 ### 3.19 Event log - v0.2 (proposal P4)
 
@@ -864,7 +874,7 @@ client.
 
 | Need | Proposed call | Used by |
 |---|---|---|
-| List filters beyond v0.1 | `GET /v1/emails?from=&domain=` (v0.1 already has `status`, `to`, `tag`, `q`, `after`, `before`; the same family is still needed for `/v1/inbound`) | Lists, palette, overview links |
+| List filters beyond v0.1 | `GET /v1/emails?from=&domain=`; `/v1/inbound` has `status`, `from`, `to` (v0.1 already had `status`, `to`, `tag`, `q`, `after`, `before`) | Lists, palette, overview links |
 | Events of one subject | `GET /v1/events?subject_id=em_…` | Timelines |
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
 | Cancel scheduled email | `POST /v1/emails/:id/cancel` | Email detail |
@@ -875,21 +885,12 @@ client.
 | Webhook endpoint detail and edit | `GET/PATCH /v1/webhook-endpoints/:id` | Webhooks |
 | Rotate secret | `POST /v1/webhook-endpoints/:id/rotate-secret` | Webhooks |
 | DNS check results | `GET /v1/domains/:id/records` returning `found` values and per-record state | Domains, onboarding |
-| Domain edit | `PATCH /v1/domains/:id` (delete shipped in v0.2 as `DELETE /v1/domains/:id`) | Domains |
-| Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` | Suppressions |
-| Grouped/filtered stats | `group_by=&domain=&tag=` on `GET /v1/stats` (the basic range endpoint exists) | Overview, analytics |
+| Domain edit and delete | `PATCH/DELETE /v1/domains/:id` | Domains |
+| Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` (both shipped; the dashboard converts CSV rows to import entries) | Suppressions |
+| Stats | `GET /v1/stats?range=&group_by=&domain=&tag=` (aggregated from events) | Overview, analytics |
 | Search | `GET /v1/search?q=` across resources, with id-prefix detection | Palette |
 | Instance health | `GET /v1/instance/health` exists (workers, queue depth, oldest job, version) | Sidebar footer, overview |
 | Session and projects | `GET /v1/me`, `GET/POST /v1/projects`; members and invites shipped in v0.2 as `GET/PATCH/DELETE /v1/members`, `GET/POST/DELETE /v1/invites`, `POST /v1/invites/accept` | Shell, switcher, settings |
-
-Two inconsistencies in api.md worth fixing at the same time:
-
-- The status enum lists `queued → sent → delivered | bounced | complained |
-  failed`, while ROADMAP §4.2 also has `scheduled`, `sending`, `delayed` and
-  `suppressed`. The UI is designed for the ROADMAP set.
-- The webhooks section says the secret verifies `Herald-Signature`, while the
-  signature paragraph below it (and ROADMAP §4.6) uses the Standard Webhooks
-  `webhook-signature` header. The UI shows the Standard Webhooks headers.
 
 ---
 
