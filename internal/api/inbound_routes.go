@@ -109,7 +109,7 @@ func parseInboundRouteActionConfig(raw json.RawMessage) (store.InboundRouteActio
 	}
 	for key := range top {
 		switch key {
-		case "endpoint_id":
+		case "endpoint_id", "forward_to":
 		default:
 			return cfg, "action_config has an unknown field: " + key + "."
 		}
@@ -118,6 +118,13 @@ func parseInboundRouteActionConfig(raw json.RawMessage) (store.InboundRouteActio
 		return cfg, "action_config is not valid."
 	}
 	cfg.EndpointID = strings.TrimSpace(cfg.EndpointID)
+	if strings.TrimSpace(cfg.ForwardTo) != "" {
+		v, msg := validRouteMailbox(cfg.ForwardTo, "action_config.forward_to")
+		if msg != "" {
+			return cfg, msg
+		}
+		cfg.ForwardTo = v
+	}
 	return cfg, ""
 }
 
@@ -136,10 +143,15 @@ func inboundRouteJSON(r store.InboundRoute) gin.H {
 }
 
 // validateInboundRouteAction checks the action/config pair against the
-// project, or returns the rejection message.
+// project, or returns the rejection message. Config fields are
+// exclusive to their action: endpoint_id only for webhook, forward_to
+// only for forward.
 func (h *handlers) validateInboundRouteAction(c *gin.Context, action string, cfg store.InboundRouteActionConfig) string {
 	switch action {
 	case "webhook":
+		if cfg.ForwardTo != "" {
+			return "action_config.forward_to is only valid for the forward action."
+		}
 		if cfg.EndpointID == "" {
 			return "action_config.endpoint_id is required for the webhook action."
 		}
@@ -148,12 +160,22 @@ func (h *handlers) validateInboundRouteAction(c *gin.Context, action string, cfg
 		} else if err != nil {
 			return "unavailable"
 		}
+	case "forward":
+		if cfg.EndpointID != "" {
+			return "action_config.endpoint_id is only valid for the webhook action."
+		}
+		if cfg.ForwardTo == "" {
+			return "action_config.forward_to is required for the forward action."
+		}
 	case "store", "drop":
 		if cfg.EndpointID != "" {
 			return "action_config.endpoint_id is only valid for the webhook action."
 		}
+		if cfg.ForwardTo != "" {
+			return "action_config.forward_to is only valid for the forward action."
+		}
 	default:
-		return "action must be webhook, store or drop."
+		return "action must be webhook, store, drop or forward."
 	}
 	return ""
 }

@@ -745,28 +745,37 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   }
   const actionRaw = field(v, "action");
   if (actionRaw !== undefined) {
-    if (actionRaw !== "webhook" && actionRaw !== "store" && actionRaw !== "drop") throw new HttpError(400, "invalid_request", "action must be webhook, store or drop.");
+    if (actionRaw !== "webhook" && actionRaw !== "store" && actionRaw !== "drop" && actionRaw !== "forward") throw new HttpError(400, "invalid_request", "action must be webhook, store, drop or forward.");
     out.action = actionRaw;
   }
   const cfgRaw = field(v, "action_config");
   if (cfgRaw !== undefined) {
     if (!isObj(cfgRaw)) throw new HttpError(400, "invalid_request", "action_config must be a JSON object.");
     for (const k of Object.keys(cfgRaw)) {
-      if (k !== "endpoint_id") throw new HttpError(400, "invalid_request", `action_config has an unknown field: ${k}.`);
+      if (k !== "endpoint_id" && k !== "forward_to") throw new HttpError(400, "invalid_request", `action_config has an unknown field: ${k}.`);
     }
     const eid = field(cfgRaw, "endpoint_id");
     if (eid !== undefined && typeof eid !== "string") throw new HttpError(400, "invalid_request", "action_config.endpoint_id must be a string.");
-    out.actionConfig = typeof eid === "string" && eid.trim() !== "" ? { endpoint_id: eid.trim() } : {};
+    const fwd = field(cfgRaw, "forward_to");
+    if (fwd !== undefined && (typeof fwd !== "string" || !MAILBOX_RE.test(fwd.trim()))) throw new HttpError(400, "invalid_request", "action_config.forward_to must be an email address of at most 320 characters.");
+    out.actionConfig = {};
+    if (typeof eid === "string" && eid.trim() !== "") out.actionConfig.endpoint_id = eid.trim();
+    if (typeof fwd === "string" && fwd.trim() !== "") out.actionConfig.forward_to = fwd.trim().toLowerCase();
   }
   const action = out.action ?? existing?.action;
   const cfg = out.actionConfig ?? existing?.action_config ?? {};
-  if (!partial && action === undefined) throw new HttpError(400, "invalid_request", "action must be webhook, store or drop.");
+  if (!partial && action === undefined) throw new HttpError(400, "invalid_request", "action must be webhook, store, drop or forward.");
   if (!partial && out.name === undefined) throw new HttpError(400, "invalid_request", "name must be between 1 and 120 characters.");
   if (action === "webhook") {
+    if (cfg.forward_to) throw new HttpError(400, "invalid_request", "action_config.forward_to is only valid for the forward action.");
     if (!cfg.endpoint_id) throw new HttpError(400, "invalid_request", "action_config.endpoint_id is required for the webhook action.");
     if (!s.endpoints.some((e) => e.id === cfg.endpoint_id)) throw new HttpError(400, "invalid_request", "action_config.endpoint_id must be a webhook endpoint in this project.");
-  } else if (action !== undefined && cfg.endpoint_id) {
-    throw new HttpError(400, "invalid_request", "action_config.endpoint_id is only valid for the webhook action.");
+  } else if (action === "forward") {
+    if (cfg.endpoint_id) throw new HttpError(400, "invalid_request", "action_config.endpoint_id is only valid for the webhook action.");
+    if (!cfg.forward_to) throw new HttpError(400, "invalid_request", "action_config.forward_to is required for the forward action.");
+  } else if (action !== undefined) {
+    if (cfg.endpoint_id) throw new HttpError(400, "invalid_request", "action_config.endpoint_id is only valid for the webhook action.");
+    if (cfg.forward_to) throw new HttpError(400, "invalid_request", "action_config.forward_to is only valid for the forward action.");
   }
   return out;
 }

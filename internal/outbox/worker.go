@@ -332,10 +332,21 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, suppressionData); err != nil {
 		return fmt.Errorf("record suppression check: %w", err)
 	}
-	e = w.applyTracking(ctx, e)
-	raw, err := provider.BuildMIME(e, to, cc)
-	if err != nil {
-		return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")
+	// A forwarded inbound copy (RawMIME set) goes out byte for byte:
+	// tracking rewrites and MIME rebuilding would both break the
+	// original DKIM signature the copy relies on for DMARC alignment.
+	// The envelope above is already rewritten — a forwarded copy has
+	// exactly one recipient, so the recipient-bound return-path
+	// rewrite applies whenever a bounce domain is configured.
+	var raw []byte
+	if e.RawMIME != nil {
+		raw = e.RawMIME
+	} else {
+		e = w.applyTracking(ctx, e)
+		raw, err = provider.BuildMIME(e, to, cc)
+		if err != nil {
+			return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")
+		}
 	}
 	raw, err = w.signIfDomain(ctx, e, raw, resolved)
 	if err != nil {

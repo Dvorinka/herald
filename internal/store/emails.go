@@ -72,6 +72,12 @@ type Email struct {
 	// Bounce is the latest email.bounced feedback fact, derived at read
 	// from the event log. Detail reads only; nil when never bounced.
 	Bounce *Bounce
+	// RawMIME is a complete RFC 822 message to hand to the provider
+	// verbatim instead of rebuilding one from the fields above. Only
+	// forwarded inbound copies carry it (the original bytes, so the
+	// original DKIM signature still verifies); nil for ordinary sends.
+	// Loaded on the claim path only, never on list/detail reads.
+	RawMIME []byte
 }
 
 // Bounce is the classified bounce fact carried on the email detail read.
@@ -113,6 +119,10 @@ type CreateEmailInput struct {
 	// stores NULL. Snapshotted onto the acceptance events (queued,
 	// scheduled, suppressed) so the timeline names who sent.
 	ActorUserID string
+	// RawMIME, when set, is stored verbatim and sent as-is by the
+	// outbox (see Email.RawMIME). Callers still set Sender, Subject
+	// and recipients so the row reads like any other outbound email.
+	RawMIME []byte
 }
 
 func scanEmail(row pgx.Row) (Email, error) {
@@ -278,7 +288,7 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	e := Email{
 		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
-		ScheduledAt: in.ScheduledAt,
+		ScheduledAt: in.ScheduledAt, RawMIME: in.RawMIME,
 	}
 	if e.Headers == nil {
 		e.Headers = map[string]string{}
@@ -298,10 +308,10 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	tagsRaw, _ := json.Marshal(e.Tags)
 	varsRaw, _ := json.Marshal(e.Variables)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode, e.TopicID,
+		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
@@ -1060,7 +1070,15 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		return e, true, err
 	}
 	e.Attachments, err = s.emailAttachments(ctx, emailID)
-	return e, true, err
+	if err != nil {
+		return e, true, err
+	}
+	// RawMIME rides only on the claim path: list/detail reads would
+	// otherwise haul up to a full message per row into every page.
+	if err := s.db.QueryRow(ctx, `SELECT raw_mime FROM emails WHERE id = $1`, emailID).Scan(&e.RawMIME); err != nil {
+		return e, true, fmt.Errorf("read claimed raw mime: %w", err)
+	}
+	return e, true, nil
 }
 
 func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, response string, provider, providerMessageID *string, nextAttempt *time.Time) error {

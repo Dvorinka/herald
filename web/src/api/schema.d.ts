@@ -3675,10 +3675,10 @@ export interface components {
             address: string;
         };
         /**
-         * @description What happens when the rule is the first match: `webhook` delivers the standard inbound payload to one endpoint only, `store` keeps the message without any webhook delivery, `drop` stores the raw message as `dropped` with no `inbound.received` event or webhook. Forwarding is not an action yet.
+         * @description What happens when the rule is the first match: `webhook` delivers the standard inbound payload to one endpoint only, `store` keeps the message without any webhook delivery, `drop` stores the raw message as `dropped` with no `inbound.received` event or webhook, and `forward` stores the message like `store` (no inbound webhook fan-out) and re-sends the stored raw message as a normal outbound email to `action_config.forward_to`. The forwarded copy keeps the original headers and body byte for byte (plus an `X-Herald-Forwarded-From` trace header naming the inbound message), so the original DKIM signature still verifies; the envelope sender is rewritten to herald's recipient-bound return path on the configured bounce domain when one is set (the same SPF-aligned rewrite every single-recipient send gets), and falls back to the original sender otherwise. The copy is a queued outbound email like any `POST /v1/emails` send: it is suppression-checked before handoff, and a successful forward is recorded as an `inbound.routed` event on the inbound message naming the outbound email id, a queue failure as `inbound.route_failed` — neither fails ingest, which has already committed the raw message. Duplicate copies never forward twice.
          * @enum {string}
          */
-        InboundRouteAction: "webhook" | "store" | "drop";
+        InboundRouteAction: "webhook" | "store" | "drop" | "forward";
         InboundRouteHeaderCondition: {
             /** @description Header name, matched case-insensitively */
             name: string;
@@ -3703,10 +3703,15 @@ export interface components {
             subject_contains?: string;
             header?: components["schemas"]["InboundRouteHeaderCondition"];
         };
-        /** @description Action-specific configuration. `webhook` requires `endpoint_id`; `store` and `drop` take no configuration. */
+        /** @description Action-specific configuration, exclusive to one action: `webhook` requires `endpoint_id`, `forward` requires `forward_to`, and `store`/`drop` take no configuration. Fields belonging to another action are rejected. */
         InboundRouteActionConfig: {
             /** @description Id of a webhook endpoint in this project. The standard `inbound.received` payload is delivered to this endpoint only for a `webhook` rule. */
             endpoint_id?: string;
+            /**
+             * Format: email
+             * @description The single mailbox a matching message is re-sent to, as the envelope recipient of the forwarded outbound copy. Required for a `forward` rule; a display-name form is rejected. It may be any mailbox, including one on a receiving domain of this project — the copy travels the outbound path and never re-enters inbound routing from herald itself, though a forward target that relays back to herald's MX can still loop through the outside world.
+             */
+            forward_to?: string;
         };
         InboundRoute: {
             /** @example inr_01JE6Y0B2K */
