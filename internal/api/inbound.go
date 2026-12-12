@@ -242,15 +242,34 @@ func (h *handlers) listInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
+	filter.From = from
 	to, ok := queryMailbox(c, "to")
 	if !ok {
 		return
 	}
+	filter.To = to
 	domain, ok := queryDomain(c)
 	if !ok {
 		return
 	}
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), from, to, domain, c.Query("cursor"), pageLimit(c))
+	filter.Domain = domain
+	for _, param := range []string{"after", "before"} {
+		raw, present := c.GetQuery(param)
+		if !present {
+			continue
+		}
+		bound, err := parseCreatedBound(raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_filter", param+" must be an RFC 3339 timestamp or YYYY-MM-DD.")
+			return
+		}
+		if param == "after" {
+			filter.After = &bound
+		} else {
+			filter.Before = &bound
+		}
+	}
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, filter)
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return
