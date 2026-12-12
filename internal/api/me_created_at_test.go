@@ -35,6 +35,10 @@ func TestMeCreatedAt(t *testing.T) {
 	if _, err := pool.Exec(ctx, `UPDATE projects SET created_at = $2 WHERE id = $1`, acme.ID, backdated); err != nil {
 		t.Fatal(err)
 	}
+	joined := time.Date(2026, 2, 20, 9, 0, 0, 0, time.UTC)
+	if _, err := pool.Exec(ctx, `UPDATE project_memberships SET created_at = $3 WHERE project_id = $1 AND user_id = $2`, acme.ID, u.ID, joined); err != nil {
+		t.Fatal(err)
+	}
 
 	_, got, _ := doSession(t, r, "GET", "/v1/me", cookie, csrf, nil)
 	user, ok := got["user"].(map[string]any)
@@ -66,5 +70,16 @@ func TestMeCreatedAt(t *testing.T) {
 	}
 	if !parsed.Equal(backdated) {
 		t.Fatalf("project created_at = %v, want %v", parsed, backdated)
+	}
+	joinedAt, ok := proj["joined_at"].(string)
+	if !ok || joinedAt == "" {
+		t.Fatalf("project joined_at missing: %v", proj)
+	}
+	parsedJoined, err := time.Parse(time.RFC3339, joinedAt)
+	if err != nil {
+		t.Fatalf("project joined_at not RFC3339: %q", joinedAt)
+	}
+	if !parsedJoined.Equal(joined) {
+		t.Fatalf("project joined_at = %v, want %v", parsedJoined, joined)
 	}
 }

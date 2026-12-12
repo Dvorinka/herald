@@ -43,6 +43,7 @@ type Membership struct {
 	Role             string
 	Domains          int
 	ProjectCreatedAt time.Time
+	JoinedAt         time.Time
 }
 
 func scanUser(row pgx.Row) (User, error) {
@@ -439,7 +440,7 @@ func (s *Store) DisableTotp(ctx context.Context, userID string) error {
 func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membership, error) {
 	rows, err := s.db.Query(ctx, `
 		SELECT p.id, p.slug, p.name, m.role,
-		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.created_at
+		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id), p.created_at, m.created_at
 		FROM project_memberships m
 		JOIN projects p ON p.id = m.project_id
 		WHERE m.user_id = $1
@@ -451,7 +452,7 @@ func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membershi
 	var out []Membership
 	for rows.Next() {
 		var m Membership
-		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.ProjectCreatedAt); err != nil {
+		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains, &m.ProjectCreatedAt, &m.JoinedAt); err != nil {
 			return nil, fmt.Errorf("scan membership: %w", err)
 		}
 		out = append(out, m)
