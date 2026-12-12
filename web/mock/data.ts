@@ -71,6 +71,7 @@ export interface ProjectStore {
   invites: S["Invite"][];
   inviteTokens: Map<string, string>;
   rateLimits: S["ProjectRateLimits"];
+  record: S["ProjectRecord"];
 }
 
 export const me: S["Me"] = {
@@ -541,6 +542,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   const m: S["Inbound"] = {
     id,
     status: kind === "ok" ? "routed" : "failed",
+    source: "push",
     from,
     to: [to],
     cc: [],
@@ -553,7 +555,6 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
-    source: "push",
     pusher_api_key_id: "key_7Hq2mPx4K9",
     pusher_api_key_name: "Billing app",
     pusher_ip: "192.0.2.24",
@@ -1214,6 +1215,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     invites: [],
     inviteTokens: new Map(),
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
+    record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
     topics: [],
     segments: [],
@@ -1689,6 +1691,7 @@ function seedAcme(): ProjectStore {
   seedTemplates(s);
   seedApiKeys(s);
   seedAudience(s);
+  s.record.default_provider_id = SES_PROVIDER_ID;
   return s;
 }
 

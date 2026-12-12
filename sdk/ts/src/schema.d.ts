@@ -419,7 +419,7 @@ export interface paths {
         };
         /**
          * Grouped substring search across this project's mail and address book
-         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row; id-prefix jumps (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation because the detail reads already resolve them in one hop.
+         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row. When `q` looks like a herald id or a prefix of one (`em_`, `in_`, `sup_` or `dom_` plus at least one id-body character), rows whose id starts with `q` lead their group (id-prefix detection), ahead of plain substring hits; the body is matched case-insensitively.
          */
         get: operations["searchProject"];
         put?: never;
@@ -439,7 +439,7 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`, `after` and `before` are exact filters; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`, `after` and `before` are exact filters, except `status=in_flight`, which groups `scheduled`, `queued` and `sending`; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
          */
         get: operations["listEmails"];
         put?: never;
@@ -2433,6 +2433,25 @@ export interface components {
          * @enum {string}
          */
         Mode: "live" | "test";
+        BulkReprocessInboundRequest: {
+            status?: components["schemas"]["InboundStatus"];
+            /**
+             * @description Maximum messages to reprocess in this call, oldest first.
+             * @default 100
+             */
+            limit: number;
+            /** @description Resume strictly past this message id (the previous `next_after`). Unknown or foreign ids answer 400 `invalid_cursor`. */
+            after?: string;
+        };
+        BulkReprocessInboundResponse: {
+            reprocessed: components["schemas"]["InboundSummary"][];
+            /** @description Messages skipped because retention swept their raw body. */
+            skipped_raw_expired: number;
+            /** @description Messages whose reparse failed; the sweep continued past them. */
+            failed: number;
+            /** @description Pass as `after` on the next call to continue the sweep; null when no eligible messages remain past this page. */
+            next_after: string | null;
+        };
         /** @enum {string} */
         EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test";
         EmailSummary: {
@@ -2530,6 +2549,10 @@ export interface components {
         EmailList: {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         /** @description `subject` is required unless `template_id` names a template whose subject is used. With `template_id`, `html` and `text` must be omitted (the template provides them, rendered with `variables`); a `subject` given alongside `template_id` is itself rendered with `variables` and overrides the template subject. `variables` without `template_id` is a `400 invalid_request`. */
         SendEmailRequest: {
@@ -3212,23 +3235,16 @@ export interface components {
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         SearchResults: {
             emails: components["schemas"]["EmailSummary"][];
             inbound: components["schemas"]["InboundSummary"][];
             suppressions: components["schemas"]["Suppression"][];
             domains: components["schemas"]["Domain"][];
-        };
-        BulkReprocessInboundRequest: {
-            /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
-            status?: components["schemas"]["InboundStatus"];
-        };
-        BulkReprocessInboundResponse: {
-            /** @description Messages in this project matching the filter when the call started */
-            matched: number;
-            /** @description Messages reparsed by this call (at most 100 */
-            reprocessed: number;
-            results: components["schemas"]["InboundSummary"][];
         };
         InboundAddress: {
             /** @example in_a_01JE6Y0B2K */
@@ -4918,7 +4934,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
-                status?: components["schemas"]["EmailStatus"];
+                /** @description Exact email status, or `in_flight` for the group `scheduled` + `queued` + `sending`. */
+                status?: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test" | "in_flight";
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. */
                 tag?: string;
                 /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */
@@ -4933,6 +4950,12 @@ export interface operations {
                 before?: string;
                 /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
+                /** @description Exact provider recorded when the message was handed off (for example `ses` or `smtp`), case-insensitive. Queued and scheduled emails have no provider yet and do not match. */
+                provider?: string;
+                /** @description Case-insensitive substring match on the subject. */
+                subject?: string;
+                /** @description Exact email id. */
+                id?: string;
                 /** @description `live` (the default when omitted) lists only email sent with live keys. `test` lists the sandbox: email accepted with a test-mode key (`hk_test_...`), recorded and evented but never delivered. */
                 mode?: components["schemas"]["Mode"];
             };
@@ -5474,6 +5497,12 @@ export interface operations {
                 domain?: string;
                 /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
                 to?: string;
+                /** @description Case-insensitive substring match on the parsed subject. */
+                subject?: string;
+                /** @description Only messages received at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                after?: string;
+                /** @description Only messages received before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                before?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

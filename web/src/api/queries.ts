@@ -173,10 +173,17 @@ export function useStats(range: Schemas["StatsRange"], filter: { domain?: string
 }
 
 export function useEmails(filter: {
-  status?: Schemas["EmailStatus"] | undefined;
+  status?: Schemas["EmailStatus"] | "in_flight" | undefined;
   q?: string | undefined;
+  tag?: string | undefined;
+  to?: string | undefined;
   from?: string | undefined;
   domain?: string | undefined;
+  provider?: string | undefined;
+  subject?: string | undefined;
+  id?: string | undefined;
+  after?: string | undefined;
+  before?: string | undefined;
   mode?: Schemas["Mode"] | undefined;
 }) {
   const p = useProject();
@@ -192,8 +199,15 @@ export function useEmails(filter: {
               cursor: pageParam,
               status: filter.status,
               q: filter.q || undefined,
+              tag: filter.tag || undefined,
+              to: filter.to || undefined,
               from: filter.from || undefined,
               domain: filter.domain || undefined,
+              provider: filter.provider || undefined,
+              subject: filter.subject || undefined,
+              id: filter.id || undefined,
+              after: filter.after || undefined,
+              before: filter.before || undefined,
               mode: filter.mode,
             },
           },
@@ -299,6 +313,9 @@ export function useInboundList(
     q?: string | undefined;
     from?: string | undefined;
     to?: string | undefined;
+    subject?: string | undefined;
+    after?: string | undefined;
+    before?: string | undefined;
   } = {},
 ) {
   const p = useProject();
@@ -316,6 +333,9 @@ export function useInboundList(
               q: filter.q || undefined,
               from: filter.from || undefined,
               to: filter.to || undefined,
+              subject: filter.subject || undefined,
+              after: filter.after || undefined,
+              before: filter.before || undefined,
             },
           },
         }),
@@ -395,7 +415,7 @@ export function useBulkReprocessInbound() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (status: Schemas["InboundStatus"]) =>
-      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status } })),
+      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status, limit: 100 } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "inbound"] }),
   });
 }
@@ -1597,5 +1617,23 @@ export function useAcceptInvite() {
     mutationFn: (body: Schemas["AcceptInviteRequest"]) =>
       unwrap(api.POST("/v1/invites/accept", { headers: { "X-Herald-CSRF": csrf() }, body })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
+
+/** The project record by slug (admin scope); Settings reads the current default provider from it. No retries: a 403 for non-admins should show at once. */
+export function useProjectRecord(slug: string) {
+  return useQuery({
+    queryKey: ["project-record", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}", { params: { path: { slug } } })),
+    retry: false,
+  });
+}
+
+export function useSetProjectDefaultProvider(slug: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (defaultProviderId: string | null) =>
+      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug } }, body: { default_provider_id: defaultProviderId } })),
+    onSuccess: (data) => qc.setQueryData(["project-record", slug], data),
   });
 }
