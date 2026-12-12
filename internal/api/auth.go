@@ -204,7 +204,8 @@ func meJSON(u store.User, projects []store.Membership, totpEnabled bool) gin.H {
 	for _, m := range projects {
 		data = append(data, gin.H{
 			"id": m.ProjectID, "slug": m.ProjectSlug, "name": m.ProjectName,
-			"role": m.Role, "domains": m.Domains, "created_at": m.ProjectCreatedAt, "joined_at": m.JoinedAt,
+			"role": m.Role, "domains": m.Domains, "brand_color": m.BrandColor, "brand_name": m.BrandName,
+			"created_at": m.ProjectCreatedAt, "joined_at": m.JoinedAt,
 		})
 	}
 	return gin.H{

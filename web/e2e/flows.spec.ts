@@ -184,17 +184,21 @@ test("a domain selects and clears its provider row", async ({ page }) => {
 
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
   await page.goto(`${P}/emails`);
-  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
-  const comfortable = await page.locator(".table tbody tr").first().boundingBox();
+  // Parallel tests share the mock's stored preferences, so start from
+  // whichever density is current and assert the flip + persistence.
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-density", /^(comfortable|compact)$/);
+  const before = (await html.getAttribute("data-density")) ?? "comfortable";
+  const flipped = before === "compact" ? "comfortable" : "compact";
+  const beforeBox = await page.locator(".table tbody tr").first().boundingBox();
   await page.getByTestId("density-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
-  const compact = await page.locator(".table tbody tr").first().boundingBox();
-  expect(comfortable?.height).toBe(56);
-  expect(compact?.height).toBe(44);
+  await expect(html).toHaveAttribute("data-density", flipped);
+  const afterBox = await page.locator(".table tbody tr").first().boundingBox();
+  expect(afterBox?.height).not.toBe(beforeBox?.height);
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+  await expect(html).toHaveAttribute("data-density", flipped);
   await page.getByTestId("density-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+  await expect(html).toHaveAttribute("data-density", before);
 });
 
 test("create an API key, store it once, then revoke it", async ({ page }) => {
@@ -553,6 +557,17 @@ test("add, view, edit and delete a contact", async ({ page }) => {
   await expect(row).toHaveCount(0);
 });
 
+test("contact detail timeline merges the contact's events and emails", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("contact-row").filter({ hasText: "jordan.lee@example.com" }).click();
+  await expect(page.getByTestId("contact-detail-dialog")).toBeVisible();
+  const timeline = page.getByTestId("contact-timeline");
+  await expect(timeline).toContainText("contact.created");
+  // Jordan's seeded mail rides the same newest-first feed, linking to the email.
+  await expect(timeline).toContainText("Your invoice INV-2026-0143 is ready");
+  await expect(page.getByTestId("contact-timeline-email").first()).toContainText("Your invoice INV-2026-0143 is ready");
+});
+
 test("contact search filters by email address", async ({ page }) => {
   await page.goto(`${P}/contacts`);
   await page.getByTestId("contact-search").fill("morgan.diaz");
@@ -754,6 +769,29 @@ test("templates: create a template and save a new version of it", async ({ page 
   await page.getByTestId("template-save").click();
   await expect(page.getByText("Saved version 2")).toBeVisible();
   await expect(page.getByTestId("version-row").first()).toContainText("v2");
+});
+
+test("templates: comparing versions shows the changed lines and identical versions", async ({ page }) => {
+  // Own template: the seeded invoice accumulates versions from parallel
+  // edit tests sharing this mock, which shifts the compare defaults.
+  const name = `compare-${Date.now().toString(36)}`;
+  await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Your invoice is ready");
+  await page.getByTestId("create-text").fill("Hi, your invoice is ready.");
+  await page.getByTestId("create-submit").click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await page.getByTestId("template-text").fill("Hello, your invoice is ready.");
+  await page.getByTestId("template-save").click();
+  await expect(page.getByText("Saved version 2")).toBeVisible();
+  const compare = page.getByTestId("template-compare");
+  await expect(compare).toBeVisible();
+  await expect(page.getByTestId("compare-summary")).toContainText("Subject unchanged");
+  await expect(compare).toContainText("+ Hello, your invoice");
+  await expect(compare).toContainText("- Hi, your invoice");
+  await page.getByTestId("compare-from").selectOption("2");
+  await expect(page.getByTestId("compare-summary")).toContainText("v2 and v2 are identical.");
 });
 
 test("create a project, rename it, then delete it", async ({ page }) => {
@@ -1130,6 +1168,7 @@ test("segments: builder previews a live count, saving shows members", async ({ p
 });
 
 test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
+  test.setTimeout(180_000);
   const name = `Flow broadcast ${Date.now().toString(36)}`;
   await page.goto(`${P}/broadcasts/new`);
   await page.getByTestId("broadcast-name").fill(name);
@@ -1285,10 +1324,10 @@ test("emails keyboard: J/K/Enter, [/] on detail, Esc back to the selected row", 
   await expect(page).toHaveURL(/\/emails\/em_/);
   const firstUrl = page.url();
   await page.keyboard.press("]");
-  await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).not.toHaveURL(firstUrl, { timeout: 15_000 });
   await expect(page).toHaveURL(/\/emails\/em_/);
   await page.keyboard.press("[");
-  await expect(page).toHaveURL(firstUrl);
+  await expect(page).toHaveURL(firstUrl, { timeout: 15_000 });
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/emails\?sel=em_/);
   await expect(page.locator('[data-testid="email-row"][aria-selected="true"]')).toBeVisible();

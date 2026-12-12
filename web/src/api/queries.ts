@@ -820,6 +820,25 @@ export function useContacts(q: string) {
   });
 }
 
+/** One contact's unified timeline: its own events merged with the emails sent to its address, newest first */
+export function useContactTimeline(contactId: string) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "contact-timeline", contactId],
+    enabled: contactId !== "",
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/contacts/{id}/timeline", {
+          params: { header: scoped(p), path: { id: contactId }, query: { limit: 50, cursor: pageParam } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
 export function useCreateContact() {
   const p = useProject();
   const qc = useQueryClient();

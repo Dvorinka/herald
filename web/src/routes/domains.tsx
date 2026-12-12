@@ -293,6 +293,7 @@ function DeleteDomain({ d }: { d: Domain }) {
   );
 }
 
+
 export default function Domains() {
   const { id } = useParams();
   const project = useProject();
