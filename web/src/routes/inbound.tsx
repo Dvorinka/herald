@@ -11,6 +11,7 @@ import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { splitArrivals } from "@/lib/arrivals";
+import { useListKeys } from "@/lib/keyboard";
 import { formatBytes, formatHour, formatRelative } from "@/lib/format";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
@@ -80,9 +81,11 @@ export default function Inbound() {
   const filterKey = `${status ?? ""}\0${q}\0${from}\0${to}\0${subject}\0${after}\0${before}`;
   const [seen, setSeen] = useState(filterKey);
   const [since, setSince] = useState<string | null>(null);
+  const [sel, setSel] = useState(0);
   if (seen !== filterKey) {
     setSeen(filterKey);
     setSince(null);
+    setSel(0);
   }
   if (since === null && rows[0] && !list.isPlaceholderData) setSince(rows[0].received_at);
   const { fresh, shown } = splitArrivals(rows, (m) => m.received_at, since);
@@ -106,6 +109,33 @@ export default function Inbound() {
   const activeTokens = paramsToTokens(params, INBOUND_QUERY_KEYS);
   const hasFilters = activeTokens.length > 0 || q !== "";
   const onlyFailed = status === "failed" && !from && !to && !subject && !after && !before && !q;
+
+  // Esc from a detail lands back here with its row selected (?sel=, ui.md 1.5).
+  // This list has no filter field, so `/` has no target here.
+  const focusId = params.get("sel");
+  const [focusSeen, setFocusSeen] = useState<string | null>(null);
+  if (focusId && focusId !== focusSeen && shown.length > 0) {
+    const i = shown.findIndex((r) => r.id === focusId);
+    if (i >= 0 || !list.isPlaceholderData) {
+      if (i >= 0) setSel(i);
+      setFocusSeen(focusId);
+    }
+  }
+
+  useListKeys({
+    sel,
+    count: shown.length,
+    onSel: setSel,
+    onOpen: () => {
+      const row = shown[sel];
+      if (row) open(row.id);
+    },
+    onRefresh: () => {
+      if (fresh.length > 0) setSince(rows[0]?.received_at ?? null);
+      else void list.refetch();
+    },
+    copyId: shown[sel]?.id,
+  });
 
   return (
     <>
@@ -206,8 +236,8 @@ export default function Inbound() {
               </tr>
             </thead>
             <tbody>
-              {shown.map((m) => (
-                <tr key={m.id} onClick={() => open(m.id)} data-testid="inbound-row">
+              {shown.map((m, i) => (
+                <tr key={m.id} aria-selected={i === sel} onClick={() => open(m.id)} onMouseEnter={() => setSel(i)} data-testid="inbound-row">
                   <td><Mark status={m.status} /></td>
                   <td>
                     <a className="two" href={`/p/${project}/inbound/${m.id}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); open(m.id); }}>
@@ -235,6 +265,12 @@ export default function Inbound() {
                   </button>
                 </>
               )}
+            </span>
+            <span className="keys hide-sm">
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
+              <span><Kbd>Enter</Kbd> Open</span>
+              <span><Kbd>R</Kbd> Refresh</span>
+              <span><Kbd>?</Kbd> Shortcuts</span>
             </span>
           </div>
         </div>

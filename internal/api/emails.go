@@ -269,6 +269,9 @@ func emailJSON(e store.Email) gin.H {
 	out["sent_at"] = e.SentAt
 	out["provider"] = e.Provider
 	out["provider_message_id"] = e.ProviderMessageID
+	out["last_error"] = e.LastError
+	out["next_attempt_at"] = e.NextAttemptAt
+	out["updated_at"] = e.UpdatedAt
 	out["headers"] = headers
 	out["html"] = e.HTML
 	out["text"] = e.Text
@@ -306,7 +309,11 @@ func emailJSON(e store.Email) gin.H {
 	out["api_key_name"] = e.APIKeyName
 	out["body_retention_days"] = e.BodyRetentionDays
 	out["body_present"] = e.BodyPresent
-	out["bounce"] = nil
+	var bounce any
+	if e.Bounce != nil {
+		bounce = gin.H{"type": e.Bounce.Type, "smtp_code": e.Bounce.SMTPCode, "diagnostic": e.Bounce.Diagnostic, "suppressed": e.Bounce.Suppressed}
+	}
+	out["bounce"] = bounce
 	return out
 }
 

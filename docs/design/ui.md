@@ -402,7 +402,9 @@ picker. Rows with several recipients show the first and "+2". `J`/`K` moves,
 
 **Actions.** *Send again* (creates a new email with the same content; ROADMAP
 §6 calls it *Resend*, see decision D9), *Cancel* while scheduled, *Copy as
-cURL*.
+cURL*. When the retention sweeper has removed the stored bodies
+(`body_present` false), *Send again* is disabled with a note - there is no
+content left to copy, and a send with neither part would be rejected.
 
 **API.** `GET /v1/emails` with filters (gap), `GET /v1/emails/:id`, events
 for a subject (gap), content and headers (gap), `POST /v1/emails/:id/cancel`
@@ -560,7 +562,9 @@ that caused it), added, added by.
 **Actions.** *Add suppression* (address or domain, reason, notes), *Remove*
 (the dialog warns when the reason is a complaint: "Sending to someone who
 marked you as spam hurts every sender on this domain."), *Import CSV* with a
-preview of rows to add, skip and reject, *Export*.
+preview of rows to add, skip and reject, *Export*. The list takes the §1.5
+keyboard map: J/K move the selection, Enter opens *Remove* for the selected
+row, / focuses search, R refreshes, C then I copies the row id.
 
 **API.** `GET/POST/DELETE /v1/suppressions`, CSV export with
 `GET /v1/suppressions?format=csv`; search and bulk import (gaps).

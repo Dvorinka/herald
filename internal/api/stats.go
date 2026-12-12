@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -27,9 +28,39 @@ func (h *handlers) getStats(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "range must be 24h, 7d or 30d.")
 		return
 	}
-	stats, err := h.store.EmailStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, time.Now())
+	var filter store.StatsFilter
+	if raw, present := c.GetQuery("domain"); present {
+		domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " @/\\<>") {
+			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a plain domain name like mail.example.com.")
+			return
+		}
+		filter.Domain = domain
+	}
+	if raw, present := c.GetQuery("tag"); present {
+		sep := strings.Index(raw, "=")
+		if sep <= 0 || sep == len(raw)-1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "tag must be an exact key=value pair.")
+			return
+		}
+		filter.TagKey, filter.TagValue = raw[:sep], raw[sep+1:]
+	}
+	if raw, present := c.GetQuery("group_by"); present {
+		if raw != "domain" && raw != "tag" {
+			fail(c, http.StatusBadRequest, "invalid_filter", "group_by must be domain or tag.")
+			return
+		}
+		filter.GroupBy = raw
+	}
+	stats, err := h.store.EmailStats(c.Request.Context(), keyOf(c).ProjectID, rangeName, filter, time.Now())
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "read stats", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
+		return
+	}
+	thresholds, err := h.store.GetAlertThresholds(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read alert thresholds", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
 		return
 	}
@@ -39,13 +70,25 @@ func (h *handlers) getStats(c *gin.Context) {
 		item["start"] = bucket.Start
 		buckets = append(buckets, item)
 	}
-	c.JSON(http.StatusOK, gin.H{
+	body := gin.H{
 		"range":      stats.Range,
 		"totals":     statsCountsJSON(stats.Totals),
 		"received":   stats.Received,
-		"thresholds": gin.H{"bounce_rate": 0.02, "complaint_rate": 0.001},
+		"thresholds": gin.H{"bounce_rate": thresholds.BounceRate, "complaint_rate": thresholds.ComplaintRate},
 		"buckets":    buckets,
-	})
+	}
+	if filter.GroupBy != "" {
+		groups := make([]gin.H, 0, len(stats.Groups))
+		for _, group := range stats.Groups {
+			groups = append(groups, gin.H{
+				"key":      group.Key,
+				"totals":   statsCountsJSON(group.Totals),
+				"received": group.Received,
+			})
+		}
+		body["groups"] = groups
+	}
+	c.JSON(http.StatusOK, body)
 }
 
 func (h *handlers) registerStatsRoutes(v1 *gin.RouterGroup) {

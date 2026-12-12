@@ -41,7 +41,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
-func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
+func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string, authSPF, authDKIM, authDMARC string) gin.H {
 	out := inboundSummary(m)
 	headers := []gin.H{}
 	for _, h := range m.Headers {
@@ -61,24 +61,34 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 		duplicateOf = *m.DuplicateOf
 	}
 	out["duplicate_of"] = duplicateOf
+	out["processed_at"] = m.ProcessedAt
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["source"] = m.Source
 	out["pusher_api_key_id"] = m.PusherAPIKeyID
 	out["pusher_api_key_name"] = m.PusherAPIKeyName
 	out["pusher_ip"] = m.PusherIP
-	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
+	out["auth"] = gin.H{"spf": authSPF, "dkim": authDKIM, "dmarc": authDMARC}
 	partList := []gin.H{}
 	for _, p := range parts {
 		partList = append(partList, gin.H{"path": p.Path, "content_type": p.ContentType, "charset": p.Charset,
 			"filename": p.Filename, "size_bytes": p.SizeBytes, "depth": p.Depth, "error": p.Error})
 	}
 	out["parts"] = partList
+	out["text"] = text
+	out["html"] = html
 	out["headers"] = headers
 	out["route"] = nil
 	out["raw_retention_days"] = m.RawRetentionDays
 	out["raw_present"] = m.RawPresent
 	if m.ParseError != nil {
-		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": nil}
+		var part any
+		for _, p := range parts {
+			if p.Error != nil {
+				part = p.Path
+				break
+			}
+		}
+		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": part}
 	} else {
 		out["error"] = nil
 	}
@@ -290,7 +300,9 @@ func (h *handlers) getInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw)))
+	text, html := inbound.Bodies(raw)
+	authSPF, authDKIM, authDMARC := inbound.AuthResults(raw)
+	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw), text, html, authSPF, authDKIM, authDMARC))
 }
 
 func (h *handlers) getInboundRaw(c *gin.Context) {
@@ -309,6 +321,33 @@ func (h *handlers) getInboundRaw(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "message/rfc822", raw)
+}
+
+// getInboundAttachment serves one attachment part of the stored message,
+// transfer-decoded. Only parts carrying a filename are downloadable.
+func (h *handlers) getInboundAttachment(c *gin.Context) {
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get inbound attachment", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
+		return
+	}
+	part, ok := inbound.PartBody(raw, c.Param("part"))
+	if !ok {
+		fail(c, http.StatusNotFound, "not_found", "There is no attachment at that part path in this message.")
+		return
+	}
+	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(*part.Filename)
+	c.Header("Content-Disposition", `attachment; filename="`+name+`"`)
+	c.Data(http.StatusOK, part.ContentType, part.Body)
 }
 
 // reprocessMessage reparses one stored message from its raw bytes and
@@ -425,6 +464,7 @@ func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/inbound", need(apikey.Read), h.listInbound)
 	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
 	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)
+	v1.GET("/inbound/:id/attachments/:part", need(apikey.Read), h.getInboundAttachment)
 	v1.POST("/inbound/reprocess", need(apikey.Admin), h.bulkReprocessInbound)
 	v1.POST("/inbound/:id/reprocess", need(apikey.Admin), h.reprocessInbound)
 }
