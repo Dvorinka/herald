@@ -235,7 +235,7 @@ func (h *handlers) getInbound(c *gin.Context) {
 	// it can never drift from them. A missing raw body (retention removed
 	// it) yields an empty tree rather than an error.
 	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrRawExpired) {
 		h.log.ErrorContext(c.Request.Context(), "get inbound raw for parts", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
