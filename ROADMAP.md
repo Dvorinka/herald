@@ -388,7 +388,7 @@ test, 14-day Invico run on the tagged release).
 **Content**
 - [x] `POST /v1/emails/batch` — up to 100 messages, one transaction
 - [x] Attachments: base64 or URL fetch on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row / object store
-- [x] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
+- [x] Templates: stored HTML+text with `{{variables}}`, versioned (version list cursor-paginated newest first), preview + test send,
       `template_id` + `variables` on send
 - [x] Per-message `List-Unsubscribe` header passthrough
 
@@ -398,7 +398,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [x] Rate limits per API key and per project (token bucket in Postgres)
-- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too)
+- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too; orphaned objects swept by `herald storage-gc`)
 
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
@@ -534,7 +534,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | Area | Screens | From |
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
-| **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
+| **Overview** | Volume and health at a glance (range, domain and tag filters and grouping), recent failures, setup checklist | v0.2 |
 | **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled, body-retention fact and swept-body notice | v0.2 |
 | **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched, raw-retention fact | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, sending/receiving switches, health | v0.2 → v0.5 |
