@@ -690,6 +690,42 @@ suppression events on one email therefore count once. `received` counts logical
 not fire a second one. The response also carries the dashboard alert thresholds
 (the project's `bounce_rate`/`complaint_rate` from `GET /v1/settings/alert-thresholds`; defaults `0.02`/`0.001`).
 
+## Stats
+
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag`
+
+Project-scoped sending outcomes aggregated from the immutable event log for the
+dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
+hour; `7d` and `30d` return UTC daily buckets ending with the current day. Each
+count is distinct email subjects with that event in the bucket: `sent` counts
+`email.sent`, while `delivered`, `bounced`, `complained`, `failed` and
+`suppressed` count their matching outcome events. Repeated recipient-level
+suppression events on one email therefore count once. `received` counts logical
+`inbound.received` events in the whole range; exact and shifted duplicates do
+not fire a second one. The response also carries the dashboard alert thresholds
+(`bounce_rate: 0.02`, `complaint_rate: 0.001`).
+
+Two optional filters narrow the aggregation and combine with AND:
+
+- `domain` — exact sender domain (the part after `@` in the sender mailbox),
+  case-insensitive, so `mail.acme.test` does not match `acme.test`. For
+  `received` it follows the inbound envelope sender instead. A value that is
+  not a plain domain name is `400 invalid_filter`.
+- `tag` — one exact tag pair `key=value` on the email subjects. Only email
+  counts carry tags, so `received` is zero while a tag filter is set. A value
+  without an `=` separating a non-empty key and value is `400 invalid_filter`.
+
+`group_by` breaks the range totals down into per-key `groups` (sorted by
+`key`; `buckets` always stay ungrouped). Each group carries its own `totals`
+and `received`. `group_by=domain` keys email counts by sender domain and
+`received` by inbound envelope sender domain, like the `domain` filter.
+`group_by=tag` keys by exact tag pair `key=value`; an email with several
+tags counts in each of its groups — also when a `tag` filter narrows the
+subjects first — and `received` is zero in tag groups. An email whose sender
+has no domain, or an inbound message with an empty envelope sender, counts
+in the totals but in no group. Any other `group_by` value is
+`400 invalid_filter`.
+
 ## Suppressions
 
 - `GET /v1/suppressions?type=bounce|complaint|manual` — JSON list, newest
