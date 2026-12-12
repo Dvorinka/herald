@@ -2073,6 +2073,138 @@ paths:
               schema: { $ref: "#/components/schemas/ContactList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/broadcasts:
+    get:
+      tags: [contacts]
+      operationId: listBroadcasts
+      summary: List broadcasts with live stats
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BroadcastList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createBroadcast
+      summary: Create a broadcast (draft or scheduled)
+      description: >-
+        A broadcast is a template plus an audience (a segment and/or a
+        topic whose subscribed contacts receive it) plus an optional
+        schedule. The `from` domain must be a verified sending domain in
+        this project (`422 domain_not_verified` otherwise — verification
+        means its SPF/DKIM/DMARC records were found, the bulk-sender
+        alignment guardrail). With a future `scheduled_at` the broadcast
+        starts on its own when due; without one it stays a draft until
+        started. Starting, pausing, resuming, and canceling are the
+        `/v1/broadcasts/{id}/<action>` calls.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBroadcastRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}:
+    get:
+      tags: [contacts]
+      operationId: getBroadcast
+      summary: One broadcast with live stats
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/start:
+    post:
+      tags: [contacts]
+      operationId: startBroadcast
+      summary: Start a draft or scheduled broadcast now
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/pause:
+    post:
+      tags: [contacts]
+      operationId: pauseBroadcast
+      summary: Pause a sending broadcast
+      description: Fan-out stops between batches; already-queued emails still send.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/resume:
+    post:
+      tags: [contacts]
+      operationId: resumeBroadcast
+      summary: Resume a paused broadcast
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/cancel:
+    post:
+      tags: [contacts]
+      operationId: cancelBroadcast
+      summary: Cancel a broadcast before completion
+      description: Fan-out stops; emails already queued still send.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/domains:
     get:
       tags: [domains]
@@ -4198,6 +4330,56 @@ components:
       properties:
         count: { type: integer, minimum: 0 }
         contacts: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+
+    BroadcastStatus:
+      type: string
+      enum: [draft, scheduled, sending, paused, completed, canceled]
+
+    Broadcast:
+      type: object
+      required: [id, name, template_id, from, status, recipient_count, suppressed_count, failed_count, pending_count, sent_count, delivered_count, bounced_count, complained_count, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        segment_id: { type: [string, "null"] }
+        topic_id: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/BroadcastStatus" }
+        scheduled_at: { type: [string, "null"], format: date-time }
+        recipient_count: { type: integer, minimum: 0, description: Contacts reached by fan-out so far (queued, suppressed, or failed to render). }
+        suppressed_count: { type: integer, minimum: 0 }
+        failed_count: { type: integer, minimum: 0, description: Contacts whose send could not be prepared (for example a missing template variable). }
+        pending_count: { type: integer, minimum: 0, description: Queued emails not yet at a terminal provider state. }
+        sent_count: { type: integer, minimum: 0 }
+        delivered_count: { type: integer, minimum: 0 }
+        bounced_count: { type: integer, minimum: 0 }
+        complained_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    BroadcastList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Broadcast" } }
+
+    CreateBroadcastRequest:
+      type: object
+      required: [name, template_id, from]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        template_id: { type: string }
+        from:
+          type: string
+          maxLength: 320
+          description: Sender address; its domain must be verified and sending-enabled in this project.
+        segment_id: { type: string, description: Optional segment filter. At least one of segment_id/topic_id is required. }
+        topic_id: { type: string, description: Optional topic; only contacts explicitly subscribed to it receive the broadcast. }
+        scheduled_at:
+          type: string
+          format: date-time
+          description: Optional future start. Omit for a draft that waits for the start call.
 
     SuppressionType:
       type: string
