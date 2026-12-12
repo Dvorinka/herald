@@ -74,7 +74,7 @@ export interface ProjectStore {
 }
 
 export const me: S["Me"] = {
-  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com", totp_enabled: false },
+  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com", created_at: "2026-05-20T12:00:00Z", totp_enabled: false },
   projects: [],
 };
 
@@ -593,6 +593,7 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
   const m: S["Inbound"] = {
     id,
     status: "routed",
+    source: "push",
     from: header("from"),
     to: addresses(header("to")).length > 0 ? addresses(header("to")) : [rcptTo],
     cc: addresses(header("cc")),
@@ -1659,7 +1660,7 @@ function seedContacts(store: ProjectStore) {
 }
 
 function seedAcme(): ProjectStore {
-  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
+  const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
   seedProviders(s);
@@ -1705,7 +1706,7 @@ const member = (name: string, email: string, role: S["Member"]["role"], joinedDa
 // sending domain and one verified receiving-only domain, so the sidebar
 // domains counter is exactly 1 on a fixture no other test mutates.
 function seedNorthwind(): ProjectStore {
-  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 }, iso(T0 - 30 * DAY));
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2, created_at: iso(T0 - 30 * DAY), joined_at: iso(T0 - 30 * DAY) }, iso(T0 - 30 * DAY));
   s.members = [
     member("Marta Kowal", "marta.kowal@example.com", "owner", 150),
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "developer", 140), id: me.user.id },
@@ -1732,7 +1733,8 @@ export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
 
 /** Creates the store and registers the project like POST /v1/projects. */
 export function addProject(slug: string, name: string): ProjectStore {
-  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0 }, iso(Date.now()));
+  const created = iso(Date.now());
+  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0, created_at: created, joined_at: created }, created);
   stores.set(slug, s);
   me.projects.push(s.project);
   return s;
