@@ -54,16 +54,47 @@ type SweepResult struct {
 // outbound window. Metadata, hashes, headers, recipients and events stay;
 // already-nulled rows are not counted again. Email rows still in flight
 // (scheduled/queued/sending) are never nulled: the outbox needs the body.
+// In object-storage mode an inbound body lives behind blob_key with raw
+// already NULL; expired rows null the pointer too and the objects are
+// deleted once the rows are gone, so storage does not outlive retention.
 func (s *Store) SweepRetentionOnce(ctx context.Context) (SweepResult, error) {
 	var res SweepResult
+	var keys []string
+	if s.blobs != nil {
+		rows, err := s.db.Query(ctx, `
+			SELECT m.blob_key FROM inbound_messages m JOIN projects p ON p.id = m.project_id
+			WHERE m.blob_key IS NOT NULL
+			  AND m.received_at < now() - make_interval(days => p.retention_inbound_days)`)
+		if err != nil {
+			return res, fmt.Errorf("list expired inbound objects: %w", err)
+		}
+		for rows.Next() {
+			var key string
+			if err := rows.Scan(&key); err != nil {
+				rows.Close()
+				return res, fmt.Errorf("list expired inbound objects: %w", err)
+			}
+			keys = append(keys, key)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return res, err
+		}
+		rows.Close()
+	}
 	tag, err := s.db.Exec(ctx, `
-		UPDATE inbound_messages m SET raw = NULL FROM projects p
-		WHERE p.id = m.project_id AND m.raw IS NOT NULL
+		UPDATE inbound_messages m SET raw = NULL, blob_key = NULL FROM projects p
+		WHERE p.id = m.project_id AND (m.raw IS NOT NULL OR m.blob_key IS NOT NULL)
 		  AND m.received_at < now() - make_interval(days => p.retention_inbound_days)`)
 	if err != nil {
 		return res, fmt.Errorf("sweep inbound raw: %w", err)
 	}
 	res.InboundNulled = tag.RowsAffected()
+	// Best-effort, like the create rollback cleanup: the pointers are
+	// already gone, so a failed object delete must not fail the sweep.
+	for _, key := range keys {
+		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+	}
 	tag, err = s.db.Exec(ctx, `
 		UPDATE emails e SET html = NULL, text = NULL, updated_at = now() FROM projects p
 		WHERE p.id = e.project_id AND (e.html IS NOT NULL OR e.text IS NOT NULL)
