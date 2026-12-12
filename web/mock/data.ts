@@ -175,6 +175,8 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
         : null,
     recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
     attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    next_attempt_at: status === "delayed" ? iso(T0 + 8 * MIN) : iso(created),
+    updated_at: iso(created),
     last_error:
       status === "failed"
         ? "MessageRejected: Email address is not verified."
@@ -456,6 +458,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     date: iso(at),
     size_bytes: Buffer.byteLength(raw) + 148_210,
     received_at: iso(at),
+    processed_at: iso(at + 1000),
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
@@ -838,6 +841,7 @@ function seedWebhooks(store: ProjectStore) {
         max_attempts: 8,
         next_attempt_at: down ? iso(T0 + (8 + k) * MIN) : null,
         created_at: iso(at),
+        updated_at: iso(at),
         request_body: JSON.stringify({ type, created_at: iso(at), data: { email_id: "em_2xK9fQ7mRw4k", to: ["jordan.lee@example.com"], tags: { invoice: "INV-2026-0142" } } }, null, 2),
         response_body: down ? "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>" : '{"ok":true}',
       });
@@ -857,6 +861,7 @@ function seedWebhooks(store: ProjectStore) {
       max_attempts: 8,
       next_attempt_at: null,
       created_at: bounced.created_at,
+      updated_at: bounced.created_at,
       request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
       response_body: '{"ok":true}',
     });
@@ -877,6 +882,7 @@ export function attempt(store: ProjectStore, d: S["WebhookDelivery"]) {
   });
   d.status = ok ? "delivered" : d.attempts.length >= (d.max_attempts ?? 8) ? "failed" : "retrying";
   d.next_attempt_at = ok ? null : iso(Date.now() + 15 * MIN);
+  d.updated_at = iso(Date.now());
   d.response_body = ok ? '{"ok":true}' : "<html><head><title>502 Bad Gateway</title></head></html>";
   return d;
 }
@@ -893,6 +899,7 @@ export function testDelivery(store: ProjectStore, ep: S["WebhookEndpoint"]) {
     max_attempts: 8,
     next_attempt_at: null,
     created_at: iso(now),
+    updated_at: iso(now),
     request_body: JSON.stringify({ type: "webhook.test", created_at: iso(now), data: {} }, null, 2),
     response_body: null,
   };

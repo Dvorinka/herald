@@ -61,6 +61,7 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 		duplicateOf = *m.DuplicateOf
 	}
 	out["duplicate_of"] = duplicateOf
+	out["processed_at"] = m.ProcessedAt
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["source"] = m.Source
 	out["pusher_api_key_id"] = m.PusherAPIKeyID

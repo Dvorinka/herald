@@ -355,7 +355,7 @@ stay unticked until each item lands — the legend's `[x]` means shipped.
 The stack covers the dashboard, session auth, Resend compatibility,
 delivery feedback, batch/templates/attachments, object storage,
 multi-project, rate limits, retention and its blob GC, SMTP submission,
-the local MTA profile, CLI/SDKs, stats, per-project stats alert thresholds, the stored email last-error fact, the SSE event stream, the inbound
+the local MTA profile, CLI/SDKs, stats, per-project stats alert thresholds, the stored email last-error, next-attempt and updated-at facts and the stored webhook-delivery updated-at fact and the stored inbound processed-at fact, the SSE event stream, the inbound
 detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
 inbound pusher fact (key and peer IP at accept), email-detail
 completion (recipients, all-fields aside, Sending journey step, late-event

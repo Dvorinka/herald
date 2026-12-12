@@ -369,6 +369,10 @@ export default function EmailDetail() {
             )}
             {allFields && (
               <>
+                <dt>Updated</dt>
+                <dd className="tabular">{e.updated_at ? formatDateTime(e.updated_at) : "—"}</dd>
+                <dt>Next attempt</dt>
+                <dd className="tabular">{e.next_attempt_at ? formatDateTime(e.next_attempt_at) : "—"}</dd>
                 <dt>Attempts</dt>
                 <dd className="tabular">{e.attempts ?? 0}</dd>
                 <dt>Size</dt>
