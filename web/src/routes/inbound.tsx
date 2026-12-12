@@ -5,14 +5,14 @@ import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
 import { useBulkReprocessInbound, useInboundList, useLiveArrivals } from "@/api/queries";
-import { Mark } from "@/components/brand/marks";
+import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { splitArrivals } from "@/lib/arrivals";
 import { useListKeys } from "@/lib/keyboard";
-import { formatBytes, formatHour, formatRelative } from "@/lib/format";
+import { formatFacetCount, formatBytes, formatHour, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
 

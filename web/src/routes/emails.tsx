@@ -12,7 +12,7 @@ import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { splitArrivals } from "@/lib/arrivals";
 import { useListKeys } from "@/lib/keyboard";
-import { formatHour, formatNumber, formatRelative } from "@/lib/format";
+import { formatFacetCount, formatHour, formatNumber, formatRelative } from "@/lib/format";
 import { useMode } from "@/lib/mode";
 import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import type { Tincture } from "@/lib/status";

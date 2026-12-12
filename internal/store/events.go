@@ -206,6 +206,21 @@ func scanEvent(row pgx.Row) (Event, error) {
 	return e, nil
 }
 
+// GetEvent reads one event by id within a project.
+func (s *Store) GetEvent(ctx context.Context, projectID, eventID string) (Event, error) {
+	row := s.db.QueryRow(ctx, `
+		SELECT `+eventColumns+`
+		`+eventJoins+` WHERE e.project_id = $1 AND e.id = $2`, projectID, eventID)
+	e, err := scanEvent(row)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Event{}, ErrNotFound
+		}
+		return Event{}, fmt.Errorf("get event: %w", err)
+	}
+	return e, nil
+}
+
 // ListEventsAfter returns up to limit events oldest first with seq after
 // the `after` event id (all of them when after is empty), for the SSE
 // stream's poll loop. The typ filter keeps the ListEvents `prefix.*`

@@ -61,6 +61,8 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml --profile dev exe
 # API on HERALD_PORT (default 8080), Mailpit UI on HERALD_MAILPIT_UI_PORT (default 8025)
 ```
 
+For the operator path from empty machine to verified domain and first sent email, see [First send](first-send.md).
+
 ## Repository layout
 
 ```
