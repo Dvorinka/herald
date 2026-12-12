@@ -226,9 +226,11 @@ paths:
         and domains (name). Each group returns at most five newest matches
         (domains alphabetical), in the same summary shapes as the list
         reads, so the command palette can render one row per resource. This
-        is the read behind ui.md section 7's Search row; id-prefix jumps
-        (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation
-        because the detail reads already resolve them in one hop.
+        is the read behind ui.md section 7's Search row. When `q` looks
+        like a herald id or a prefix of one (`em_`, `in_`, `sup_` or
+        `dom_` plus at least one id-body character), rows whose id starts
+        with `q` lead their group (id-prefix detection), ahead of plain
+        substring hits; the body is matched case-insensitively.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"

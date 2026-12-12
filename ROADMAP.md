@@ -487,7 +487,8 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
       delivered by email (via herald), webhook, or Slack-compatible URL
 - [ ] Events table partitioning + aggregate rollups for fast dashboards
-- [ ] Prometheus `/metrics`, OpenTelemetry traces (opt-in)
+- [x] Prometheus `/metrics` (per-route request counts and latency histograms, Go runtime gauges; unauthenticated like `/healthz`)
+- [ ] OpenTelemetry traces (opt-in)
 - [ ] MCP server: read-only + send tools so AI agents can use herald under an API key's scopes
 
 ### v1.0 — Production-grade

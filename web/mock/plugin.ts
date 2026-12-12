@@ -411,17 +411,23 @@ const routes: Route[] = [
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
     if (!q) throw new HttpError(400, "invalid_query", "q is required and must not be blank.");
     const hit = (...xs: (string | null | undefined)[]) => xs.some((x) => (x ?? "").toLowerCase().includes(q));
-    const emails = s.emails
+    // Id-prefix detection (ui.md section 7): an id-shaped q also matches by
+    // id prefix, leading its group, mirroring the real search.
+    const idm = /^(em|in|sup|dom)_([0-9a-hjkmnp-tv-z]+)$/i.exec(q.trim());
+    const idPrefix = idm?.[1] && idm[2] ? `${idm[1].toLowerCase()}_${idm[2].toUpperCase()}` : null;
+    const byId = (id: string) => idPrefix !== null && id.startsWith(idPrefix);
+    const rank = <T extends { id: string }>(xs: T[]) => [...xs.filter((x) => byId(x.id)), ...xs.filter((x) => !byId(x.id))];
+    const emails = rank(s.emails
       .map((e) => settle(s, e))
-      .filter((e) => hit(e.from, e.subject, ...e.to, ...Object.values(e.tags)))
+      .filter((e) => byId(e.id) || hit(e.from, e.subject, ...e.to, ...Object.values(e.tags))))
       .slice(0, 5)
       .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
-    const inbound = s.inbound
-      .filter((m) => hit(m.from, m.subject, m.message_id, m.id, ...(m.to ?? []), ...(m.recipients ?? [])))
+    const inbound = rank(s.inbound
+      .filter((m) => byId(m.id) || hit(m.from, m.subject, m.message_id, m.id, ...(m.to ?? []), ...(m.recipients ?? []))))
       .slice(0, 5)
       .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
-    const suppressions = s.suppressions.filter((x) => hit(x.address, x.domain)).slice(0, 5);
-    const domains = s.domains.filter((d) => d.name.toLowerCase().includes(q)).slice(0, 5);
+    const suppressions = rank(s.suppressions.filter((x) => byId(x.id) || hit(x.address, x.domain))).slice(0, 5);
+    const domains = rank(s.domains.filter((d) => byId(d.id) || d.name.toLowerCase().includes(q))).slice(0, 5);
     return [200, { emails, inbound, suppressions, domains } satisfies S["SearchResults"]];
   }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
