@@ -910,6 +910,26 @@ export interface paths {
         patch: operations["updateProvider"];
         trace?: never;
     };
+    "/v1/providers/{id}/test-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a provider's connection and credentials without sending mail
+         * @description Requires the `admin` scope. Connects to the provider the same way a send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the provider's security setting, and AUTH PLAIN when credentials are stored; SES providers use the SES SMTP interface with the SigV4-derived password), then quits without MAIL, RCPT or DATA. The probe outcome is a normal result, like domain verification: `200` with `ok: false` and a `detail` naming the failure (dial, TLS, greeting or credentials) instead of an error envelope. Unknown and foreign-project ids are still `404`.
+         */
+        post: operations["testProviderConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/domains/{id}/records": {
         parameters: {
             query?: never;
@@ -2330,6 +2350,14 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        ProviderTestResult: {
+            /** @description Whether the connection (and credential check */
+            ok: boolean;
+            /** @description Round-trip time of the connection test in milliseconds */
+            latency_ms: number;
+            /** @description Failure detail when `ok` is false (for example the SMTP reply or dial error); never contains credentials */
+            detail?: string;
         };
         ProviderList: {
             data: components["schemas"]["Provider"][];
@@ -4881,6 +4909,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testProviderConnection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection test result (see `ok` and `detail`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderTestResult"];
                 };
             };
             default: components["responses"]["Error"];
