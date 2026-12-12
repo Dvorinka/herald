@@ -2269,6 +2269,7 @@ export interface components {
             pusher_api_key_name?: string | null;
             /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
             pusher_ip?: string | null;
+            /** @description SPF/DKIM/DMARC verdicts derived at read time from the stored message's `Authentication-Results` header(s) (first verdict per method). `none` when a method is absent, its verdict is outside `pass|fail|softfail`, or the raw body was swept. */
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
