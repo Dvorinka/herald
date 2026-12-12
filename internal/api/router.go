@@ -16,6 +16,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/trace"
 
 	openapi "github.com/Dvorinka/herald/api"
 	"github.com/Dvorinka/herald/internal/netguard"
@@ -73,6 +74,10 @@ type Deps struct {
 	// headers are trusted. Nil trusts none; unlike gin's default, herald
 	// never trusts every peer because that makes client IPs spoofable.
 	TrustedProxies []string
+	// TracerProvider, when non-nil, adds a server span per /v1 request
+	// (see trace.go). Nil — the default and the disabled-tracing case —
+	// registers no tracing middleware at all.
+	TracerProvider trace.TracerProvider
 }
 
 type handlers struct {
@@ -107,7 +112,12 @@ func New(d Deps) *gin.Engine {
 	}
 	r.HandleMethodNotAllowed = true
 	m := newMetrics()
-	r.Use(requestID(), accessLog(d.Log), recovery(d.Log), m.middleware())
+	mw := []gin.HandlerFunc{requestID()}
+	if d.TracerProvider != nil {
+		mw = append(mw, traceMiddleware(d.TracerProvider))
+	}
+	mw = append(mw, accessLog(d.Log), recovery(d.Log), m.middleware())
+	r.Use(mw...)
 	webFS := d.WebFS
 	if webFS == nil {
 		sub, err := fs.Sub(webui.FS, "dist")

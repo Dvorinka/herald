@@ -31,6 +31,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Dvorinka/herald/internal/alerts"
 	"github.com/Dvorinka/herald/internal/api"
@@ -46,6 +49,7 @@ import (
 	"github.com/Dvorinka/herald/internal/smtpd"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/submission"
+	"github.com/Dvorinka/herald/internal/telemetry"
 	"github.com/Dvorinka/herald/internal/webhook"
 	"github.com/Dvorinka/herald/migrations"
 )
@@ -129,12 +133,16 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		if err != nil {
 			return err
 		}
-		return serve(ctx, cfg, log, pool, noWorker)
+		tp, shutdownTracing := setupTracing(ctx, cfg, log)
+		defer shutdownTracing()
+		return serve(ctx, cfg, log, pool, noWorker, tp)
 	case "worker":
 		if len(args) > 1 {
 			return fmt.Errorf("unknown worker argument %q\n%s", args[1], usage)
 		}
-		return worker(ctx, cfg, log, pool)
+		tp, shutdownTracing := setupTracing(ctx, cfg, log)
+		defer shutdownTracing()
+		return worker(ctx, cfg, log, pool, tp)
 	case "migrate":
 		return migrate(ctx, args[1:], pool, stdout)
 	case "init":
@@ -285,6 +293,36 @@ func storageGC(ctx context.Context, cfg config, args []string, pool *pgxpool.Poo
 	return nil
 }
 
+// setupTracing builds the tracer provider when an OTLP endpoint is
+// configured and registers it globally (so libraries see the same
+// provider). It returns a nil provider when tracing is disabled — the
+// value api.Deps and the workers treat as "no tracing middleware, no
+// spans" — plus a shutdown that flushes pending spans. Shutdown uses a
+// fresh context because the process context is already cancelled by the
+// time serve/worker unwind here.
+func setupTracing(ctx context.Context, cfg config, log *slog.Logger) (trace.TracerProvider, func()) {
+	if !cfg.otel.Enabled() {
+		return nil, func() {}
+	}
+	tp, shutdown, err := telemetry.NewProvider(ctx, cfg.otel)
+	if err != nil {
+		// Tracing must never take the server down: log and continue
+		// uninstrumented rather than refusing to serve or drain mail.
+		log.Warn("tracing disabled: could not create exporter", "error", err)
+		return nil, func() {}
+	}
+	otel.SetTracerProvider(tp)
+	otel.SetTextMapPropagator(propagation.TraceContext{})
+	log.Info("tracing enabled", "endpoint", cfg.otel.Endpoint, "sample_ratio", cfg.otel.SampleRatio)
+	return tp, func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := shutdown(shutdownCtx); err != nil {
+			log.Warn("tracing shutdown", "error", err)
+		}
+	}
+}
+
 // serveFlags parses `herald serve` arguments. The only flag is --no-worker:
 // API only, for deployments that run `herald worker` as its own process.
 func serveFlags(args []string) (noWorker bool, err error) {
@@ -315,6 +353,9 @@ type background struct {
 	bounceDomain    string
 	publicURL       string
 	inboundMaxBytes int64
+	// tracerProvider is nil unless tracing is configured (see
+	// setupTracing); the workers treat nil as their no-op tracer.
+	tracerProvider trace.TracerProvider
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -344,8 +385,8 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 const backgroundLoops = 6
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL).Run(ctx)
-	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
+	go webhook.NewDispatcher(b.store, log, b.secret, b.guard, webhook.WithTracerProvider(b.tracerProvider)).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
 	go alerts.New(b.store, log, b.guard, b.bounceDomain).Run(ctx)
@@ -358,12 +399,13 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 // dispatcher and the retention sweeper — with no HTTP listener. Claims use FOR UPDATE SKIP LOCKED, so
 // it is safe next to a `serve` that still runs its own loops; the intended
 // split is `serve --no-worker` here and `worker` there.
-func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool) error {
+func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, tp trace.TracerProvider) error {
 	warnPending(ctx, log, pool)
 	b, err := setupBackground(cfg, pool)
 	if err != nil {
 		return err
 	}
+	b.tracerProvider = tp
 	if b.provider == nil {
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
@@ -374,13 +416,14 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 	return nil
 }
 
-func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool) error {
+func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool, noWorker bool, tp trace.TracerProvider) error {
 	// /readyz stays 503 while migrations are pending, in both modes.
 	warnPending(ctx, log, pool)
 	b, err := setupBackground(cfg, pool)
 	if err != nil {
 		return err
 	}
+	b.tracerProvider = tp
 	if noWorker {
 		log.Info("API only (--no-worker): background workers are off; run `herald worker` separately")
 	} else {
@@ -419,7 +462,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

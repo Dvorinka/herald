@@ -108,6 +108,32 @@ when the reverse proxy is the only way traffic reaches herald, set
 `HERALD_TRUSTED_PROXIES` to its exact IP or CIDR (for example `127.0.0.1`
 on the same VM) so the real client IP is used instead.
 
+## Traces (OpenTelemetry, opt-in)
+
+Herald can export OpenTelemetry traces over OTLP/HTTP, but tracing is
+off unless an endpoint is configured — with none set, no tracing
+middleware is registered and no spans are created.
+
+| Variable | Meaning |
+|---|---|
+| `HERALD_OTLP_ENDPOINT` | Collector target: `host[:port]` (plain HTTP, `/v1/traces` appended) or an `http(s)://` URL used as-is (a URL with no path gets `/v1/traces` appended). |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, then `OTEL_EXPORTER_OTLP_ENDPOINT` | Standard fallbacks, in that order, when `HERALD_OTLP_ENDPOINT` is unset. |
+| `HERALD_OTLP_SAMPLE_RATIO` | Root-span sampling fraction in `[0, 1]` (default `1`): parent-based, so sampled upstream traces are always continued. `0` exports nothing new. |
+| `OTEL_SERVICE_NAME` | `service.name` resource attribute (default `herald`). |
+
+What is traced: one server span per `/v1` request (named `METHOD route`
+from the route template, with `http.request.method`, `http.route`,
+`http.response.status_code` and `herald.request_id`; upstream
+`traceparent` headers are honoured), one `herald.outbox.send` span per
+claimed email, and one `herald.webhook.deliver` span per claimed webhook
+delivery. Health probes, `/metrics` and the dashboard are not traced,
+and no mail bodies, headers, keys or webhook payloads ever become span
+attributes — only ids, the provider name, attempt counts and status
+codes. Spans are batch-exported and flushed on shutdown (SIGTERM /
+`serve` exit). The exporter additionally honours the standard
+`OTEL_EXPORTER_OTLP_HEADERS` / `OTEL_EXPORTER_OTLP_TIMEOUT` variables
+when set.
+
 ## Upgrades and rollback
 
 Migrations are append-only and backwards-compatible with the previous
