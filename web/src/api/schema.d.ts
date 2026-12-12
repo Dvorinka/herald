@@ -410,6 +410,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Grouped substring search across this project's mail and address book
+         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row; id-prefix jumps (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation because the detail reads already resolve them in one hop.
+         */
+        get: operations["searchProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails": {
         parameters: {
             query?: never;
@@ -664,6 +684,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One event by id, for deep links to a row older than the loaded list page */
+        get: operations["getEvent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound": {
         parameters: {
             query?: never;
@@ -824,7 +861,7 @@ export interface paths {
         };
         /**
          * Suppression list entries
-         * @description Without `format`, returns the project's suppressions as JSON, newest first. With `format=csv`, returns the same entries (the `type` filter still applies) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
+         * @description Without `format`, returns the project's suppressions as JSON, newest first, cursor-paginated (`limit`/`cursor`, `next_cursor` in the response). With `format=csv`, returns the same entries (the `type` and `q` filters still apply; `limit`/`cursor` are ignored) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
          */
         get: operations["listSuppressions"];
         put?: never;
@@ -866,7 +903,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One suppression by id, for deep links to a row older than the loaded list page */
+        get: operations["getSuppression"];
         put?: never;
         post?: never;
         /** Remove a suppression */
@@ -1952,8 +1990,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every version of a template, newest first, with content
-         * @description Requires the `read` scope.
+         * Versions of a template, newest first, with content
+         * @description Requires the `read` scope. Cursor-paginated newest first; `cursor` is the last version number seen (as a string), and an unknown cursor is a `400 invalid_cursor`.
          */
         get: operations["listTemplateVersions"];
         put?: never;
@@ -2199,6 +2237,11 @@ export interface components {
                 name: string;
                 /** Format: email */
                 email: string;
+                /**
+                 * Format: date-time
+                 * @description When the account was created.
+                 */
+                created_at: string;
                 /** @description Whether authenticator-app TOTP is enabled for this user */
                 totp_enabled?: boolean;
             };
@@ -2271,6 +2314,16 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+            /**
+             * Format: date-time
+             * @description When the project was created.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description When this membership was granted
+             */
+            joined_at: string;
         };
         Member: {
             /** @description User id (`usr_...`) */
@@ -2919,6 +2972,13 @@ export interface components {
         };
         SuppressionList: {
             data: components["schemas"]["Suppression"][];
+            next_cursor: string | null;
+            /** @description Per-type totals for the project matching `q`, ignoring the `type` filter and pagination, so facet chips stay complete while paging. */
+            type_counts: {
+                bounce: number;
+                complaint: number;
+                manual: number;
+            };
         };
         CreateSuppressionRequest: {
             /** @description Optional. Omitted entries are created as manual suppressions. */
@@ -3062,6 +3122,11 @@ export interface components {
             /** @example in_01JE6Y0B2K */
             id: string;
             status: components["schemas"]["InboundStatus"];
+            /**
+             * @description Transport that delivered this message, as stored at acceptance (`push` for `POST /v1/inbound`); carried on list and detail reads.
+             * @example push
+             */
+            source: string;
             /** @description The From header as received */
             from: string;
             /** @description Mailbox addresses parsed from the To header */
@@ -3144,6 +3209,12 @@ export interface components {
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
+        };
+        SearchResults: {
+            emails: components["schemas"]["EmailSummary"][];
+            inbound: components["schemas"]["InboundSummary"][];
+            suppressions: components["schemas"]["Suppression"][];
+            domains: components["schemas"]["Domain"][];
         };
         BulkReprocessInboundRequest: {
             /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
@@ -3724,6 +3795,7 @@ export interface components {
         };
         TemplateVersionList: {
             data: components["schemas"]["TemplateVersion"][];
+            next_cursor: string | null;
         };
         /** @description At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time. */
         CreateTemplateRequest: {
@@ -4801,6 +4873,42 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    searchProject: {
+        parameters: {
+            query: {
+                /** @description Non-empty substring; surrounding whitespace is trimmed. */
+                q: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. Groups are always present, possibly empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description The q parameter is missing or blank (invalid_query). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listEmails: {
         parameters: {
             query?: {
@@ -5321,6 +5429,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listInbound: {
         parameters: {
             query?: {
@@ -5333,6 +5467,8 @@ export interface operations {
                 q?: string;
                 /** @description Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored. */
                 from?: string;
+                /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. */
+                domain?: string;
                 /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
                 to?: string;
             };
@@ -5397,7 +5533,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["BulkReprocessInboundRequest"];
             };
@@ -5649,6 +5785,9 @@ export interface operations {
                 format?: "csv";
                 /** @description Matches the suppressed address, domain or reason. */
                 q?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -5723,6 +5862,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuppressionImportResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSuppression: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suppression"];
                 };
             };
             default: components["responses"]["Error"];
@@ -7930,7 +8095,11 @@ export interface operations {
     };
     listTemplateVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
                 "Herald-Project"?: components["parameters"]["Project"];
