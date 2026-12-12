@@ -543,4 +543,3 @@ func (s *Store) ListInboundOldest(ctx context.Context, projectID, status, after 
 	}
 	return out, rows.Err()
 }
-

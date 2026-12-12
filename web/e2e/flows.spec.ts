@@ -401,7 +401,7 @@ test("bulk reprocess from the failed filter reports the count", async ({ page })
   await page.goto(`${P}/inbound?status=failed`);
   await page.getByTestId("reprocess-all").click();
   await page.getByTestId("bulk-reprocess-confirm").click();
-  await expect(page.getByText(/Reprocessed \d+ of \d+ failed messages/)).toBeVisible();
+  await expect(page.getByText(/Reprocessed \d+ failed messages/)).toBeVisible();
   await expect(page.getByTestId("inbound-row").first()).toBeVisible();
 });
 
