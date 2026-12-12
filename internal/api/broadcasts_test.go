@@ -24,7 +24,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 
 	// Verified sending domain + template + segment + one suppressed contact.
 	pub := "public-key"
-	dom, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, []byte("sealed"), &pub)
+	dom, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, []byte("sealed"), &pub)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 
 	// Started/completed events landed once each.
-	events, _, err := d.Store.ListEvents(ctx, proj.ID, bc.ID, "", 50)
+	events, _, err := d.Store.ListEvents(ctx, proj.ID, bc.ID, "", "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}

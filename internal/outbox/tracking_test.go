@@ -25,7 +25,7 @@ func TestApplyTracking(t *testing.T) {
 	for i := range key {
 		key[i] = byte(i + 1)
 	}
-	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "https://mail.example.com")
+	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "https://mail.example.com")
 	htmlIn := `<html><body><a href="https://example.com/a">x</a> <a href='https://example.com/b'>y</a></body></html>`
 	e := store.Email{ID: "em_x", ProjectID: proj.ID, HTML: &htmlIn, Headers: map[string]string{}}
 
