@@ -68,6 +68,8 @@ export function routeForId(id: string): string | null {
   if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
   if (/^src_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}?tab=inbound`;
   if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
+  if (/^ev_[A-Za-z0-9]{4,}$/.test(id)) return `events?sel=${id}`;
+  if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
   if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
   return null;
 }
