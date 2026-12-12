@@ -343,11 +343,13 @@ Status enum (the contract's `EmailStatus`): `scheduled`, `queued`, `sending`,
 `suppressed`, `canceled`, `test` (`test` is test-mode sends only; terminal,
 never delivered). Every email also carries `mode`: `live` or `test`.
 
-### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=&provider=&subject=&id=`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
-- `status` — exact lifecycle status
+- `status` — exact lifecycle status, or `in_flight` for the group
+  `scheduled` + `queued` + `sending` (accepted but not yet handed off;
+  `delayed` is its own status)
 - `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
 - `to` — exact recipient mailbox in the To list, case-insensitive
 - `from` — exact sender mailbox, case-insensitive; a display name on the
@@ -358,12 +360,24 @@ Cursor-paginated list, newest first. Filters combine with AND:
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
 - `q` — simple substring match over recipient, sender, subject, tag value, herald id or provider message id
+- `provider` — exact provider recorded at handoff (`ses`, `smtp`), case-insensitive;
+  queued and scheduled emails have no provider yet and do not match
+- `subject` — case-insensitive substring match on the subject
+- `id` — exact email id
 - `mode` — `live` or `test`. Omitted means live mail only; `mode=test` is the
   sandbox inbox (email accepted with a test-mode key). Any other value is
   `400 invalid_filter`, like the other filters.
 
 Malformed filters return `400` with code `invalid_filter`; an unknown cursor
-returns `invalid_cursor`.
+returns `invalid_cursor`. In the dashboard these filters are one query string
+(`status:bounced domain:mail.acme.test`, quotes for values with spaces): each
+token is the param of the same name and the remaining words are `q`.
+
+The response also carries `status_counts`: per-status counts for the status
+facets, respecting every filter except `status` and `cursor`. Counts are exact
+up to 10,000; `10001` means "10,000 or more". The derived key `in_flight`
+sums `scheduled`, `queued` and `sending` under the same cap and is present
+only when positive, so an All-facets total must skip it.
 
 ### Test-mode keys
 

@@ -902,11 +902,12 @@ paths:
       summary: Sent and scheduled emails, newest first
       description: >-
         Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`,
-        `after` and `before` are exact filters; `q` remains a simple substring search. `mode`
-        (v0.2) selects live or test-mode email; omitted means live email only,
-        `mode=test` is the sandbox inbox, and `mode=live` is the same as
-        omitted. Test-mode email is accepted and evented but never handed to
-        a provider.
+        `after` and `before` are exact filters, except `status=in_flight`,
+        which groups `scheduled`, `queued` and `sending`; `q` remains a
+        simple substring search. `mode` (v0.2) selects live or test-mode
+        email; omitted means live email only, `mode=test` is the sandbox
+        inbox, and `mode=live` is the same as omitted. Test-mode email is
+        accepted and evented but never handed to a provider.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -914,7 +915,10 @@ paths:
         - $ref: "#/components/parameters/Cursor"
         - name: status
           in: query
-          schema: { $ref: "#/components/schemas/EmailStatus" }
+          description: Exact email status, or `in_flight` for the group `scheduled` + `queued` + `sending`.
+          schema:
+            type: string
+            enum: [scheduled, queued, sending, sent, delayed, delivered, bounced, complained, failed, suppressed, canceled, test, in_flight]
         - name: tag
           in: query
           description: Exact tag pair encoded as `key=value`; the first `=` separates the key from the value.
@@ -953,6 +957,18 @@ paths:
           in: query
           description: Matches recipient, sender, subject, tag value, herald id or provider message id.
           schema: { type: string, maxLength: 200 }
+        - name: provider
+          in: query
+          description: Exact provider recorded when the message was handed off (for example `ses` or `smtp`), case-insensitive. Queued and scheduled emails have no provider yet and do not match.
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - name: subject
+          in: query
+          description: Case-insensitive substring match on the subject.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: id
+          in: query
+          description: Exact email id.
+          schema: { type: string, minLength: 1, maxLength: 200 }
         - name: mode
           in: query
           description: >-
@@ -1451,6 +1467,28 @@ paths:
           in: query
           description: Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient.
           schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: subject
+          in: query
+          description: Case-insensitive substring match on the parsed subject.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: after
+          in: query
+          description: Only messages received at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
+        - name: before
+          in: query
+          description: Only messages received before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
+          schema:
+            oneOf:
+              - type: string
+                format: date-time
+              - type: string
+                format: date
       responses:
         "200":
           description: OK
@@ -4426,6 +4464,15 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/EmailSummary" } }
         next_cursor: { type: [string, "null"] }
+        status_counts:
+          type: object
+          description: >-
+            Per-status counts for the status facets, respecting every filter
+            except `status` and `cursor`. Counts are exact up to 10,000;
+            10001 means "10,000 or more". The derived key `in_flight` sums
+            `scheduled`, `queued` and `sending` (capped the same way) and is
+            present only when the sum is positive.
+          additionalProperties: { type: integer }
 
     SendEmailRequest:
       type: object
@@ -5433,6 +5480,13 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+        status_counts:
+          type: object
+          description: >-
+            Per-status counts for the status facets, respecting every filter
+            except `status` and `cursor`. Counts are exact up to 10,000;
+            10001 means "10,000 or more".
+          additionalProperties: { type: integer }
 
     SearchResults:
       type: object
