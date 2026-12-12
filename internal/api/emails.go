@@ -269,6 +269,9 @@ func emailJSON(e store.Email) gin.H {
 	out["sent_at"] = e.SentAt
 	out["provider"] = e.Provider
 	out["provider_message_id"] = e.ProviderMessageID
+	out["last_error"] = e.LastError
+	out["next_attempt_at"] = e.NextAttemptAt
+	out["updated_at"] = e.UpdatedAt
 	out["headers"] = headers
 	out["html"] = e.HTML
 	out["text"] = e.Text
@@ -284,7 +287,33 @@ func emailJSON(e store.Email) gin.H {
 		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
 	}
 	out["attachments"] = atts
-	out["bounce"] = nil
+	recipients := []gin.H{}
+	for _, r := range e.Recipients {
+		recipients = append(recipients, gin.H{"kind": r.Kind, "address": r.Address, "status": r.Status})
+	}
+	out["recipients"] = recipients
+	out["attempts"] = e.Attempts
+	out["idempotency_key"] = e.IdempotencyKey
+	size := int64(0)
+	if e.HTML != nil {
+		size += int64(len(*e.HTML))
+	}
+	if e.Text != nil {
+		size += int64(len(*e.Text))
+	}
+	for _, a := range e.Attachments {
+		size += a.SizeBytes
+	}
+	out["size_bytes"] = size
+	out["api_key_id"] = e.APIKeyID
+	out["api_key_name"] = e.APIKeyName
+	out["body_retention_days"] = e.BodyRetentionDays
+	out["body_present"] = e.BodyPresent
+	var bounce any
+	if e.Bounce != nil {
+		bounce = gin.H{"type": e.Bounce.Type, "smtp_code": e.Bounce.SMTPCode, "diagnostic": e.Bounce.Diagnostic, "suppressed": e.Bounce.Suppressed}
+	}
+	out["bounce"] = bounce
 	return out
 }
 
@@ -383,6 +412,30 @@ func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 	return nil
 }
 
+// sendingKeyID is the api_keys row id behind this request, or "" for a
+// dashboard session (whose synthetic key id is not a key row) — session
+// sends store no API-key identity.
+func sendingKeyID(c *gin.Context) string {
+	if sessionOf(c).ID != "" {
+		return ""
+	}
+	return keyOf(c).ID
+}
+
+// actorUserID is the dashboard user behind this request, or "" for an
+// API-key request. Together with sendingKeyID it snapshots the actor
+// onto acceptance and cancel events at insert time.
+func actorUserID(c *gin.Context) string {
+	if sessionOf(c).ID == "" {
+		return ""
+	}
+	return sessionOf(c).UserID
+}
+
+func actorOf(c *gin.Context) store.EventActor {
+	return store.EventActor{APIKeyID: sendingKeyID(c), UserID: actorUserID(c)}
+}
+
 // queueEmail validates, dedupes and suppresses-filter req, then creates the
 // outbound row. It is the single send path for /v1/emails, template
 // test-sends and /resend/emails. With TemplateID set, the template supplies
@@ -390,7 +443,7 @@ func normalizeEmailRequest(req *sendEmailRequest) *requestError {
 // with Variables; the hash and the idempotency pre-check run on the
 // client's fields before rendering, so a replay never depends on the
 // template still existing.
-func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string, req sendEmailRequest, idemKey string) (store.Email, bool, *requestError) {
+func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string, req sendEmailRequest, idemKey string, actor store.EventActor) (store.Email, bool, *requestError) {
 	if rerr := normalizeEmailRequest(&req); rerr != nil {
 		return store.Email{}, false, rerr
 	}
@@ -409,6 +462,24 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 		}
 		if duplicate {
 			return e, true, nil
+		}
+	}
+	// A registered domain with sending disabled refuses live sends at
+	// acceptance; already-queued mail is caught again at provider handoff
+	// in the worker. Test-mode sends are exempt (sandbox only, never sent),
+	// and unregistered sender domains keep the v0.1 behaviour.
+	if apikey.Mode(mode) != apikey.Test {
+		if addr, err := mail.ParseAddress(req.From); err == nil {
+			if _, domain, ok := strings.Cut(addr.Address, "@"); ok && domain != "" {
+				d, err := h.store.DomainByName(ctx, projectID, domain)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					h.log.ErrorContext(ctx, "read sender domain", "error", err)
+					return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the sender domain. Try again shortly."}
+				}
+				if err == nil && !d.Sending {
+					return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + d.Name + ". Re-enable it in the Domains screen to send from it."}
+				}
+			}
 		}
 	}
 	var templateIDPtr *string
@@ -466,7 +537,7 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 		ProjectID: projectID, Mode: mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
-		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables,
+		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, APIKeyID: actor.APIKeyID, ActorUserID: actor.UserID,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
@@ -490,7 +561,7 @@ func (h *handlers) sendEmail(c *gin.Context) {
 // queueAndRespond runs the shared send path and writes the /v1 response:
 // POST /v1/emails and template test-sends both land here.
 func (h *handlers) queueAndRespond(c *gin.Context, req sendEmailRequest, idemKey string) {
-	e, duplicate, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, req, idemKey)
+	e, duplicate, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, req, idemKey, actorOf(c))
 	if rerr != nil {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
@@ -590,7 +661,7 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		inputs = append(inputs, store.CreateEmailInput{
 			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
-			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:],
+			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:], APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
 		})
 	}
 	if len(inputs) > 0 {
@@ -698,6 +769,22 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 		}
 		filter.To = addresses[0]
 	}
+	if raw, present := c.GetQuery("from"); present {
+		addresses, err := parseAddressList([]string{raw})
+		if err != nil || len(addresses) != 1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "from must be one valid email address.")
+			return filter, false
+		}
+		filter.From = addresses[0]
+	}
+	if raw, present := c.GetQuery("domain"); present {
+		domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " @/\\<>") {
+			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a plain domain name like mail.example.com.")
+			return filter, false
+		}
+		filter.Domain = domain
+	}
 	for _, param := range []string{"after", "before"} {
 		raw, present := c.GetQuery(param)
 		if !present {
@@ -715,6 +802,21 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 		}
 	}
 	return filter, true
+}
+
+// queryMailbox reads one exact-mailbox query filter (from/to) already
+// validated the same way as the email list `to` filter. Absent means ("", true).
+func queryMailbox(c *gin.Context, param string) (string, bool) {
+	raw, present := c.GetQuery(param)
+	if !present {
+		return "", true
+	}
+	addresses, err := parseAddressList([]string{raw})
+	if err != nil || len(addresses) != 1 {
+		fail(c, http.StatusBadRequest, "invalid_filter", param+" must be one valid email address.")
+		return "", false
+	}
+	return addresses[0], true
 }
 
 func (h *handlers) listEmails(c *gin.Context) {
@@ -757,7 +859,7 @@ func (h *handlers) clearSandbox(c *gin.Context) {
 }
 
 func (h *handlers) cancelEmail(c *gin.Context) {
-	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
 		return

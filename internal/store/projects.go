@@ -143,3 +143,28 @@ func (s *Store) CountProjects(ctx context.Context) (int, error) {
 	}
 	return n, nil
 }
+
+// TrackingEnabled reports the project's open/click tracking opt-in. It
+// defaults to false (privacy by default) until an operator enables it.
+func (s *Store) TrackingEnabled(ctx context.Context, projectID string) (bool, error) {
+	var enabled bool
+	err := s.db.QueryRow(ctx, `SELECT tracking_enabled FROM projects WHERE id = $1`, projectID).Scan(&enabled)
+	if err == pgx.ErrNoRows {
+		return false, ErrNotFound
+	}
+	if err != nil {
+		return false, fmt.Errorf("read tracking setting: %w", err)
+	}
+	return enabled, nil
+}
+
+func (s *Store) SetTrackingEnabled(ctx context.Context, projectID string, enabled bool) error {
+	tag, err := s.db.Exec(ctx, `UPDATE projects SET tracking_enabled = $2 WHERE id = $1`, projectID, enabled)
+	if err != nil {
+		return fmt.Errorf("set tracking setting: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

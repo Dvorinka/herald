@@ -32,13 +32,29 @@ type createDomainRequest struct {
 }
 
 // updateDomainRequest is decoded from a raw field probe (see updateDomain):
-// provider_id distinguishes omitted (400), null (clear) and a value.
+// provider_id distinguishes omitted (keep), null (clear) and a value;
+// Sending/Receiving are nil when omitted (keep).
 type updateDomainRequest struct {
-	Clear      bool
-	ProviderID string
+	HasProvider bool
+	Clear       bool
+	ProviderID  string
+	Sending     *bool
+	Receiving   *bool
 }
 
 var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+// dkimSelector is the stored selector only when herald holds the signing
+// key; SES-managed domains store the same default but sign in AWS.
+func dkimSelector(d store.Domain) *string {
+	if d.Provider != nil && strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") {
+		return nil
+	}
+	if strings.TrimSpace(d.DKIMSelector) == "" {
+		return nil
+	}
+	return &d.DKIMSelector
+}
 
 func domainProvider(d store.Domain, instanceProvider string) string {
 	if d.Provider != nil {
@@ -62,6 +78,7 @@ func requiredRecordCount(records []gin.H) int {
 func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
 		"provider": d.Provider, "provider_id": d.ProviderID, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
+		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
 		"checked_at": d.CheckedAt, "created_at": d.CreatedAt}
 }
 
@@ -262,8 +279,9 @@ func (h *handlers) createDomain(c *gin.Context) {
 	c.JSON(http.StatusCreated, h.domainJSON(d, 0))
 }
 
-// decodeUpdateDomain reads provider_id as a raw field so omitted (400),
-// explicit null (clear) and a string value stay distinct.
+// decodeUpdateDomain reads fields raw so omitted (keep), explicit null
+// (clear, provider_id only) and a value stay distinct. At least one of
+// provider_id, sending or receiving must be present.
 func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
 	data, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -275,20 +293,43 @@ func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid domain JSON.")
 		return updateDomainRequest{}, false
 	}
-	field, present := probe["provider_id"]
-	if !present {
-		fail(c, http.StatusBadRequest, "invalid_request", "provider_id is required (null clears the selection).")
+	var req updateDomainRequest
+	if field, present := probe["provider_id"]; present {
+		req.HasProvider = true
+		if string(field) == "null" {
+			req.Clear = true
+		} else {
+			var id string
+			if err := json.Unmarshal(field, &id); err != nil || strings.TrimSpace(id) == "" {
+				fail(c, http.StatusBadRequest, "invalid_provider_id", "provider_id must be a provider id or null.")
+				return updateDomainRequest{}, false
+			}
+			req.ProviderID = strings.TrimSpace(id)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		set  func(*bool)
+	}{
+		{"sending", func(b *bool) { req.Sending = b }},
+		{"receiving", func(b *bool) { req.Receiving = b }},
+	} {
+		field, present := probe[tc.name]
+		if !present {
+			continue
+		}
+		var v bool
+		if err := json.Unmarshal(field, &v); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", tc.name+" must be a boolean.")
+			return updateDomainRequest{}, false
+		}
+		tc.set(&v)
+	}
+	if !req.HasProvider && req.Sending == nil && req.Receiving == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of provider_id, sending or receiving.")
 		return updateDomainRequest{}, false
 	}
-	if string(field) == "null" {
-		return updateDomainRequest{Clear: true}, true
-	}
-	var id string
-	if err := json.Unmarshal(field, &id); err != nil || strings.TrimSpace(id) == "" {
-		fail(c, http.StatusBadRequest, "invalid_provider_id", "provider_id must be a provider id or null.")
-		return updateDomainRequest{}, false
-	}
-	return updateDomainRequest{ProviderID: strings.TrimSpace(id)}, true
+	return req, true
 }
 
 func (h *handlers) updateDomain(c *gin.Context) {
@@ -307,46 +348,67 @@ func (h *handlers) updateDomain(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the domain. Try again shortly.")
 		return
 	}
-	var providerID, providerType, region *string
-	region = d.Region
-	if !req.Clear {
-		p, err := h.store.GetProvider(ctx, projectID, req.ProviderID)
+	updated := d
+	if req.HasProvider {
+		var providerID, providerType, region *string
+		region = d.Region
+		if !req.Clear {
+			p, err := h.store.GetProvider(ctx, projectID, req.ProviderID)
+			if errors.Is(err, store.ErrNotFound) {
+				fail(c, http.StatusBadRequest, "invalid_provider_id", "provider_id does not name a provider in this project.")
+				return
+			}
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+				return
+			}
+			providerID = &p.ID
+			providerType = &p.Type
+			if p.Type == "ses" {
+				region = p.Region
+			}
+		} else if h.outboundProvider != "" {
+			// Clearing the selection falls back to the instance provider.
+			providerType = &h.outboundProvider
+		}
+		var sealed []byte
+		var publicKey *string
+		if (providerType == nil || *providerType != "ses") && d.DKIMPrivateEncrypted == nil {
+			generated, public, err := generateDKIM(h.secretKey)
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")
+				return
+			}
+			sealed = generated
+			publicKey = &public
+		}
+		updated, err = h.store.SetDomainProvider(ctx, projectID, domainID, providerID, providerType, region, sealed, publicKey)
 		if errors.Is(err, store.ErrNotFound) {
-			fail(c, http.StatusBadRequest, "invalid_provider_id", "provider_id does not name a provider in this project.")
+			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 			return
 		}
 		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the domain. Try again shortly.")
 			return
 		}
-		providerID = &p.ID
-		providerType = &p.Type
-		if p.Type == "ses" {
-			region = p.Region
-		}
-	} else if h.outboundProvider != "" {
-		// Clearing the selection falls back to the instance provider.
-		providerType = &h.outboundProvider
 	}
-	var sealed []byte
-	var publicKey *string
-	if (providerType == nil || *providerType != "ses") && d.DKIMPrivateEncrypted == nil {
-		generated, public, err := generateDKIM(h.secretKey)
+	if req.Sending != nil || req.Receiving != nil {
+		sending, receiving := updated.Sending, updated.Receiving
+		if req.Sending != nil {
+			sending = *req.Sending
+		}
+		if req.Receiving != nil {
+			receiving = *req.Receiving
+		}
+		updated, err = h.store.UpdateDomainFlags(ctx, projectID, domainID, sending, receiving)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+			return
+		}
 		if err != nil {
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the domain. Try again shortly.")
 			return
 		}
-		sealed = generated
-		publicKey = &public
-	}
-	updated, err := h.store.SetDomainProvider(ctx, projectID, domainID, providerID, providerType, region, sealed, publicKey)
-	if errors.Is(err, store.ErrNotFound) {
-		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
-		return
-	}
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the domain. Try again shortly.")
-		return
 	}
 	c.JSON(http.StatusOK, h.domainJSON(updated, 0))
 }

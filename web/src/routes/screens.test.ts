@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
+import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { verifyCopy } from "./domains";
-import { canManageMember, retentionBody, retentionInvalid } from "./settings";
+import { canManageMember, rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
@@ -30,8 +31,17 @@ describe("emailJourney", () => {
     const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4k");
     if (!e) throw new Error("pinned email missing");
     const steps = emailJourney(e, acme.events.get(e.id) ?? []);
-    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sent", "Bounced"]);
+    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sending", "Sent", "Bounced"]);
+    expect(steps[2]).toMatchObject({ state: "done", meta: "attempt 1" });
     expect(steps.at(-1)).toMatchObject({ state: "terminal", tincture: "gules", meta: "550 5.1.1, hard" });
+  });
+
+  it("leaves Sending unreached on a scheduled email", () => {
+    const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4l");
+    if (!e) throw new Error("pinned scheduled email missing");
+    const steps = emailJourney(e, acme.events.get(e.id) ?? []);
+    expect(steps.map((s) => s.label)).toEqual(["Scheduled", "Not suppressed", "Sending", "Sent", "Delivered"]);
+    expect(steps[2]).toMatchObject({ state: "pending" });
   });
 });
 
@@ -64,6 +74,16 @@ const domain = (name: string) => {
   if (!d) throw new Error(`${name} missing`);
   return { d, records: acme.records.get(d.id) ?? [] };
 };
+
+describe("contacts seed", () => {
+  it("seeds the pinned contact with properties the table can column", () => {
+    const jordan = acme.contacts.find((c) => c.email_address === "jordan.lee@example.com");
+    if (!jordan) throw new Error("pinned contact missing");
+    expect(propertiesOf(jordan)).toMatchObject({ name: "Jordan Lee", plan: "pro", customer: "cus_8812" });
+    expect(propertyColumns(acme.contacts)).toContain("plan");
+    expect(acme.events.get(jordan.id)?.map((e) => e.type)).toContain("contact.created");
+  });
+});
 
 describe("verifyCopy", () => {
   it("names the one missing record", () => {
@@ -253,6 +273,35 @@ describe("retentionBody", () => {
   });
 });
 
+describe("rateLimitBody", () => {
+  const cur = { slug: "acme-billing", key_per_minute: 120, project_per_minute: null };
+  it("sends a full replace with explicit nulls for empty fields", () => {
+    expect(rateLimitBody("120", "")).toEqual({ key_per_minute: 120, project_per_minute: null });
+    expect(rateLimitBody("", "0")).toEqual({ key_per_minute: null, project_per_minute: 0 });
+    expect(rateLimitBody("600", "3000")).toEqual({ key_per_minute: 600, project_per_minute: 3000 });
+  });
+  it("is null when a field is not a whole non-negative count, and change detection compares both buckets", () => {
+    expect(rateLimitBody("-1", "")).toBeNull();
+    expect(rateLimitBody("1.5", "")).toBeNull();
+    expect(rateLimitBody("abc", "")).toBeNull();
+    expect(rateLimitInvalid("", "")).toBe(false);
+    expect(rateLimitInvalid("", "-1")).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: null })).toBe(false);
+    expect(rateLimitsChanged(cur, { key_per_minute: null, project_per_minute: null })).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: 0 })).toBe(true);
+  });
+});
+
+describe("eventTypeParam", () => {
+  it("keeps an offered facet and drops anything else to all events", () => {
+    expect(eventTypeParam("email.*")).toBe("email.*");
+    expect(eventTypeParam("")).toBe("");
+    expect(eventTypeParam(null)).toBe("");
+    expect(eventTypeParam("inbound.failed")).toBe("");
+    expect(eventTypeParam("bogus")).toBe("");
+  });
+});
+
 describe("canManageMember", () => {
   const me = { id: "usr_me", name: "Me", email: "me@example.com", role: "owner" as const, created_at: "2026-01-01T00:00:00Z" };
   const otherOwner = { ...me, id: "usr_other", role: "owner" as const };
@@ -279,15 +328,5 @@ describe("acceptInviteBody", () => {
   });
   it("adds the trimmed name and password when creating an account", () => {
     expect(acceptInviteBody("tok", "  Sam Ortiz  ", "correct horse battery", false)).toEqual({ token: "tok", name: "Sam Ortiz", password: "correct horse battery" });
-  });
-});
-
-describe("eventTypeParam", () => {
-  it("keeps an offered facet and drops anything else to all events", () => {
-    expect(eventTypeParam("email.*")).toBe("email.*");
-    expect(eventTypeParam("")).toBe("");
-    expect(eventTypeParam(null)).toBe("");
-    expect(eventTypeParam("inbound.failed")).toBe("");
-    expect(eventTypeParam("bogus")).toBe("");
   });
 });
