@@ -3700,14 +3700,14 @@ export interface components {
             /** @description Sender as `email` or `Name <email>`. */
             from: string;
             to: components["schemas"]["ResendAddressList"];
-            subject: string;
+            subject?: string;
             bcc?: components["schemas"]["ResendAddressList"];
             cc?: components["schemas"]["ResendAddressList"];
             /** @description One address or a list; herald stores the joined RFC 5322 header value. */
             reply_to?: components["schemas"]["ResendAddressList"];
             html?: string;
             text?: string;
-            /** @description Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice. */
+            /** @description Resend template input {id, variables} renders the herald template (subject/bodies; omit html/text). Alias without id is 422 unsupported_option. */
             template?: Record<string, never>;
             headers?: components["schemas"]["Headers"];
             /**

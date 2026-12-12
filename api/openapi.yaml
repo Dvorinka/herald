@@ -6197,7 +6197,7 @@ components:
 
     ResendSendEmailRequest:
       type: object
-      required: [from, to, subject]
+      required: [from, to]
       properties:
         from:
           type: string
@@ -6213,7 +6213,7 @@ components:
         text: { type: string }
         template:
           type: object
-          description: Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice.
+          description: Resend template input {id, variables} renders the herald template (subject/bodies; omit html/text). Alias without id is 422 unsupported_option.
         headers: { $ref: "#/components/schemas/Headers" }
         scheduled_at:
           type: string
