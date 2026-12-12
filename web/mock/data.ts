@@ -71,6 +71,7 @@ export interface ProjectStore {
   invites: S["Invite"][];
   inviteTokens: Map<string, string>;
   rateLimits: S["ProjectRateLimits"];
+  record: S["ProjectRecord"];
 }
 
 export const me: S["Me"] = {
@@ -541,6 +542,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   const m: S["Inbound"] = {
     id,
     status: kind === "ok" ? "routed" : "failed",
+    source: "push",
     from,
     to: [to],
     cc: [],
@@ -553,11 +555,11 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
-    source: "push",
     pusher_api_key_id: "key_7Hq2mPx4K9",
     pusher_api_key_name: "Billing app",
     pusher_ip: "192.0.2.24",
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
+    verdicts: { spam: "none", virus: "none" },
     parts,
     text: "Hi Acme team,\n\nI think INV-2026-0139 was charged twice. Could you check?\n\nThanks,\nMorgan\n",
     html: kind === "broken" ? "" : "<div>Hi Acme team,</div><div>I think INV-2026-0139 was charged twice. Could you check?</div>",
@@ -606,6 +608,7 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
     in_reply_to: header("in-reply-to"),
     sha256: createHash("sha256").update(raw).digest("hex"),
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
+    verdicts: { spam: "none", virus: "none" },
     parts: [{ path: "", content_type: "text/plain", size_bytes: Buffer.byteLength(raw), depth: 0, filename: null, error: null }],
     text: raw.split(/\r\n\r\n|\n\n/).slice(1).join("\n\n"),
     html: "",
@@ -1214,6 +1217,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     invites: [],
     inviteTokens: new Map(),
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
+    record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, brand_color: null, brand_name: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
     topics: [],
     segments: [],
@@ -1689,6 +1693,7 @@ function seedAcme(): ProjectStore {
   seedTemplates(s);
   seedApiKeys(s);
   seedAudience(s);
+  s.record.default_provider_id = SES_PROVIDER_ID;
   return s;
 }
 
@@ -1727,6 +1732,9 @@ export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
   id: s.project.id,
   slug: s.project.slug,
   name: s.project.name,
+  default_provider_id: s.record.default_provider_id ?? null,
+  brand_color: s.record.brand_color ?? null,
+  brand_name: s.record.brand_name ?? null,
   created_at: s.created_at,
 });
 

@@ -419,7 +419,7 @@ export interface paths {
         };
         /**
          * Grouped substring search across this project's mail and address book
-         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row; id-prefix jumps (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation because the detail reads already resolve them in one hop.
+         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row. When `q` looks like a herald id or a prefix of one (`em_`, `in_`, `sup_` or `dom_` plus at least one id-body character), rows whose id starts with `q` lead their group (id-prefix detection), ahead of plain substring hits; the body is matched case-insensitively.
          */
         get: operations["searchProject"];
         put?: never;
@@ -439,7 +439,7 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`, `after` and `before` are exact filters; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`, `after` and `before` are exact filters, except `status=in_flight`, which groups `scheduled`, `queued` and `sending`; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
          */
         get: operations["listEmails"];
         put?: never;
@@ -572,6 +572,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One event by id
+         * @description The event row itself, for deep links (the dashboard Event log inspector opens by id). An event id unknown to this project answers `404 not_found`.
+         */
+        get: operations["getEvent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound-sources": {
         parameters: {
             query?: never;
@@ -678,23 +698,6 @@ export interface paths {
          * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
          */
         post: operations["pushToInboundSource"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/events/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One event by id, for deep links to a row older than the loaded list page */
-        get: operations["getEvent"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1833,7 +1836,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain (Resend shape)
-         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`, and `capabilities.receiving` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). `capabilities.sending` and `capabilities.receiving` are honored onto herald's stored domain switches (omitted fields default to `enabled`; both `disabled` is `400 invalid_request`). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
          */
         post: operations["resendCreateDomain"];
         delete?: never;
@@ -1851,7 +1854,7 @@ export interface paths {
         };
         /**
          * Retrieve one domain with its DNS records (Resend shape)
-         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities.receiving` is always `disabled` in v0.2.
+         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities` reflects the domain's stored sending/receiving switches.
          */
         get: operations["resendGetDomain"];
         put?: never;
@@ -2113,7 +2116,7 @@ export interface paths {
         head?: never;
         /**
          * Update a project
-         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. At least one of `name` or `default_provider_id` must be present.
+         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. It also sets the hosted-page branding (v0.3): `brand_color` is a `#rrggbb` accent color and `brand_name` the sender display name shown on the preference center and unsubscribe pages; explicit `null` clears either one. At least one of `name`, `default_provider_id`, `brand_color` or `brand_name` must be present.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -2314,6 +2317,10 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+            /** @description Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the project's hosted pages in place of the generic sender wording */
+            brand_name?: string | null;
             /**
              * Format: date-time
              * @description When the project was created.
@@ -2430,6 +2437,25 @@ export interface components {
          * @enum {string}
          */
         Mode: "live" | "test";
+        BulkReprocessInboundRequest: {
+            status?: components["schemas"]["InboundStatus"];
+            /**
+             * @description Maximum messages to reprocess in this call, oldest first.
+             * @default 100
+             */
+            limit: number;
+            /** @description Resume strictly past this message id (the previous `next_after`). Unknown or foreign ids answer 400 `invalid_cursor`. */
+            after?: string;
+        };
+        BulkReprocessInboundResponse: {
+            reprocessed: components["schemas"]["InboundSummary"][];
+            /** @description Messages skipped because retention swept their raw body. */
+            skipped_raw_expired: number;
+            /** @description Messages whose reparse failed; the sweep continued past them. */
+            failed: number;
+            /** @description Pass as `after` on the next call to continue the sweep; null when no eligible messages remain past this page. */
+            next_after: string | null;
+        };
         /** @enum {string} */
         EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test";
         EmailSummary: {
@@ -2527,6 +2553,10 @@ export interface components {
         EmailList: {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         /** @description `subject` is required unless `template_id` names a template whose subject is used. With `template_id`, `html` and `text` must be omitted (the template provides them, rendered with `variables`); a `subject` given alongside `template_id` is itself rendered with `variables` and overrides the template subject. `variables` without `template_id` is a `400 invalid_request`. */
         SendEmailRequest: {
@@ -3066,6 +3096,10 @@ export interface components {
             name: string;
             /** @description The project's default provider row */
             default_provider_id?: string | null;
+            /** @description Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the project's hosted pages in place of the generic sender wording */
+            brand_name?: string | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -3086,6 +3120,10 @@ export interface components {
             name?: string;
             /** @description Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged. */
             default_provider_id?: string | null;
+            /** @description Accent color (`#rrggbb`) for the hosted preference center and unsubscribe pages, or null to clear it back to the default styling. Omit to leave unchanged. A value that is not a six-digit hex color is `400 invalid_request`. */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the hosted pages in place of the generic sender wording, or null to clear it. An empty string also clears it. Omit to leave unchanged. */
+            brand_name?: string | null;
         };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
@@ -3118,6 +3156,8 @@ export interface components {
         InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed";
         /** @enum {string} */
         AuthResult: "pass" | "fail" | "softfail" | "none";
+        /** @enum {string} */
+        Verdict: "pass" | "fail" | "none";
         InboundSummary: {
             /** @example in_01JE6Y0B2K */
             id: string;
@@ -3187,6 +3227,11 @@ export interface components {
                 dkim: components["schemas"]["AuthResult"];
                 dmarc: components["schemas"]["AuthResult"];
             };
+            /** @description Spam/virus verdicts surfaced from the delivering source's own headers (SES `X-SES-Spam-Verdict`/`X-SES-Virus-Verdict`, else `X-Spam-Status`), derived at read time from the stored raw message. `none` when the source sent no verdict header or the raw body was swept. Herald does not scan mail itself; these are the source's verdicts, passed through. */
+            verdicts: {
+                spam: components["schemas"]["Verdict"];
+                virus: components["schemas"]["Verdict"];
+            };
             parts: components["schemas"]["MimePart"][];
             /** @description First text/plain leaf body, transfer-decoded, derived from the stored raw message at read time. Empty when the message has no such part, the part is over 2 MiB, or the sweeper has nulled the raw body (`raw_present` false). */
             text: string;
@@ -3209,23 +3254,16 @@ export interface components {
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         SearchResults: {
             emails: components["schemas"]["EmailSummary"][];
             inbound: components["schemas"]["InboundSummary"][];
             suppressions: components["schemas"]["Suppression"][];
             domains: components["schemas"]["Domain"][];
-        };
-        BulkReprocessInboundRequest: {
-            /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
-            status?: components["schemas"]["InboundStatus"];
-        };
-        BulkReprocessInboundResponse: {
-            /** @description Messages in this project matching the filter when the call started */
-            matched: number;
-            /** @description Messages reparsed by this call (at most 100 */
-            reprocessed: number;
-            results: components["schemas"]["InboundSummary"][];
         };
         InboundAddress: {
             /** @example in_a_01JE6Y0B2K */
@@ -3641,7 +3679,7 @@ export interface components {
             /** @enum {string} */
             sending: "enabled" | "disabled";
             /**
-             * @description Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+             * @description Mirrors the domain's stored receiving switch.
              * @enum {string}
              */
             receiving: "enabled" | "disabled";
@@ -4915,7 +4953,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
-                status?: components["schemas"]["EmailStatus"];
+                /** @description Exact email status, or `in_flight` for the group `scheduled` + `queued` + `sending`. */
+                status?: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test" | "in_flight";
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. */
                 tag?: string;
                 /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */
@@ -4930,6 +4969,12 @@ export interface operations {
                 before?: string;
                 /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
+                /** @description Exact provider recorded when the message was handed off (for example `ses` or `smtp`), case-insensitive. Queued and scheduled emails have no provider yet and do not match. */
+                provider?: string;
+                /** @description Case-insensitive substring match on the subject. */
+                subject?: string;
+                /** @description Exact email id. */
+                id?: string;
                 /** @description `live` (the default when omitted) lists only email sent with live keys. `test` lists the sandbox: email accepted with a test-mode key (`hk_test_...`), recorded and evented but never delivered. */
                 mode?: components["schemas"]["Mode"];
             };
@@ -5213,6 +5258,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listInboundSources: {
         parameters: {
             query?: never;
@@ -5429,32 +5500,6 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    getEvent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Event"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
     listInbound: {
         parameters: {
             query?: {
@@ -5471,6 +5516,12 @@ export interface operations {
                 domain?: string;
                 /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
                 to?: string;
+                /** @description Case-insensitive substring match on the parsed subject. */
+                subject?: string;
+                /** @description Only messages received at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                after?: string;
+                /** @description Only messages received before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                before?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

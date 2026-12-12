@@ -17,21 +17,34 @@ type Project struct {
 	Slug              string
 	Name              string
 	DefaultProviderID *string
+	BrandColor        *string
+	BrandName         *string
 	CreatedAt         time.Time
 }
 
-const projectColumns = `id, slug, name, default_provider_id, created_at`
+const projectColumns = `id, slug, name, default_provider_id, brand_color, brand_name, created_at`
 
 func scanProject(row pgx.Row) (Project, error) {
 	var p Project
-	err := row.Scan(&p.ID, &p.Slug, &p.Name, &p.DefaultProviderID, &p.CreatedAt)
+	err := row.Scan(&p.ID, &p.Slug, &p.Name, &p.DefaultProviderID, &p.BrandColor, &p.BrandName, &p.CreatedAt)
 	return p, err
 }
 
 func (s *Store) ProjectBySlug(ctx context.Context, slug string) (Project, error) {
-	var p Project
-	err := s.db.QueryRow(ctx, `SELECT id, slug, name, created_at FROM projects WHERE slug = $1`, slug).
-		Scan(&p.ID, &p.Slug, &p.Name, &p.CreatedAt)
+	p, err := scanProject(s.db.QueryRow(ctx, `SELECT `+projectColumns+` FROM projects WHERE slug = $1`, slug))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Project{}, ErrNotFound
+	}
+	if err != nil {
+		return Project{}, fmt.Errorf("read project: %w", err)
+	}
+	return p, nil
+}
+
+// ProjectByID loads one project by its row id. The hosted preference pages
+// resolve branding through it: their signed tokens carry the project id.
+func (s *Store) ProjectByID(ctx context.Context, projectID string) (Project, error) {
+	p, err := scanProject(s.db.QueryRow(ctx, `SELECT `+projectColumns+` FROM projects WHERE id = $1`, projectID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Project{}, ErrNotFound
 	}
@@ -98,10 +111,10 @@ func (s *Store) GetProject(ctx context.Context, slug string) (Project, error) {
 // UpdateProject writes the merged row; the handler merges partial input
 // onto the current project first, so omitted fields keep their values and
 // a nil defaultProviderID clears the project default.
-func (s *Store) UpdateProject(ctx context.Context, slug, name string, defaultProviderID *string) (Project, error) {
+func (s *Store) UpdateProject(ctx context.Context, slug, name string, defaultProviderID, brandColor, brandName *string) (Project, error) {
 	p, err := scanProject(s.db.QueryRow(ctx, `
-		UPDATE projects SET name = $2, default_provider_id = $3 WHERE slug = $1
-		RETURNING `+projectColumns, slug, name, defaultProviderID))
+		UPDATE projects SET name = $2, default_provider_id = $3, brand_color = $4, brand_name = $5 WHERE slug = $1
+		RETURNING `+projectColumns, slug, name, defaultProviderID, brandColor, brandName))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Project{}, ErrNotFound
 	}

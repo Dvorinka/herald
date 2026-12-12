@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, bulkReprocess, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -857,6 +857,7 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
   return myPreferences;
 }
 
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
@@ -1175,19 +1176,25 @@ const routes: Route[] = [
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
     const fromFilter = mailboxFilter(url, "from");
     const domain = domainFilter(url);
+    const provider = url.searchParams.get("provider");
+    if (provider !== null && (provider.trim() === "" || /\s/.test(provider) || provider.length > 100)) throw new HttpError(400, "invalid_filter", "provider must be one provider name like ses.");
+    const subjectQ = (url.searchParams.get("subject") ?? "").toLowerCase();
+    const idFilter = url.searchParams.get("id");
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
     const modeParam = url.searchParams.get("mode");
     if (modeParam !== null && modeParam !== "live" && modeParam !== "test") throw new HttpError(400, "invalid_filter", "mode must be live or test.");
     const mode = modeParam ?? "live";
-    const list = s.emails
+    const matched = s.emails
       .map((e) => settle(s, e))
       .filter((e) => e.mode === mode)
-      .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
       .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
       .filter((e) => !domain || domainOf(e.from) === domain)
+      .filter((e) => !provider || (e.provider ?? "").toLowerCase() === provider.toLowerCase())
+      .filter((e) => !subjectQ || e.subject.toLowerCase().includes(subjectQ))
+      .filter((e) => !idFilter || e.id === idFilter)
       .filter((e) => {
         const created = new Date(e.created_at).getTime();
         return (after === null || created >= after) && (before === null || created < before);
@@ -1197,8 +1204,12 @@ const routes: Route[] = [
         const extra = s.extraRecipients.get(e.id);
         return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
+    const statusCounts: Record<string, number> = {};
+    for (const e of matched) statusCounts[e.status] = Math.min((statusCounts[e.status] ?? 0) + 1, 10001);
+    const list = matched
+      .filter((e) => !status || e.status === status)
       .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
-    return [200, page(list, url)];
+    return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
     const s = storeFor(req);
@@ -1271,6 +1282,10 @@ const routes: Route[] = [
     all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     return [200, page(all, url)];
   }],
+  ["GET", /^\/v1\/events\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find([...s.events.values()].flat(), id, "event")];
+  }],
   ["GET", /^\/v1\/events\/([\w-]+)\/deliveries$/, ([, id = ""], req, url) => {
     const s = storeFor(req);
     find([...s.events.values()].flat(), id, "event");
@@ -1291,6 +1306,60 @@ const routes: Route[] = [
     if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
     s.retention = next;
     return [200, s.retention];
+  }],
+  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], _req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, s.record];
+  }],
+  ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const name = field(body, "name");
+    const hasDefault = "default_provider_id" in body;
+    const hasBrandColor = "brand_color" in body;
+    const hasBrandName = "brand_name" in body;
+    if (name === undefined && !hasDefault && !hasBrandColor && !hasBrandName) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id and/or brand_color and/or brand_name.");
+    if (name !== undefined && (typeof name !== "string" || name.trim() === "" || [...name].length > 120)) {
+      throw new HttpError(400, "invalid_request", "name must be a non-empty string of at most 120 characters.");
+    }
+    let nextDefault: string | null | undefined;
+    if (hasDefault) {
+      const v = field(body, "default_provider_id");
+      if (v === null) nextDefault = null;
+      else if (typeof v === "string" && v.trim() !== "" && s.providers.some((p) => p.id === v.trim())) nextDefault = v.trim();
+      else throw new HttpError(400, "invalid_provider_id", "default_provider_id does not name a provider in this project.");
+    }
+    let nextBrandColor: string | null | undefined;
+    if (hasBrandColor) {
+      const v = field(body, "brand_color");
+      if (v === null) nextBrandColor = null;
+      else if (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) nextBrandColor = v;
+      else throw new HttpError(400, "invalid_request", "brand_color must be a #rrggbb hex color or null.");
+    }
+    let nextBrandName: string | null | undefined;
+    if (hasBrandName) {
+      const v = field(body, "brand_name");
+      if (v === null) nextBrandName = null;
+      else if (typeof v === "string" && [...v].length <= 120) nextBrandName = v.trim() === "" ? null : v.trim();
+      else throw new HttpError(400, "invalid_request", "brand_name must be a string of at most 120 characters or null.");
+    }
+    if (typeof name === "string") {
+      s.record.name = name.trim();
+      s.project.name = name.trim();
+    }
+    if (nextDefault !== undefined) s.record.default_provider_id = nextDefault;
+    if (nextBrandColor !== undefined) {
+      s.record.brand_color = nextBrandColor;
+      s.project.brand_color = nextBrandColor;
+    }
+    if (nextBrandName !== undefined) {
+      s.record.brand_name = nextBrandName;
+      s.project.brand_name = nextBrandName;
+    }
+    return [200, s.record];
   }],
   ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
   ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
@@ -1468,7 +1537,18 @@ const routes: Route[] = [
       .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],
-  ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
+  ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => {
+    const m = find(storeFor(req).inbound, id, "inbound message");
+    const header = (name: string) => m.headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+    const verdict = (v: string) => (v.toUpperCase() === "PASS" ? "pass" : v.toUpperCase() === "FAIL" ? "fail" : "none");
+    let spam = verdict(header("x-ses-spam-verdict"));
+    if (spam === "none") {
+      const status = header("x-spam-status").toLowerCase();
+      if (status.startsWith("yes")) spam = "fail";
+      else if (status.startsWith("no")) spam = "pass";
+    }
+    return [200, { ...m, verdicts: { spam, virus: verdict(header("x-ses-virus-verdict")) } }];
+  }],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const m = find(s.inbound, id, "inbound message");
@@ -1485,16 +1565,27 @@ const routes: Route[] = [
   }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
-    const body = await readJson(req);
+    const body = await readJson(req).catch(() => ({}));
     const rawStatus = isObj(body) ? field(body, "status") : undefined;
-    const status = typeof rawStatus === "string" && rawStatus !== "" ? rawStatus : "failed";
-    if (!["received", "parsed", "duplicate", "routed", "failed"].includes(status)) {
-      throw new HttpError(400, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.");
+    const status = typeof rawStatus === "string" ? rawStatus : undefined;
+    const rawLimit = isObj(body) ? field(body, "limit") : undefined;
+    const limit = typeof rawLimit === "number" ? rawLimit : 100;
+    const rawAfter = isObj(body) ? field(body, "after") : undefined;
+    const after = typeof rawAfter === "string" ? rawAfter : undefined;
+    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
+    if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That cursor is unknown or belongs to another project.");
+    const matching = s.inbound.filter((m) => (status === undefined || m.status === status) && (after === undefined || m.id > after));
+    const eligible = matching.slice(0, limit);
+    const next_after = matching.length > limit ? eligible[eligible.length - 1]?.id ?? null : null;
+    const reprocessed: S["InboundSummary"][] = [];
+    let skipped_raw_expired = 0;
+    for (const m of eligible) {
+      if (m.raw_present === false) { skipped_raw_expired++; continue; }
+      const out = reprocess(s, m);
+      reprocessed.push({ id: out.id, status: out.status, source: out.source, from: out.from, to: out.to, cc: out.cc, recipients: out.recipients, subject: out.subject, date: out.date, size_bytes: out.size_bytes, received_at: out.received_at });
     }
-    // SAFETY: status was checked against the InboundStatus enum values above.
-    const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
-    const summaries = results.map((m) => ({ id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
-    return [202, { matched, reprocessed: summaries.length, results: summaries }];
+    return [202, { reprocessed, skipped_raw_expired, failed: 0, next_after } satisfies S["BulkReprocessInboundResponse"]];
 
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
@@ -1969,6 +2060,44 @@ const routes: Route[] = [
     return [200, { created, existing, invalid } satisfies S["ContactImportResult"]];
   }],
   ["GET", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).contacts, id, "contact")]],
+  // Mirrors the Go merge in internal/store/timeline.go: the contact's own
+  // events plus every email sent to its address (any recipient kind),
+  // newest first by (occurred_at, id); the cursor is the previous page's
+  // last "<unixnano>|<id>" pair.
+  ["GET", /^\/v1\/contacts\/([\w-]+)\/timeline$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    const contact = find(s.contacts, id, "contact");
+    const items: S["TimelineItem"][] = [
+      ...(s.events.get(contact.id) ?? []).map((ev): S["TimelineItem"] => ({ kind: "event", id: ev.id, occurred_at: ev.created_at, type: ev.type, data: {} })),
+      ...s.emails
+        .map((e) => settle(s, e))
+        .filter((e) => {
+          const extra = s.extraRecipients.get(e.id);
+          const addresses = [...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...(e.recipients ?? []).map((r) => r.address)];
+          return addresses.some((a) => a.toLowerCase() === contact.email_address.toLowerCase());
+        })
+        .map((e): S["TimelineItem"] => ({ kind: "email", id: e.id, occurred_at: e.created_at, sender: e.from, subject: e.subject, status: e.status })),
+    ];
+    items.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id.localeCompare(a.id));
+    const rawLimit = Number(url.searchParams.get("limit") ?? 50);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 50));
+    let rest = items;
+    const cursor = url.searchParams.get("cursor");
+    if (cursor) {
+      const sep = cursor.indexOf("|");
+      const tsText = sep >= 0 ? cursor.slice(0, sep) : "";
+      const cursorId = sep >= 0 ? cursor.slice(sep + 1) : "";
+      if (!/^-?\d+$/.test(tsText) || cursorId === "") throw new HttpError(400, "invalid_cursor", "That cursor is not a timeline cursor for this list.");
+      const at = Math.round(Number(tsText) / 1e6);
+      rest = items.filter((i) => {
+        const t = Date.parse(i.occurred_at);
+        return t < at || (t === at && i.id < cursorId);
+      });
+    }
+    const data = rest.slice(0, limit);
+    const last = data.at(-1);
+    return [200, { data, next_cursor: rest.length > limit && last ? `${BigInt(Date.parse(last.occurred_at)) * 1_000_000n}|${last.id}` : null } satisfies S["TimelinePage"]];
+  }],
   ["PATCH", /^\/v1\/contacts\/([\w-]+)$/, async ([, id = ""], req) => {
     const s = storeFor(req);
     const c = find(s.contacts, id, "contact");
@@ -2421,8 +2550,38 @@ const routes: Route[] = [
     const body = await readJson(req);
     if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
     const name = field(body, "name");
-    if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name is required.");
-    s.project.name = name.trim();
+    const hasBrandColor = "brand_color" in body;
+    const hasBrandName = "brand_name" in body;
+    if (name === undefined && !hasBrandColor && !hasBrandName) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id and/or brand_color and/or brand_name.");
+    if (name !== undefined && (typeof name !== "string" || name.trim() === "" || [...name].length > 120)) {
+      throw new HttpError(400, "invalid_request", "name must be a non-empty string of at most 120 characters.");
+    }
+    let nextBrandColor: string | null | undefined;
+    if (hasBrandColor) {
+      const v = field(body, "brand_color");
+      if (v === null) nextBrandColor = null;
+      else if (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) nextBrandColor = v;
+      else throw new HttpError(400, "invalid_request", "brand_color must be a #rrggbb hex color or null.");
+    }
+    let nextBrandName: string | null | undefined;
+    if (hasBrandName) {
+      const v = field(body, "brand_name");
+      if (v === null) nextBrandName = null;
+      else if (typeof v === "string" && [...v].length <= 120) nextBrandName = v.trim() === "" ? null : v.trim();
+      else throw new HttpError(400, "invalid_request", "brand_name must be a string of at most 120 characters or null.");
+    }
+    if (typeof name === "string") {
+      s.project.name = name.trim();
+      s.record.name = name.trim();
+    }
+    if (nextBrandColor !== undefined) {
+      s.record.brand_color = nextBrandColor;
+      s.project.brand_color = nextBrandColor;
+    }
+    if (nextBrandName !== undefined) {
+      s.record.brand_name = nextBrandName;
+      s.project.brand_name = nextBrandName;
+    }
     const mine = me.projects.find((p) => p.slug === slug);
     if (mine) mine.name = s.project.name;
     return [200, projectRecord(s)];

@@ -403,6 +403,20 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
+// InboundFilter carries the exact inbound-list filters plus the free-text q.
+type InboundFilter struct {
+	Status  string
+	From    string
+	To      string
+	Domain  string
+	Subject string
+	Q       string
+	After   *time.Time
+	Before  *time.Time
+	Cursor  string
+	Limit   int
+}
+
 // ListInboundForReprocess returns up to limit oldest messages with the given
 // status plus the total number matching the filter in this project, so a
 // capped bulk reprocess can report how much is left for the next call.
@@ -436,45 +450,58 @@ func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status s
 // the real address (the same rule as the email list's senderMailbox).
 const inboundMailbox = `coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)`
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to, domain, cursor string, limit int) ([]InboundMessage, string, error) {
+func (s *Store) ListInbound(ctx context.Context, projectID string, filter InboundFilter) ([]InboundMessage, string, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
-	if status != "" {
-		args = append(args, status)
+	if filter.Status != "" {
+		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
-	if q != "" {
-		args = append(args, likeContains(q))
+	if filter.Q != "" {
+		args = append(args, likeContains(filter.Q))
 		n := len(args)
 		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
 			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
 			n, n, n, n, n, n, n)
 	}
-	if from != "" {
-		args = append(args, from)
+	if filter.Subject != "" {
+		args = append(args, "%"+filter.Subject+"%")
+		where += fmt.Sprintf(" AND subject ILIKE $%d", len(args))
+	}
+	if filter.After != nil {
+		args = append(args, *filter.After)
+		where += fmt.Sprintf(" AND received_at >= $%d", len(args))
+	}
+	if filter.Before != nil {
+		args = append(args, *filter.Before)
+		where += fmt.Sprintf(" AND received_at < $%d", len(args))
+	}
+	if filter.From != "" {
+		args = append(args, filter.From)
 		where += fmt.Sprintf(" AND lower(%s) = lower($%d::text)", inboundMailbox, len(args))
 	}
-	if to != "" {
-		args = append(args, to)
+	if filter.To != "" {
+		args = append(args, filter.To)
 		n := len(args)
 		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
 	}
-	if domain != "" {
-		args = append(args, domain)
+	if filter.Domain != "" {
+		args = append(args, filter.Domain)
 		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", inboundMailbox, len(args))
 	}
-	if cursor != "" {
+	if filter.Cursor != "" {
 		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {
 			return nil, "", err
 		}
 		if !exists {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
+		args = append(args, filter.Cursor)
 		where += fmt.Sprintf(" AND id < $%d", len(args))
 	}
 	args = append(args, limit+1)
@@ -503,10 +530,66 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to,
 	return out, next, nil
 }
 
+// CountInboundByStatus totals inbound messages per status under the same
+// filters as ListInbound except status itself, so facet counts stay stable
+// while the status facet is toggled. Counts cap at StatusCountCap.
+func (s *Store) CountInboundByStatus(ctx context.Context, projectID string, filter InboundFilter) (map[string]int, error) {
+	args := []any{projectID}
+	where := "project_id = $1"
+	if filter.Q != "" {
+		args = append(args, likeContains(filter.Q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
+			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
+			n, n, n, n, n, n, n)
+	}
+	if filter.Subject != "" {
+		args = append(args, "%"+filter.Subject+"%")
+		where += fmt.Sprintf(" AND subject ILIKE $%d", len(args))
+	}
+	if filter.After != nil {
+		args = append(args, *filter.After)
+		where += fmt.Sprintf(" AND received_at >= $%d", len(args))
+	}
+	if filter.Before != nil {
+		args = append(args, *filter.Before)
+		where += fmt.Sprintf(" AND received_at < $%d", len(args))
+	}
+	if filter.From != "" {
+		args = append(args, filter.From)
+		where += fmt.Sprintf(" AND lower(%s) = lower($%d::text)", inboundMailbox, len(args))
+	}
+	if filter.To != "" {
+		args = append(args, filter.To)
+		n := len(args)
+		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
+	}
+	if filter.Domain != "" {
+		args = append(args, filter.Domain)
+		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", inboundMailbox, len(args))
+	}
+	rows, err := s.db.Query(ctx, fmt.Sprintf(
+		`SELECT status, LEAST(COUNT(*), %d) FROM inbound_messages WHERE %s GROUP BY status`, StatusCountCap, where), args...)
+	if err != nil {
+		return nil, fmt.Errorf("count inbound by status: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return nil, fmt.Errorf("scan inbound status count: %w", err)
+		}
+		out[status] = count
+	}
+	return out, rows.Err()
+}
+
 // ListInboundOldest returns up to limit messages in the given status,
 // oldest first, for bulk reprocessing sweeps.
-func (s *Store) ListInboundOldest(ctx context.Context, projectID, status string, limit int) ([]InboundMessage, error) {
-	if limit <= 0 || limit > 100 {
+func (s *Store) ListInboundOldest(ctx context.Context, projectID, status, after string, limit int) ([]InboundMessage, error) {
+	if limit <= 0 || limit > 101 {
 		limit = 100
 	}
 	args := []any{projectID}
@@ -514,6 +597,17 @@ func (s *Store) ListInboundOldest(ctx context.Context, projectID, status string,
 	if status != "" {
 		args = append(args, status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if after != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, after).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, ErrInvalidCursor
+		}
+		args = append(args, after)
+		where += fmt.Sprintf(" AND id > $%d", len(args))
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages WHERE `+where+`

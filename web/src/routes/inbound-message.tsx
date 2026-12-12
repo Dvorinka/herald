@@ -157,6 +157,12 @@ function Headers({ m }: { m: Msg }) {
                 {k.toUpperCase()}
               </span>
             ))}
+            {(["spam", "virus"] as const).map((k) => (
+              <span key={k} className={`pill t-${statusOf(m.verdicts[k]).tincture}`} title={`${k.toUpperCase()} verdict ${m.verdicts[k]}`}>
+                <Mark status={m.verdicts[k]} label="" />
+                {k.toUpperCase()}
+              </span>
+            ))}
           </span>
         </dd>
       </dl>

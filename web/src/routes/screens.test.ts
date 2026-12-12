@@ -22,6 +22,7 @@ import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
+import { contactTimelineRow } from "./contacts";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -82,6 +83,51 @@ describe("contacts seed", () => {
     expect(propertiesOf(jordan)).toMatchObject({ name: "Jordan Lee", plan: "pro", customer: "cus_8812" });
     expect(propertyColumns(acme.contacts)).toContain("plan");
     expect(acme.events.get(jordan.id)?.map((e) => e.type)).toContain("contact.created");
+  });
+});
+
+describe("contactTimelineRow", () => {
+  it("reads a contact event by its label, type and mark", () => {
+    expect(contactTimelineRow({ kind: "event", id: "ev_1", occurred_at: "2026-12-01T10:00:00Z", type: "contact.created", data: {} })).toEqual({
+      summary: "Contact created",
+      meta: "contact.created",
+      mark: "found",
+      detail: null,
+    });
+    expect(contactTimelineRow({ kind: "event", id: "ev_2", occurred_at: "2026-12-01T10:00:00Z", type: "contact.unsubscribed" }).summary).toBe("Unsubscribed");
+  });
+
+  it("reads an email by subject, status label and sender", () => {
+    expect(
+      contactTimelineRow({
+        kind: "email",
+        id: "em_1",
+        occurred_at: "2026-12-01T10:00:00Z",
+        sender: "Acme <billing@mail.acme.test>",
+        subject: "Your invoice is ready",
+        status: "bounced",
+      }),
+    ).toEqual({
+      summary: "Your invoice is ready",
+      meta: "Bounced",
+      mark: "bounced",
+      detail: "Acme <billing@mail.acme.test>",
+    });
+  });
+
+  it("falls back for an unknown app event and for subject-less mail", () => {
+    expect(contactTimelineRow({ kind: "event", id: "ev_3", occurred_at: "2026-12-01T10:00:00Z", type: "user.signed_up" })).toEqual({
+      summary: "user.signed_up",
+      meta: "user.signed_up",
+      mark: "none",
+      detail: null,
+    });
+    expect(contactTimelineRow({ kind: "email", id: "em_2", occurred_at: "2026-12-01T10:00:00Z" })).toEqual({
+      summary: "(no subject)",
+      meta: "",
+      mark: "none",
+      detail: null,
+    });
   });
 });
 
@@ -228,6 +274,32 @@ describe("projects", () => {
     expect(confirmMatches("temp company", "Temp Company")).toBe(false);
     expect(confirmMatches("Temp Company ", "Temp Company")).toBe(false);
     expect(confirmMatches("", "Temp Company")).toBe(false);
+  });
+});
+
+describe("providers", () => {
+  const ses = acme.providers.find((p) => p.type === "ses");
+  const smtp = acme.providers.find((p) => p.type === "smtp");
+
+  it("summarizes routing as the SES region or host:port (security)", () => {
+    if (!ses || !smtp) throw new Error("pinned providers missing");
+    expect(routingSummary(ses)).toBe("eu-west-1");
+    expect(routingSummary(smtp)).toBe("relay.example.net:587 (starttls)");
+  });
+
+  it("builds an smtp create body, omitting empty optional credentials", () => {
+    const body = createProviderBody({ ...emptyProviderForm, name: " Relay ", type: "smtp", host: " relay2.example.net ", port: "2525", security: "tls" });
+    expect(body).toMatchObject({ name: "Relay", type: "smtp", host: "relay2.example.net", port: 2525, security: "tls" });
+    expect(body).not.toHaveProperty("username");
+    expect(body).not.toHaveProperty("password");
+    expect(body).not.toHaveProperty("helo");
+  });
+
+  it("builds partial updates: changed fields only, blank credentials keep the stored ones", () => {
+    if (!smtp) throw new Error("pinned smtp provider missing");
+    const form = { ...emptyProviderForm, name: smtp.name, type: "smtp" as const, host: "new-relay.example.net", port: "587", security: smtp.security ?? "starttls" };
+    expect(updateProviderBody(smtp, form)).toEqual({ host: "new-relay.example.net" });
+    expect(updateProviderBody(smtp, { ...form, host: smtp.host ?? "" })).toEqual({});
   });
 });
 
