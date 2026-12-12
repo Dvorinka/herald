@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/bounce"
+	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -35,13 +37,15 @@ type Service struct {
 	store         *store.Store
 	log           *slog.Logger
 	softThreshold int
+	secretKey     secret.Key
+	bounceDomain  string
 }
 
-func NewService(st *store.Store, log *slog.Logger, softThreshold int) *Service {
+func NewService(st *store.Store, log *slog.Logger, softThreshold int, secretKey secret.Key, bounceDomain string) *Service {
 	if softThreshold <= 0 {
 		softThreshold = 3
 	}
-	return &Service{store: st, log: log, softThreshold: softThreshold}
+	return &Service{store: st, log: log, softThreshold: softThreshold, secretKey: secretKey, bounceDomain: bounceDomain}
 }
 
 func (s *Service) findEmail(ctx context.Context, ev Event) (store.Email, error) {
@@ -79,17 +83,17 @@ func (s *Service) suppress(ctx context.Context, projectID, typ, address, reason 
 	}
 }
 
-// Apply records one delivery event on the matched email and enforces the
-// §4.7 suppression rules. Reports for mail herald never sent are ignored.
-func (s *Service) Apply(ctx context.Context, ev Event) error {
-	e, err := s.findEmail(ctx, ev)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
+func recipientOnEmail(e store.Email, recipient string) bool {
+	for _, r := range e.Recipients {
+		if strings.EqualFold(r.Address, strings.TrimSpace(recipient)) {
+			return true
+		}
 	}
-	if err != nil {
-		return err
-	}
-	_, err = s.store.RecordDelivery(ctx, e.ID, store.DeliveryInput{
+	return false
+}
+
+func (s *Service) apply(ctx context.Context, e store.Email, ev Event) error {
+	_, err := s.store.RecordDelivery(ctx, e.ID, store.DeliveryInput{
 		Kind: ev.Kind, Class: string(ev.Class), Recipient: ev.Recipient,
 		Detail: ev.Detail, Data: ev.Data,
 	})
@@ -115,6 +119,19 @@ func (s *Service) Apply(ctx context.Context, ev Event) error {
 		}
 	}
 	return nil
+}
+
+// Apply records one delivery event on the matched email and enforces the
+// §4.7 suppression rules. Reports for mail herald never sent are ignored.
+func (s *Service) Apply(ctx context.Context, ev Event) error {
+	e, err := s.findEmail(ctx, ev)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return s.apply(ctx, e, ev)
 }
 
 // HandleSNS processes one SNS envelope: signature verification, topic
@@ -156,15 +173,19 @@ func (s *Service) HandleSNS(ctx context.Context, client *http.Client, topicARN s
 	}
 }
 
-// ProcessDSN applies every recipient result in a delivery-status report.
-// Reports whose original message is not a herald email are ignored.
-func (s *Service) ProcessDSN(ctx context.Context, raw []byte) error {
+// ProcessDSN applies recipient results in a delivery-status report only when
+// the inbound envelope proves the recipient-bound return path herald used.
+// Without that proof a DSN is ordinary stored inbound mail, never feedback.
+func (s *Service) ProcessDSN(ctx context.Context, projectID string, envelopeRecipients []string, raw []byte) error {
+	if s.bounceDomain == "" {
+		return nil
+	}
 	bounces, ok := DSNBounces(raw)
 	if !ok {
 		return nil
 	}
 	for _, b := range bounces {
-		if b.EmailID == "" {
+		if b.EmailID == "" || b.Recipient == "" {
 			continue
 		}
 		var kind, class, detail string
@@ -182,11 +203,22 @@ func (s *Service) ProcessDSN(ctx context.Context, raw []byte) error {
 		default:
 			continue
 		}
-		data := map[string]any{"dsn_status": b.Status, "diagnostic": b.Diagnostic, "remote_mta": b.RemoteMTA, "original_message_id": b.OriginalMID}
-		if err := s.Apply(ctx, Event{
+		ev := Event{
 			Kind: kind, Class: Class(class), Recipient: b.Recipient,
-			EmailID: b.EmailID, Detail: detail, Data: data,
-		}); err != nil {
+			EmailID: b.EmailID, Detail: detail,
+			Data: map[string]any{"dsn_status": b.Status, "diagnostic": b.Diagnostic, "remote_mta": b.RemoteMTA, "original_message_id": b.OriginalMID},
+		}
+		e, err := s.findEmail(ctx, ev)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if e.ProjectID != projectID || !recipientOnEmail(e, b.Recipient) || !bounce.Proven(s.secretKey, e.ProjectID, e.ID, b.Recipient, s.bounceDomain, envelopeRecipients) {
+			continue
+		}
+		if err := s.apply(ctx, e, ev); err != nil {
 			return err
 		}
 	}

@@ -154,6 +154,14 @@ func TestVerifySNSSignatureRejectsNonAWSHost(t *testing.T) {
 	if err := verifySNSSignature(context.Background(), testHTTPClient(s.certPEM), env); err == nil {
 		t.Fatal("plain-http cert URL accepted")
 	}
+	env.SigningCertURL = "https://tenant-bucket.s3.us-east-1.amazonaws.com/cert.pem"
+	if err := verifySNSSignature(context.Background(), testHTTPClient(s.certPEM), env); err == nil {
+		t.Fatal("tenant-controlled AWS cert URL accepted")
+	}
+	env.SigningCertURL = "https://sns.us-east-1.amazonaws.com/cert.txt"
+	if err := verifySNSSignature(context.Background(), testHTTPClient(s.certPEM), env); err == nil {
+		t.Fatal("non-PEM SNS cert URL accepted")
+	}
 }
 
 func TestVerifySNSSignatureRejectsUnsupportedVersion(t *testing.T) {
@@ -166,19 +174,37 @@ func TestVerifySNSSignatureRejectsUnsupportedVersion(t *testing.T) {
 	}
 }
 
-func TestAmazonHost(t *testing.T) {
+func TestSNSHost(t *testing.T) {
 	cases := map[string]bool{
-		"https://sns.us-east-1.amazonaws.com/x.pem":  true,
-		"https://amazonaws.com/x.pem":                true,
-		"https://sns.amazonaws.com.evil.com/x.pem":   false,
-		"https://evilamazonaws.com/x.pem":            false,
-		"http://sns.us-east-1.amazonaws.com/x.pem":   false,
-		"https://sns.us-east-1.amazonaws.com.evil/x": false,
+		"https://sns.us-east-1.amazonaws.com/x.pem":       true,
+		"https://sns.cn-north-1.amazonaws.com.cn/x.pem":   true,
+		"https://amazonaws.com/x.pem":                     false,
+		"https://sns.amazonaws.com/x.pem":                 false,
+		"https://tenant-bucket.s3.amazonaws.com/x.pem":    false,
+		"https://sns.us-east-1.amazonaws.com.evil/x.pem":  false,
+		"https://sns.amazonaws.com.evil.com/x.pem":        false,
+		"https://evilamazonaws.com/x.pem":                 false,
+		"http://sns.us-east-1.amazonaws.com/x.pem":        false,
+		"https://sns.us_east_1.amazonaws.com/x.pem":       false,
+		"https://sns.us-east-1.extra.amazonaws.com/x.pem": false,
 		"not a url": false,
 	}
 	for in, want := range cases {
-		if got := amazonHost(in); got != want {
-			t.Errorf("amazonHost(%q) = %v, want %v", in, got, want)
+		if got := snsHost(in); got != want {
+			t.Errorf("snsHost(%q) = %v, want %v", in, got, want)
+		}
+	}
+}
+
+func TestSigningCertURLMustBeSNSPEM(t *testing.T) {
+	cases := map[string]bool{
+		"https://sns.us-east-1.amazonaws.com/SimpleNotificationService-test.pem": true,
+		"https://sns.us-east-1.amazonaws.com/cert.txt":                           false,
+		"https://tenant-bucket.s3.us-east-1.amazonaws.com/cert.pem":              false,
+	}
+	for in, want := range cases {
+		if got := signingCertURL(in); got != want {
+			t.Errorf("signingCertURL(%q) = %v, want %v", in, got, want)
 		}
 	}
 }
