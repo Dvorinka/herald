@@ -3023,6 +3023,8 @@ export interface components {
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
+            /** @enum {string} */
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -5002,7 +5004,7 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
-                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`) */
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`. */
                 type?: string;
             };
             header?: {

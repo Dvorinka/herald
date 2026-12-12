@@ -997,7 +997,7 @@ const routes: Route[] = [
     e.status = "canceled";
     const now = new Date().toISOString();
     const evs = s.events.get(e.id) ?? [];
-    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_type: "email", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
     return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
@@ -1010,6 +1010,10 @@ const routes: Route[] = [
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
     const type = url.searchParams.get("type") ?? "";
+    const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+    const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+    const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+    if (!validType) throw new HttpError(400, "invalid_filter", "That event type is not in the catalog.");
     const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
     if (subject) {
       const email = s.emails.find((e) => e.id === subject);
@@ -1667,6 +1671,13 @@ function streamEvents(req: IncomingMessage, res: ServerResponse, url: URL) {
   };
   const subject = url.searchParams.get("subject_id") ?? "";
   const type = url.searchParams.get("type") ?? "";
+  const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+  const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+  const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+  if (!validType) {
+    send(res, 400, { error: { code: "invalid_filter", message: "That event type is not in the catalog." } });
+    return;
+  }
   const matches = (e: S["Event"]) =>
     (subject === "" || e.subject_id === subject) && (type === "" || (type.endsWith(".*") ? e.type.startsWith(type.slice(0, -1)) : e.type === type));
   // Mock events are regenerated (new ids) as an email settles, and parallel

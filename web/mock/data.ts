@@ -81,6 +81,7 @@ function emailEvents(e: S["Email"], created: number): S["Event"][] {
   const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null, withActor = false): S["Event"] => ({
     id: newId("ev_"),
     type,
+    subject_type: "email",
     subject_id: e.id,
     created_at: iso(created + dt),
     detail,
@@ -257,6 +258,7 @@ function seedEmails(store: ProjectStore) {
       evs.push({
         id: newId("ev_"),
         type: "email.delivered",
+        subject_type: "email",
         subject_id: e.id,
         created_at: iso(new Date(e.created_at).getTime() + 3600_000),
         detail: "Late delivery confirmation from the provider",
@@ -424,7 +426,7 @@ function rawMessage(m: { from: string; to: string; subject: string; date: number
 function inboundEvents(m: S["Inbound"]): S["Event"][] {
   const t = new Date(m.received_at).getTime();
   const ev = (type: S["EventType"], dt: number, detail: string): S["Event"] => ({
-    id: newId("ev_"), type, subject_id: m.id, created_at: iso(t + dt), detail, response: null,
+    id: newId("ev_"), type, subject_type: "inbound", subject_id: m.id, created_at: iso(t + dt), detail, response: null,
   });
   const out = [ev("inbound.stored", 0, "Raw message stored before the 202 was sent")];
   if (m.error?.code === "parse_failed") out.push(ev("inbound.failed", 120, m.error.message));
@@ -549,7 +551,7 @@ function seedInbound(store: ProjectStore) {
 export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   const now = Date.now();
   const ev = (type: S["EventType"], dt: number, detail: string): S["Event"] => ({
-    id: newId("ev_"), type, subject_id: m.id, created_at: iso(now + dt), detail, response: null,
+    id: newId("ev_"), type, subject_type: "inbound", subject_id: m.id, created_at: iso(now + dt), detail, response: null,
   });
   const list = store.events.get(m.id) ?? [];
   if (m.error?.code === "parse_failed") {
@@ -624,7 +626,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
   recount(d, recs);
   const evType: S["EventType"] = d.status === "verified" ? "domain.verified" : "domain.failed";
   const evDetail = d.status === "verified" ? "The required DNS records were found" : "The required DNS records were not all found";
-  store.events.set(d.id, [{ id: newId("ev_"), type: evType, subject_id: d.id, created_at: iso(created + 60_000), detail: evDetail, response: null }]);
+  store.events.set(d.id, [{ id: newId("ev_"), type: evType, subject_type: "domain", subject_id: d.id, created_at: iso(created + 60_000), detail: evDetail, response: null }]);
   return d;
 }
 
@@ -862,7 +864,7 @@ function seedWebhooks(store: ProjectStore) {
       next_attempt_at: null,
       created_at: bounced.created_at,
       updated_at: bounced.created_at,
-      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
+      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_type: bounced.subject_type, subject_id: bounced.subject_id } }, null, 2),
       response_body: '{"ok":true}',
     });
   }

@@ -574,7 +574,12 @@ on create and on rotate, and deletes through the same admin endpoints.
 Project-scoped event log, cursor-paginated. With `subject_id` events return
 oldest first for that subject; without it they return newest first. `type`
 keeps one event type, or every type under a `prefix.*` filter (for example
-`email.*`), matching the webhook endpoint event filters. The public
+`email.*`), matching the webhook endpoint event filters; an exact type under
+a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`,
+`contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400
+`invalid_filter`. Each row carries its stored `subject_type` (`email`,
+`inbound`, `domain`, `webhook_endpoint`, `contact`, `broadcast`,
+`project_invite` or `user`) alongside `subject_id`. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
 payloads carry the full event fields, actor included (shape under Webhooks).
 Each row also carries `actor_api_key_id`

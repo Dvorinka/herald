@@ -1113,7 +1113,7 @@ paths:
           schema: { type: string }
         - name: type
           in: query
-          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`)
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`.
           schema: { type: string }
       responses:
         "200":
@@ -5102,10 +5102,13 @@ components:
 
     Event:
       type: object
-      required: [id, type, subject_id, created_at]
+      required: [id, type, subject_type, subject_id, created_at]
       properties:
         id: { type: string }
         type: { $ref: "#/components/schemas/EventType" }
+        subject_type:
+          type: string
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
