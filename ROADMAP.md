@@ -349,28 +349,24 @@ until after v0.1; it is not a v0.1 exit criterion.
 
 Herald becomes something a stranger can deploy, operate, and migrate to.
 
-**Status (2026-12-11):** implementation exists in the open PR stack
-(#42–#115, 69 PRs) but has not merged to `main` yet, so the boxes below
-stay unticked until each item lands — the legend's `[x]` means shipped.
-The stack covers the dashboard, session auth, Resend compatibility,
-delivery feedback, batch/templates/attachments, object storage,
-multi-project, rate limits, retention and its blob GC, SMTP submission,
-the local MTA profile, CLI/SDKs, stats, per-project stats alert thresholds, the stored email last-error, next-attempt and updated-at facts and the stored webhook-delivery updated-at fact and the stored inbound processed-at fact, the event `subject_type` fact and an exact `type` filter on the event log read, the SSE event stream, the inbound
-detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
-inbound pusher fact (key and peer IP at accept), email-detail
-completion (recipients, all-fields aside, Sending journey step, late-event
-notes, remote-image preview toggle, sending API key fact, event actor
-snapshot and its webhook payload fields), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
-its recipient-routing contract is tracked in
-[#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
-below are post-merge verification (docs-only operator run, Resend swap
-test, 14-day Invico run on the tagged release).
+**Status (2026-12-12):** most of the v0.2 stack has merged to `main`
+(session auth with TOTP, members/invites, Resend compatibility, delivery
+feedback, batch/templates/attachments, object storage, multi-project,
+rate limits, retention, SMTP submission and the port-25 MX listener,
+CLI/SDKs, stats, the SSE event stream, inbound detail completion and
+packaging). A restack merge train is still landing the tail (stored-fact
+reads, suppression pagination/counts, template-version pagination,
+from/domain list filters, grouped search, bulk inbound reprocess and
+domain switches, Prometheus `/metrics`), so a few boxes below tick as
+their PRs land. Exit criteria below are post-merge verification
+(docs-only operator run, Resend swap test, 14-day Invico run on the
+tagged release) and remain open.
 
 **Dashboard (first version — see §6)**
-- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain)
-- [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
+- [x] Users, email+password login with sessions, invite flow, optional TOTP 2FA (enrollment, login enforcement, password change, session revoke and recovery codes shipped)
+- [x] Project roles: `owner` · `admin` · `developer` · `viewer`
 - [x] React app embedded in the Go binary, served at `/`
-- [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
+- [x] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
 
 **Resend compatibility**
 - [x] `/resend/*` compatibility layer: Resend's public API shapes for emails, batch,
@@ -408,7 +404,7 @@ test, 14-day Invico run on the tagged release).
 
 
 **Transports** ([docs/transports.md](docs/transports.md))
-- [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
+- [x] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
 - [x] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
 - [x] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
 - [x] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
