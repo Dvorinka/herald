@@ -760,6 +760,9 @@ test("templates: comparing versions shows the changed lines and identical versio
   await page.goto(`${P}/templates`);
   const compare = page.getByTestId("template-compare");
   await expect(compare).toBeVisible();
+  // Pin both ends: a parallel edit test may have appended a v3, shifting the defaults.
+  await page.getByTestId("compare-from").selectOption("1");
+  await page.getByTestId("compare-to").selectOption("2");
   await expect(page.getByTestId("compare-summary")).toContainText("Subject unchanged");
   await expect(compare).toContainText("+ Hello, your invoice");
   await expect(compare).toContainText("- Hi, your invoice");
