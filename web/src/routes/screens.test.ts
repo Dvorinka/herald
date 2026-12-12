@@ -22,6 +22,7 @@ import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
+import { contactTimelineRow } from "./contacts";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -82,6 +83,51 @@ describe("contacts seed", () => {
     expect(propertiesOf(jordan)).toMatchObject({ name: "Jordan Lee", plan: "pro", customer: "cus_8812" });
     expect(propertyColumns(acme.contacts)).toContain("plan");
     expect(acme.events.get(jordan.id)?.map((e) => e.type)).toContain("contact.created");
+  });
+});
+
+describe("contactTimelineRow", () => {
+  it("reads a contact event by its label, type and mark", () => {
+    expect(contactTimelineRow({ kind: "event", id: "ev_1", occurred_at: "2026-12-01T10:00:00Z", type: "contact.created", data: {} })).toEqual({
+      summary: "Contact created",
+      meta: "contact.created",
+      mark: "found",
+      detail: null,
+    });
+    expect(contactTimelineRow({ kind: "event", id: "ev_2", occurred_at: "2026-12-01T10:00:00Z", type: "contact.unsubscribed" }).summary).toBe("Unsubscribed");
+  });
+
+  it("reads an email by subject, status label and sender", () => {
+    expect(
+      contactTimelineRow({
+        kind: "email",
+        id: "em_1",
+        occurred_at: "2026-12-01T10:00:00Z",
+        sender: "Acme <billing@mail.acme.test>",
+        subject: "Your invoice is ready",
+        status: "bounced",
+      }),
+    ).toEqual({
+      summary: "Your invoice is ready",
+      meta: "Bounced",
+      mark: "bounced",
+      detail: "Acme <billing@mail.acme.test>",
+    });
+  });
+
+  it("falls back for an unknown app event and for subject-less mail", () => {
+    expect(contactTimelineRow({ kind: "event", id: "ev_3", occurred_at: "2026-12-01T10:00:00Z", type: "user.signed_up" })).toEqual({
+      summary: "user.signed_up",
+      meta: "user.signed_up",
+      mark: "none",
+      detail: null,
+    });
+    expect(contactTimelineRow({ kind: "email", id: "em_2", occurred_at: "2026-12-01T10:00:00Z" })).toEqual({
+      summary: "(no subject)",
+      meta: "",
+      mark: "none",
+      detail: null,
+    });
   });
 });
 

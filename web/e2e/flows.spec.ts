@@ -557,6 +557,17 @@ test("add, view, edit and delete a contact", async ({ page }) => {
   await expect(row).toHaveCount(0);
 });
 
+test("contact detail timeline merges the contact's events and emails", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("contact-row").filter({ hasText: "jordan.lee@example.com" }).click();
+  await expect(page.getByTestId("contact-detail-dialog")).toBeVisible();
+  const timeline = page.getByTestId("contact-timeline");
+  await expect(timeline).toContainText("contact.created");
+  // Jordan's seeded mail rides the same newest-first feed, linking to the email.
+  await expect(timeline).toContainText("Your invoice INV-2026-0143 is ready");
+  await expect(page.getByTestId("contact-timeline-email").first()).toContainText("Your invoice INV-2026-0143 is ready");
+});
+
 test("contact search filters by email address", async ({ page }) => {
   await page.goto(`${P}/contacts`);
   await page.getByTestId("contact-search").fill("morgan.diaz");

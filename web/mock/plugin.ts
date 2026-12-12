@@ -2060,6 +2060,44 @@ const routes: Route[] = [
     return [200, { created, existing, invalid } satisfies S["ContactImportResult"]];
   }],
   ["GET", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).contacts, id, "contact")]],
+  // Mirrors the Go merge in internal/store/timeline.go: the contact's own
+  // events plus every email sent to its address (any recipient kind),
+  // newest first by (occurred_at, id); the cursor is the previous page's
+  // last "<unixnano>|<id>" pair.
+  ["GET", /^\/v1\/contacts\/([\w-]+)\/timeline$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    const contact = find(s.contacts, id, "contact");
+    const items: S["TimelineItem"][] = [
+      ...(s.events.get(contact.id) ?? []).map((ev): S["TimelineItem"] => ({ kind: "event", id: ev.id, occurred_at: ev.created_at, type: ev.type, data: {} })),
+      ...s.emails
+        .map((e) => settle(s, e))
+        .filter((e) => {
+          const extra = s.extraRecipients.get(e.id);
+          const addresses = [...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...(e.recipients ?? []).map((r) => r.address)];
+          return addresses.some((a) => a.toLowerCase() === contact.email_address.toLowerCase());
+        })
+        .map((e): S["TimelineItem"] => ({ kind: "email", id: e.id, occurred_at: e.created_at, sender: e.from, subject: e.subject, status: e.status })),
+    ];
+    items.sort((a, b) => b.occurred_at.localeCompare(a.occurred_at) || b.id.localeCompare(a.id));
+    const rawLimit = Number(url.searchParams.get("limit") ?? 50);
+    const limit = Math.min(200, Math.max(1, Number.isFinite(rawLimit) && rawLimit > 0 ? Math.floor(rawLimit) : 50));
+    let rest = items;
+    const cursor = url.searchParams.get("cursor");
+    if (cursor) {
+      const sep = cursor.indexOf("|");
+      const tsText = sep >= 0 ? cursor.slice(0, sep) : "";
+      const cursorId = sep >= 0 ? cursor.slice(sep + 1) : "";
+      if (!/^-?\d+$/.test(tsText) || cursorId === "") throw new HttpError(400, "invalid_cursor", "That cursor is not a timeline cursor for this list.");
+      const at = Math.round(Number(tsText) / 1e6);
+      rest = items.filter((i) => {
+        const t = Date.parse(i.occurred_at);
+        return t < at || (t === at && i.id < cursorId);
+      });
+    }
+    const data = rest.slice(0, limit);
+    const last = data.at(-1);
+    return [200, { data, next_cursor: rest.length > limit && last ? `${BigInt(Date.parse(last.occurred_at)) * 1_000_000n}|${last.id}` : null } satisfies S["TimelinePage"]];
+  }],
   ["PATCH", /^\/v1\/contacts\/([\w-]+)$/, async ([, id = ""], req) => {
     const s = storeFor(req);
     const c = find(s.contacts, id, "contact");
