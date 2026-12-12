@@ -44,6 +44,18 @@ type updateDomainRequest struct {
 
 var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
+// dkimSelector is the stored selector only when herald holds the signing
+// key; SES-managed domains store the same default but sign in AWS.
+func dkimSelector(d store.Domain) *string {
+	if d.Provider != nil && strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") {
+		return nil
+	}
+	if strings.TrimSpace(d.DKIMSelector) == "" {
+		return nil
+	}
+	return &d.DKIMSelector
+}
+
 func domainProvider(d store.Domain, instanceProvider string) string {
 	if d.Provider != nil {
 		if provider := strings.ToLower(strings.TrimSpace(*d.Provider)); provider != "" {
@@ -66,6 +78,7 @@ func requiredRecordCount(records []gin.H) int {
 func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
 		"provider": d.Provider, "provider_id": d.ProviderID, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
+		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
 		"checked_at": d.CheckedAt, "created_at": d.CreatedAt}
 }
 
