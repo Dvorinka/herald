@@ -686,6 +686,29 @@ when feedback ingestion ships in v0.2; v0.1 operators create other entries
 manually, using the `bounce` and `complaint` types for imported or historical
 feedback.
 
+## Inbound addresses (v0.4)
+
+Registered receiving addresses for a project. Three forms are stored
+lowercase:
+
+- a full address (`invoices@example.com`) — matches only itself
+- a plus-addressing base (`invoices@example.com`) — also matches tagged
+  plus forms (`invoices+acme@example.com`)
+- a wildcard (`*@example.com`) — matches any address on the domain
+
+- `POST /v1/inbound-addresses` — `{ "address" }`; the domain must be a
+  receiving domain in the project, or creation answers
+  `400 invalid_request`. Display-name forms, bare domains and values over
+  320 characters are likewise rejected. A duplicate in the project answers
+  `409 inbound_address_exists`
+- `GET /v1/inbound-addresses` — every registered address, newest first
+- `GET /v1/inbound-addresses/:id`
+- `DELETE /v1/inbound-addresses/:id` — `204` on success
+
+Recipient matching resolves exact address first, then plus-addressing base,
+then wildcard. Reads need the `read` scope; creates and deletes need
+`admin`. Routing rules that act on a match arrive in a later v0.4 slice.
+
 ## Contacts (v0.3)
 
 - `GET /v1/contacts?cursor=<id>&limit=<n>&q=<substring>` — newest first, cursor-paged;

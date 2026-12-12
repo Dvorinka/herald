@@ -772,6 +772,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List inbound addresses, newest first */
+        get: operations["listInboundAddresses"];
+        put?: never;
+        /**
+         * Register an inbound address
+         * @description Registers one of three address forms on a receiving domain of this project: a full email address (`invoices@example.com`), a plus-addressing base (`invoices@example.com`, which also matches `invoices+tag@example.com`), or a wildcard (`*@example.com`). The address is normalized to lowercase. A domain that is not a receiving domain in this project answers `400 invalid_request`; a duplicate in the project answers `409 inbound_address_exists`.
+         */
+        post: operations["createInboundAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-addresses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One inbound address */
+        get: operations["getInboundAddress"];
+        put?: never;
+        post?: never;
+        /** Remove an inbound address */
+        delete: operations["deleteInboundAddress"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/suppressions": {
         parameters: {
             query?: never;
@@ -2657,6 +2696,21 @@ export interface components {
             /** @description Messages reparsed by this call (at most 100 */
             reprocessed: number;
             results: components["schemas"]["InboundSummary"][];
+        };
+        InboundAddress: {
+            /** @example in_a_01JE6Y0B2K */
+            id: string;
+            /** @description Lowercase registered form: a full address, a plus-addressing base, or a wildcard (`*@domain`). */
+            address: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        InboundAddressList: {
+            data: components["schemas"]["InboundAddress"][];
+        };
+        CreateInboundAddressRequest: {
+            /** @description Full email address, plus-addressing base, or wildcard (`*@domain`). Display-name forms and bare domains are rejected. The domain must be a receiving domain in this project. */
+            address: string;
         };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";
@@ -4979,6 +5033,108 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InboundSummary"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listInboundAddresses: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddressList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };
