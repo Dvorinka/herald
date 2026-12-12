@@ -5854,7 +5854,6 @@ components:
       properties:
         password: { type: string, maxLength: 512, description: Mailbox or app password for an `imap` source }
         api_key: { type: string, maxLength: 512 }
-        public_key: { type: string, maxLength: 1024, description: SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         signing_secret: { type: string, maxLength: 512 }
         access_key_id: { type: string, maxLength: 512, description: AWS access key id a `ses` source reads its receipt bucket with }
         secret_access_key: { type: string, maxLength: 512, description: AWS secret access key for a `ses` source }
@@ -6951,6 +6950,7 @@ components:
         webhook_username: { type: string, maxLength: 512, description: Postmark and brevo only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
         webhook_password: { type: string, maxLength: 512, description: Postmark and brevo only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
         api_key: { type: string, maxLength: 512, description: Mailgun and brevo only. Write-only replacement; an empty value is refused (a mailgun or brevo provider needs an API key) }
+        public_key: { type: string, maxLength: 1024, description: SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         signing_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         domain: { type: string, maxLength: 253, description: Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address }
         host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun/Brevo API base-URL override }

@@ -3440,8 +3440,6 @@ export interface components {
             /** @description Mailbox or app password for an `imap` source */
             password?: string;
             api_key?: string;
-            /** @description SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
-            public_key?: string;
             signing_secret?: string;
             /** @description AWS access key id a `ses` source reads its receipt bucket with */
             access_key_id?: string;
@@ -4096,6 +4094,8 @@ export interface components {
             webhook_password?: string;
             /** @description Mailgun and brevo only. Write-only replacement; an empty value is refused (a mailgun or brevo provider needs an API key) */
             api_key?: string;
+            /** @description SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
+            public_key?: string;
             /** @description Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
             signing_key?: string;
             /** @description Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address */
