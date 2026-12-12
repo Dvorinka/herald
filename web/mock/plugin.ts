@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -148,6 +148,16 @@ function createdBound(url: URL, name: "after" | "before"): number | null {
   const validTime = parts?.[4] === undefined || (Number(parts[4]) < 24 && Number(parts[5]) < 60 && Number(parts[6]) < 60 && (parts[7] === undefined || (Number(parts[8]) < 24 && Number(parts[9]) < 60)));
   const ms = validDate && validTime && parts ? Date.parse(parts[4] === undefined ? `${raw}T00:00:00Z` : raw) : Number.NaN;
   if (Number.isNaN(ms)) throw new HttpError(400, "invalid_filter", `${name} must be an RFC 3339 timestamp or YYYY-MM-DD.`);
+  return ms;
+}
+
+function dmarcBound(url: URL, name: "from" | "to"): number | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(raw);
+  const ms = Date.parse(dateOnly ? `${raw}T00:00:00Z` : raw);
+  const ok = !Number.isNaN(ms) && (dateOnly ? new Date(ms).toISOString().slice(0, 10) === raw : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(raw));
+  if (!ok) throw new HttpError(400, "invalid_filter", `${name} must be an RFC 3339 timestamp or YYYY-MM-DD.`);
   return ms;
 }
 
@@ -1268,6 +1278,23 @@ const routes: Route[] = [
     const rawGroupBy = url.searchParams.get("group_by");
     if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag" && rawGroupBy !== "provider") throw new HttpError(400, "invalid_filter", "group_by must be domain, tag or provider.");
     return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
+  }],
+  ["GET", /^\/v1\/dmarc\/reports$/, (_m, req, url) => {
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    return [200, page(dmarcReports(storeFor(req), domain, from ?? undefined, to ?? undefined), url)];
+  }],
+  ["GET", /^\/v1\/dmarc\/summary$/, (_m, req, url) => {
+    const rawRange = url.searchParams.get("range");
+    if (rawRange !== null && rawRange !== "24h" && rawRange !== "7d" && rawRange !== "30d") throw new HttpError(400, "invalid_filter", "range must be 24h, 7d or 30d.");
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    const range = rawRange === "7d" || rawRange === "30d" || rawRange === "24h" ? rawRange : undefined;
+    return [200, dmarcSummary(storeFor(req), range, domain, from ?? undefined, to ?? undefined)];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
     const s = storeFor(req);

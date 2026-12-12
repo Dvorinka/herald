@@ -410,6 +410,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dmarc/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * DMARC aggregate (rua) reports ingested from inbound mail, newest first
+         * @description Reports herald parsed out of DMARC aggregate feedback attachments (`feedbacktype=dmarc` XML, plain or gzipped) on inbound mail. One row per report, deduped on (project, org_name, report_id): a re-sent report is a no-op. `domain` filters on the policy domain the report covers, case-insensitive. `from`/`to` keep reports whose reporting period overlaps the window (`period_end > from`, `period_start < to`); each accepts an RFC 3339 timestamp or a calendar date as UTC midnight. Each row carries the record-level totals the Analytics screen charts (messages, SPF/DKIM pass counts and the aligned count) plus the full per-record rows as stored.
+         */
+        get: operations["listDmarcReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dmarc/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-domain DMARC alignment totals over a range
+         * @description Server-side aggregation of the ingested reports for the Analytics DMARC section: one row per policy domain with report and message counts, SPF/DKIM pass counts, the aligned count (a record aligns when its SPF or its DKIM result is `pass`, weighted by the record count), disposition totals, and the top failing sources (unaligned messages grouped by source IP and header-from domain, at most three, most messages first). The window is `range` (`24h`, `7d` or `30d`, default `30d`, bucketed like `GET /v1/stats`) unless `from`/`to` bound it explicitly; reports match on period overlap, like the list.
+         */
+        get: operations["getDmarcSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/search": {
         parameters: {
             query?: never;
@@ -2551,6 +2591,116 @@ export interface components {
                 /** Format: date-time */
                 start: string;
             })[];
+        };
+        /** @description One `<record>` row of a DMARC aggregate report, as stored. `count` is how many messages the row averages over; `spf`/`dkim` are the report's alignment results for the row (`pass` when any DKIM result passed); `disposition`/`policy` are the evaluated disposition and the policy it was evaluated against. */
+        DmarcRecord: {
+            count: number;
+            /** @description The sending IP in the report (`row/source_ip`). */
+            source_ip: string;
+            /** @description `identifiers/envelope_from`; empty when the report omits it. */
+            envelope_from: string;
+            /** @description `identifiers/header_from`, the domain mail claimed to come from. */
+            header_from: string;
+            /** @description SPF alignment result as reported (`pass`, `fail`, `softfail`, …). */
+            spf: string;
+            /** @description DKIM alignment result as reported; `pass` when any DKIM signature aligned. */
+            dkim: string;
+            /** @description Evaluated disposition (`none`, `quarantine` or `reject`). */
+            disposition: string;
+            /** @description The DMARC policy the disposition was evaluated against. */
+            policy: string;
+        };
+        /** @description One ingested DMARC aggregate report. The count fields are record totals weighted by each record's `count`: `aligned` counts records whose SPF or DKIM result is `pass`. */
+        DmarcReport: {
+            /** @example dmr_01JE6X2M8Q */
+            id: string;
+            /** @description `policy_published/domain`, lowercased. */
+            domain: string;
+            /** @description `report_metadata/org_name` — the reporting organisation (e.g. a mailbox provider). */
+            org_name: string;
+            /** @description `report_metadata/report_id`; synthesized from the period when a report omits it. */
+            report_id: string;
+            /**
+             * Format: date-time
+             * @description `report_metadata/date_range/begin_date`.
+             */
+            period_start: string;
+            /**
+             * Format: date-time
+             * @description `report_metadata/date_range/end_date`.
+             */
+            period_end: string;
+            /** @description The inbound message the report arrived on */
+            inbound_id?: string | null;
+            /** @description `policy_published` as reported (domain, p, sp, pct, adkim, aspf, …), string values. */
+            policy?: {
+                [key: string]: string;
+            };
+            /** @description Sum of record counts in the report. */
+            messages: number;
+            /** @description Messages whose record SPF result is `pass`. */
+            spf_pass: number;
+            /** @description Messages whose record DKIM result is `pass`. */
+            dkim_pass: number;
+            /** @description Messages whose record SPF or DKIM result is `pass`. */
+            aligned: number;
+            /** @description Messages evaluated `none`. */
+            disposition_none: number;
+            /** @description Messages evaluated `quarantine`. */
+            disposition_quarantine: number;
+            /** @description Messages evaluated `reject`. */
+            disposition_reject: number;
+            records: components["schemas"]["DmarcRecord"][];
+            /**
+             * Format: date-time
+             * @description When herald ingested the report.
+             */
+            created_at: string;
+        };
+        DmarcReportList: {
+            data: components["schemas"]["DmarcReport"][];
+            /** @description Pass as `cursor` for the next page; null when no more reports match. */
+            next_cursor: string | null;
+        };
+        /** @description Unaligned messages from one source, in a summary row. */
+        DmarcFailingSource: {
+            source_ip: string;
+            header_from: string;
+            /** @description Unaligned messages from this source in the window. */
+            messages: number;
+        };
+        DmarcDomainSummary: {
+            domain: string;
+            /** @description Reports for this domain in the window. */
+            reports: number;
+            messages: number;
+            spf_pass: number;
+            dkim_pass: number;
+            aligned: number;
+            disposition_none: number;
+            disposition_quarantine: number;
+            disposition_reject: number;
+            /** @description Most-message unaligned sources (SPF and DKIM both not `pass`), most messages first. */
+            top_failing_sources: components["schemas"]["DmarcFailingSource"][];
+        };
+        DmarcSummary: {
+            /**
+             * @description The named range the window came from; null when `from`/`to` bounded it.
+             * @enum {string|null}
+             */
+            range?: "24h" | "7d" | "30d" | null;
+            /**
+             * Format: date-time
+             * @description Window start (inclusive by period overlap).
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description Window end.
+             */
+            to: string;
+            /** @description Per-domain totals, sorted by domain. */
+            domains: components["schemas"]["DmarcDomainSummary"][];
         };
         /**
          * @description `live` is real mail. `test` (v0.2) is accepted and evented but never delivered; sends keep it in the sandbox, keys carry it as the `hk_test_` prefix.
@@ -5128,6 +5278,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDmarcReports: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Exact policy domain (`policy_published/domain` in the report), case-insensitive. */
+                domain?: string;
+                /** @description Only reports whose period ends after this instant (period overlap). */
+                from?: string;
+                /** @description Only reports whose period starts before this instant (period overlap). */
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DmarcReportList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDmarcSummary: {
+        parameters: {
+            query?: {
+                /** @description Named window like `GET /v1/stats`; omitted means `30d` (daily reports make a 24h default useless). */
+                range?: "24h" | "7d" | "30d";
+                /** @description Exact policy domain, case-insensitive. */
+                domain?: string;
+                /** @description Window start (period overlap); overrides `range` when present. */
+                from?: string;
+                /** @description Window end (period overlap); overrides `range` when present. */
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DmarcSummary"];
                 };
             };
             default: components["responses"]["Error"];

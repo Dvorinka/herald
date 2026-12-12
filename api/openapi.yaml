@@ -35,6 +35,7 @@ security:
 tags:
   - name: session
   - name: stats
+  - name: dmarc
   - name: emails
   - name: events
   - name: inbound
@@ -859,6 +860,101 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Stats" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/dmarc/reports:
+    get:
+      tags: [dmarc]
+      operationId: listDmarcReports
+      summary: DMARC aggregate (rua) reports ingested from inbound mail, newest first
+      description: >-
+        Reports herald parsed out of DMARC aggregate feedback attachments
+        (`feedbacktype=dmarc` XML, plain or gzipped) on inbound mail. One row
+        per report, deduped on (project, org_name, report_id): a re-sent
+        report is a no-op. `domain` filters on the policy domain the report
+        covers, case-insensitive. `from`/`to` keep reports whose reporting
+        period overlaps the window (`period_end > from`, `period_start < to`);
+        each accepts an RFC 3339 timestamp or a calendar date as UTC midnight.
+        Each row carries the record-level totals the Analytics screen charts
+        (messages, SPF/DKIM pass counts and the aligned count) plus the full
+        per-record rows as stored.
+      x-herald-since: v0.5
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: domain
+          in: query
+          description: Exact policy domain (`policy_published/domain` in the report), case-insensitive.
+          schema: { type: string, minLength: 1, maxLength: 253 }
+        - name: from
+          in: query
+          description: Only reports whose period ends after this instant (period overlap).
+          schema:
+            oneOf:
+              - { type: string, format: date-time }
+              - { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+        - name: to
+          in: query
+          description: Only reports whose period starts before this instant (period overlap).
+          schema:
+            oneOf:
+              - { type: string, format: date-time }
+              - { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DmarcReportList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/dmarc/summary:
+    get:
+      tags: [dmarc]
+      operationId: getDmarcSummary
+      summary: Per-domain DMARC alignment totals over a range
+      description: >-
+        Server-side aggregation of the ingested reports for the Analytics
+        DMARC section: one row per policy domain with report and message
+        counts, SPF/DKIM pass counts, the aligned count (a record aligns
+        when its SPF or its DKIM result is `pass`, weighted by the record
+        count), disposition totals, and the top failing sources (unaligned
+        messages grouped by source IP and header-from domain, at most three,
+        most messages first). The window is `range` (`24h`, `7d` or `30d`,
+        default `30d`, bucketed like `GET /v1/stats`) unless `from`/`to`
+        bound it explicitly; reports match on period overlap, like the list.
+      x-herald-since: v0.5
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: range
+          in: query
+          description: Named window like `GET /v1/stats`; omitted means `30d` (daily reports make a 24h default useless).
+          schema: { type: string, enum: [24h, 7d, 30d], default: 30d }
+        - name: domain
+          in: query
+          description: Exact policy domain, case-insensitive.
+          schema: { type: string, minLength: 1, maxLength: 253 }
+        - name: from
+          in: query
+          description: Window start (period overlap); overrides `range` when present.
+          schema:
+            oneOf:
+              - { type: string, format: date-time }
+              - { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+        - name: to
+          in: query
+          description: Window end (period overlap); overrides `range` when present.
+          schema:
+            oneOf:
+              - { type: string, format: date-time }
+              - { type: string, pattern: "^\\d{4}-\\d{2}-\\d{2}$" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DmarcSummary" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/search:
@@ -4576,6 +4672,105 @@ components:
                 required: [start]
                 properties:
                   start: { type: string, format: date-time }
+
+    DmarcRecord:
+      type: object
+      description: >-
+        One `<record>` row of a DMARC aggregate report, as stored. `count`
+        is how many messages the row averages over; `spf`/`dkim` are the
+        report's alignment results for the row (`pass` when any DKIM result
+        passed); `disposition`/`policy` are the evaluated disposition and
+        the policy it was evaluated against.
+      required: [count, source_ip, envelope_from, header_from, spf, dkim, disposition, policy]
+      properties:
+        count: { type: integer, minimum: 0 }
+        source_ip: { type: string, description: The sending IP in the report (`row/source_ip`). }
+        envelope_from: { type: string, description: "`identifiers/envelope_from`; empty when the report omits it." }
+        header_from: { type: string, description: "`identifiers/header_from`, the domain mail claimed to come from." }
+        spf: { type: string, description: "SPF alignment result as reported (`pass`, `fail`, `softfail`, …)." }
+        dkim: { type: string, description: "DKIM alignment result as reported; `pass` when any DKIM signature aligned." }
+        disposition: { type: string, description: "Evaluated disposition (`none`, `quarantine` or `reject`)." }
+        policy: { type: string, description: "The DMARC policy the disposition was evaluated against." }
+
+    DmarcReport:
+      type: object
+      description: >-
+        One ingested DMARC aggregate report. The count fields are record
+        totals weighted by each record's `count`: `aligned` counts records
+        whose SPF or DKIM result is `pass`.
+      required: [id, domain, org_name, report_id, period_start, period_end, messages, spf_pass, dkim_pass, aligned, disposition_none, disposition_quarantine, disposition_reject, records, created_at]
+      properties:
+        id: { type: string, examples: [dmr_01JE6X2M8Q] }
+        domain: { type: string, description: "`policy_published/domain`, lowercased." }
+        org_name: { type: string, description: "`report_metadata/org_name` — the reporting organisation (e.g. a mailbox provider)." }
+        report_id: { type: string, description: "`report_metadata/report_id`; synthesized from the period when a report omits it." }
+        period_start: { type: string, format: date-time, description: "`report_metadata/date_range/begin_date`." }
+        period_end: { type: string, format: date-time, description: "`report_metadata/date_range/end_date`." }
+        inbound_id: { type: ["string", "null"], description: The inbound message the report arrived on, when known. }
+        policy:
+          type: object
+          description: "`policy_published` as reported (domain, p, sp, pct, adkim, aspf, …), string values."
+          additionalProperties: { type: string }
+        messages: { type: integer, description: Sum of record counts in the report. }
+        spf_pass: { type: integer, description: Messages whose record SPF result is `pass`. }
+        dkim_pass: { type: integer, description: Messages whose record DKIM result is `pass`. }
+        aligned: { type: integer, description: Messages whose record SPF or DKIM result is `pass`. }
+        disposition_none: { type: integer, description: Messages evaluated `none`. }
+        disposition_quarantine: { type: integer, description: Messages evaluated `quarantine`. }
+        disposition_reject: { type: integer, description: Messages evaluated `reject`. }
+        records:
+          type: array
+          items: { $ref: "#/components/schemas/DmarcRecord" }
+        created_at: { type: string, format: date-time, description: When herald ingested the report. }
+
+    DmarcReportList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items: { $ref: "#/components/schemas/DmarcReport" }
+        next_cursor: { type: ["string", "null"], description: Pass as `cursor` for the next page; null when no more reports match. }
+
+    DmarcFailingSource:
+      type: object
+      description: Unaligned messages from one source, in a summary row.
+      required: [source_ip, header_from, messages]
+      properties:
+        source_ip: { type: string }
+        header_from: { type: string }
+        messages: { type: integer, description: Unaligned messages from this source in the window. }
+
+    DmarcDomainSummary:
+      type: object
+      required: [domain, reports, messages, spf_pass, dkim_pass, aligned, disposition_none, disposition_quarantine, disposition_reject, top_failing_sources]
+      properties:
+        domain: { type: string }
+        reports: { type: integer, description: Reports for this domain in the window. }
+        messages: { type: integer }
+        spf_pass: { type: integer }
+        dkim_pass: { type: integer }
+        aligned: { type: integer }
+        disposition_none: { type: integer }
+        disposition_quarantine: { type: integer }
+        disposition_reject: { type: integer }
+        top_failing_sources:
+          type: array
+          maxItems: 3
+          description: Most-message unaligned sources (SPF and DKIM both not `pass`), most messages first.
+          items: { $ref: "#/components/schemas/DmarcFailingSource" }
+
+    DmarcSummary:
+      type: object
+      required: [from, to, domains]
+      properties:
+        range: { type: ["string", "null"], enum: [24h, 7d, 30d, null], description: The named range the window came from; null when `from`/`to` bounded it. }
+        from: { type: string, format: date-time, description: Window start (inclusive by period overlap). }
+        to: { type: string, format: date-time, description: Window end. }
+        domains:
+          type: array
+          description: Per-domain totals, sorted by domain.
+          items: { $ref: "#/components/schemas/DmarcDomainSummary" }
 
     Mode:
       type: string

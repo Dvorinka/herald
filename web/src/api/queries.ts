@@ -172,6 +172,17 @@ export function useStats(range: Schemas["StatsRange"], filter: { domain?: string
   });
 }
 
+export function useDmarcSummary(range: Schemas["StatsRange"], domain?: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "dmarc-summary", range, domain ?? ""],
+    queryFn: () =>
+      unwrap(api.GET("/v1/dmarc/summary", { params: { header: scoped(p), query: { range, domain: domain || undefined } } })),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
 export function useEmails(filter: {
   status?: Schemas["EmailStatus"] | "in_flight" | undefined;
   q?: string | undefined;
