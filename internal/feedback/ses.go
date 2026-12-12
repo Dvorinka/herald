@@ -105,20 +105,50 @@ func snsStringToSign(env SNSEnvelope) string {
 	return b.String()
 }
 
-func amazonHost(raw string) bool {
+// snsHost matches the SNS endpoint shape AWS's own SDKs accept:
+// sns.<region>.amazonaws.com, with .amazonaws.com.cn in China. Accepting any
+// *.amazonaws.com host would trust tenant-controlled services such as S3
+// virtual-hosted buckets, whose contents are not AWS signing certificates.
+func snsHost(raw string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" {
 		return false
 	}
 	host := strings.ToLower(u.Hostname())
-	return strings.HasSuffix(host, ".amazonaws.com") || host == "amazonaws.com"
+	region, ok := strings.CutPrefix(host, "sns.")
+	if !ok {
+		return false
+	}
+	for _, suffix := range []string{".amazonaws.com.cn", ".amazonaws.com"} {
+		if r, ok := strings.CutSuffix(region, suffix); ok {
+			region = r
+			if len(region) < 3 {
+				return false
+			}
+			for _, c := range region {
+				if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
+					return false
+				}
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func signingCertURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return false
+	}
+	return snsHost(raw) && strings.HasSuffix(strings.ToLower(u.Path), ".pem")
 }
 
 // verifySNSSignature checks the SNS signature against the certificate at
 // SigningCertURL. Version 1 is RSA-SHA1, version 2 RSA-SHA256.
 func verifySNSSignature(ctx context.Context, client *http.Client, env SNSEnvelope) error {
-	if !amazonHost(env.SigningCertURL) {
-		return errors.New("signing certificate URL is not an AWS host")
+	if !signingCertURL(env.SigningCertURL) {
+		return errors.New("signing certificate URL is not an SNS PEM URL")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, env.SigningCertURL, nil)
 	if err != nil {
@@ -177,8 +207,8 @@ func verifySNSSignature(ctx context.Context, client *http.Client, env SNSEnvelop
 // confirmSubscription GETs the SubscribeURL SNS provides, which completes
 // the handshake. Only AWS hosts are contacted.
 func confirmSubscription(ctx context.Context, client *http.Client, raw string) error {
-	if !amazonHost(raw) {
-		return errors.New("subscribe URL is not an AWS host")
+	if !snsHost(raw) {
+		return errors.New("subscribe URL is not an SNS host")
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	if err != nil {
