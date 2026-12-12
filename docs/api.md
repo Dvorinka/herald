@@ -501,6 +501,12 @@ move over with `herald storage-migrate` (add `dry-run` to only count); each
 row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
+Best-effort object deletes (create rollback, sandbox clear, retention
+sweep) can fail silently and leave an object no row references;
+`herald storage-gc` lists the bucket, reads the referenced keys from
+Postgres, and deletes unreferenced objects older than `--grace` (default
+`24h`, covering a create that stored its object before committing its row).
+Add `dry-run` to only count candidates; the tool is safe to rerun.
 
 To go back, `herald storage-migrate reverse` (again `dry-run` only counts)
 fetches each object, verifies it the same way, writes the bytes back to the
@@ -513,13 +519,14 @@ until it reports none left, then `herald migrate down` works as before.
 Both directions are rerun-safe and leave a half-migrated database readable
 by either storage mode.
 
-### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&to=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&domain=&to=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 Filters combine with AND: `status` — exact lifecycle status; `from` — exact
 sender mailbox from the parsed From header, case-insensitive (a display name
-is ignored); `to` — exact recipient mailbox, case-insensitive, matching the
+is ignored); `domain` — exact sender domain (the part after `@` in the
+sender mailbox), case-insensitive; `to` — exact recipient mailbox, case-insensitive, matching the
 parsed To header or an envelope recipient. Malformed filters return `400`
 with code `invalid_filter`. `q` is a simple substring match over sender, any
 To or Cc address, envelope recipient, subject, herald id or the RFC 5322
@@ -678,13 +685,52 @@ suppression events on one email therefore count once. `received` counts logical
 not fire a second one. The response also carries the dashboard alert thresholds
 (the project's `bounce_rate`/`complaint_rate` from `GET /v1/settings/alert-thresholds`; defaults `0.02`/`0.001`).
 
+## Stats
+
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag`
+
+Project-scoped sending outcomes aggregated from the immutable event log for the
+dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
+hour; `7d` and `30d` return UTC daily buckets ending with the current day. Each
+count is distinct email subjects with that event in the bucket: `sent` counts
+`email.sent`, while `delivered`, `bounced`, `complained`, `failed` and
+`suppressed` count their matching outcome events. Repeated recipient-level
+suppression events on one email therefore count once. `received` counts logical
+`inbound.received` events in the whole range; exact and shifted duplicates do
+not fire a second one. The response also carries the dashboard alert thresholds
+(`bounce_rate: 0.02`, `complaint_rate: 0.001`).
+
+Two optional filters narrow the aggregation and combine with AND:
+
+- `domain` — exact sender domain (the part after `@` in the sender mailbox),
+  case-insensitive, so `mail.acme.test` does not match `acme.test`. For
+  `received` it follows the inbound envelope sender instead. A value that is
+  not a plain domain name is `400 invalid_filter`.
+- `tag` — one exact tag pair `key=value` on the email subjects. Only email
+  counts carry tags, so `received` is zero while a tag filter is set. A value
+  without an `=` separating a non-empty key and value is `400 invalid_filter`.
+
+`group_by` breaks the range totals down into per-key `groups` (sorted by
+`key`; `buckets` always stay ungrouped). Each group carries its own `totals`
+and `received`. `group_by=domain` keys email counts by sender domain and
+`received` by inbound envelope sender domain, like the `domain` filter.
+`group_by=tag` keys by exact tag pair `key=value`; an email with several
+tags counts in each of its groups — also when a `tag` filter narrows the
+subjects first — and `received` is zero in tag groups. An email whose sender
+has no domain, or an inbound message with an empty envelope sender, counts
+in the totals but in no group. Any other `group_by` value is
+`400 invalid_filter`.
+
 ## Suppressions
 
 - `GET /v1/suppressions?type=bounce|complaint|manual&q=<substring>` — `q` matches the
   suppressed address, domain or reason, case-insensitively, and combines with
   `type`; over 200 characters is `400 invalid_filter`. Newest first, paginated
   like the other lists (`limit`/`cursor`, `next_cursor` in the response,
-  unknown or foreign cursor is a 400 `invalid_cursor`). `&format=csv` returns
+  unknown or foreign cursor is a 400 `invalid_cursor`); the JSON response also
+  carries `type_counts` — per-type totals for the project matching `q`,
+  ignoring the `type` filter and pagination, so facet chips stay complete
+  while paging. `&format=csv` returns
   the full filtered list (`type` and `q` still apply; `limit`/`cursor` are
   ignored) as a `text/csv` download (`suppressions.csv`) with columns
   `address,domain,type,reason,notes,created_at`; fields containing commas,
@@ -1135,8 +1181,9 @@ mail.
   fields inherit the current version, an empty `html`/`text` clears that
   part. Every update appends a new version; earlier versions are never
   rewritten. Requires `admin`.
-- `GET /v1/templates/:id/versions` — every version, newest first, with
-  content.
+- `GET /v1/templates/:id/versions` — versions newest first, with content,
+  cursor-paginated (`limit`/`cursor`, cursor = last version number seen,
+  `next_cursor` in the response; unknown cursor → `400 invalid_cursor`).
 - `DELETE /v1/templates/:id` — deletes the template and its versions.
   Already-sent emails keep their rendered content and `template_id` /
   `template_version` snapshot. Requires `admin`.

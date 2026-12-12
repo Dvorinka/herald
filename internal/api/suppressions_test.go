@@ -498,6 +498,58 @@ func TestSuppressionSearchMatchesAddressAndDomain(t *testing.T) {
 	}
 }
 
+func TestListSuppressionTypeCounts(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	for _, tc := range []struct{ typ, addr string }{
+		{"bounce", "bounce1@example.com"},
+		{"bounce", "bounce2@example.com"},
+		{"complaint", "complaint@example.com"},
+		{"manual", "manual@example.com"},
+	} {
+		rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+			"type": tc.typ, "address": tc.addr, "reason": "counts probe",
+		}, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", tc.addr, rec.Code, rec.Body)
+		}
+	}
+
+	type countsPage struct {
+		TypeCounts map[string]int `json:"type_counts"`
+	}
+	get := func(path string) countsPage {
+		rec := jsonRequest(t, r, "GET", path, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+		var page countsPage
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Fatalf("GET %s json: %v", path, err)
+		}
+		return page
+	}
+	want := map[string]int{"bounce": 2, "complaint": 1, "manual": 1}
+	if got := get("/v1/suppressions?limit=1").TypeCounts; len(got) != 3 || got["bounce"] != want["bounce"] || got["complaint"] != want["complaint"] || got["manual"] != want["manual"] {
+		t.Fatalf("type_counts beyond loaded page: got %v want %v", got, want)
+	}
+	// The type filter must not shrink the facet totals.
+	if got := get("/v1/suppressions?type=manual").TypeCounts; got["bounce"] != 2 {
+		t.Fatalf("type_counts with type filter: got %v", got)
+	}
+	// q scopes the totals; untouched types come back as zero, not absent.
+	got := get("/v1/suppressions?q=bounce1").TypeCounts
+	if got["bounce"] != 1 || got["complaint"] != 0 || got["manual"] != 0 {
+		t.Fatalf("type_counts with q: got %v", got)
+	}
+	// q also matches reason, mirroring the list read.
+	if got := get("/v1/suppressions?q=counts%20probe").TypeCounts; got["bounce"] != 2 || got["complaint"] != 1 || got["manual"] != 1 {
+		t.Fatalf("type_counts with reason q: got %v", got)
+	}
+}
+
 func TestListSuppressionsPagination(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
