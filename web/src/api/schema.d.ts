@@ -1611,7 +1611,7 @@ export interface paths {
         put?: never;
         /**
          * Configure an outbound provider with encrypted credentials
-         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
          */
         post: operations["createProvider"];
         delete?: never;
@@ -1659,7 +1659,7 @@ export interface paths {
         put?: never;
         /**
          * Test a provider's connection and credentials without sending mail
-         * @description Requires the `admin` scope. Connects to the provider the same way a send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the provider's security setting, and AUTH PLAIN when credentials are stored; SES providers use the SES SMTP interface with the SigV4-derived password; Postmark providers call `GET /server` with the stored server token), then quits without sending mail. The probe outcome is a normal result, like domain verification: `200` with `ok: false` and a `detail` naming the failure (dial, TLS, greeting or credentials) instead of an error envelope. Unknown and foreign-project ids are still `404`.
+         * @description Requires the `admin` scope. Connects to the provider the same way a send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the provider's security setting, and AUTH PLAIN when credentials are stored; SES providers use the SES SMTP interface with the SigV4-derived password; Postmark providers call `GET /server` with the stored server token; Mailgun providers call `GET /v3/domains` with the stored API key), then quits without sending mail. The probe outcome is a normal result, like domain verification: `200` with `ok: false` and a `detail` naming the failure (dial, TLS, greeting or credentials) instead of an error envelope. Unknown and foreign-project ids are still `404`.
          */
         post: operations["testProviderConnection"];
         delete?: never;
@@ -1697,6 +1697,47 @@ export interface paths {
          *     twice.
          */
         post: operations["postPostmarkWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/mailgun/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mailgun delivery-event webhook for one provider row
+         * @description The endpoint a Mailgun domain's event webhook points at for one
+         *     `mailgun` provider row; `{id}` is the herald provider row id. It
+         *     is not called with an API key or session. When the provider row
+         *     stores a `signing_key`, the Mailgun signature (hex HMAC-SHA256 of
+         *     `timestamp`+`token` from the payload's `signature` block, keyed
+         *     with that key) must verify, compared in constant time; no
+         *     timestamp freshness window is enforced, and a repeated Mailgun
+         *     event id does not apply twice. Without a signing key the
+         *     unguessable provider row id in the path is the only credential,
+         *     so configuring one is recommended. `event-data.event` values
+         *     `delivered`, `failed`, `opened`, `clicked` and `complained` map
+         *     onto `email.delivered`, `email.delayed` (temporary failures,
+         *     which Mailgun still retries), `email.bounced` (permanent
+         *     failures), `email.opened`, `email.clicked` and
+         *     `email.complained`, correlated by the `herald_email_id` user
+         *     variable or an `em_` tag (both sent with the message) or by the
+         *     Mailgun message id in `message.headers`; hard bounces and
+         *     complained recipients are suppressed through the same feedback
+         *     path as SES. `unsubscribed` is accepted and ignored: it carries
+         *     no topic, and herald's own unsubscribe state owns consent.
+         *     Events for unknown emails or other projects are accepted and
+         *     ignored.
+         */
+        post: operations["postMailgunWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3886,7 +3927,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -3911,7 +3952,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -3966,7 +4007,13 @@ export interface components {
             webhook_username?: string;
             /** @description Postmark only. Optional HTTP Basic Auth password for the Postmark event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned. */
             webhook_password?: string;
-            /** @description Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, an optional API base-URL override (for example an EU endpoint or a test fake). */
+            /** @description Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`). Write-only; stored encrypted, never returned. */
+            api_key?: string;
+            /** @description Mailgun only. Optional webhook signing key; when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned. */
+            signing_key?: string;
+            /** @description Mailgun only. The Mailgun sending domain in the `/v3/{domain}/messages` path; omitted or empty derives it from the sender address. Stored encrypted with the other credentials, never returned. */
+            domain?: string;
+            /** @description Required for `smtp` (the relay host). Ignored for `ses`. For `postmark` and `mailgun`, an optional API base-URL override (for example an EU endpoint or a test fake). */
             host?: string;
             /**
              * @description SMTP only.
@@ -3999,6 +4046,12 @@ export interface components {
             webhook_username?: string;
             /** @description Postmark only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) */
             webhook_password?: string;
+            /** @description Mailgun only. Write-only replacement; an empty value is refused (a mailgun provider needs an API key) */
+            api_key?: string;
+            /** @description Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
+            signing_key?: string;
+            /** @description Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address */
+            domain?: string;
             /** @description SMTP relay host */
             host?: string;
             /** @description Write-only replacement */
@@ -8170,6 +8223,40 @@ export interface operations {
             header?: never;
             path: {
                 /** @description The herald `postmark` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postMailgunWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `mailgun` provider row id. */
                 id: string;
             };
             cookie?: never;

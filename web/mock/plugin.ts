@@ -583,11 +583,11 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
-type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string };
+type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string };
 
 function providerOut(s: ProjectStore, p: S["Provider"]): S["Provider"] {
   const c = s.providerCreds.get(p.id);
-  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password) };
+  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password || c?.api_key || c?.signing_key) };
 }
 
 function strField(v: object, k: string): string | undefined {
@@ -610,7 +610,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const typeRaw = strField(v, "type");
   const name = nameRaw === undefined ? undefined : nameRaw.trim();
   const type = typeRaw === undefined ? undefined : typeRaw.trim().toLowerCase();
-  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp or postmark are required.");
+  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp, postmark or mailgun are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
     throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
   }
@@ -620,7 +620,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const kind = existing?.type ?? type;
   const out: ParsedProvider = { creds: {} };
   if (name !== undefined) out.name = name;
-  if (type === "ses" || type === "smtp" || type === "postmark") out.type = type;
+  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun") out.type = type;
   const opt = (k: string, max: number, msg: string): string | undefined => {
     const raw = strField(v, k);
     if (raw === undefined) return undefined;
@@ -657,6 +657,26 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
     }
     if (!partial && ((token ?? "").trim() === "" || Boolean(whUser) !== Boolean(whPass))) {
       throw new HttpError(400, "invalid_request", "A postmark provider needs server_token; webhook_username and webhook_password must be sent together.");
+    }
+  } else if (kind === "mailgun") {
+    const apiKey = opt("api_key", 512, "api_key must be at most 512 characters.");
+    const signing = opt("signing_key", 512, "signing_key must be at most 512 characters.");
+    const mgDomain = opt("domain", 253, "domain must be at most 253 characters.");
+    if (apiKey !== undefined) out.creds.api_key = apiKey;
+    if (signing !== undefined) out.creds.signing_key = signing;
+    if (mgDomain !== undefined) {
+      const trimmedDomain = mgDomain.trim();
+      if (/[ \t\r\n/]/.test(trimmedDomain)) throw new HttpError(400, "invalid_request", "domain must be a domain name without spaces or slashes.");
+      out.creds.domain = trimmedDomain;
+    }
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a Mailgun API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && (apiKey ?? "").trim() === "") {
+      throw new HttpError(400, "invalid_request", "A mailgun provider needs api_key; signing_key is optional and domain must be a domain name.");
     }
   } else if (kind === "smtp") {
     const host = strField(v, "host");
@@ -1834,7 +1854,7 @@ const routes: Route[] = [
     const rawProvider = isObj(body) ? field(body, "provider") : undefined;
     const requestedProvider = typeof rawProvider === "string" ? rawProvider.trim().toLowerCase() : rawProvider;
     if (requestedProvider !== undefined) {
-      if (requestedProvider !== "ses" && requestedProvider !== "smtp" && requestedProvider !== "postmark") throw new HttpError(400, "invalid_provider", "provider must be ses, smtp or postmark.");
+      if (requestedProvider !== "ses" && requestedProvider !== "smtp" && requestedProvider !== "postmark" && requestedProvider !== "mailgun") throw new HttpError(400, "invalid_provider", "provider must be ses, smtp, postmark or mailgun.");
       if (requestedProvider !== "ses") throw new HttpError(422, "provider_mismatch", "This mock instance sends through ses; per-domain providers arrive in v0.2.");
     }
     const rawRegion = isObj(body) ? field(body, "region") : undefined;
@@ -1977,7 +1997,7 @@ const routes: Route[] = [
       name: parsed.name ?? "",
       type: parsed.type ?? "smtp",
       region: parsed.type === "ses" ? parsed.region ?? null : null,
-      host: parsed.type === "smtp" || parsed.type === "postmark" ? parsed.host ?? null : null,
+      host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" ? parsed.host ?? null : null,
       port: parsed.type === "smtp" ? parsed.port ?? 587 : null,
       security: parsed.type === "smtp" ? parsed.security ?? "starttls" : null,
       helo: parsed.type === "smtp" ? parsed.helo ?? null : null,
@@ -2016,6 +2036,8 @@ const routes: Route[] = [
     } else if (p.type === "postmark") {
       if (!creds.server_token || creds.server_token.trim() === "") throw new HttpError(400, "invalid_request", "A postmark provider needs server_token.");
       if (Boolean(creds.webhook_username) !== Boolean(creds.webhook_password)) throw new HttpError(400, "invalid_request", "webhook_username and webhook_password must be set together or both cleared.");
+    } else if (p.type === "mailgun") {
+      if (!creds.api_key || creds.api_key.trim() === "") throw new HttpError(400, "invalid_request", "A mailgun provider needs api_key.");
     } else if ((parsed.host ?? p.host ?? "") === "") {
       throw new HttpError(400, "invalid_request", "An smtp provider needs a host.");
     }

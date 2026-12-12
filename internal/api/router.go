@@ -192,6 +192,12 @@ func New(d Deps) *gin.Engine {
 	// the path, plus Basic Auth when configured, are the credentials.
 	r.POST("/v1/providers/postmark/webhook/:id", h.postmarkWebhook)
 
+	// Mailgun delivery events arrive signed (HMAC-SHA256 of
+	// timestamp+token with the row's signing key when one is stored),
+	// not keyed: the provider row id in the path, plus the signature
+	// when configured, are the credentials.
+	r.POST("/v1/providers/mailgun/webhook/:id", h.mailgunWebhook)
+
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.
