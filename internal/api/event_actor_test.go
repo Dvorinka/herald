@@ -86,7 +86,7 @@ func TestEventActorSnapshotsAcceptanceAndCancel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	batchKey, batchPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Batch sender", []apikey.Scope{apikey.Send, apikey.Read})
+	batchKey, batchPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Batch sender", []apikey.Scope{apikey.Send, apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

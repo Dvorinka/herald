@@ -5,11 +5,11 @@ import { useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
-import { CurlButton, ErrorState, Loading, PageHead, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
@@ -60,28 +60,44 @@ function RawView({ raw, failingPart, expected }: { raw: RawMessage; failingPart:
   useEffect(() => {
     first.current?.scrollIntoView({ block: "center" });
   }, []);
+  const [wrap, setWrap] = useState(false);
+  const [gotoText, setGotoText] = useState("");
+  const [gotoLine, setGotoLine] = useState<number | null>(null);
+  useEffect(() => {
+    if (gotoLine !== null) document.getElementById(`raw-line-${gotoLine}`)?.scrollIntoView({ block: "center" });
+  }, [gotoLine]);
   const match = raw.sha256 === null ? null : raw.sha256 === expected;
   const isBad = (l: (typeof lines)[number]) => failingPart !== null && l.kind === "header" && l.part === failingPart;
   const firstBad = shown.findIndex(isBad);
+  const go = () => {
+    const n = Number.parseInt(gotoText, 10);
+    if (Number.isFinite(n) && n >= 1 && n <= shown.length) setGotoLine(n);
+  };
   return (
     <div>
       <div className="rawbar">
         {match === true && <span className="pill t-vert" data-testid="byte-identical"><Mark status="ok" label="" />Byte-identical</span>}
         {match === false && <span className="pill t-gules"><Mark status="failed" label="" />Hash differs</span>}
         <span className="mono subtle" title={expected}>sha256 {expected.slice(0, 6)}...{expected.slice(-4)}</span>
+        <Button variant="ghost" size="sm" onClick={() => setWrap((v) => !v)} aria-pressed={wrap} data-testid="raw-wrap">Wrap</Button>
+        <span className="flex items-center gap-2">
+          <label className="subtle" htmlFor="raw-goto">Line</label>
+          <input id="raw-goto" className="raw-goto" inputMode="numeric" value={gotoText} onChange={(e) => setGotoText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} data-testid="raw-goto-input" />
+          <Button variant="ghost" size="sm" onClick={go} data-testid="raw-goto">Go</Button>
+        </span>
         <div className="right">{lines.length.toLocaleString("en-US")} lines, {formatBytes(raw.bytes.byteLength)}</div>
       </div>
       {match === null && <p className="subtle mb-3 text-sm">This browser cannot hash the download over plain http, so the stored hash is shown unchecked.</p>}
-      <div className="raw" data-testid="raw">
+      <div className={`raw${wrap ? " wrap" : ""}`} data-testid="raw">
         <div className="ln" aria-hidden="true">{shown.map((_, i) => i + 1).join("\n")}</div>
         <div className="src">
           {shown.map((l, i) => {
-            const hl = isBad(l);
+            const hl = isBad(l) || gotoLine === i + 1;
             const ref = i === firstBad ? first : undefined;
             const k = l.kind === "header" ? /^([\w-]+:)(.*)$/.exec(l.text) : null;
             const body = k ? <><span className="hk">{k[1]}</span>{k[2]}</> : l.kind === "boundary" ? <span className="bd">{l.text}</span> : l.text;
             return (
-              <span key={i}>
+              <span key={i} id={`raw-line-${i + 1}`}>
                 {hl ? <span className="hl" ref={ref}>{body}</span> : body}
                 {"\n"}
               </span>
@@ -105,6 +121,7 @@ function Structure({ m }: { m: Msg }) {
           <li key={p.path || "root"} className={failed ? "bad" : ""} style={p.depth ? { "--d": p.depth } : undefined}>
             <span className="ct">
               {p.content_type}
+              {p.charset && <small>{p.charset}</small>}
               {p.filename && <small>{p.filename}</small>}
               {p.error && <small className="err">{p.error}</small>}
             </span>
@@ -168,11 +185,13 @@ export default function InboundMessage() {
   const qc = useQueryClient();
   const msg = useInbound(id);
   const events = useEvents(id);
+  const streamState = useLiveDetail(id, "inbound");
   const play = useFirstTime(`journey-${id}`);
   const [tab, setTab] = useState<"parsed" | "raw" | "attachments" | "events">("parsed");
   const raw = useInboundRaw(id, tab === "raw");
   const reprocess = useReprocessInbound();
   const [downloading, setDownloading] = useState(false);
+  const [allFields, setAllFields] = useState(false);
 
   if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
   if (!msg.data) return <Loading rows={4} />;
@@ -213,6 +232,7 @@ export default function InboundMessage() {
           <>
             <span className={`pill t-${s.tincture}`}><Mark status={m.status} label="" />{s.label}</span>
             <span className="subtle text-sm">received {formatRelative(m.received_at)}, raw message stored</span>
+            <LiveIndicator state={streamState} testId="inbound-detail-live" />
           </>
         }
         title={m.subject || "(no subject)"}
@@ -303,6 +323,9 @@ export default function InboundMessage() {
             <dd className="tabular">{formatDateTime(m.received_at)}</dd>
             <dt>Size</dt>
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
+            <dt>Source</dt>
+            <dd>{m.source}</dd>
+            {m.pusher_api_key_id && (<><dt>Pusher</dt><dd>{m.pusher_api_key_name ? <span className="trunc">{m.pusher_api_key_name}</span> : <span className="mono trunc">{m.pusher_api_key_id}</span>}<CopyButton value={m.pusher_api_key_id} label="Copy pusher API key id" /></dd></>)}
             <dt>Route</dt>
             <dd>{m.route ?? <span className="subtle">none yet</span>}</dd>
             <dt>Raw retention</dt>
@@ -315,7 +338,30 @@ export default function InboundMessage() {
             </dd>
             <dt>SHA-256</dt>
             <dd><span className="mono trunc">{m.sha256}</span><CopyButton value={m.sha256} label="Copy hash" /></dd>
+            {allFields && m.duplicate_of && (
+              <>
+                <dt>Duplicate of</dt>
+                <dd><span className="mono trunc">{m.duplicate_of}</span><CopyButton value={m.duplicate_of} label="Copy canonical id" /></dd>
+              </>
+            )}
+            {allFields && (
+              <>
+                <dt>Envelope recipients</dt>
+                <dd title={m.recipients.join(", ")}>{m.recipients.join(", ")}</dd>
+                <dt>Message-ID</dt>
+                <dd><span className="mono trunc">{m.message_id}</span><CopyButton value={m.message_id} label="Copy message id" /></dd>
+                {m.pusher_ip && (
+                  <>
+                    <dt>Pusher IP</dt>
+                    <dd><span className="mono trunc">{m.pusher_ip}</span><CopyButton value={m.pusher_ip} label="Copy pusher IP" /></dd>
+                  </>
+                )}
+              </>
+            )}
           </dl>
+          <button type="button" className="more" onClick={() => setAllFields((v) => !v)} aria-expanded={allFields} data-testid="inbound-all-fields">
+            {allFields ? "Fewer fields" : "All fields"}
+          </button>
         </aside>
       </div>
     </>
