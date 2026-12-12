@@ -1,0 +1,242 @@
+package submission
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"io"
+	"log/slog"
+	"math/big"
+	"net"
+	"net/smtp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+func selfSigned(t *testing.T) *tls.Config {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "localhost"},
+		DNSNames:     []string{"localhost"},
+		IPAddresses:  []net.IP{net.ParseIP("127.0.0.1")},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert, err := tls.X509KeyPair(
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
+		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER}),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &tls.Config{Certificates: []tls.Certificate{cert}}
+}
+
+type fixture struct {
+	addr     string
+	project  string
+	sendKey  string
+	adminKey string
+	st       *store.Store
+	pool     *pgxpool.Pool
+}
+
+func start(t *testing.T) fixture {
+	t.Helper()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	ctx := context.Background()
+	proj, _, adminKey, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, sendKey, err := st.CreateAPIKey(ctx, proj.ID, "app", []apikey.Scope{apikey.Send}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dom, err := st.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	pending, err := st.CreateDomain(ctx, proj.ID, "pending.example.com", nil, nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = pending
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	srv := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{Domain: "localhost", TLSConfig: selfSigned(t)})
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return fixture{addr: ln.Addr().String(), project: proj.ID, sendKey: sendKey, adminKey: adminKey, st: st, pool: pool}
+}
+
+func dial(t *testing.T, addr, password string) *smtp.Client {
+	t.Helper()
+	c, err := smtp.Dial(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Hello("localhost"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.StartTLS(&tls.Config{InsecureSkipVerify: true}); err != nil {
+		t.Fatal(err)
+	}
+	if password != "" {
+		if err := c.Auth(smtp.PlainAuth("", "app", password, "127.0.0.1")); err != nil {
+			t.Fatalf("auth: %v", err)
+		}
+	}
+	return c
+}
+
+const message = "From: Alice <alice@example.com>\r\nTo: bob@example.net\r\nSubject: hi there\r\nMessage-ID: <sub-1@example.com>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhello bob\r\n"
+
+func TestSubmissionSendsAndDedupes(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+
+	// Unauthenticated MAIL FROM is refused.
+	c := dial(t, f.addr, "")
+	if err := c.Mail("alice@example.com"); err == nil {
+		t.Fatal("unauthenticated MAIL accepted")
+	}
+	c.Close()
+
+	// An admin-scope key is refused: submission is send-only.
+	c = dial(t, f.addr, "")
+	if err := c.Auth(smtp.PlainAuth("", "app", f.adminKey, "127.0.0.1")); err == nil {
+		t.Fatal("admin key accepted for submission")
+	}
+	c.Close()
+
+	c = dial(t, f.addr, f.sendKey)
+	// Unverified sender domain is refused.
+	if err := c.Mail("alice@pending.example.com"); err == nil {
+		t.Fatal("unverified sender domain accepted")
+	}
+	c.Reset()
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatalf("mail: %v", err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatalf("rcpt: %v", err)
+	}
+	w, err := c.Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte(message)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("data: %v", err)
+	}
+	c.Quit()
+
+	_ = ctx
+	var count int
+	var id, subject, text string
+	if err := emailRow(t, f, &count, &id, &subject, &text); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 || subject != "hi there" || !strings.Contains(text, "hello bob") {
+		t.Fatalf("row count=%d subject=%q text=%q", count, subject, text)
+	}
+
+	// Same Message-ID again: same email, no second row.
+	c = dial(t, f.addr, f.sendKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	w, _ = c.Data()
+	w.Write([]byte(message))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.Quit()
+	if err := emailRow(t, f, &count, &id, &subject, &text); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("duplicate Message-ID created a second email (count=%d)", count)
+	}
+}
+
+func emailRow(t *testing.T, f fixture, count *int, id, subject, text *string) error {
+	t.Helper()
+	return f.pool.QueryRow(context.Background(),
+		`SELECT count(*), coalesce(max(id),''), coalesce(max(subject),''), coalesce(max(text),'') FROM emails WHERE project_id = $1`,
+		f.project).Scan(count, id, subject, text)
+}
+
+func TestSubmissionSuppressedRecipientIsDropped(t *testing.T) {
+	f := start(t)
+	ctx := context.Background()
+	addr := "bob@example.net"
+	if _, err := f.st.CreateSuppression(ctx, f.project, "manual", &addr, nil, "manual", nil); err != nil {
+		t.Fatal(err)
+	}
+	c := dial(t, f.addr, f.sendKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := c.Data()
+	w.Write([]byte(message))
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c.Quit()
+	var count int
+	var id, subject, text string
+	if err := emailRow(t, f, &count, &id, &subject, &text); err != nil {
+		t.Fatal(err)
+	}
+	var status string
+	if err := f.pool.QueryRow(ctx, `SELECT status FROM emails WHERE id = $1`, id).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != "suppressed" {
+		t.Fatalf("all-suppressed submission status = %q, want suppressed", status)
+	}
+}

@@ -4,11 +4,11 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCancelEmail, useEmail, useEvents, useSendEmail } from "@/api/queries";
+import { useCancelEmail, useEmail, useEvents, useLiveDetail, useSendEmail } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Pennant } from "@/components/brand/marks";
-import { CurlButton, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -43,6 +43,8 @@ export function emailJourney(e: Email, events: Ev[]): JourneyStep[] {
       return [accepted, end("sup", "Suppressed", "suppressed", "argent", "not sent"), pend("sent", "Sent"), pend("del", "Delivered")];
     case "canceled":
       return [accepted, end("can", "Canceled", "canceled", "argent"), pend("sent", "Sent"), pend("del", "Delivered")];
+    case "test":
+      return [accepted, end("tst", "Test mode", "test", "azure", "never handed to a provider"), pend("sent", "Sent"), pend("del", "Delivered")];
     case "failed":
       return [accepted, checked, sending, end("fail", "Failed", "failed", "gules", time("email.failed")), pend("del", "Delivered")];
     case "delayed":
@@ -117,10 +119,17 @@ function Diagnosis({ e, events, project }: { e: Email; events: Ev[]; project: st
       </Notice>
     );
   }
+  if (e.status === "test") {
+    return (
+      <Notice tincture="azure" status="test" title="herald did not send this">
+        This email was accepted with a test-mode key. herald recorded it here in the sandbox and never handed it to a provider.
+      </Notice>
+    );
+  }
   return null;
 }
 
-function Preview({ e }: { e: Email }) {
+export function Preview({ e }: { e: Email }) {
   const [part, setPart] = useState<"html" | "text">(e.html ? "html" : "text");
   const [width, setWidth] = useState<"desktop" | "mobile">("desktop");
   const [remote, setRemote] = useState(false);
@@ -267,6 +276,7 @@ export default function EmailDetail() {
   const project = useProject();
   const email = useEmail(id);
   const events = useEvents(id);
+  const streamState = useLiveDetail(id, "email");
   const play = useFirstTime(`journey-${id}`);
   const [tab, setTab] = useState<"timeline" | "preview" | "headers" | "recipients" | "json">("timeline");
   const [allFields, setAllFields] = useState(false);
@@ -282,6 +292,7 @@ export default function EmailDetail() {
           <>
             <span className={`pill t-${s.tincture}`}><Mark status={e.status} label="" />{s.label}</span>
             <span className="subtle text-sm">{e.last_event_at ? formatRelative(e.last_event_at) : formatRelative(e.created_at)}</span>
+            <LiveIndicator state={streamState} testId="email-live" />
           </>
         }
         title={e.subject}

@@ -230,7 +230,7 @@ func TestAPIKeyManagementRequiresAdminScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	target, targetToken, err := d.Store.CreateAPIKey(ctx, p.ID, "target", []apikey.Scope{apikey.Read})
+	target, targetToken, err := d.Store.CreateAPIKey(ctx, p.ID, "target", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestAPIKeyManagementRequiresAdminScope(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, token, err := d.Store.CreateAPIKey(ctx, p.ID, tc.name, tc.scopes)
+			_, token, err := d.Store.CreateAPIKey(ctx, p.ID, tc.name, tc.scopes, apikey.Live)
 			if err != nil {
 				t.Fatal(err)
 			}
