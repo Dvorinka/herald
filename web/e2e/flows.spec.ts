@@ -757,12 +757,21 @@ test("templates: create a template and save a new version of it", async ({ page 
 });
 
 test("templates: comparing versions shows the changed lines and identical versions", async ({ page }) => {
+  // Own template: the seeded invoice accumulates versions from parallel
+  // edit tests sharing this mock, which shifts the compare defaults.
+  const name = `compare-${Date.now().toString(36)}`;
   await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Your invoice is ready");
+  await page.getByTestId("create-text").fill("Hi, your invoice is ready.");
+  await page.getByTestId("create-submit").click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await page.getByTestId("template-text").fill("Hello, your invoice is ready.");
+  await page.getByTestId("template-save").click();
+  await expect(page.getByText("Saved version 2")).toBeVisible();
   const compare = page.getByTestId("template-compare");
   await expect(compare).toBeVisible();
-  // Pin both ends: a parallel edit test may have appended a v3, shifting the defaults.
-  await page.getByTestId("compare-from").selectOption("1");
-  await page.getByTestId("compare-to").selectOption("2");
   await expect(page.getByTestId("compare-summary")).toContainText("Subject unchanged");
   await expect(compare).toContainText("+ Hello, your invoice");
   await expect(compare).toContainText("- Hi, your invoice");
