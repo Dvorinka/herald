@@ -11,18 +11,21 @@ import {
   useDeleteProvider,
   useDomains,
   useInboundSources,
+  useProviderHealth,
   useProviders,
   useRotateInboundSourceToken,
   useTestProviderConnection,
   useUpdateInboundSource,
   useUpdateProvider,
 } from "@/api/queries";
+import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRelative } from "@/lib/format";
+import { statusOf } from "@/lib/status";
 import { useProject } from "@/lib/project";
 
 type Provider = Schemas["Provider"];
@@ -814,6 +817,79 @@ function InboundSourcesTab({
   );
 }
 
+type ProviderHealth = Schemas["ProviderHealth"];
+
+/** Cooldown remainder as "45s left" or "4m left". */
+export function cooldownLabel(seconds: number): string {
+  return seconds < 60 ? `${seconds}s left` : `${Math.ceil(seconds / 60)}m left`;
+}
+
+function healthPill(h: ProviderHealth) {
+  if (h.status === "cooldown") {
+    const s = statusOf("delayed");
+    return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="delayed" label="" />Cooldown · {cooldownLabel(h.cooldown_remaining_seconds)}</span>;
+  }
+  if (h.status === "degraded") {
+    const s = statusOf("degraded");
+    return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="degraded" label="" />Degraded · {h.consecutive_failures} in a row</span>;
+  }
+  const s = statusOf("healthy");
+  return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="healthy" label="" />Healthy</span>;
+}
+
+function ProviderHealthSection() {
+  const health = useProviderHealth();
+  if (health.isError) return <ErrorState error={health.error} retry={() => void health.refetch()} />;
+  if (!health.data) return <Loading rows={2} />;
+  const list = health.data.data;
+  if (list.length === 0) return null;
+  return (
+    <section className="section" aria-labelledby="provider-health-heading">
+      <div className="section-head">
+        <h2 id="provider-health-heading">Provider health</h2>
+        <span className="meta">last 24 h</span>
+      </div>
+      <table className="table table-stack" aria-label="Provider health" data-testid="provider-health-table">
+        <colgroup>
+          <col />
+          <col style={{ width: 230 }} />
+          <col style={{ width: 220 }} />
+          <col style={{ width: 170 }} />
+          <col style={{ width: 170 }} />
+        </colgroup>
+        <thead>
+          <tr>
+            <th>Provider</th>
+            <th>Status</th>
+            <th data-sm="hide">24 h sends · ok · failed</th>
+            <th data-sm="hide">Last success</th>
+            <th data-sm="hide">Last failure</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((h) => (
+            <tr key={h.provider_id} data-testid="provider-health-row">
+              <td>
+                <div className="two">
+                  <span>{h.name}</span>
+                  <span className="s mono" title={h.provider_id}>{h.provider_id}</span>
+                </div>
+              </td>
+              <td>{healthPill(h)}</td>
+              <td className="mono subtle" data-sm="hide">{h.sends_24h} · {h.successes_24h} · {h.failures_24h}</td>
+              <td className="subtle" data-sm="hide" title={h.last_success_at ?? undefined}>{h.last_success_at ? formatRelative(h.last_success_at) : "Never"}</td>
+              <td className="subtle" data-sm="hide" title={h.last_failure_at ?? undefined}>{h.last_failure_at ? formatRelative(h.last_failure_at) : "Never"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="list-foot">
+        <span>A provider that fails transiently three times in a row cools down for five minutes; failover chains skip it meanwhile.</span>
+      </div>
+    </section>
+  );
+}
+
 export default function Providers() {
   const project = useProject();
   const navigate = useNavigate();
@@ -954,6 +1030,7 @@ export default function Providers() {
           </div>
         </section>
       )}
+      {tab === "outbound" && list.length > 0 && <ProviderHealthSection />}
       {creating && <ProviderDialog key="new" provider={null} open={creating} onClose={() => setCreating(false)} />}
       {activeEditing && <ProviderDialog key={activeEditing.id} provider={activeEditing} open onClose={closeEditing} />}
       <DeleteProviderDialog provider={deleting} usedBy={deleting ? usedBy(deleting.id) : []} onClose={() => setDeleting(null)} />

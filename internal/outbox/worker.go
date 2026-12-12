@@ -525,6 +525,11 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		providerMessageID, sendErr := cand.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: signed})
 		if sendErr == nil {
 			w.health.recordSuccess(cand.id)
+			if cand.id != "" {
+				if err := w.store.RecordProviderSuccess(ctx, e.ProjectID, cand.id); err != nil {
+					w.log.ErrorContext(ctx, "record provider health success", "provider_id", cand.id, "error", err)
+				}
+			}
 			if providerMessageID == "" {
 				providerMessageID = cand.name + ":" + e.ID
 			}
@@ -540,7 +545,12 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 				// against provider health).
 				break
 			}
-			w.health.recordFailure(cand.id)
+			failures, until := w.health.recordFailure(cand.id)
+			if cand.id != "" {
+				if err := w.store.RecordProviderFailure(ctx, e.ProjectID, cand.id, failures, until); err != nil {
+					w.log.ErrorContext(ctx, "record provider health failure", "provider_id", cand.id, "error", err)
+				}
+			}
 			if i+1 < len(candidates) {
 				if err := w.recordFailover(ctx, e, cand, i, "transient_failure", "This provider failed transiently; trying the next provider in the domain's chain.", sendErr); err != nil {
 					return err

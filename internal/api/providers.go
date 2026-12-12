@@ -670,6 +670,7 @@ func (h *handlers) testProviderConnection(c *gin.Context) {
 func (h *handlers) registerProviderRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/providers", need(apikey.Admin), h.createProvider)
 	v1.GET("/providers", need(apikey.Read), h.listProviders)
+	v1.GET("/providers/health", need(apikey.Read), h.listProviderHealth)
 	v1.GET("/providers/:id", need(apikey.Read), h.getProvider)
 	v1.PATCH("/providers/:id", need(apikey.Admin), h.updateProvider)
 	v1.DELETE("/providers/:id", need(apikey.Admin), h.deleteProvider)

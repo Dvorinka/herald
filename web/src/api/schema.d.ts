@@ -1648,6 +1648,26 @@ export interface paths {
         patch: operations["updateProvider"];
         trace?: never;
     };
+    "/v1/providers/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-provider outbound health for this project
+         * @description Requires the `read` scope. One entry per provider row in the project, ordered by name. `status` is `cooldown` while the row's persisted `cooldown_until` is in the future (the worker degrades a provider after three consecutive transient failures and skips it in failover chains for five minutes, §4.3), `degraded` while it has an unbroken transient-failure streak, and `healthy` otherwise; an elapsed cooldown clears the streak, matching the worker's lazy reset. `consecutive_failures`, `last_success_at` and `last_failure_at` are the persisted facts the worker updates on each handoff outcome to that row (`last_failure_at` tracks transient failures only, the failover health signal; permanent rejections are the message's fault and never count). The 24-hour counts are derived from stored events that name the provider row: `sends_24h` counts handoff attempts (`email.suppression_checked` events carrying `provider_id`), `successes_24h` counts `email.sent` events attributed to the latest preceding attempt for the same email, and `failures_24h` counts attributed terminal failures (`email.failed` and retry-queued `email.queued`) plus transient chain failures (`email.failover` with outcome `transient_failure`). Sends to the instance provider (no row) never appear here.
+         */
+        get: operations["listProviderHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/{id}/test-connection": {
         parameters: {
             query?: never;
@@ -4033,6 +4053,38 @@ export interface components {
         };
         ProviderList: {
             data: components["schemas"]["Provider"][];
+        };
+        /** @enum {string} */
+        ProviderHealthStatus: "healthy" | "degraded" | "cooldown";
+        ProviderHealth: {
+            /** @example pv_01JE6Z */
+            provider_id: string;
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            status: components["schemas"]["ProviderHealthStatus"];
+            /** @description Consecutive transient handoff failures; reset by a success or by the cooldown expiring. */
+            consecutive_failures: number;
+            /** @description Seconds left in the failover cooldown; 0 unless status is `cooldown`. */
+            cooldown_remaining_seconds: number;
+            /**
+             * Format: date-time
+             * @description Last handoff this provider accepted, when it has ever succeeded.
+             */
+            last_success_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Last transient handoff failure (the failover health signal), when it has ever failed transiently.
+             */
+            last_failure_at?: string | null;
+            /** @description Handoff attempts to this provider in the trailing 24 hours. */
+            sends_24h: number;
+            /** @description Emails this provider accepted in the trailing 24 hours. */
+            successes_24h: number;
+            /** @description Failed handoff attempts to this provider in the trailing 24 hours. */
+            failures_24h: number;
+        };
+        ProviderHealthList: {
+            data: components["schemas"]["ProviderHealth"][];
         };
         CreateProviderRequest: {
             name: string;
@@ -8230,6 +8282,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProviderHealth: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderHealthList"];
                 };
             };
             default: components["responses"]["Error"];

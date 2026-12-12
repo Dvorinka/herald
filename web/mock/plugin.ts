@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -2024,6 +2024,16 @@ const routes: Route[] = [
     s.providers.push(p);
     s.providerCreds.set(p.id, parsed.creds);
     return [201, providerOut(s, p)];
+  }],
+  ["GET", /^\/v1\/providers\/health$/, (_m, req) => {
+    const s = storeFor(req);
+    const now = Date.now();
+    const health = (p: S["Provider"]) => {
+      if (p.id === SES_PROVIDER_ID) return { provider_id: p.id, name: p.name, type: p.type, status: "healthy" as const, consecutive_failures: 0, cooldown_remaining_seconds: 0, last_success_at: iso(now - 5 * 60_000), last_failure_at: iso(now - 3 * 3_600_000), sends_24h: 128, successes_24h: 127, failures_24h: 1 };
+      if (p.id === SMTP_PROVIDER_ID) return { provider_id: p.id, name: p.name, type: p.type, status: "cooldown" as const, consecutive_failures: 3, cooldown_remaining_seconds: 240, last_success_at: iso(now - 2 * 3_600_000), last_failure_at: iso(now - 60_000), sends_24h: 42, successes_24h: 39, failures_24h: 3 };
+      return { provider_id: p.id, name: p.name, type: p.type, status: "healthy" as const, consecutive_failures: 0, cooldown_remaining_seconds: 0, last_success_at: null, last_failure_at: null, sends_24h: 0, successes_24h: 0, failures_24h: 0 };
+    };
+    return [200, { data: [...s.providers].sort((a, b) => a.name.localeCompare(b.name)).map(health) }];
   }],
   ["POST", /^\/v1\/providers\/([\w-]+)\/test-connection$/, ([, id = ""], req) => {
     // The mock cannot dial: ordinary hosts report a successful probe and a

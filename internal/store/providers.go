@@ -30,8 +30,15 @@ type Provider struct {
 	Security             *string
 	HELO                 *string
 	CredentialsEncrypted []byte
-	CreatedAt            time.Time
-	UpdatedAt            time.Time
+	// Health mirror written by the outbox worker on each handoff outcome
+	// (see RecordProviderFailure/RecordProviderSuccess, provider_health.go):
+	// the failover tracker's durable copy, read by GET /v1/providers/health.
+	ConsecutiveFailures int
+	CooldownUntil       *time.Time
+	LastSuccessAt       *time.Time
+	LastFailureAt       *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
 }
 
 // ProviderCredentials is the plaintext inside CredentialsEncrypted. Only
@@ -75,12 +82,13 @@ func UnmarshalProviderCredentials(plaintext []byte) (ProviderCredentials, error)
 }
 
 const providerColumns = `id, project_id, name, type, region, host, port, security, helo,
-	credentials_encrypted, created_at, updated_at`
+	credentials_encrypted, consecutive_failures, cooldown_until, last_success_at, last_failure_at, created_at, updated_at`
 
 func scanProvider(row pgx.Row) (Provider, error) {
 	var p Provider
 	err := row.Scan(&p.ID, &p.ProjectID, &p.Name, &p.Type, &p.Region, &p.Host, &p.Port, &p.Security, &p.HELO,
-		&p.CredentialsEncrypted, &p.CreatedAt, &p.UpdatedAt)
+		&p.CredentialsEncrypted, &p.ConsecutiveFailures, &p.CooldownUntil, &p.LastSuccessAt, &p.LastFailureAt,
+		&p.CreatedAt, &p.UpdatedAt)
 	return p, err
 }
 

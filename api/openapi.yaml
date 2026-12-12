@@ -3184,6 +3184,43 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/providers/health:
+    get:
+      tags: [providers]
+      operationId: listProviderHealth
+      summary: Per-provider outbound health for this project
+      description: >-
+        Requires the `read` scope. One entry per provider row in the project,
+        ordered by name. `status` is `cooldown` while the row's persisted
+        `cooldown_until` is in the future (the worker degrades a provider
+        after three consecutive transient failures and skips it in failover
+        chains for five minutes, §4.3), `degraded` while it has an unbroken
+        transient-failure streak, and `healthy` otherwise; an elapsed
+        cooldown clears the streak, matching the worker's lazy reset.
+        `consecutive_failures`, `last_success_at` and `last_failure_at` are
+        the persisted facts the worker updates on each handoff outcome to
+        that row (`last_failure_at` tracks transient failures only, the
+        failover health signal; permanent rejections are the message's
+        fault and never count). The 24-hour counts are derived from stored
+        events that name the provider row: `sends_24h` counts handoff
+        attempts (`email.suppression_checked` events carrying
+        `provider_id`), `successes_24h` counts `email.sent` events
+        attributed to the latest preceding attempt for the same email, and
+        `failures_24h` counts attributed terminal failures (`email.failed`
+        and retry-queued `email.queued`) plus transient chain failures
+        (`email.failover` with outcome `transient_failure`). Sends to the
+        instance provider (no row) never appear here.
+      x-herald-since: v0.5
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderHealthList" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/providers/{id}/test-connection:
     post:
       tags: [providers]
@@ -6859,6 +6896,53 @@ components:
       required: [data]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Provider" } }
+
+    ProviderHealthStatus:
+      type: string
+      enum: [healthy, degraded, cooldown]
+
+    ProviderHealth:
+      type: object
+      required: [provider_id, name, type, status, consecutive_failures, cooldown_remaining_seconds, sends_24h, successes_24h, failures_24h]
+      properties:
+        provider_id: { type: string, examples: [pv_01JE6Z] }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/ProviderType" }
+        status: { $ref: "#/components/schemas/ProviderHealthStatus" }
+        consecutive_failures:
+          type: integer
+          minimum: 0
+          description: Consecutive transient handoff failures; reset by a success or by the cooldown expiring.
+        cooldown_remaining_seconds:
+          type: integer
+          minimum: 0
+          description: Seconds left in the failover cooldown; 0 unless status is `cooldown`.
+        last_success_at:
+          type: [string, "null"]
+          format: date-time
+          description: Last handoff this provider accepted, when it has ever succeeded.
+        last_failure_at:
+          type: [string, "null"]
+          format: date-time
+          description: Last transient handoff failure (the failover health signal), when it has ever failed transiently.
+        sends_24h:
+          type: integer
+          minimum: 0
+          description: Handoff attempts to this provider in the trailing 24 hours.
+        successes_24h:
+          type: integer
+          minimum: 0
+          description: Emails this provider accepted in the trailing 24 hours.
+        failures_24h:
+          type: integer
+          minimum: 0
+          description: Failed handoff attempts to this provider in the trailing 24 hours.
+
+    ProviderHealthList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ProviderHealth" } }
 
     CreateProviderRequest:
       type: object
