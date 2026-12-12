@@ -15,7 +15,7 @@ Self-hosted email, done properly. **Send** transactional and bulk mail through S
 
 ## Start here
 
-Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), the server skeleton, dashboard and landing page are in place, and the v0.1 features are being built on top. [First run](docs/development.md#first-run) gets a local instance up in a few commands — `just first-send` proves the send path against a local Mailpit sink without external credentials. The fastest way in depends on who you are:
+Herald is pre-alpha: the API contract ([`api/openapi.yaml`](api/openapi.yaml)), the server skeleton, dashboard and landing page are in place, and the v0.1 features are being built on top. [First run](docs/development.md#first-run) gets a local instance up in a few commands — `just first-send` proves the send path against a local Mailpit sink without external credentials. [First send](docs/first-send.md) walks a new operator from an empty machine to a verified domain and a sent email using only the docs and the API. The fastest way in depends on who you are:
 
 1. **Build it with an agent.** Clone the repo, open it in your coding agent, and paste:
 

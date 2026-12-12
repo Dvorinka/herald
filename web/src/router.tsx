@@ -32,6 +32,7 @@ const Templates = lazy(() => import("@/routes/templates"));
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
+const InviteAccept = lazy(() => import("@/routes/invite-accept"));
 
 /** "/" opens the first project the user can see. */
 function Home() {
@@ -69,6 +70,7 @@ export const router = createBrowserRouter([
   { path: "/", element: <Home /> },
   { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
   { path: "/bootstrap", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Bootstrap /></Suspense>, errorElement: <Crashed /> },
+  { path: "/invite", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><InviteAccept /></Suspense>, errorElement: <Crashed /> },
   { path: "/p/:project/setup", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Setup /></Suspense>, errorElement: <Crashed /> },
   {
     path: "/p/:project",
