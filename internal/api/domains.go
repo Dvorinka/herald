@@ -119,10 +119,14 @@ func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 	if chain == nil {
 		chain = []string{}
 	}
+	blocklisted := d.Blocklisted
+	if blocklisted == nil {
+		blocklisted = []string{}
+	}
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
 		"provider": d.Provider, "provider_id": d.ProviderID, "provider_chain": chain, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
 		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
-		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "mta_sts_mode": mtaStsMode, "created_at": d.CreatedAt}
+		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "blocklisted": blocklisted, "blocklist_checked_at": d.BlocklistCheckedAt, "mta_sts_mode": mtaStsMode, "created_at": d.CreatedAt}
 }
 
 func (h *handlers) domainFoundCount(d store.Domain) int {

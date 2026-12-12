@@ -808,6 +808,8 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     dkim_selector: null,
     dkim_public_key: null,
     checked_at: iso(T0 - 40_000),
+    blocklisted: [],
+    blocklist_checked_at: null,
     mta_sts_mode: opts.mtaStsMode ?? "off",
     created_at: iso(created),
   };

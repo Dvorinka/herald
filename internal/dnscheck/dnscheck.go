@@ -62,6 +62,26 @@ func LookupTXT(ctx context.Context, host string) ([]string, error) {
 	return net.DefaultResolver.LookupTXT(ctx, host)
 }
 
+// LookupIP is the default A/AAAA lookup behind the blocklist checker's IP
+// expansion; both accept an injected replacement for tests.
+func LookupIP(ctx context.Context, host string) ([]net.IP, error) {
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		ips = append(ips, a.IP)
+	}
+	return ips, nil
+}
+
+// LookupMX is the default MX lookup behind the blocklist checker's IP
+// expansion; an injected replacement serves tests.
+func LookupMX(ctx context.Context, host string) ([]*net.MX, error) {
+	return net.DefaultResolver.LookupMX(ctx, host)
+}
+
 // CheckRequired resolves every required record and reports how many match
 // their expected value exactly. A not-found answer counts as missing; any
 // other lookup failure (resolver down, timeout, SERVFAIL) reports
