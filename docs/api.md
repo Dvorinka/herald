@@ -480,6 +480,15 @@ tree that failed to decode in `part`, derived at read time from the same
 walk; `part` is null when no part carries an error or the raw body was
 swept.
 
+### `GET /v1/emails/:id/attachments/:index`
+
+Returns one stored outbound attachment's bytes at its zero-based `index`
+from the detail read's `attachments` list (each entry carries its own
+`index`), with the stored content type and a `Content-Disposition` naming
+the file — the outbound mirror of the inbound attachment download below.
+An unknown or foreign email, or an out-of-range or malformed index, is a
+`404`. The listed `size_bytes` is exactly what this endpoint returns.
+
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).

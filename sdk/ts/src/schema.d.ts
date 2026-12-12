@@ -491,6 +491,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/emails/{id}/attachments/{index}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One stored attachment of an outbound email, by index
+         * @description The attachment at the given zero-based `index` (from the detail read's `attachments[].index`), with its stored bytes. Unknown email, another project's email, or an out-of-range index is a 404.
+         */
+        get: operations["getEmailAttachment"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails/clear-sandbox": {
         parameters: {
             query?: never;
@@ -2646,6 +2666,8 @@ export interface components {
             url?: string;
         };
         AttachmentInfo: {
+            /** @description Zero-based position; the download path segment for this attachment */
+            index: number;
             filename: string;
             content_type: string;
             /** Format: int64 */
@@ -5230,6 +5252,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Email"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getEmailAttachment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description Zero-based position in the email's attachment order */
+                index: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored attachment bytes, with the filename in Content-Disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             default: components["responses"]["Error"];

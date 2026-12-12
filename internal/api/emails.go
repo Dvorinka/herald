@@ -12,6 +12,7 @@ import (
 	"net/mail"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -283,8 +284,8 @@ func emailJSON(e store.Email) gin.H {
 	}
 	out["variables"] = vars
 	atts := []gin.H{}
-	for _, a := range e.Attachments {
-		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
+	for i, a := range e.Attachments {
+		atts = append(atts, gin.H{"index": i, "filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
 	}
 	out["attachments"] = atts
 	recipients := []gin.H{}
@@ -905,10 +906,35 @@ func (h *handlers) cancelEmail(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
 }
 
+// getEmailAttachment serves one stored outbound attachment by its
+// zero-based index from the detail read's attachments list. Mirrors the
+// inbound attachment download; unknown/foreign/out-of-range is a 404.
+func (h *handlers) getEmailAttachment(c *gin.Context) {
+	idx, err := strconv.Atoi(c.Param("index"))
+	if err != nil || idx < 0 {
+		fail(c, http.StatusNotFound, "not_found", "There is no attachment at that index on this email.")
+		return
+	}
+	a, err := h.store.GetEmailAttachment(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), idx)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no attachment at that index on this email.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get email attachment", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the attachment. Try again shortly.")
+		return
+	}
+	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(a.Filename)
+	c.Header("Content-Disposition", `attachment; filename="`+name+`"`)
+	c.Data(http.StatusOK, a.ContentType, a.Content)
+}
+
 func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/emails", need(apikey.Send), h.sendEmail)
 	v1.GET("/emails", need(apikey.Read), h.listEmails)
 	v1.GET("/emails/:id", need(apikey.Read), h.getEmail)
+	v1.GET("/emails/:id/attachments/:index", need(apikey.Read), h.getEmailAttachment)
 	v1.POST("/emails/clear-sandbox", need(apikey.Admin), needLiveKey(), h.clearSandbox)
 	v1.POST("/emails/:id/cancel", need(apikey.Send), h.cancelEmail)
 	v1.POST("/emails/batch", need(apikey.Send), h.sendEmailsBatch)

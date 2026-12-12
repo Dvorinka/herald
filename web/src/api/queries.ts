@@ -396,6 +396,18 @@ export function inboundAttachmentQuery(project: string, id: string, part: string
   };
 }
 
+/** One stored outbound attachment of an email, by its detail-read index. */
+export function emailAttachmentQuery(project: string, id: string, index: number) {
+  return {
+    queryKey: [project, "email-attachment", id, index],
+    staleTime: Infinity,
+    queryFn: async (): Promise<ArrayBuffer> =>
+      unwrap(
+        api.GET("/v1/emails/{id}/attachments/{index}", { params: { header: scoped(project), path: { id, index } }, parseAs: "arrayBuffer" }),
+      ),
+  };
+}
+
 export function useReprocessInbound() {
   const p = useProject();
   const qc = useQueryClient();

@@ -549,6 +549,39 @@ func (s *Store) emailAttachments(ctx context.Context, emailID string) ([]Attachm
 	return out, nil
 }
 
+// GetEmailAttachment returns one stored outbound attachment by its
+// zero-based position in the email's attachment order (the detail read's
+// attachments[].index). Unknown email, foreign project, or out-of-range
+// position all surface as ErrNotFound.
+func (s *Store) GetEmailAttachment(ctx context.Context, projectID, emailID string, position int) (Attachment, error) {
+	var a Attachment
+	var key *string
+	err := s.db.QueryRow(ctx, `SELECT a.filename, a.content_type, a.size_bytes, a.content, a.content_key
+		FROM email_attachments a JOIN emails e ON e.id = a.email_id
+		WHERE e.project_id = $1 AND a.email_id = $2 AND a.position = $3`, projectID, emailID, position).
+		Scan(&a.Filename, &a.ContentType, &a.SizeBytes, &a.Content, &key)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Attachment{}, ErrNotFound
+	}
+	if err != nil {
+		return Attachment{}, fmt.Errorf("read email attachment: %w", err)
+	}
+	if key != nil {
+		if s.blobs == nil {
+			return Attachment{}, ErrBlobUnavailable
+		}
+		data, err := s.blobs.Get(ctx, *key)
+		if err != nil {
+			return Attachment{}, fmt.Errorf("read attachment object: %w", err)
+		}
+		if int64(len(data)) != a.SizeBytes {
+			return Attachment{}, fmt.Errorf("read attachment object: size mismatch for %s", *key)
+		}
+		a.Content = data
+	}
+	return a, nil
+}
+
 func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email, error) {
 	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, emailID))
 	if errors.Is(err, pgx.ErrNoRows) {

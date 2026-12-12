@@ -1356,6 +1356,13 @@ const routes: Route[] = [
     const s = storeFor(req);
     return [200, settle(s, find(s.emails, id, "email"))];
   }],
+  ["GET", /^\/v1\/emails\/([\w-]+)\/attachments\/(\d+)$/, ([, id = "", index = "0"], req) => {
+    const s = storeFor(req);
+    const e = settle(s, find(s.emails, id, "email"));
+    const a = (e.attachments ?? [])[Number(index)];
+    if (!a) throw new HttpError(404, "not_found", "There is no attachment at that index on this email.");
+    return [200, `%PDF-mock-attachment-${a.filename}\n`, a.content_type];
+  }],
   ["GET", /^\/v1\/events$/, (_m, req, url) => {
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
