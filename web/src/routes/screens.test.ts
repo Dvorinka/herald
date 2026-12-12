@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
+import type { Schemas } from "../api/client";
 import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { verifyCopy } from "./domains";
 import { canManageMember, rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
@@ -22,6 +23,7 @@ import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
+import { actionSummary, conditionsFromForm, conditionsSummary, createRouteBody, emptyRouteForm, formFromRoute, swapAssignments, updateRouteBody } from "./routes";
 import { contactTimelineRow } from "./contacts";
 
 const acme = stores.get("acme-billing");
@@ -391,6 +393,91 @@ describe("canManageMember", () => {
     expect(canManageMember("developer", me.id, dev)).toBe(false);
     expect(canManageMember("viewer", me.id, dev)).toBe(false);
     expect(canManageMember("", me.id, dev)).toBe(false);
+  });
+});
+
+const routeFixture = (over: Partial<Schemas["InboundRoute"]> = {}): Schemas["InboundRoute"] => ({
+  id: "inr_1", position: 0, enabled: true, name: "Billing",
+  conditions: { recipient: "billing@in.example.com" }, action: "webhook",
+  action_config: { endpoint_id: "we_1" },
+  created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T10:00:00Z",
+  ...over,
+});
+
+describe("inboundRoutes", () => {
+  const route = routeFixture;
+
+  it("builds conditions from the form, trimming and omitting blanks", () => {
+    expect(conditionsFromForm({ ...emptyRouteForm, recipient: " a@b.example ", subjectContains: " invoice " })).toEqual({
+      recipient: "a@b.example", subject_contains: "invoice",
+    });
+    expect(conditionsFromForm({ ...emptyRouteForm, headerName: " X-Route " })).toEqual({ header: { name: "X-Route" } });
+    expect(conditionsFromForm({ ...emptyRouteForm, headerName: "X-Route", headerValue: " ops " })).toEqual({
+      header: { name: "X-Route", value_contains: "ops" },
+    });
+    expect(conditionsFromForm(emptyRouteForm)).toEqual({});
+  });
+
+  it("builds create bodies: webhook carries its endpoint, store and drop carry no config", () => {
+    const form = { ...emptyRouteForm, name: "Ops", action: "webhook" as const, endpointId: "we_9" };
+    expect(createRouteBody(form)).toEqual({
+      name: "Ops", enabled: true, conditions: {}, action: "webhook", action_config: { endpoint_id: "we_9" },
+    });
+    expect(createRouteBody({ ...form, action: "drop" as const })).toEqual({
+      name: "Ops", enabled: true, conditions: {}, action: "drop",
+    });
+  });
+
+  it("builds partial updates: unchanged form is empty, clearing a condition sends the replacement", () => {
+    const r = route();
+    expect(updateRouteBody(r, formFromRoute(r))).toEqual({});
+    expect(updateRouteBody(r, { ...formFromRoute(r), recipient: "" })).toEqual({ conditions: {} });
+    expect(updateRouteBody(r, { ...formFromRoute(r), enabled: false })).toEqual({ enabled: false });
+  });
+
+  it("switching a webhook rule to store clears the endpoint config in the same PATCH", () => {
+    const r = route();
+    expect(updateRouteBody(r, { ...formFromRoute(r), action: "store" })).toEqual({ action: "store", action_config: {} });
+    expect(updateRouteBody(r, { ...formFromRoute(r), endpointId: "we_2" })).toEqual({
+      action: "webhook", action_config: { endpoint_id: "we_2" },
+    });
+    const stored = route({ action: "store", action_config: {} });
+    expect(updateRouteBody(stored, { ...formFromRoute(stored), action: "webhook", endpointId: "we_3" })).toEqual({
+      action: "webhook", action_config: { endpoint_id: "we_3" },
+    });
+  });
+
+  it("swaps neighbour positions, steps apart on a tie, and stops at the ends", () => {
+    const rules = [route({ id: "inr_a", position: 0 }), route({ id: "inr_b", position: 5 }), route({ id: "inr_c", position: 9 })];
+    expect(swapAssignments(rules, 1, -1)).toEqual([
+      { id: "inr_b", position: 0 },
+      { id: "inr_a", position: 5 },
+    ]);
+    expect(swapAssignments(rules, 0, 1)).toEqual([
+      { id: "inr_a", position: 5 },
+      { id: "inr_b", position: 0 },
+    ]);
+    expect(swapAssignments(rules, 0, -1)).toEqual([]);
+    expect(swapAssignments(rules, 2, 1)).toEqual([]);
+
+    const tied = [route({ id: "inr_a", position: 3 }), route({ id: "inr_b", position: 3 })];
+    expect(swapAssignments(tied, 1, -1)).toEqual([
+      { id: "inr_b", position: 2 },
+      { id: "inr_a", position: 4 },
+    ]);
+    expect(swapAssignments(tied, 0, 1)).toEqual([
+      { id: "inr_a", position: 4 },
+      { id: "inr_b", position: 2 },
+    ]);
+  });
+
+  it("summarizes conditions and actions in one line", () => {
+    expect(conditionsSummary({})).toBe("Matches every message");
+    expect(conditionsSummary({ recipient: "a@b.example", subject_contains: "invoice", header: { name: "X-Route" } }))
+      .toBe("to a@b.example · subject contains “invoice” · has header X-Route");
+    const eps = [{ id: "we_1", url: "https://hooks.example/x", description: "Ops hook", events: [], status: "enabled" as const, waiting: 0, created_at: "2026-12-01T10:00:00Z" }];
+    expect(actionSummary(route(), eps)).toBe("Webhook → Ops hook");
+    expect(actionSummary(route({ action: "drop", action_config: {} }), eps)).toBe("Drop — stored, no event");
   });
 });
 
