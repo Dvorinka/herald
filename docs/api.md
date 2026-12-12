@@ -1352,8 +1352,8 @@ holds an explicit `unsubscribed` row for the topic are dropped at
 acceptance, like suppressions; non-contacts and contacts with no row or a
 `subscribed` row still receive. Dropping is acceptance-time only. If every
 recipient is dropped the email lands in the terminal `suppressed` status.
-An unknown topic is a `400 invalid_request`. `topic_id` is not supported in
-batch sends (per-item `400 invalid_request`); the Resend layer's `topic_id`
+An unknown topic is a `400 invalid_request`. Batch items may carry
+`template_id`/`topic_id` with the same per-item rules; the Resend layer's `topic_id`
 maps onto the same field. The email stores `topic_id`, visible on
 `GET /v1/emails/:id`.
 Unknown template or version is a `404`; a variable value that puts a newline
