@@ -733,6 +733,7 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
 const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
@@ -1040,6 +1041,18 @@ const routes: Route[] = [
     if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
     s.retention = next;
     return [200, s.retention];
+  }],
+  ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
+  ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const bounce = isObj(body) ? field(body, "bounce_rate") : undefined;
+    const complaint = isObj(body) ? field(body, "complaint_rate") : undefined;
+    if (bounce === undefined && complaint === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
+    if (!validRate(bounce) || !validRate(complaint)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    if (typeof bounce === "number") s.thresholds.bounce_rate = bounce;
+    if (typeof complaint === "number") s.thresholds.complaint_rate = complaint;
+    return [200, s.thresholds];
   }],
   ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
     const s = stores.get(slug);
