@@ -2199,6 +2199,11 @@ export interface components {
                 name: string;
                 /** Format: email */
                 email: string;
+                /**
+                 * Format: date-time
+                 * @description When the account was created.
+                 */
+                created_at: string;
                 /** @description Whether authenticator-app TOTP is enabled for this user */
                 totp_enabled?: boolean;
             };
@@ -2271,6 +2276,11 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+            /**
+             * Format: date-time
+             * @description When the project was created.
+             */
+            created_at: string;
         };
         Member: {
             /** @description User id (`usr_...`) */
