@@ -4,7 +4,7 @@ import { useRef, useState } from "react";
 import { Link } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useDomains, useInboundList, useMe, useStats, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys, useDomains, useInboundList, useMe, useStats, useWebhookEndpoints } from "@/api/queries";
 import { Call } from "@/components/brand/call";
 import { CountUp } from "@/components/brand/count-up";
 import { Gauge, Meter, Swatch } from "@/components/brand/devices";
@@ -14,6 +14,7 @@ import { ErrorState, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCountdown, formatNumber, formatPercent } from "@/lib/format";
+import { setupSteps } from "@/lib/setup-checklist";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
 import { useShell } from "@/shell/shell-context";
@@ -69,8 +70,17 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
 function Attention() {
   const project = useProject();
   const hooks = useWebhookEndpoints();
-  const failed = useInboundList("failed");
+  const failed = useInboundList({ status: "failed" });
+  const inbound = useInboundList();
   const domains = useDomains();
+  const apiKeys = useApiKeys();
+  const steps = setupSteps(project, {
+    domains: domains.data?.data,
+    // The keys list needs the admin scope; a viewer key cannot read it, so the step drops out.
+    apiKeys: apiKeys.isError ? null : apiKeys.data?.data,
+    endpoints: hooks.data?.data,
+    inboundReceived: inbound.data?.pages[0]?.data.length,
+  });
   const items: { key: string; tincture: string; status: string; title: string; text: string; go: string; to: string }[] = [];
   for (const e of hooks.data?.data ?? []) {
     if (e.status !== "failing") continue;
@@ -109,22 +119,50 @@ function Attention() {
       to: `/p/${project}/domains/${d.id}`,
     });
   }
-  const noDomains = domains.isSuccess && domains.data.data.length === 0;
+  if (steps === null) {
+    return (
+      <section className="section" aria-labelledby="attn-title">
+        <div className="section-head">
+          <h2 id="attn-title">Set up herald</h2>
+        </div>
+        <Skeleton className="h-[120px] w-full rounded-[20px] bg-bg-hover" />
+      </section>
+    );
+  }
+  if (steps.some((s) => !s.done)) {
+    const doneCount = steps.filter((s) => s.done).length;
+    return (
+      <section className="section" aria-labelledby="attn-title">
+        <div className="section-head">
+          <h2 id="attn-title">Set up herald</h2>
+          <span className="meta">{doneCount} of {steps.length} done</span>
+        </div>
+        <div className="attn setup" data-testid="setup-checklist">
+          {steps.map((s) => {
+            const inner = (
+              <>
+                <span className="t"><Mark status={s.done ? "ok" : "pending"} label="" />{s.title}</span>
+                <span className="d">{s.detail}</span>
+                {!s.done && s.go && <span className="go">{s.go} <ArrowRight size={15} /></span>}
+              </>
+            );
+            return s.to && !s.done ? (
+              <Link key={s.key} to={s.to} className="t-argent" data-testid="setup-step">{inner}</Link>
+            ) : (
+              <div key={s.key} className={`step ${s.done ? "t-vert" : "t-argent"}`} data-testid="setup-step">{inner}</div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  }
   return (
     <section className="section" aria-labelledby="attn-title">
       <div className="section-head">
-        <h2 id="attn-title">{noDomains ? "Set up herald" : "Needs attention"}</h2>
-        {!noDomains && <span className="meta">{items.length === 0 ? "nothing open" : `${items.length} open`}</span>}
+        <h2 id="attn-title">Needs attention</h2>
+        <span className="meta">{items.length === 0 ? "nothing open" : `${items.length} open`}</span>
       </div>
-      {noDomains ? (
-        <div className="attn">
-          <Link to={`/p/${project}/setup`} className="t-argent" data-testid="attn-setup">
-            <span className="t"><Mark status="pending" label="" />Add a sending domain</span>
-            <span className="d">herald sends from a domain you own once its DNS records are in place.</span>
-            <span className="go">Start setup <ArrowRight size={15} /></span>
-          </Link>
-        </div>
-      ) : items.length === 0 ? (
+      {items.length === 0 ? (
         <p className="text-fg-muted">Every domain is verified, every endpoint answers and every inbound message was processed.</p>
       ) : (
         <div className="attn">

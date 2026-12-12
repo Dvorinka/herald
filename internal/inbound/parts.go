@@ -1,0 +1,189 @@
+package inbound
+
+import (
+	"bytes"
+	"encoding/base64"
+	"io"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
+	"net/mail"
+	"net/textproto"
+	"strings"
+)
+
+// Part is one node of a message's MIME tree, derived from the stored raw
+// bytes at read time. Paths follow the usual numbering: the root is "",
+// its children are "1", "2", and a nested alternative's children are
+// "1.1", "1.2". Leaf SizeBytes counts transfer-decoded bytes; a
+// multipart's size is the sum of its leaves.
+type Part struct {
+	Path        string
+	ContentType string
+	Charset     *string
+	Filename    *string
+	SizeBytes   int
+	Depth       int
+	Error       *string
+	// Body holds the transfer-decoded leaf bytes when PartBody collected
+	// this part; listings leave it nil.
+	Body []byte
+}
+
+const maxPartDepth = 20
+
+// Parts walks the MIME tree of a stored message. A message whose headers
+// cannot be read at all yields no parts; the parse error that describes it
+// already rides on the message itself.
+func Parts(raw []byte) []Part {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return nil
+	}
+	body, err := io.ReadAll(msg.Body)
+	if err != nil {
+		return nil
+	}
+	var out []Part
+	walkPart(textproto.MIMEHeader(msg.Header), body, "", 0, "", &out)
+	return out
+}
+
+// PartBody returns the part at path with its transfer-decoded bytes in
+// Body. ok is false when no part carries that path or the part has no
+// filename — only attachments are downloadable.
+func PartBody(raw []byte, path string) (Part, bool) {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return Part{}, false
+	}
+	body, err := io.ReadAll(msg.Body)
+	if err != nil {
+		return Part{}, false
+	}
+	var out []Part
+	walkPart(textproto.MIMEHeader(msg.Header), body, "", 0, path, &out)
+	for _, p := range out {
+		if p.Path == path && p.Filename != nil {
+			return p, true
+		}
+	}
+	return Part{}, false
+}
+
+func walkPart(header textproto.MIMEHeader, body []byte, path string, depth int, collect string, out *[]Part) {
+	mediaType, params, ctErr := contentTypeOf(header)
+	part := Part{Path: path, ContentType: mediaType, SizeBytes: len(body), Depth: depth}
+	if cs := params["charset"]; cs != "" {
+		part.Charset = &cs
+	}
+	if fn := filenameOf(header, params); fn != "" {
+		part.Filename = &fn
+	}
+	setErr := func(msg string) {
+		part.Error = &msg
+	}
+	if ctErr != "" {
+		setErr(ctErr)
+	}
+	*out = append(*out, part)
+	self := len(*out) - 1
+
+	if strings.HasPrefix(mediaType, "multipart/") {
+		boundary := params["boundary"]
+		if boundary == "" {
+			setErr("Missing boundary")
+			(*out)[self] = part
+			return
+		}
+		if depth >= maxPartDepth {
+			setErr("Nested too deep")
+			(*out)[self] = part
+			return
+		}
+		mr := multipart.NewReader(bytes.NewReader(body), boundary)
+		for i := 1; ; i++ {
+			p, err := mr.NextPart()
+			if err != nil {
+				break
+			}
+			b, _ := io.ReadAll(p)
+			child := itoa(i)
+			if path != "" {
+				child = path + "." + child
+			}
+			walkPart(p.Header, b, child, depth+1, collect, out)
+		}
+		var total int
+		for i := self + 1; i < len(*out); i++ {
+			if (*out)[i].Depth <= depth {
+				break
+			}
+			if !strings.HasPrefix((*out)[i].ContentType, "multipart/") {
+				total += (*out)[i].SizeBytes
+			}
+		}
+		(*out)[self].SizeBytes = total
+		return
+	}
+
+	decoded, decErr := decodeBody(header, body)
+	part.SizeBytes = len(decoded)
+	if collect != "" && path == collect {
+		part.Body = decoded
+	}
+	if decErr != "" {
+		setErr(decErr)
+	}
+	(*out)[self] = part
+}
+
+// decodeBody transfer-decodes a leaf body. The returned string is the
+// part error when decoding failed, "" otherwise; bytes decoded up to the
+// failure still count toward the size.
+func decodeBody(header textproto.MIMEHeader, body []byte) ([]byte, string) {
+	switch strings.ToLower(strings.TrimSpace(header.Get("Content-Transfer-Encoding"))) {
+	case "base64":
+		data, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, bytes.NewReader(body)))
+		if err != nil {
+			return data, "Invalid base64"
+		}
+		return data, ""
+	case "quoted-printable":
+		data, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
+		if err != nil {
+			return data, "Invalid quoted-printable"
+		}
+		return data, ""
+	default:
+		return body, ""
+	}
+}
+
+func contentTypeOf(header textproto.MIMEHeader) (string, map[string]string, string) {
+	ct := strings.TrimSpace(header.Get("Content-Type"))
+	if ct == "" {
+		return "text/plain", nil, ""
+	}
+	mt, params, err := mime.ParseMediaType(ct)
+	if err != nil {
+		return strings.ToLower(strings.TrimSpace(strings.Split(ct, ";")[0])), nil, "Malformed Content-Type"
+	}
+	return mt, params, ""
+}
+
+func filenameOf(header textproto.MIMEHeader, ctParams map[string]string) string {
+	if _, params, err := mime.ParseMediaType(header.Get("Content-Disposition")); err == nil {
+		if fn := params["filename"]; fn != "" {
+			return fn
+		}
+	}
+	return ctParams["name"]
+}
+
+func itoa(i int) string {
+	if i < 10 {
+		return string(rune('0' + i))
+	}
+	return itoa(i/10) + string(rune('0'+i%10))
+}
