@@ -1860,6 +1860,10 @@ export interface components {
             api_key_id?: string | null;
             /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever api_key_id is null. */
             api_key_name?: string | null;
+            /** @description This project's outbound body-retention window in days at read time (see `GET /v1/settings/retention`). `0` means the sweeper may null bodies of any age. */
+            body_retention_days?: number;
+            /** @description False once the retention sweeper has nulled html and text; metadata, recipients and events are kept. */
+            body_present?: boolean;
         };
         EmailRecipient: {
             /** @enum {string} */
@@ -2253,6 +2257,10 @@ export interface components {
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;
+            /** @description This project's raw inbound retention window in days at read time (see `GET /v1/settings/retention`). `0` means the sweeper may null raw bodies of any age. */
+            raw_retention_days: number;
+            /** @description False once the retention sweeper has nulled the raw MIME; metadata and events are kept, and the raw and reprocess endpoints answer `410 raw_expired`. */
+            raw_present: boolean;
             error?: {
                 code: string;
                 message: string;

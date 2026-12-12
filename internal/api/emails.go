@@ -304,6 +304,8 @@ func emailJSON(e store.Email) gin.H {
 	out["size_bytes"] = size
 	out["api_key_id"] = e.APIKeyID
 	out["api_key_name"] = e.APIKeyName
+	out["body_retention_days"] = e.BodyRetentionDays
+	out["body_present"] = e.BodyPresent
 	out["bounce"] = nil
 	return out
 }

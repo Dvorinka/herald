@@ -312,7 +312,10 @@ The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
 `provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
 `template_id`/`template_version`/`variables` when the send used a template,
 `attachments` metadata (filename, content type, size — never the content),
-`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null), and
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null),
+`body_retention_days` (the project's outbound retention window at read time)
+and `body_present` (`false` once the retention sweeper has nulled html and
+text; metadata, recipients and events are kept), and
 `recipients`: the envelope recipients herald holds for this email, each
 `{ kind: "to" | "cc" | "bcc", address, status }` with a per-recipient status
 (`queued` until the provider accepts the message, then `sent`, following
@@ -327,10 +330,10 @@ the stored body size (html + text + attachment sizes). `api_key_id` and
 read time and survives revocation); both are null for dashboard-session
 sends and for rows stored before the fields existed.
 
-Status enum: `queued → sent → delivered | bounced | complained | failed`, plus
-`scheduled`, `sending`, `suppressed`, `canceled`, and `test` (test-mode sends
-only; terminal, never delivered). Every email also carries `mode`: `live` or
-`test`.
+Status enum (the contract's `EmailStatus`): `scheduled`, `queued`, `sending`,
+`sent`, `delayed`, `delivered`, `bounced`, `complained`, `failed`,
+`suppressed`, `canceled`, `test` (`test` is test-mode sends only; terminal,
+never delivered). Every email also carries `mode`: `live` or `test`.
 
 ### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=`
 
@@ -541,13 +544,17 @@ oldest first for that subject; without it they return newest first. `type`
 keeps one event type, or every type under a `prefix.*` filter (for example
 `email.*`), matching the webhook endpoint event filters. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
-payloads carry the full event fields. Each row also carries `actor_api_key_id`
+payloads carry the full event fields, actor included (shape under Webhooks).
+Each row also carries `actor_api_key_id`
 and `actor_api_key_name`, or `actor_user_id` and `actor_user_name`, naming who
 performed the action the event records: the identity is snapshotted onto the
 event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+Webhook payloads carry the same four actor fields in `data`; there the names
+resolve when the delivery is queued, inside the event transaction, so a
+later key or user rename does not rewrite a queued body.
 
 ### `GET /v1/events/stream?type=&subject_id=&after=`
 
@@ -678,6 +685,15 @@ Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed
 when it was created, but uses the endpoint URL and signing state visible when
 the delivery is claimed.
+
+Payload: `{ "type", "occurred_at", "data": { "event_id", "subject_type",
+"subject_id", "actor_api_key_id", "actor_api_key_name", "actor_user_id",
+"actor_user_name", "fields" } }`. `fields` is the event's stored data object.
+The actor fields name who performed the action the event records - the API
+key or dashboard user behind the request that wrote it - with the name
+resolved when the delivery was queued; all four are null for system events
+(worker claims and outcomes, provider feedback, `webhook.test` and
+`webhook.endpoint_disabled`).
 
 Webhook URLs must be public HTTP(S) destinations at creation or update time and
 again on every delivery attempt. Private, loopback, link-local, metadata-service
@@ -996,4 +1012,4 @@ shown once), rename, open, and delete with the protections below.
 
 ## Retention settings
 
-`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
