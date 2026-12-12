@@ -11,15 +11,24 @@ import (
 	"github.com/Dvorinka/herald/internal/id"
 )
 
+// MaxProviderChainLength caps a domain's failover chain (§4.3): one outbox
+// claim tries each entry at most once, so the cap also bounds handoffs per
+// claim. The migration CHECK enforces the same bound.
+const MaxProviderChainLength = 5
+
 type Domain struct {
-	ID                   string
-	ProjectID            string
-	Name                 string
-	Status               string
-	Sending              bool
-	Receiving            bool
-	Provider             *string
-	ProviderID           *string
+	ID         string
+	ProjectID  string
+	Name       string
+	Status     string
+	Sending    bool
+	Receiving  bool
+	Provider   *string
+	ProviderID *string
+	// ProviderChain is the ordered failover chain (first is primary);
+	// empty keeps the legacy provider_id selection. The API mirrors a
+	// non-empty chain's first entry into ProviderID.
+	ProviderChain        []string
 	Region               *string
 	DKIMSelector         string
 	DKIMPrivateEncrypted []byte
@@ -39,16 +48,19 @@ type Domain struct {
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.ProviderID, &d.Region,
-		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.MtaStsMode, &d.CreatedAt)
+		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.MtaStsMode, &d.CreatedAt, &d.ProviderChain)
+	if err == nil && d.ProviderChain == nil {
+		d.ProviderChain = []string{}
+	}
 	return d, err
 }
 
 const domainColumns = `id, project_id, name, status, sending, receiving, provider, provider_id, region, dkim_selector,
-	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at`
+	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at, provider_chain`
 
 func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
-		Provider: provider, ProviderID: providerID, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off"}
+		Provider: provider, ProviderID: providerID, ProviderChain: []string{}, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off"}
 	err := s.db.QueryRow(ctx, `
 		INSERT INTO domains (id, project_id, name, provider, provider_id, region, dkim_private_encrypted, dkim_public_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -210,16 +222,22 @@ func (s *Store) UpdateDomainFlags(ctx context.Context, projectID, domainID strin
 // SetDomainProvider changes a domain's provider selection. provider is the
 // effective provider type after the change (the selected provider's type,
 // or the instance provider when clearing), kept in sync with provider_id
-// so record checks need no join. When privateEncrypted is non-nil the
+// so record checks need no join. chain replaces the failover chain
+// wholesale (nil/empty clears it): a lone provider_id change passes an
+// empty chain, a chain whose primary differs passes the new chain with
+// its first entry as providerID. When privateEncrypted is non-nil the
 // domain gains that DKIM key (switching to an smtp provider); otherwise
 // stored key material is untouched. The domain returns to pending until
 // DNS is re-checked.
-func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID string, providerID, provider, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
+func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID string, providerID, provider, region *string, privateEncrypted []byte, publicKey *string, chain []string) (Domain, error) {
+	if chain == nil {
+		chain = []string{}
+	}
 	query := `
-		UPDATE domains SET provider_id = $3, provider = $4, region = $5, status = 'pending', checked_at = NULL`
-	args := []any{projectID, domainID, providerID, provider, region}
+		UPDATE domains SET provider_id = $3, provider = $4, region = $5, status = 'pending', checked_at = NULL, provider_chain = $6`
+	args := []any{projectID, domainID, providerID, provider, region, chain}
 	if privateEncrypted != nil {
-		query += `, dkim_private_encrypted = $6, dkim_public_key = $7`
+		query += `, dkim_private_encrypted = $7, dkim_public_key = $8`
 		args = append(args, privateEncrypted, publicKey)
 	}
 	query += ` WHERE project_id = $1 AND id = $2 RETURNING ` + domainColumns
@@ -229,6 +247,27 @@ func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID strin
 	}
 	if err != nil {
 		return Domain{}, fmt.Errorf("set domain provider: %w", err)
+	}
+	return d, nil
+}
+
+// SetDomainProviderChain replaces only the failover chain. It is the path
+// for a chain edit that keeps the current primary (chain[0] is the selected
+// provider, or the chain is empty): DNS depends on the primary, so the
+// verified status stands. Callers must already have validated that every
+// id names a provider in the project and deduplicated the list.
+func (s *Store) SetDomainProviderChain(ctx context.Context, projectID, domainID string, chain []string) (Domain, error) {
+	if chain == nil {
+		chain = []string{}
+	}
+	d, err := scanDomain(s.db.QueryRow(ctx, `
+		UPDATE domains SET provider_chain = $3
+		WHERE project_id = $1 AND id = $2 RETURNING `+domainColumns, projectID, domainID, chain))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("set domain provider chain: %w", err)
 	}
 	return d, nil
 }
