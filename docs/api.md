@@ -1141,7 +1141,8 @@ integration migrates by changing only the base URL and the key — herald
 Resend. Dashboard sessions are not accepted here.
 
 Covered: `POST /resend/emails`, `GET /resend/emails`,
-`GET /resend/emails/:email_id`, `POST /resend/emails/batch` (≤100),
+`GET /resend/emails/:email_id`, `POST /resend/emails/:email_id/cancel`,
+`POST /resend/emails/batch` (≤100),
 `GET`/`POST /resend/domains`, `GET`/`DELETE /resend/domains/:domain_id`,
 `POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
 `/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
@@ -1193,6 +1194,10 @@ Differences an integrator should know:
 - Timestamps are RFC 3339 (herald's convention), not Resend's
   `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
   SDKs.
+- `POST /resend/emails/:email_id/cancel` cancels a still-`scheduled` email
+  (`200 { "object": "email", "id", "status": "canceled" }`), mirroring
+  `POST /v1/emails/:id/cancel`; any other status returns
+  `409 email_not_cancellable`, an unknown id `404 not_found`.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.
