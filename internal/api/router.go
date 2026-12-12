@@ -100,7 +100,8 @@ func New(d Deps) *gin.Engine {
 		panic(err) // cmd validates operator config; an invalid Deps value is a programmer error
 	}
 	r.HandleMethodNotAllowed = true
-	r.Use(requestID(), accessLog(d.Log), recovery(d.Log))
+	m := newMetrics()
+	r.Use(requestID(), accessLog(d.Log), recovery(d.Log), m.middleware())
 	webFS := d.WebFS
 	if webFS == nil {
 		sub, err := fs.Sub(webui.FS, "dist")
@@ -117,6 +118,9 @@ func New(d Deps) *gin.Engine {
 	r.GET("/healthz", func(c *gin.Context) { c.JSON(http.StatusOK, gin.H{"status": "ok"}) })
 	r.GET("/readyz", ready(d))
 	r.GET("/openapi.json", func(c *gin.Context) { c.Data(http.StatusOK, "application/json; charset=utf-8", openapi.JSON()) })
+	// Prometheus scrape surface (unauthenticated, like /healthz; keep it on
+	// a private network or behind your scraper's own controls).
+	r.GET("/metrics", m.handler())
 
 	// The public API. Every route here is in api/openapi.yaml and backed by
 	// the store; TestRoutesAreInTheSpec keeps the contract honest.

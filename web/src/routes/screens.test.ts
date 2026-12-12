@@ -4,7 +4,7 @@ import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from
 
 import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { verifyCopy } from "./domains";
-import { rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
+import { canManageMember, rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
@@ -20,6 +20,7 @@ import {
 } from "./providers";
 import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
+import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
 
 const acme = stores.get("acme-billing");
@@ -230,6 +231,32 @@ describe("projects", () => {
   });
 });
 
+describe("providers", () => {
+  const ses = acme.providers.find((p) => p.type === "ses");
+  const smtp = acme.providers.find((p) => p.type === "smtp");
+
+  it("summarizes routing as the SES region or host:port (security)", () => {
+    if (!ses || !smtp) throw new Error("pinned providers missing");
+    expect(routingSummary(ses)).toBe("eu-west-1");
+    expect(routingSummary(smtp)).toBe("relay.example.net:587 (starttls)");
+  });
+
+  it("builds an smtp create body, omitting empty optional credentials", () => {
+    const body = createProviderBody({ ...emptyProviderForm, name: " Relay ", type: "smtp", host: " relay2.example.net ", port: "2525", security: "tls" });
+    expect(body).toMatchObject({ name: "Relay", type: "smtp", host: "relay2.example.net", port: 2525, security: "tls" });
+    expect(body).not.toHaveProperty("username");
+    expect(body).not.toHaveProperty("password");
+    expect(body).not.toHaveProperty("helo");
+  });
+
+  it("builds partial updates: changed fields only, blank credentials keep the stored ones", () => {
+    if (!smtp) throw new Error("pinned smtp provider missing");
+    const form = { ...emptyProviderForm, name: smtp.name, type: "smtp" as const, host: "new-relay.example.net", port: "587", security: smtp.security ?? "starttls" };
+    expect(updateProviderBody(smtp, form)).toEqual({ host: "new-relay.example.net" });
+    expect(updateProviderBody(smtp, { ...form, host: smtp.host ?? "" })).toEqual({});
+  });
+});
+
 describe("webhook devices", () => {
   const now = Date.parse("2026-12-08T18:42:00Z");
   it("burns the fuse from the first failure", () => {
@@ -298,5 +325,34 @@ describe("eventTypeParam", () => {
     expect(eventTypeParam(null)).toBe("");
     expect(eventTypeParam("inbound.failed")).toBe("");
     expect(eventTypeParam("bogus")).toBe("");
+  });
+});
+
+describe("canManageMember", () => {
+  const me = { id: "usr_me", name: "Me", email: "me@example.com", role: "owner" as const, created_at: "2026-01-01T00:00:00Z" };
+  const otherOwner = { ...me, id: "usr_other", role: "owner" as const };
+  const admin = { ...me, id: "usr_admin", role: "admin" as const };
+  const dev = { ...me, id: "usr_dev", role: "developer" as const };
+  it("lets owners manage owners and admins manage everyone else", () => {
+    expect(canManageMember("owner", me.id, otherOwner)).toBe(true);
+    expect(canManageMember("owner", me.id, admin)).toBe(true);
+    expect(canManageMember("owner", me.id, dev)).toBe(true);
+    expect(canManageMember("admin", me.id, dev)).toBe(true);
+    expect(canManageMember("admin", me.id, otherOwner)).toBe(false);
+  });
+  it("never lets anyone manage themselves or lets non-admins manage anyone", () => {
+    expect(canManageMember("owner", me.id, me)).toBe(false);
+    expect(canManageMember("developer", me.id, dev)).toBe(false);
+    expect(canManageMember("viewer", me.id, dev)).toBe(false);
+    expect(canManageMember("", me.id, dev)).toBe(false);
+  });
+});
+
+describe("acceptInviteBody", () => {
+  it("sends the token alone when signed in", () => {
+    expect(acceptInviteBody("tok", "Ignored Name", "ignored-password", true)).toEqual({ token: "tok" });
+  });
+  it("adds the trimmed name and password when creating an account", () => {
+    expect(acceptInviteBody("tok", "  Sam Ortiz  ", "correct horse battery", false)).toEqual({ token: "tok", name: "Sam Ortiz", password: "correct horse battery" });
   });
 });

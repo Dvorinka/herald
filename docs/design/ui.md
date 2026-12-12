@@ -116,10 +116,10 @@ prototype shows Test with `?mode=test`.
 does three things:
 
 1. **Jump by id.** A pasted id is recognised by prefix and opens directly:
-   `em_` email, `in_` inbound message, `evt_` event, `whk_` webhook endpoint,
-   `msg_` webhook message id, `dom_` domain, `con_` contact (v0.3), `bc_`
-   broadcast (v0.3). Provider message ids and RFC 5322 `Message-ID` values
-   also resolve.
+   `em_` email, `in_` inbound message, `ev_` event, `we_` webhook endpoint,
+   `wd_` webhook delivery, `dom_` domain, `pv_` provider, `con_` contact
+   (v0.3), `bc_` broadcast (v0.3). Provider message ids and RFC 5322
+   `Message-ID` values also resolve.
 2. **Search by address, subject or domain.** Results are grouped (Emails,
    Inbound, Suppressions, Contacts, Domains), five per group, with status
    marks, so typing `jordan.lee@` shows their last emails *and* the fact that
@@ -874,7 +874,7 @@ client.
 
 | Need | Proposed call | Used by |
 |---|---|---|
-| List filters beyond v0.1 | `GET /v1/emails?from=&domain=`; `/v1/inbound` has `status`, `from`, `to` (v0.1 already had `status`, `to`, `tag`, `q`, `after`, `before`) | Lists, palette, overview links |
+| List filters beyond v0.1 | `GET /v1/emails?from=&domain=&provider=&subject=&id=`; `/v1/inbound` has `status`, `from`, `to`, `subject`, `after`, `before`, `q` (v0.1 already had `status`, `to`, `tag`, `q`, `after`, `before`) | Lists, palette, overview links |
 | Events of one subject | `GET /v1/events?subject_id=em_…` | Timelines |
 | Email content and headers | `GET /v1/emails/:id?include=html,text,headers` | Preview and headers tabs |
 | Cancel scheduled email | `POST /v1/emails/:id/cancel` | Email detail |

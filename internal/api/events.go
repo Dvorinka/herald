@@ -204,8 +204,6 @@ func (h *handlers) streamEvents(c *gin.Context) {
 	}
 }
 
-// listEventDeliveries is ui.md 3.19: the deliveries one event caused,
-// across every endpoint it fanned out to.
 func (h *handlers) listEventDeliveries(c *gin.Context) {
 	ds, next, err := h.store.ListWebhookDeliveriesByEvent(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrNotFound) {
