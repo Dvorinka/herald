@@ -233,6 +233,15 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 	// TLS-RPT reports ride the same path as JSON(.gz) attachments (the
 	// domain's tlsrpt mailbox); same best-effort, non-duplicate rules.
 	ingestTlsrptReports(ctx, st, projectID, m.ID, raw)
+	// Forwarding happens after the parse commit and only on the
+	// non-duplicate path above: a byte-identical retry or a shifted
+	// duplicate returns earlier and never forwards twice. Best-effort
+	// by contract — the raw message is already stored and acknowledged
+	// on success, so a queue failure logs and records
+	// inbound.route_failed instead of failing ingest.
+	if route != nil && route.Action == "forward" {
+		queueForward(ctx, st, projectID, m, route, parsed, raw)
+	}
 	return m, false, nil
 }
 
