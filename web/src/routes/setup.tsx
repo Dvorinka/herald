@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, Send, Terminal } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 
 import { ApiError } from "@/api/client";
 import { useCreateDomain, useDomainRecords, useDomains, useEmail, useMe, useSendEmail } from "@/api/queries";
@@ -12,6 +12,7 @@ import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-r
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { authGate } from "@/lib/auth";
 import { outstanding } from "@/lib/dns";
 import { ProjectContext, useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
@@ -258,6 +259,10 @@ function SetupFlow() {
   ];
   const mode = sounded ? "proclaim" : stage === "dns" && !verified ? "listen" : "still";
   const go = (next: Record<string, string>) => setParams(next, { replace: false });
+
+  // Setup starts from a signed-in owner account; gate like the app shell.
+  const gate = authGate(me.error);
+  if (gate) return <Navigate to={`${gate === "bootstrap" ? "/bootstrap" : "/login"}?next=${encodeURIComponent(`/p/${project}/setup`)}`} replace />;
 
   return (
     <div className="ob" data-testid="setup">
