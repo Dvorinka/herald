@@ -540,7 +540,6 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
   const m: S["Inbound"] = {
     id,
     status: kind === "ok" ? "routed" : "failed",
-    source: "push",
     from,
     to: [to],
     cc: [],
@@ -553,6 +552,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
+    source: "push",
     pusher_api_key_id: "key_7Hq2mPx4K9",
     pusher_api_key_name: "Billing app",
     pusher_ip: "192.0.2.24",
@@ -592,7 +592,6 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
   const m: S["Inbound"] = {
     id,
     status: "routed",
-    source: "push",
     from: header("from"),
     to: addresses(header("to")).length > 0 ? addresses(header("to")) : [rcptTo],
     cc: addresses(header("cc")),
@@ -1699,22 +1698,15 @@ const member = (name: string, email: string, role: S["Member"]["role"], joinedDa
 });
 
 
+// Northwind stays otherwise empty (setup checklist 0 of 4): one pending
+// sending domain and one verified receiving-only domain, so the sidebar
+// domains counter is exactly 1 on a fixture no other test mutates.
 function seedNorthwind(): ProjectStore {
   const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 }, iso(T0 - 30 * DAY));
   s.members = [
     member("Marta Kowal", "marta.kowal@example.com", "owner", 150),
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "developer", 140), id: me.user.id },
   ];
-  makeDomain(s, "mail.northwind.test", T0 - DAY, { missing: [0] });
-  makeDomain(s, "in.northwind.test", T0 - DAY, { receiving: true });
-  return s;
-}
-
-// Northwind stays otherwise empty (setup checklist 0 of 4): one pending
-// sending domain and one verified receiving-only domain, so the sidebar
-// domains counter is exactly 1 on a fixture no other test mutates.
-function seedNorthwind(): ProjectStore {
-  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 }, iso(T0 - 30 * DAY));
   makeDomain(s, "mail.northwind.test", T0 - DAY, { missing: [0] });
   makeDomain(s, "in.northwind.test", T0 - DAY, { receiving: true });
   return s;
