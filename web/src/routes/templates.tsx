@@ -25,6 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime } from "@/lib/format";
 import { useProject } from "@/lib/project";
+import { diffTemplateVersions, type DiffLine } from "@/lib/template-diff";
 
 type Template = Schemas["Template"];
 type Rendered = Schemas["RenderedTemplate"];
@@ -299,6 +300,101 @@ function TestSendDialog({
   );
 }
 
+type TemplateVersion = Schemas["TemplateVersion"];
+
+function DiffPart({ title, lines }: { title: string; lines: DiffLine[] }) {
+  if (lines.length === 0) return null;
+  const changed = lines.some((l) => l.kind !== "same");
+  return (
+    <div>
+      <h3 className="text-sm font-medium">
+        {title} {changed ? <span className="subtle">(changed)</span> : <span className="subtle">(unchanged)</span>}
+      </h3>
+      <div className="code mt-2 max-h-72 overflow-auto whitespace-pre-wrap" data-testid="compare-part">
+        {lines.map((l, i) => (
+          <div key={i} className={l.kind === "del" ? "text-gules-text" : l.kind === "add" ? "text-vert-text" : undefined}>
+            <span aria-hidden className="subtle">
+              {l.kind === "del" ? "- " : l.kind === "add" ? "+ " : "  "}
+            </span>
+            {l.text || " "}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const lineCounts = (lines: DiffLine[]) => `+${lines.filter((l) => l.kind === "add").length} −${lines.filter((l) => l.kind === "del").length}`;
+
+function CompareVersions({ versions, currentVersion }: { versions: TemplateVersion[]; currentVersion: number }) {
+  const newest = versions[0];
+  const [fromPicked, setFromPicked] = useState<number | undefined>(undefined);
+  const [toPicked, setToPicked] = useState<number | undefined>(undefined);
+  if (!newest) return null;
+  if (versions.length < 2) {
+    return (
+      <p className="meta mt-5" data-testid="template-compare">
+        Save another version to compare versions.
+      </p>
+    );
+  }
+  const fromVersion = versions.find((v) => v.version === fromPicked)?.version ?? versions[1]!.version;
+  const toVersion = versions.find((v) => v.version === toPicked)?.version ?? newest.version;
+  const from = versions.find((v) => v.version === fromVersion)!;
+  const to = versions.find((v) => v.version === toVersion)!;
+  const diff = diffTemplateVersions(from, to);
+  const options = (selected: number, set: (n: number) => void, label: string, testid: string) => (
+    <div className="field">
+      <Label htmlFor={testid}>{label}</Label>
+      <select id={testid} className="select" value={selected} onChange={(e) => set(Number(e.target.value))} data-testid={testid}>
+        {versions.map((v) => (
+          <option key={v.version} value={v.version}>
+            v{v.version}
+            {v.version === currentVersion ? " (current)" : ""}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+
+  return (
+    <div className="mt-6 grid gap-4" data-testid="template-compare">
+      <div className="grid items-end gap-4 sm:grid-cols-[auto_auto_auto]">
+        <h3 className="text-sm font-medium">Compare versions</h3>
+        {options(fromVersion, setFromPicked, "From", "compare-from")}
+        {options(toVersion, setToPicked, "To", "compare-to")}
+      </div>
+      {diff.identical ? (
+        <p className="meta" data-testid="compare-summary">
+          v{from.version} and v{to.version} are identical.
+        </p>
+      ) : (
+        <>
+          <p className="meta" data-testid="compare-summary">
+            {diff.subjectChanged ? "Subject changed" : "Subject unchanged"} · HTML {lineCounts(diff.html)} · Plain text {lineCounts(diff.text)}
+            {diff.addedVariables.length > 0 && <> · added {diff.addedVariables.map((n) => `{{${n}}}`).join(", ")}</>}
+            {diff.removedVariables.length > 0 && <> · removed {diff.removedVariables.map((n) => `{{${n}}}`).join(", ")}</>}
+          </p>
+          {diff.subjectChanged && (
+            <div className="grid gap-1" data-testid="compare-subject">
+              <p className="mono text-gules-text">
+                <span aria-hidden className="subtle">- </span>
+                {from.subject}
+              </p>
+              <p className="mono text-vert-text">
+                <span aria-hidden className="subtle">+ </span>
+                {to.subject}
+              </p>
+            </div>
+          )}
+          <DiffPart title="HTML" lines={diff.html} />
+          <DiffPart title="Plain text" lines={diff.text} />
+        </>
+      )}
+    </div>
+  );
+}
+
 function Detail({ summaryId }: { summaryId: string }) {
   const project = useProject();
   const navigate = useNavigate();
@@ -438,7 +534,7 @@ function Detail({ summaryId }: { summaryId: string }) {
       <section className="section" aria-label="Versions" data-testid="template-versions">
         <div className="section-head">
           <h2>Versions</h2>
-          <span className="meta">Select a version to preview or test-send it.</span>
+          <span className="meta">Select a version to preview or test-send it, or compare two versions.</span>
         </div>
         {versionsQ.isError ? (
           <ErrorState error={versionsQ.error} retry={() => void versionsQ.refetch()} />
@@ -485,6 +581,7 @@ function Detail({ summaryId }: { summaryId: string }) {
                 )}
               </div>
             )}
+            <CompareVersions versions={versions} currentVersion={template.version} />
           </>
         )}
       </section>

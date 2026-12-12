@@ -666,6 +666,17 @@ test("templates: create a template and save a new version of it", async ({ page 
   await expect(page.getByTestId("version-row").first()).toContainText("v2");
 });
 
+test("templates: comparing versions shows the changed lines and identical versions", async ({ page }) => {
+  await page.goto(`${P}/templates`);
+  const compare = page.getByTestId("template-compare");
+  await expect(compare).toBeVisible();
+  await expect(page.getByTestId("compare-summary")).toContainText("Subject unchanged");
+  await expect(compare).toContainText("+ Hello, your invoice");
+  await expect(compare).toContainText("- Hi, your invoice");
+  await page.getByTestId("compare-from").selectOption("2");
+  await expect(page.getByTestId("compare-summary")).toContainText("v2 and v2 are identical.");
+});
+
 test("create a project, rename it, then delete it", async ({ page }) => {
   const slug = `temp-${Date.now().toString(36)}`;
   await page.goto(`${P}/projects`);

@@ -1223,6 +1223,8 @@ template has since changed or been deleted.
 
 Dashboard: Mail → Templates is a plain client of these endpoints — it lists
 templates, edits subject/HTML/text (each save appends a version), previews a
+pinned version with sample variables, test-sends it, compares any two versions
+line by line (subject, variables, HTML and plain text), and deletes it.
 pinned version with sample variables, test-sends it, and deletes it.
 
 ### `POST /v1/emails/:id/cancel`
