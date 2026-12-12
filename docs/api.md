@@ -417,6 +417,13 @@ message. Distinct content under the same Message-ID is accepted and processed as
 Messages are limited to 40 MiB by default. Operators can tune the byte limit
 with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
+When every recipient domain is registered in the project with receiving
+disabled (see Domains), the push is refused
+`403 domain_receiving_disabled` before anything is stored; the pusher
+retains the message and can retry it after the operator re-enables
+receiving. A message with at least one recipient outside a disabled domain
+is stored normally.
+
 ### `GET /v1/inbound/:id`
 
 Detail: the summary fields plus `message_id`, `in_reply_to`, `duplicate_of`
@@ -730,7 +737,7 @@ event.
 - `GET /v1/domains` — verified state per domain
 - `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
 - `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
-- `PATCH /v1/domains/:id` (v0.2, admin) — `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider. Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked
+- `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature

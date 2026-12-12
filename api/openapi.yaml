@@ -924,7 +924,11 @@ paths:
         email is still validated, suppression-checked, persisted and evented
         (`email.test`), but it is never handed to a provider: the response
         status is `test` and the email appears only in the sandbox
-        (`GET /v1/emails?mode=test`). An attachment sent by `url` is fetched
+        (`GET /v1/emails?mode=test`). With a live key, a send whose `from`
+        domain is registered in this project with sending disabled
+        (`sending: false`, v0.2) is refused with
+        `422 domain_sending_disabled` and no email is created; senders on
+        unregistered domains are unaffected. An attachment sent by `url` is fetched
         once at acceptance (10 second timeout, at most 5 redirects,
         http/https only, SSRF-guarded like webhook URLs); the fetched bytes
         are stored with the email, so later sends and idempotent replays
@@ -1354,7 +1358,13 @@ paths:
         fingerprint both match; distinct content under the same Message-ID is
         accepted as new mail. Requires a live key (v0.2); a test-mode key is
         refused with `403 test_mode_forbidden`, so sandbox credentials cannot
-        inject mail into the live inbound log.
+        inject mail into the live inbound log. When every envelope recipient
+        domain is registered in this project with receiving disabled
+        (`receiving: false`, v0.2) the push is refused with
+        `403 domain_receiving_disabled` before anything is stored, so the
+        pusher retains the message and can retry it later; a message with at
+        least one recipient outside a receiving-disabled domain is stored
+        normally.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1601,13 +1611,28 @@ paths:
     patch:
       tags: [domains]
       operationId: updateDomain
-      summary: Change a domain's outbound provider selection
+      summary: Change a domain's provider selection, sending or receiving
       description: >-
-        Requires the `admin` scope. `provider_id` selects a provider row in
-        this project; `null` clears the selection so the domain falls back to
-        the instance provider. Selecting an `smtp` provider for a domain that
+        Requires the `admin` scope. Partial update: omitted fields keep their
+        values, and at least one of `provider_id`, `sending` or `receiving`
+        must be present. `provider_id` selects a provider row in this
+        project; `null` clears the selection so the domain falls back to the
+        instance provider. Selecting an `smtp` provider for a domain that
         has no herald DKIM key generates one; switching away from a verified
         provider resets the domain to `pending` until DNS is re-checked.
+        `sending: false` stops this domain sending live mail: a live-key
+        `POST /v1/emails` whose `from` domain is registered with sending
+        disabled is refused with `422 domain_sending_disabled`, and mail
+        already queued or scheduled for that domain fails permanently at
+        provider handoff instead of being sent. Test-mode keys are exempt:
+        their mail is recorded in the sandbox and never handed to a provider.
+        `receiving: false` stops pushed inbound for this domain: when every
+        envelope recipient domain is registered with receiving disabled the
+        push is refused with `403 domain_receiving_disabled` before anything
+        is stored, so the pusher keeps the message and can retry; a message
+        with at least one recipient outside a receiving-disabled domain is
+        stored normally. The domain `name` cannot be changed (it is the
+        DNS and DKIM identity).
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -3981,11 +4006,27 @@ components:
 
     UpdateDomainRequest:
       type: object
-      required: [provider_id]
+      description: >-
+        Partial update: at least one field must be present; omitted fields
+        keep their values.
       properties:
         provider_id:
           type: [string, "null"]
-          description: Provider row to select, or null to fall back to the instance provider.
+          description: Provider row to select, or null to fall back to the instance provider. Omit to keep the current selection.
+        sending:
+          type: boolean
+          description: >-
+            Whether this domain may send live mail. `false` refuses live-key
+            sends from this domain (`422 domain_sending_disabled`) and fails
+            already-queued mail at provider handoff; test-mode sends are
+            exempt.
+        receiving:
+          type: boolean
+          description: >-
+            Whether pushed inbound for this domain is stored. `false`
+            refuses a push whose envelope recipients are all on
+            receiving-disabled domains (`403 domain_receiving_disabled`)
+            before anything is stored.
 
     ProviderType:
       type: string
