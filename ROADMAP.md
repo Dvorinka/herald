@@ -429,7 +429,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 
 **Contacts**
 - [x] Contacts with custom properties (JSONB), import CSV, export, API CRUD
-- [ ] Lists and dynamic segments (filter on properties and events: "opened in last 30 days") — properties/topic conditions shipped; event conditions land with tracking
+- [x] Lists and dynamic segments (filter on properties and events: "opened in last 30 days")
 - [x] Subscription topics (newsletter, product updates…) with per-topic consent
 - [x] Double opt-in flow with confirmation template
 - [ ] Hosted preference center and unsubscribe page (themable, per project) — hosted pages shipped; per-project theming pending
@@ -447,9 +447,9 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 - [ ] Contact timeline in UI: events received, emails sent, subscription changes — contact-events timeline shipped with the Contacts screen; sent emails join it pending
 
 **Tracking (off by default)**
-- [ ] Open pixel and click redirect, per project opt-in, per message opt-out
-- [ ] Custom tracking domain (CNAME) with TLS
-- [ ] Bot/prefetch filtering (Apple MPP, security scanners) flagged, not counted as human
+- [x] Open pixel and click redirect, per project opt-in, per message opt-out
+- [x] Custom tracking domain (CNAME) with TLS
+- [x] Bot/prefetch filtering (Apple MPP, security scanners) flagged, not counted as human
 
 **Exit criteria**
 - [ ] Gmail/Yahoo bulk-sender requirements met by default: SPF+DKIM+DMARC alignment,

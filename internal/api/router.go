@@ -154,6 +154,7 @@ func New(d Deps) *gin.Engine {
 	h.registerOptInRoute(v1)
 	h.registerBroadcastRoutes(v1)
 	h.registerTriggerRoutes(v1)
+	h.registerTrackingRoutes(v1)
 	h.registerWebhookRoutes(v1)
 	h.registerDomainRoutes(v1)
 	h.registerProviderRoutes(v1)

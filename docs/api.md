@@ -747,12 +747,15 @@ webhook fan-out that implies) in the same transaction as the change.
   evaluates an unsaved definition (the live count a filter builder shows)
 - `GET /v1/segments/:id/contacts` — cursor-paged contacts matching the segment now
 
-A segment definition is `{ "email_contains"?, "properties"?, "topic"? }` and every
+A segment definition is `{ "email_contains"?, "properties"?, "topic"?, "event"? }` and every
 present condition must hold: `email_contains` is a case-insensitive address substring;
 `properties` maps a key to exactly one of `{ "equals": <value> }` or
 `{ "exists": true|false }`; `topic` is `{ "topic_id", "status" }` and matches only
 contacts with an explicit subscription row in that state (an unsubscribe condition
-never matches contacts that simply have no row). Unknown keys or operators answer
+never matches contacts that simply have no row); `event` is
+`{ "type", "within_days"? }` and matches contacts with at least one such event —
+directly on the contact (app events) or on an email sent to their address — where
+bot-flagged opens/clicks never count. Unknown keys or operators answer
 `400 invalid_request`. Segment/topic writes need `admin`; reads and previews need `read`.
 
 - `GET /v1/broadcasts`, `POST /v1/broadcasts`, `GET /v1/broadcasts/:id` — a broadcast is
@@ -811,6 +814,22 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
   properties (plus `email`); a render failure skips that send without failing the ingest.
   `delay_seconds` schedules the send instead of queueing it immediately
 - `GET /v1/triggers/:id/firings` — cursor-paged emails the trigger has sent, newest first
+
+## Tracking (v0.3, off by default)
+
+- `GET /v1/settings/tracking` / `PATCH /v1/settings/tracking` — `{ "tracking_enabled": bool }`
+  for the project (admin). Nothing is tracked until this is on and `HERALD_PUBLIC_URL`
+  is set; the public URL doubles as the custom tracking domain when it points at this
+  instance (CNAME it to the host and terminate TLS at your proxy — no extra config)
+- When enabled, the outbound worker rewrites `http(s)` links in HTML mail through
+  `/t/c/:token` (302 to the original URL) and appends a 1px open pixel (`/t/o/:token.gif`)
+  at handoff time; the stored email keeps the sender's original HTML. A message opts out
+  per-send with the `X-Herald-No-Track: 1` header (stripped before provider handoff)
+- Hits write `email.opened` / `email.clicked` events with `data.bot` set from a
+  user-agent heuristic (empty UA, or bot/crawler/scanner/preview/monitor markers):
+  bot hits are flagged on the event, never silently dropped, and sophisticated
+  prefetch that looks like a real client is counted as human. Tokens are signed
+  and expire after 180 days
 
 ## Webhooks (outbound)
 

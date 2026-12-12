@@ -47,12 +47,21 @@ type TopicCondition struct {
 	Status  string `json:"status"`
 }
 
+// EventCondition requires at least one matching event for the contact:
+// directly on the contact (app events) or on an email sent to the
+// contact's address. Bot-flagged opens/clicks never count.
+type EventCondition struct {
+	Type       string `json:"type"`
+	WithinDays *int   `json:"within_days,omitempty"`
+}
+
 // SegmentDefinition is the saved filter shape. All present conditions must
 // hold for a contact to match.
 type SegmentDefinition struct {
 	EmailContains string                       `json:"email_contains,omitempty"`
 	Properties    map[string]PropertyCondition `json:"properties,omitempty"`
 	Topic         *TopicCondition              `json:"topic,omitempty"`
+	Event         *EventCondition              `json:"event,omitempty"`
 }
 
 // Segment is a named saved SegmentDefinition. ContactCount is filled on
@@ -452,6 +461,20 @@ func segmentWhere(projectID string, def SegmentDefinition) (string, []any) {
 	if def.Topic != nil {
 		add(" AND EXISTS (SELECT 1 FROM subscriptions s WHERE s.contact_id = c.id AND s.topic_id = § AND s.status = §)",
 			def.Topic.TopicID, def.Topic.Status)
+	}
+	if def.Event != nil {
+		cond := ` AND EXISTS (SELECT 1 FROM events ev WHERE ev.project_id = c.project_id AND ev.type = §`
+		args = append(args, def.Event.Type)
+		cond = strings.Replace(cond, "§", fmt.Sprintf("$%d", len(args)), 1)
+		if def.Event.WithinDays != nil {
+			args = append(args, *def.Event.WithinDays)
+			cond += fmt.Sprintf(" AND ev.created_at > now() - make_interval(days => $%d)", len(args))
+		}
+		if def.Event.Type == "email.opened" || def.Event.Type == "email.clicked" {
+			cond += " AND coalesce(ev.data->>'bot', 'false') <> 'true'"
+		}
+		cond += ` AND ((ev.subject_type = 'contact' AND ev.subject_id = c.id) OR (ev.subject_type = 'email' AND EXISTS (SELECT 1 FROM email_recipients r WHERE r.email_id = ev.subject_id AND r.address = c.email_address)))`
+		where += cond + ")"
 	}
 	return where, args
 }

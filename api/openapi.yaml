@@ -2377,6 +2377,42 @@ paths:
               schema: { $ref: "#/components/schemas/EmailList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/tracking:
+    get:
+      tags: [session]
+      operationId: getTrackingSettings
+      summary: Tracking settings for this project
+      description: Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [session]
+      operationId: patchTrackingSettings
+      summary: Enable or disable tracking for this project
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrackingSettings" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/domains:
     get:
       tags: [domains]
@@ -4464,6 +4500,17 @@ components:
           properties:
             topic_id: { type: string }
             status: { $ref: "#/components/schemas/SubscriptionStatus" }
+        event:
+          type: object
+          required: [type]
+          description: >-
+            The contact has at least one event of this type: directly on
+            the contact (app events), or on an email sent to this address
+            (for example `email.opened`). Bot-flagged opens and clicks do
+            not count. `within_days` bounds recency when given.
+          properties:
+            type: { type: string, maxLength: 100 }
+            within_days: { type: integer, minimum: 1, maximum: 3650 }
 
     Segment:
       type: object
@@ -4559,6 +4606,12 @@ components:
           type: string
           format: date-time
           description: Optional future start. Omit for a draft that waits for the start call.
+
+    TrackingSettings:
+      type: object
+      required: [tracking_enabled]
+      properties:
+        tracking_enabled: { type: boolean }
 
     IngestEventRequest:
       type: object

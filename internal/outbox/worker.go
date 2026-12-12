@@ -28,11 +28,12 @@ type Worker struct {
 	log          *slog.Logger
 	secretKey    secret.Key
 	bounceDomain string
+	publicURL    string
 	interval     time.Duration
 }
 
-func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string) *Worker {
-	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, interval: time.Second}
+func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string, publicURL string) *Worker {
+	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second}
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -331,6 +332,7 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, suppressionData); err != nil {
 		return fmt.Errorf("record suppression check: %w", err)
 	}
+	e = w.applyTracking(ctx, e)
 	raw, err := provider.BuildMIME(e, to, cc)
 	if err != nil {
 		return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")
