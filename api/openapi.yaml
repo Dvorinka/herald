@@ -42,6 +42,7 @@ tags:
   - name: providers
   - name: webhooks
   - name: suppressions
+  - name: contacts
   - name: api keys
   - name: resend
 
@@ -1588,6 +1589,149 @@ paths:
       operationId: deleteSuppression
       summary: Remove a suppression
       x-herald-since: v0.1
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts:
+    get:
+      tags: [contacts]
+      operationId: listContacts
+      summary: List contacts, newest first
+      description: >-
+        Cursor-paged contacts for the project. `q` is a case-insensitive
+        substring match over the email address. `format=csv` returns every
+        matching contact as `text/csv` (header row plus one row per contact;
+        `properties` is its compact JSON form) instead of the JSON page, for
+        export; JSON paging parameters are ignored in that mode.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: q
+          in: query
+          description: Case-insensitive substring match over the email address.
+          schema: { type: string, maxLength: 200 }
+        - name: format
+          in: query
+          schema: { type: string, enum: [json, csv], default: json }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactList" }
+            text/csv:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createContact
+      summary: Add a contact
+      description: >-
+        Creates a contact with the given free-form `properties` object
+        (default `{}`). The address is normalized to its lowercase mailbox,
+        and a second contact with the same address in this project answers
+        `409 contact_exists`.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateContactRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/import:
+    post:
+      tags: [contacts]
+      operationId: importContacts
+      summary: Bulk-import contacts
+      description: >-
+        Creates up to 1000 contacts in one call. Two body shapes are
+        accepted: the JSON form (`entries` of `CreateContactRequest`) and a
+        `text/csv` upload whose first row is a header containing an
+        `email_address` column; every other column becomes a string entry
+        in that row's `properties`. Entries already in the project are
+        counted as `existing` and left unchanged; invalid entries are
+        reported in `invalid` by their zero-based index (JSON position, or
+        CSV data-row number). Valid new entries are committed even when
+        others are invalid or already exist, so an import can be retried.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportContactsRequest" }
+          text/csv:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Import processed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactImportResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}:
+    get:
+      tags: [contacts]
+      operationId: getContact
+      summary: One contact
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateContact
+      summary: Update a contact
+      description: >-
+        Merges `properties` shallowly: supplied keys overwrite, and a key
+        whose value is `null` is removed. `email_address` may be changed to
+        an address the project does not already have (`409
+        contact_exists` otherwise).
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateContactRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [contacts]
+      operationId: deleteContact
+      summary: Delete a contact
+      x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
@@ -3527,6 +3671,77 @@ components:
         duplicate_of:
           type: string
           description: The canonical inbound message id, present when this response describes a stored shifted duplicate copy
+
+    Contact:
+      type: object
+      required: [id, email_address, properties, created_at, updated_at]
+      properties:
+        id: { type: string }
+        email_address: { type: string, format: email }
+        properties:
+          description: Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH.
+          type: object
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ContactList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+        next_cursor: { type: [string, "null"] }
+
+    CreateContactRequest:
+      type: object
+      required: [email_address]
+      properties:
+        email_address:
+          type: string
+          maxLength: 320
+          description: Contact email address. Display-name forms are accepted and normalized to the lowercase mailbox.
+        properties:
+          type: object
+          description: Optional free-form properties object; omitted means `{}`.
+
+    UpdateContactRequest:
+      type: object
+      minProperties: 1
+      properties:
+        email_address:
+          type: string
+          maxLength: 320
+          description: Replacement address, normalized like on create.
+        properties:
+          type: object
+          description: Keys to set; a key with value null is removed.
+
+    ImportContactsRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/CreateContactRequest" }
+
+    ContactImportResult:
+      type: object
+      required: [created, existing, invalid]
+      properties:
+        created: { type: integer, minimum: 0, description: Entries newly created. }
+        existing: { type: integer, minimum: 0, description: Entries already contacts in this project; unchanged. }
+        invalid:
+          type: array
+          items: { $ref: "#/components/schemas/ContactImportError" }
+
+    ContactImportError:
+      type: object
+      required: [index, code, message]
+      properties:
+        index: { type: integer, minimum: 0, description: Position of the entry in the request (JSON position, or CSV data-row number). }
+        code: { type: string, description: Stable validation error code. }
+        message: { type: string }
 
     SuppressionType:
       type: string

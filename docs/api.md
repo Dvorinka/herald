@@ -686,6 +686,30 @@ when feedback ingestion ships in v0.2; v0.1 operators create other entries
 manually, using the `bounce` and `complaint` types for imported or historical
 feedback.
 
+## Contacts (v0.3)
+
+- `GET /v1/contacts?cursor=<id>&limit=<n>&q=<substring>` — newest first, cursor-paged;
+  `q` matches the email address case-insensitively. `?format=csv` instead returns every
+  matching contact oldest-first as `text/csv` (`id,email_address,properties,created_at,updated_at`,
+  with `properties` as its compact JSON form) for export
+- `POST /v1/contacts` — `{ "email_address", "properties"? }`; `properties` must be a JSON
+  object (default `{}`). A duplicate address in the project answers `409 contact_exists`
+- `GET /v1/contacts/:id`
+- `PATCH /v1/contacts/:id` — `{ "email_address"?, "properties"? }`; properties merge
+  shallowly and a key set to `null` is removed
+- `DELETE /v1/contacts/:id`
+- `POST /v1/contacts/import` — either `{ "entries": [ { "email_address", "properties"? }, … ] }`
+  (up to 1000, JSON) or a `text/csv` body whose header row contains an `email_address`
+  column (every other non-empty column becomes a string property). Returns
+  `{ "created", "existing", "invalid": [{ "index", "code", "message" }] }`; existing
+  contacts are left unchanged and valid new entries commit regardless, so an import can
+  be retried safely. For CSV uploads the index is the zero-based data-row number
+
+Contacts are project-scoped and the address is normalized to its lowercase mailbox.
+Reads need the `read` scope; writes and imports need `admin`. Every create/update/delete
+writes a `contact.created` / `contact.updated` / `contact.deleted` event (with the
+webhook fan-out that implies) in the same transaction as the change.
+
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
