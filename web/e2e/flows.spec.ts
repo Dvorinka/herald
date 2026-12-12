@@ -380,7 +380,6 @@ test("the palette opens a token search on the emails list", async ({ page }) => 
   await expect(page).toHaveURL(`${P}/emails?status=bounced`);
   await expect(page.getByTestId("query-chip").filter({ hasText: "status" })).toBeVisible();
 });
-
 test("templates: preview renders variables and test send queues the rendered email", async ({ page }) => {
   await page.goto(`${P}/templates`);
   await expect(page.getByTestId("template-editor")).toBeVisible();
