@@ -726,7 +726,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Stats
 
-### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag`
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider`
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -755,7 +755,11 @@ and `received`. `group_by=domain` keys email counts by sender domain and
 `received` by inbound envelope sender domain, like the `domain` filter.
 `group_by=tag` keys by exact tag pair `key=value`; an email with several
 tags counts in each of its groups — also when a `tag` filter narrows the
-subjects first — and `received` is zero in tag groups. An email whose sender
+subjects first — and `received` is zero in tag groups.
+`group_by=provider` keys by the provider kind the send was handed to
+(`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a
+provider (suppressed, test-mode, or still queued) counts in no group, and
+`received` is zero in provider groups. An email whose sender
 has no domain, or an inbound message with an empty envelope sender, counts
 in the totals but in no group. Any other `group_by` value is
 `400 invalid_filter`.

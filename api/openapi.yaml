@@ -845,10 +845,14 @@ paths:
             inbound envelope sender domain, like the `domain` filter. `tag`
             groups by exact tag pair `key=value`; an email with several tags
             counts in each of its groups, and `received` is zero in tag
-            groups. An email whose sender has no domain, or an inbound
+            groups. `provider` groups email counts by the provider kind the
+            send was handed to (`emails.provider`, e.g. `ses` or `smtp`);
+            an email never handed to a provider (suppressed, test-mode, or
+            still queued) counts in no group, and `received` is zero in
+            provider groups. An email whose sender has no domain, or an inbound
             message with an empty envelope sender, counts in the totals but
             in no group. Combines with `domain` and `tag` filters.
-          schema: { type: string, enum: [domain, tag] }
+          schema: { type: string, enum: [domain, tag, provider] }
       responses:
         "200":
           description: OK
@@ -4538,9 +4542,9 @@ components:
       properties:
         key:
           type: string
-          description: Group key — a sender domain for `group_by=domain`, or an exact tag pair `key=value` for `group_by=tag`.
+          description: Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`.
         totals: { $ref: "#/components/schemas/StatsCounts" }
-        received: { type: integer, description: Inbound messages in the range for this group; zero in tag groups }
+        received: { type: integer, description: Inbound messages in the range for this group; zero in tag and provider groups }
 
     Stats:
       type: object

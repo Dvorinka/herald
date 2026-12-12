@@ -161,7 +161,7 @@ export function useHealth() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | undefined } = {}) {
+export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | "provider" | undefined } = {}) {
   const p = useProject();
   return useQuery({
     queryKey: [p, "stats", range, filter],
