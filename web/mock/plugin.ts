@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -2038,6 +2038,48 @@ const routes: Route[] = [
     };
     s.inboundRoutes.push(route);
     return [201, route];
+  }],
+  ["POST", /^\/v1\/inbound-routes\/test$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound route test JSON.");
+    const mailboxList = (raw: unknown, name: string, required: boolean): string[] => {
+      if (raw === undefined) {
+        if (required) throw new HttpError(400, "invalid_request", `${name} must have at least one envelope recipient.`);
+        return [];
+      }
+      if (!Array.isArray(raw) || raw.length > 100) throw new HttpError(400, "invalid_request", `${name} must have at most 100 entries.`);
+      if (required && raw.length === 0) throw new HttpError(400, "invalid_request", `${name} must have at least one envelope recipient.`);
+      return raw.map((x) => {
+        if (typeof x !== "string" || (name === "recipients" ? !MAILBOX_RE.test(x.trim()) : x.trim() === "" || [...x.trim()].length > 320)) {
+          throw new HttpError(400, "invalid_request", name === "recipients" ? "recipients must be an email address of at most 320 characters." : "to entries must be non-empty addresses of at most 320 characters.");
+        }
+        return x.trim();
+      });
+    };
+    const recipients = mailboxList(field(v, "recipients"), "recipients", true);
+    const to = mailboxList(field(v, "to"), "to", false);
+    const optText = (raw: unknown, name: string): string => {
+      if (raw === undefined) return "";
+      if (typeof raw !== "string" || [...raw].length > 1000) throw new HttpError(400, "invalid_request", `${name} must be at most 1000 characters.`);
+      return raw.trim();
+    };
+    const from = optText(field(v, "from"), "from");
+    const subject = optText(field(v, "subject"), "subject");
+    const headersRaw = field(v, "headers");
+    if (headersRaw !== undefined && !Array.isArray(headersRaw)) throw new HttpError(400, "invalid_request", "headers must have at most 100 entries.");
+    if (Array.isArray(headersRaw) && headersRaw.length > 100) throw new HttpError(400, "invalid_request", "headers must have at most 100 entries.");
+    const headers = (Array.isArray(headersRaw) ? headersRaw : []).map((h) => {
+      if (!isObj(h)) throw new HttpError(400, "invalid_request", "headers.name is required (at most 200 characters, no spaces or colon).");
+      const name = field(h, "name");
+      const value = field(h, "value");
+      if (typeof name !== "string" || name.trim() === "" || [...name.trim()].length > 200 || /[\s:]/.test(name.trim())) {
+        throw new HttpError(400, "invalid_request", "headers.name is required (at most 200 characters, no spaces or colon).");
+      }
+      if (typeof value !== "string" || [...value].length > 1000) throw new HttpError(400, "invalid_request", "headers.value must be at most 1000 characters.");
+      return { name: name.trim(), value: value.trim() };
+    });
+    return [200, evaluateInboundRoutes(s, { recipients, to, from, subject, headers })];
   }],
   ["GET", /^\/v1\/inbound-routes\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inboundRoutes, id, "inbound route")]],
   ["PATCH", /^\/v1\/inbound-routes\/([\w-]+)$/, async ([, id = ""], req) => {

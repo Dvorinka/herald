@@ -657,6 +657,15 @@ export function useUpdateInboundRoute() {
   });
 }
 
+/** Tests routing rules against a sample message; nothing is persisted, so there is nothing to invalidate. */
+export function useTestInboundRoute() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (body: Schemas["TestInboundRouteRequest"]) =>
+      unwrap(api.POST("/v1/inbound-routes/test", { params: { header: scoped(p) }, body })),
+  });
+}
+
 export function useDeleteInboundRoute() {
   const p = useProject();
   const qc = useQueryClient();

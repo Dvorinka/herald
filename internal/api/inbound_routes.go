@@ -351,9 +351,113 @@ func (h *handlers) deleteInboundRoute(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+type testInboundRouteHeaderRequest struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type testInboundRouteRequest struct {
+	Recipients []string                        `json:"recipients"`
+	To         []string                        `json:"to"`
+	From       string                          `json:"from"`
+	Subject    string                          `json:"subject"`
+	Headers    []testInboundRouteHeaderRequest `json:"headers"`
+}
+
+// testInboundRoute evaluates the project's enabled routing rules against
+// a synthetic sample message. It reuses the production matcher
+// (store.EvaluateInboundRoutes over a parsed shape built from the
+// sample) and persists nothing: no message, no event.
+func (h *handlers) testInboundRoute(c *gin.Context) {
+	var req testInboundRouteRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid inbound route test JSON.")
+		return
+	}
+	if len(req.Recipients) == 0 {
+		fail(c, http.StatusBadRequest, "invalid_request", "recipients must have at least one envelope recipient.")
+		return
+	}
+	if len(req.Recipients) > 100 {
+		fail(c, http.StatusBadRequest, "invalid_request", "recipients must have at most 100 entries.")
+		return
+	}
+	envelope := make([]string, 0, len(req.Recipients))
+	for _, rcpt := range req.Recipients {
+		v, msg := validRouteMailbox(rcpt, "recipients")
+		if msg != "" {
+			fail(c, http.StatusBadRequest, "invalid_request", msg)
+			return
+		}
+		envelope = append(envelope, v)
+	}
+	if len(req.To) > 100 {
+		fail(c, http.StatusBadRequest, "invalid_request", "to must have at most 100 entries.")
+		return
+	}
+	to := make([]string, 0, len(req.To))
+	for _, v := range req.To {
+		v = strings.TrimSpace(v)
+		if v == "" || len([]rune(v)) > 320 {
+			fail(c, http.StatusBadRequest, "invalid_request", "to entries must be non-empty addresses of at most 320 characters.")
+			return
+		}
+		to = append(to, v)
+	}
+	if len([]rune(req.From)) > 1000 {
+		fail(c, http.StatusBadRequest, "invalid_request", "from must be at most 1000 characters.")
+		return
+	}
+	if len([]rune(req.Subject)) > 1000 {
+		fail(c, http.StatusBadRequest, "invalid_request", "subject must be at most 1000 characters.")
+		return
+	}
+	if len(req.Headers) > 100 {
+		fail(c, http.StatusBadRequest, "invalid_request", "headers must have at most 100 entries.")
+		return
+	}
+	headers := make([]map[string]string, 0, len(req.Headers))
+	for _, hdr := range req.Headers {
+		name := strings.TrimSpace(hdr.Name)
+		if name == "" || len([]rune(name)) > 200 || strings.ContainsAny(name, " \t\r\n:") {
+			fail(c, http.StatusBadRequest, "invalid_request", "headers.name is required (at most 200 characters, no spaces or colon).")
+			return
+		}
+		if len([]rune(hdr.Value)) > 1000 {
+			fail(c, http.StatusBadRequest, "invalid_request", "headers.value must be at most 1000 characters.")
+			return
+		}
+		headers = append(headers, map[string]string{"name": name, "value": strings.TrimSpace(hdr.Value)})
+	}
+
+	parsed := store.InboundParsed{To: to, Headers: headers}
+	if from := strings.TrimSpace(req.From); from != "" {
+		parsed.From = &from
+	}
+	if subject := strings.TrimSpace(req.Subject); subject != "" {
+		parsed.Subject = &subject
+	}
+	evaluated, matched, err := h.store.EvaluateInboundRoutes(c.Request.Context(), keyOf(c).ProjectID, envelope, parsed)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not evaluate the inbound routes. Try again shortly.")
+		return
+	}
+	out := make([]gin.H, 0, len(evaluated))
+	for _, e := range evaluated {
+		out = append(out, gin.H{"rule_id": e.Rule.ID, "name": e.Rule.Name, "matched": e.Matched})
+	}
+	var matchedID, action *string
+	if matched != nil {
+		matchedID = &matched.ID
+		action = &matched.Action
+	}
+	c.JSON(http.StatusOK, gin.H{"matched_rule_id": matchedID, "action": action, "evaluated": out})
+}
+
 func (h *handlers) registerInboundRouteRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/inbound-routes", need(apikey.Admin), h.listInboundRoutes)
 	v1.POST("/inbound-routes", need(apikey.Admin), h.createInboundRoute)
+	v1.POST("/inbound-routes/test", need(apikey.Admin), h.testInboundRoute)
 	v1.GET("/inbound-routes/:id", need(apikey.Admin), h.getInboundRoute)
 	v1.PATCH("/inbound-routes/:id", need(apikey.Admin), h.updateInboundRoute)
 	v1.DELETE("/inbound-routes/:id", need(apikey.Admin), h.deleteInboundRoute)

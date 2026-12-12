@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
@@ -306,5 +307,195 @@ func TestInboundRouteEvaluation(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &detail) != nil ||
 		detail.RouteRuleID == nil || *detail.RouteRuleID != supplierRule.ID || detail.Status != "parsed" {
 		t.Fatalf("detail route: %d %s", rec.Code, rec.Body)
+	}
+}
+
+type inboundRouteTestResp struct {
+	MatchedRuleID *string `json:"matched_rule_id"`
+	Action        *string `json:"action"`
+	Evaluated     []struct {
+		RuleID  string `json:"rule_id"`
+		Name    string `json:"name"`
+		Matched bool   `json:"matched"`
+	} `json:"evaluated"`
+}
+
+func TestInboundRouteTestEndpoint(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	acme, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, readKey, err := d.Store.CreateProject(ctx, "globex", "Globex", []apikey.Scope{apikey.Read})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "", []string{"inbound.*"}, nil, []byte("sealed"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A disabled catch-all at position 0 must never be evaluated.
+	mustCreateInboundRoute(t, r, key, map[string]any{
+		"name": "disabled catch-all", "position": 0, "enabled": false, "action": "drop",
+	})
+	storeRule := mustCreateInboundRoute(t, r, key, map[string]any{
+		"name": "invoices stored", "position": 1, "action": "store",
+		"conditions": map[string]any{"subject_contains": "INVOICE"},
+	})
+	supplierRule := mustCreateInboundRoute(t, r, key, map[string]any{
+		"name": "supplier hook", "position": 2, "action": "webhook",
+		"conditions":    map[string]any{"sender_domain": "supplier.example"},
+		"action_config": map[string]any{"endpoint_id": ep.ID},
+	})
+	billingRule := mustCreateInboundRoute(t, r, key, map[string]any{
+		"name": "drop billing", "position": 3, "action": "drop",
+		"conditions": map[string]any{"recipient": "billing@example.com"},
+	})
+	listRule := mustCreateInboundRoute(t, r, key, map[string]any{
+		"name": "list hook", "position": 4, "action": "webhook",
+		"conditions":    map[string]any{"header": map[string]any{"name": "x-herald-list", "value_contains": "ops"}},
+		"action_config": map[string]any{"endpoint_id": ep.ID},
+	})
+
+	test := func(t *testing.T, k string, body map[string]any) inboundRouteTestResp {
+		t.Helper()
+		rec := jsonRequest(t, r, "POST", "/v1/inbound-routes/test", k, body, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("test route %v: %d %s, want 200", body, rec.Code, rec.Body)
+		}
+		var out inboundRouteTestResp
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatalf("test route response %q: %v", rec.Body, err)
+		}
+		return out
+	}
+	matchedFlags := func(out inboundRouteTestResp) []bool {
+		flags := make([]bool, len(out.Evaluated))
+		for i, e := range out.Evaluated {
+			flags[i] = e.Matched
+		}
+		return flags
+	}
+	wantFlags := func(t *testing.T, tag string, out inboundRouteTestResp, want ...bool) {
+		t.Helper()
+		got := matchedFlags(out)
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Fatalf("%s: evaluated flags=%v, want %v", tag, got, want)
+		}
+		// Evaluation order is the enabled rules' order; the disabled
+		// catch-all at position 0 never appears.
+		wantIDs := []string{storeRule.ID, supplierRule.ID, billingRule.ID, listRule.ID}
+		if len(out.Evaluated) != len(wantIDs) {
+			t.Fatalf("%s: evaluated=%+v, want %d enabled rules", tag, out.Evaluated, len(wantIDs))
+		}
+		for i, id := range wantIDs {
+			if out.Evaluated[i].RuleID != id {
+				t.Fatalf("%s: evaluated[%d]=%s, want %s", tag, i, out.Evaluated[i].RuleID, id)
+			}
+		}
+	}
+
+	// First match wins: both the invoice store rule and the supplier
+	// webhook rule match this sample; the earlier rule is reported,
+	// while per-rule flags still show both matching.
+	out := test(t, key, map[string]any{
+		"recipients": []string{"in@example.com"},
+		"from":       "AP <ap@supplier.example>",
+		"subject":    "Your invoice is ready",
+	})
+	if out.MatchedRuleID == nil || *out.MatchedRuleID != storeRule.ID || out.Action == nil || *out.Action != "store" {
+		t.Fatalf("first-match: matched=%v action=%v, want %s/store", out.MatchedRuleID, out.Action, storeRule.ID)
+	}
+	wantFlags(t, "first-match", out, true, true, false, false)
+
+	// Recipient rule via the envelope, case-insensitive.
+	out = test(t, key, map[string]any{
+		"recipients": []string{"Billing@Example.com"},
+		"subject":    "Hello",
+	})
+	if out.MatchedRuleID == nil || *out.MatchedRuleID != billingRule.ID || *out.Action != "drop" {
+		t.Fatalf("envelope recipient: matched=%v action=%v, want %s/drop", out.MatchedRuleID, out.Action, billingRule.ID)
+	}
+	wantFlags(t, "envelope recipient", out, false, false, true, false)
+
+	// Recipient rule via the parsed To values when the envelope differs.
+	out = test(t, key, map[string]any{
+		"recipients": []string{"other@example.com"},
+		"to":         []string{"billing@example.com"},
+		"subject":    "Hello again",
+	})
+	if out.MatchedRuleID == nil || *out.MatchedRuleID != billingRule.ID {
+		t.Fatalf("to recipient: matched=%v, want %s", out.MatchedRuleID, billingRule.ID)
+	}
+	wantFlags(t, "to recipient", out, false, false, true, false)
+
+	// Header condition matches case-insensitively on name and value.
+	out = test(t, key, map[string]any{
+		"recipients": []string{"in@example.com"},
+		"subject":    "Digest",
+		"headers":    []map[string]any{{"name": "X-HERALD-LIST", "value": "OPS-alerts"}},
+	})
+	if out.MatchedRuleID == nil || *out.MatchedRuleID != listRule.ID || *out.Action != "webhook" {
+		t.Fatalf("header: matched=%v action=%v, want %s/webhook", out.MatchedRuleID, out.Action, listRule.ID)
+	}
+	wantFlags(t, "header", out, false, false, false, true)
+
+	// No match: nulls, every enabled rule false.
+	out = test(t, key, map[string]any{
+		"recipients": []string{"in@example.com"},
+		"from":       "someone@else.example",
+		"subject":    "Plain receipt",
+	})
+	if out.MatchedRuleID != nil || out.Action != nil {
+		t.Fatalf("no-match: matched=%v action=%v, want nulls", out.MatchedRuleID, out.Action)
+	}
+	wantFlags(t, "no-match", out, false, false, false, false)
+
+	// A rule created through the API is reflected immediately.
+	receiptRule := mustCreateInboundRoute(t, r, key, map[string]any{
+		"name": "receipts stored", "action": "store",
+		"conditions": map[string]any{"subject_contains": "receipt"},
+	})
+	out = test(t, key, map[string]any{
+		"recipients": []string{"in@example.com"},
+		"subject":    "Plain receipt",
+	})
+	if out.MatchedRuleID == nil || *out.MatchedRuleID != receiptRule.ID {
+		t.Fatalf("after create: matched=%v, want %s", out.MatchedRuleID, receiptRule.ID)
+	}
+
+	// Invalid samples are 400 invalid_request.
+	bad := []map[string]any{
+		{},
+		{"recipients": []string{}},
+		{"recipients": []string{"not-an-address"}},
+		{"recipients": []string{"a@example.com"}, "headers": []map[string]any{{"name": "bad name", "value": "x"}}},
+		{"recipients": []string{"a@example.com"}, "headers": []map[string]any{{"name": "X-A", "value": strings.Repeat("v", 1001)}}},
+		{"recipients": []string{"a@example.com"}, "subject": strings.Repeat("s", 1001)},
+	}
+	for i, body := range bad {
+		rec := jsonRequest(t, r, "POST", "/v1/inbound-routes/test", key, body, nil)
+		if rec.Code != http.StatusBadRequest || !bytes.Contains(rec.Body.Bytes(), []byte(`"invalid_request"`)) {
+			t.Fatalf("bad sample %d (%v): %d %s, want 400 invalid_request", i, body, rec.Code, rec.Body)
+		}
+	}
+
+	// Routes are admin: a read-scoped key cannot test.
+	rec := jsonRequest(t, r, "POST", "/v1/inbound-routes/test", readKey,
+		map[string]any{"recipients": []string{"a@example.com"}}, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("read key test routes: %d %s, want 403", rec.Code, rec.Body)
+	}
+
+	// Testing persists nothing: no inbound rows were created.
+	var n int
+	if err := d.DB.QueryRow(ctx, `SELECT count(*) FROM inbound_messages WHERE project_id = $1`, acme.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("inbound_messages=%d after route tests, want 0", n)
 	}
 }

@@ -275,12 +275,49 @@ func (s *Store) MatchInboundRoute(ctx context.Context, projectID string, envelop
 	if err != nil {
 		return nil, err
 	}
+	_, matched := evaluateInboundRouteRules(rules, envelope, parsed)
+	return matched, nil
+}
+
+// InboundRouteEvaluation is one enabled rule's match verdict against a
+// message, in evaluation order.
+type InboundRouteEvaluation struct {
+	Rule    InboundRoute
+	Matched bool
+}
+
+// evaluateInboundRouteRules runs every rule through the production
+// matcher and reports each verdict plus the first match. It is the one
+// evaluation path ingest and the route test endpoint share.
+func evaluateInboundRouteRules(rules []InboundRoute, envelope []string, parsed InboundParsed) ([]InboundRouteEvaluation, *InboundRoute) {
+	evaluated := make([]InboundRouteEvaluation, 0, len(rules))
+	var matched *InboundRoute
 	for i := range rules {
-		if inboundRouteMatches(rules[i], envelope, parsed) {
-			return &rules[i], nil
+		ok := inboundRouteMatches(rules[i], envelope, parsed)
+		evaluated = append(evaluated, InboundRouteEvaluation{Rule: rules[i], Matched: ok})
+		if ok && matched == nil {
+			r := rules[i]
+			matched = &r
 		}
 	}
-	return nil, nil
+	return evaluated, matched
+}
+
+// EvaluateInboundRoutes evaluates the project's enabled rules against a
+// (possibly synthetic) parsed message without persisting anything: every
+// verdict in evaluation order, plus the first matching rule (nil when
+// none matches). A parse failure carries no trustworthy fields, so no
+// rule matches it, mirroring MatchInboundRoute.
+func (s *Store) EvaluateInboundRoutes(ctx context.Context, projectID string, envelope []string, parsed InboundParsed) ([]InboundRouteEvaluation, *InboundRoute, error) {
+	if parsed.ParseError != nil {
+		return []InboundRouteEvaluation{}, nil, nil
+	}
+	rules, err := s.ListEnabledInboundRoutes(ctx, projectID)
+	if err != nil {
+		return nil, nil, err
+	}
+	evaluated, matched := evaluateInboundRouteRules(rules, envelope, parsed)
+	return evaluated, matched, nil
 }
 
 // recordInboundRouteEvent writes one routing fact on the inbound

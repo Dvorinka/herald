@@ -979,6 +979,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound-routes/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test routing rules against a sample message
+         * @description Requires the `admin` scope. Evaluates the project's enabled routing rules, in evaluation order, against a synthetic sample message built from the request — the same matching ingest uses, over the sample's envelope recipients and To values, sender, subject and headers. Nothing is persisted and no event is emitted. `matched_rule_id` and `action` name the first matching rule (both null when none matches, which at ingest means the default fan-out applies); `evaluated` reports every enabled rule's match verdict in evaluation order so callers can explain why a rule did or did not win. Disabled rules are never evaluated and do not appear in `evaluated`.
+         */
+        post: operations["testInboundRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound-routes/{id}": {
         parameters: {
             query?: never;
@@ -3740,6 +3760,38 @@ export interface components {
             conditions?: components["schemas"]["InboundRouteConditions"];
             action: components["schemas"]["InboundRouteAction"];
             action_config?: components["schemas"]["InboundRouteActionConfig"];
+        };
+        /** @description A synthetic inbound message for rule evaluation: envelope recipients, the parsed To header values, sender (From, a display name is allowed and ignored by sender matching), subject and headers. At least one envelope recipient is required. */
+        TestInboundRouteRequest: {
+            /** @description Envelope recipients (RCPT TO), exact mailboxes. */
+            recipients: string[];
+            /** @description Parsed To header values, as they would appear on the message. */
+            to?: string[];
+            /** @description The From header value; a display-name form is allowed. */
+            from?: string;
+            /** @description The parsed subject. */
+            subject?: string;
+            /** @description Sample headers for header conditions. */
+            headers?: components["schemas"]["InboundSampleHeader"][];
+        };
+        InboundSampleHeader: {
+            /** @description Header name without spaces or a colon. */
+            name: string;
+            value: string;
+        };
+        TestInboundRouteResult: {
+            /** @description Id of the first matching rule, or null when no enabled rule matches. */
+            matched_rule_id: string | null;
+            /** @description The matched rule's action, or null when no enabled rule matches. */
+            action: components["schemas"]["InboundRouteAction"] | null;
+            /** @description Every enabled rule's verdict, in evaluation order. */
+            evaluated: components["schemas"]["InboundRouteEvaluation"][];
+        };
+        InboundRouteEvaluation: {
+            rule_id: string;
+            name: string;
+            /** @description Whether this rule's conditions all hold for the sample (regardless of earlier rules). */
+            matched: boolean;
         };
         /** @description Partial update; at least one field is required. The merged rule is re-validated. */
         UpdateInboundRouteRequest: {
@@ -6540,6 +6592,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InboundRoute"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestInboundRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestInboundRouteResult"];
                 };
             };
             default: components["responses"]["Error"];
