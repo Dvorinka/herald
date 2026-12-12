@@ -62,6 +62,7 @@ export function routingSummary(p: Provider): string {
   if (p.type === "postmark") return p.host ? `Postmark API (${p.host})` : "Postmark API";
   if (p.type === "mailgun") return p.host ? `Mailgun API (${p.host})` : "Mailgun API";
   if (p.type === "brevo") return p.host ? `Brevo API (${p.host})` : "Brevo API";
+  if (p.type === "resend") return p.host ? `Resend API (${p.host})` : "Resend API";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -103,6 +104,14 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
   }
+  if (f.type === "resend") {
+    // SAFETY: port/security are required by the generated type but ignored for resend by the API.
+    return {
+      name, type: "resend", api_key: f.apiKey, port: 587, security: "starttls",
+      ...(f.signingKey !== "" ? { signing_key: f.signingKey } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
   return {
     name, type: "smtp", host: f.host.trim(), port: portOf(f.port) ?? 587, security: f.security,
     ...(f.username !== "" ? { username: f.username } : {}),
@@ -134,6 +143,10 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.apiKey !== "") out.api_key = f.apiKey;
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "resend") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.signingKey !== "") out.signing_key = f.signingKey;
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
   } else {
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
@@ -297,7 +310,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
     ? form.region.trim() !== "" && form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""
     : form.type === "postmark"
       ? form.serverToken.trim() !== ""
-      : form.type === "mailgun" || form.type === "brevo"
+      : form.type === "mailgun" || form.type === "brevo" || form.type === "resend"
         ? form.apiKey.trim() !== ""
         : form.host.trim() !== "" && portOf(form.port) !== undefined));
 
@@ -321,7 +334,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "resend", label: "Resend" }]} />
             </div>
           )}
           {form.type === "ses" ? (
@@ -366,6 +379,18 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.eu.mailgun.net" data-testid="provider-host" />
               </Field>
               <Field id="provider-signing-key" label="Webhook signing key (optional)" help={editing ? credHelp : "When set, Mailgun event webhooks must carry a valid signature."}>
+                <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
+              </Field>
+            </>
+          ) : form.type === "resend" ? (
+            <>
+              <Field id="provider-api-key" label="API key" help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.resend.com.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.resend.com" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-signing-key" label="Webhook signing key (optional)" help={editing ? credHelp : "When set, Resend event webhooks must carry a valid Svix signature."}>
                 <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
               </Field>
             </>

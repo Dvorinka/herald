@@ -116,6 +116,7 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
   const postmark = d.provider === "postmark";
   const mailgun = d.provider === "mailgun";
   const brevo = d.provider === "brevo";
+  const resend = d.provider === "resend";
   return (
     <>
       <h1>{done ? `${d.name} is verified` : "Add these records at your DNS host"}</h1>
@@ -129,6 +130,8 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
               ? "Every record herald can check resolves. Mailgun signs after its sender-domain setup is complete in Mailgun."
             : brevo
               ? "Every record herald can check resolves. Brevo signs after its sender-domain setup is complete in Brevo."
+            : resend
+              ? "Every record herald can check resolves. Resend signs after its sender-domain setup is complete in Resend."
               : "Every required record resolves. herald can sign and send from it now."
           : ses
             ? `These are the records herald can check for ${d.name}. SES owns identity verification and DKIM signing; finish that setup with the steps below.`
@@ -138,6 +141,8 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
               ? `These are the records herald can check for ${d.name}. Mailgun owns sender verification and DKIM signing; finish that setup with the steps below.`
             : brevo
               ? `These are the records herald can check for ${d.name}. Brevo owns sender verification and DKIM signing; finish that setup with the steps below.`
+            : resend
+              ? `These are the records herald can check for ${d.name}. Resend owns domain verification and DKIM signing; finish that setup with the steps below.`
               : `They prove you own ${d.name} and let your provider sign mail for it. Keep this page open while you add them; herald notices each one on its own.`}
       </p>
       <div className="poll">
