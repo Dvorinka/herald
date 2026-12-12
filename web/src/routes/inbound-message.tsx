@@ -9,7 +9,7 @@ import { inboundAttachmentQuery, inboundRawQuery, useEvents, useInbound, useInbo
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
-import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
@@ -166,6 +166,32 @@ function Headers({ m }: { m: Msg }) {
   );
 }
 
+function BodyView({ m }: { m: Msg }) {
+  const [part, setPart] = useState<"html" | "text">(m.html ? "html" : "text");
+  if (!m.html && !m.text) {
+    return (
+      <p className="subtle py-6" data-testid="inbound-body-notice">
+        {m.raw_present ? "This message has no plain-text or HTML part." : "Content removed by the retention policy. Metadata and events are kept."}
+      </p>
+    );
+  }
+  // Same sandbox rules as the email preview: no scripts, remote images off.
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`;
+  return (
+    <div>
+      <div className="row mb-3 flex-wrap">
+        <Seg label="Part" value={part} onChange={setPart} options={[{ value: "html", label: "HTML" }, { value: "text", label: "Plain text" }]} />
+        <span className="ml-auto text-xs text-fg-subtle">Sandboxed. Scripts blocked; remote images off.</span>
+      </div>
+      {part === "html" && m.html ? (
+        <iframe title="Inbound preview" sandbox="" srcDoc={csp + m.html} className="mail-frame" data-testid="inbound-preview" />
+      ) : (
+        <pre className="code whitespace-pre-wrap" data-testid="inbound-text">{m.text || "This message has no plain-text part."}</pre>
+      )}
+    </div>
+  );
+}
+
 function Diagnosis({ m }: { m: Msg }) {
   if (!m.error) return null;
   const tail =
@@ -298,6 +324,10 @@ export default function InboundMessage() {
                     <span className="meta">{m.parts.length} parts{m.error?.part ? ", the failing one marked" : ""}</span>
                   </div>
                   <Structure m={m} />
+                </section>
+                <section>
+                  <div className="section-head mb-3"><h2 className="text-lg">Body</h2></div>
+                  <BodyView m={m} />
                 </section>
                 <section>
                   <div className="section-head mb-2"><h2 className="text-lg">Headers</h2></div>

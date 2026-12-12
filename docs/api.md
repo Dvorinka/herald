@@ -312,7 +312,7 @@ The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
 `provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
 `template_id`/`template_version`/`variables` when the send used a template,
 `attachments` metadata (filename, content type, size — never the content),
-`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null),
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null; derived at read time from the latest `email.bounced` event, `suppressed` when a bounce suppression names that recipient),
 `body_retention_days` (the project's outbound retention window at read time)
 and `body_present` (`false` once the retention sweeper has nulled html and
 text; metadata, recipients and events are kept), and
@@ -443,7 +443,18 @@ from the stored raw bytes on every read. Each part carries `path`
 `charset` (the Content-Type charset parameter, else `null`), `filename`,
 `size_bytes`, `depth` and `error` (why that part failed to parse — for
 example invalid base64 — else `null`). A part error marks the tree; it does
-not change the message's own status.
+not change the message's own status. The same read derives the first
+`text/plain` and first `text/html` leaf bodies (transfer-decoded) into
+`text` and `html`; each is empty when the message has no such part, the part
+exceeds 2 MiB, or the raw body was swept. The same read derives `auth`
+(spf/dkim/dmarc) from the stored message's `Authentication-Results`
+header(s) — first verdict per method, `none` when absent or outside the
+`pass|fail|softfail` vocabulary — and reports `none` across the board once
+the raw body was swept. When the message failed to parse, `error`
+(`{ code: "parse_failed", message, part }`) names the first part in the
+tree that failed to decode in `part`, derived at read time from the same
+walk; `part` is null when no part carries an error or the raw body was
+swept.
 
 ### `GET /v1/inbound/:id/raw`
 

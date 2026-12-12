@@ -1864,6 +1864,7 @@ export interface components {
             variables?: components["schemas"]["TemplateVariables"];
             /** @description Attachment metadata (content is never returned). */
             attachments?: components["schemas"]["AttachmentInfo"][];
+            /** @description The most recent bounce fact for this email, derived at read time from the latest `email.bounced` event. Null when the email never bounced (or the event class and SMTP status say neither hard nor soft). */
             bounce?: components["schemas"]["Bounce"] | null;
             /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
             recipients?: components["schemas"]["EmailRecipient"][];
@@ -2269,12 +2270,17 @@ export interface components {
             pusher_api_key_name?: string | null;
             /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
             pusher_ip?: string | null;
+            /** @description SPF/DKIM/DMARC verdicts derived at read time from the stored message's `Authentication-Results` header(s) (first verdict per method). `none` when a method is absent, its verdict is outside `pass|fail|softfail`, or the raw body was swept. */
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
                 dmarc: components["schemas"]["AuthResult"];
             };
             parts: components["schemas"]["MimePart"][];
+            /** @description First text/plain leaf body, transfer-decoded, derived from the stored raw message at read time. Empty when the message has no such part, the part is over 2 MiB, or the sweeper has nulled the raw body (`raw_present` false). */
+            text: string;
+            /** @description First text/html leaf body, transfer-decoded, derived from the stored raw message at read time. Empty under the same conditions as `text`. */
+            html: string;
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;
@@ -2285,6 +2291,7 @@ export interface components {
             error?: {
                 code: string;
                 message: string;
+                /** @description The MIME part path (from `parts`) of the first part that failed to decode, derived at read time; null when no part carries an error or the raw MIME is gone. */
                 part?: string | null;
             } | null;
         };

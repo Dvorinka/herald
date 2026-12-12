@@ -3297,6 +3297,11 @@ components:
               description: Attachment metadata (content is never returned).
               items: { $ref: "#/components/schemas/AttachmentInfo" }
             bounce:
+              description: >-
+                The most recent bounce fact for this email, derived at read
+                time from the latest `email.bounced` event. Null when the
+                email never bounced (or the event class and SMTP status say
+                neither hard nor soft).
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
                 - type: "null"
@@ -3906,7 +3911,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present]
+          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present, text, html]
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
@@ -3938,12 +3943,30 @@ components:
                 proxy's address, not the original client's.
             auth:
               type: object
+              description: >-
+                SPF/DKIM/DMARC verdicts derived at read time from the stored
+                message's `Authentication-Results` header(s) (first verdict
+                per method). `none` when a method is absent, its verdict is
+                outside `pass|fail|softfail`, or the raw body was swept.
               required: [spf, dkim, dmarc]
               properties:
                 spf: { $ref: "#/components/schemas/AuthResult" }
                 dkim: { $ref: "#/components/schemas/AuthResult" }
                 dmarc: { $ref: "#/components/schemas/AuthResult" }
             parts: { type: array, items: { $ref: "#/components/schemas/MimePart" } }
+            text:
+              type: string
+              description: >-
+                First text/plain leaf body, transfer-decoded, derived from
+                the stored raw message at read time. Empty when the message
+                has no such part, the part is over 2 MiB, or the sweeper has
+                nulled the raw body (`raw_present` false).
+            html:
+              type: string
+              description: >-
+                First text/html leaf body, transfer-decoded, derived from
+                the stored raw message at read time. Empty under the same
+                conditions as `text`.
             headers: { type: array, items: { $ref: "#/components/schemas/Header" } }
             route: { type: [string, "null"], description: The route that took the message, if any }
             raw_retention_days:
@@ -3964,7 +3987,12 @@ components:
               properties:
                 code: { type: string }
                 message: { type: string }
-                part: { type: [string, "null"] }
+                part:
+                  type: [string, "null"]
+                  description: >-
+                    The MIME part path (from `parts`) of the first part that
+                    failed to decode, derived at read time; null when no part
+                    carries an error or the raw MIME is gone.
 
     InboundList:
       type: object

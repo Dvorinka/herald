@@ -283,6 +283,13 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
   expect((await download).suggestedFilename()).toBe("in_5Tg8wQ2nHk3c.eml");
 });
 
+test("the parsed tab shows the decoded text and HTML bodies", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  // The pinned message's HTML part is the broken one, so the text part shows.
+  await expect(page.getByTestId("inbound-text")).toBeVisible();
+  await expect(page.getByTestId("inbound-text")).toContainText("charged twice");
+});
+
 test("the raw viewer wraps and jumps to a line, and the aside lists all fields", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await expect(page.getByText("utf-8").first()).toBeVisible();
@@ -810,6 +817,8 @@ test("email detail shows the Sending step, a late-event note, all fields and the
   await expect(page.locator("aside")).toContainText("Idempotency key");
   await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
   await expect(page.locator("aside")).toContainText("Attempts");
+  await expect(page.locator("aside")).toContainText("Bounce");
+  await expect(page.locator("aside")).toContainText("550 5.1.1");
   await page.getByTestId("tab-preview").click();
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
   await page.getByTestId("remote-images-toggle").click();

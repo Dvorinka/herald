@@ -392,6 +392,15 @@ export default function EmailDetail() {
                     ? "None"
                     : `${(e.attachments ?? []).length} ${(e.attachments ?? []).length === 1 ? "file" : "files"}: ${(e.attachments ?? []).map((a) => a.filename).join(", ")}`}
                 </dd>
+                {e.bounce && (
+                  <>
+                    <dt>Bounce</dt>
+                    <dd>
+                      <span className="block trunc">{e.bounce.type}{e.bounce.smtp_code ? ` · ${e.bounce.smtp_code}` : ""}{e.bounce.suppressed ? " · suppressed" : ""}</span>
+                      {e.bounce.diagnostic && <span className="subtle block trunc">{e.bounce.diagnostic}</span>}
+                    </dd>
+                  </>
+                )}
               </>
             )}
           </dl>
