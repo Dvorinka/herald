@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/jackc/pgx/v5"
 )
 
 // TimelineItem is one entry of a contact's merged timeline: either a
@@ -37,7 +35,7 @@ func (s *Store) ListContactTimeline(ctx context.Context, projectID, contactID, c
 		limit = 200
 	}
 	contact, err := s.GetContact(ctx, projectID, contactID)
-	if errors.Is(err, pgx.ErrNoRows) {
+	if errors.Is(err, ErrNotFound) {
 		return nil, "", ErrNotFound
 	}
 	if err != nil {

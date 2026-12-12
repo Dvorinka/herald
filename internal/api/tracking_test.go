@@ -72,7 +72,7 @@ func TestTrackingSettingsAndEndpoints(t *testing.T) {
 		t.Fatalf("click redirect: %d %q", w.Code, w.Header().Get("Location"))
 	}
 
-	events, _, err := d.Store.ListEvents(ctx, proj.ID, em.ID, "", 50)
+	events, _, err := d.Store.ListEvents(ctx, proj.ID, em.ID, "", "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}

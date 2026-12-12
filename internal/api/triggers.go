@@ -151,7 +151,7 @@ func (h *handlers) fireTriggers(c *gin.Context, projectID string, contact store.
 			continue
 		}
 		in := store.CreateEmailInput{
-			ProjectID: projectID, Sender: trg.From, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
+			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: trg.From, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
 			To: []string{contact.EmailAddress}, Tags: map[string]string{"trigger": trg.ID},
 			TemplateID: &trg.TemplateID, TemplateVersion: &tpl.Version, Variables: vars,
 			APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),

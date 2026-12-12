@@ -15,10 +15,15 @@ import (
 type createAPIKeyRequest struct {
 	Name   string   `json:"name"`
 	Scopes []string `json:"scopes"`
+	Mode   string   `json:"mode"`
 }
 
 func apiKeyJSON(k store.APIKey) gin.H {
-	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "scopes": k.Scopes,
+	mode := k.Mode
+	if mode == "" {
+		mode = string(apikey.Live)
+	}
+	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "mode": mode, "scopes": k.Scopes,
 		"created_at": k.CreatedAt, "last_used_at": k.LastUsedAt, "revoked_at": k.RevokedAt}
 }
 
@@ -41,11 +46,15 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 		return
 	}
 	scopes, ok := validScopes(req.Scopes)
-	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 120 || !ok {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and at least one valid scope are required.")
+	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 120 || !ok || !apikey.ValidMode(req.Mode) {
+		fail(c, http.StatusBadRequest, "invalid_request", "name, at least one valid scope and a valid mode (live or test) are required.")
 		return
 	}
-	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes)
+	mode := apikey.Live
+	if req.Mode == string(apikey.Test) {
+		mode = apikey.Test
+	}
+	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes, mode)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the API key. Try again shortly.")
 		return
@@ -86,7 +95,7 @@ func (h *handlers) revokeAPIKey(c *gin.Context) {
 }
 
 func (h *handlers) registerAPIKeyRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/api-keys", need(apikey.Admin), h.createAPIKey)
-	v1.GET("/api-keys", need(apikey.Admin), h.listAPIKeys)
-	v1.DELETE("/api-keys/:id", need(apikey.Admin), h.revokeAPIKey)
+	v1.POST("/api-keys", need(apikey.Admin), needLiveKey(), h.createAPIKey)
+	v1.GET("/api-keys", need(apikey.Admin), needLiveKey(), h.listAPIKeys)
+	v1.DELETE("/api-keys/:id", need(apikey.Admin), needLiveKey(), h.revokeAPIKey)
 }
