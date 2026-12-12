@@ -855,6 +855,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound-routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound routing rules in evaluation order
+         * @description Requires the `admin` scope. Rules are ordered by `position`, then `created_at`, then `id`; evaluation is first-match-wins over the enabled rules in that order.
+         */
+        get: operations["listInboundRoutes"];
+        put?: never;
+        /**
+         * Create an inbound routing rule
+         * @description Requires the `admin` scope. All present conditions must match (AND); an empty `conditions` object matches every message. The first matching enabled rule applies: `webhook` delivers the standard `inbound.received` payload only to `action_config.endpoint_id` (which must be a webhook endpoint in this project), `store` stores the message and emits `inbound.received` with no webhook delivery, and `drop` stores the raw message with status `dropped` and emits no `inbound.received` event or webhook. With no matching rule the default fan-out applies. `position` defaults to one past the project's current maximum; `enabled` defaults to `true`.
+         */
+        post: operations["createInboundRoute"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-routes/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One inbound routing rule
+         * @description Requires the `admin` scope.
+         */
+        get: operations["getInboundRoute"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove an inbound routing rule
+         * @description Requires the `admin` scope.
+         */
+        delete: operations["deleteInboundRoute"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an inbound routing rule
+         * @description Requires the `admin` scope. Partial update: only the fields present are changed, and the merged rule is re-validated (a `webhook` action still needs a project-local `endpoint_id`).
+         */
+        patch: operations["updateInboundRoute"];
+        trace?: never;
+    };
     "/v1/suppressions": {
         parameters: {
             query?: never;
@@ -3153,7 +3205,7 @@ export interface components {
             next_cursor: string | null;
         };
         /** @enum {string} */
-        InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed";
+        InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed" | "dropped";
         /** @enum {string} */
         AuthResult: "pass" | "fail" | "softfail" | "none";
         /** @enum {string} */
@@ -3240,6 +3292,8 @@ export interface components {
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;
+            /** @description Id of the inbound routing rule (`inr_...`) that matched this message at ingest, or null when no enabled rule matched. Set for `webhook`, `store` and `drop` matches alike; see `status` for the `drop` outcome. */
+            route_rule_id?: string | null;
             /** @description This project's raw inbound retention window in days at read time (see `GET /v1/settings/retention`). `0` means the sweeper may null raw bodies of any age. */
             raw_retention_days: number;
             /** @description False once the retention sweeper has nulled the raw MIME; metadata and events are kept, and the raw and reprocess endpoints answer `410 raw_expired`. */
@@ -3279,6 +3333,77 @@ export interface components {
         CreateInboundAddressRequest: {
             /** @description Full email address, plus-addressing base, or wildcard (`*@domain`). Display-name forms and bare domains are rejected. The domain must be a receiving domain in this project. */
             address: string;
+        };
+        /**
+         * @description What happens when the rule is the first match: `webhook` delivers the standard inbound payload to one endpoint only, `store` keeps the message without any webhook delivery, `drop` stores the raw message as `dropped` with no `inbound.received` event or webhook. Forwarding is not an action yet.
+         * @enum {string}
+         */
+        InboundRouteAction: "webhook" | "store" | "drop";
+        InboundRouteHeaderCondition: {
+            /** @description Header name, matched case-insensitively */
+            name: string;
+            /** @description Case-insensitive substring of the header value. Omit (or empty) to match on the header's presence alone. */
+            value_contains?: string;
+        };
+        /** @description All present conditions must match (AND); an empty object matches every message. Unknown keys are rejected. */
+        InboundRouteConditions: {
+            /**
+             * Format: email
+             * @description Exact mailbox, case-insensitive, against the envelope recipients and the parsed To header.
+             */
+            recipient?: string;
+            /**
+             * Format: email
+             * @description Exact sender mailbox (From), case-insensitive; a display name is ignored.
+             */
+            sender?: string;
+            /** @description Exact sender domain (part after `@` in the sender mailbox), case-insensitive. */
+            sender_domain?: string;
+            /** @description Case-insensitive substring of the parsed subject. */
+            subject_contains?: string;
+            header?: components["schemas"]["InboundRouteHeaderCondition"];
+        };
+        /** @description Action-specific configuration. `webhook` requires `endpoint_id`; `store` and `drop` take no configuration. */
+        InboundRouteActionConfig: {
+            /** @description Id of a webhook endpoint in this project. The standard `inbound.received` payload is delivered to this endpoint only for a `webhook` rule. */
+            endpoint_id?: string;
+        };
+        InboundRoute: {
+            /** @example inr_01JE6Y0B2K */
+            id: string;
+            /** @description Evaluation order; lower evaluates first. Ties break by created_at, then id. */
+            position: number;
+            enabled: boolean;
+            name: string;
+            conditions: components["schemas"]["InboundRouteConditions"];
+            action: components["schemas"]["InboundRouteAction"];
+            action_config: components["schemas"]["InboundRouteActionConfig"];
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InboundRouteList: {
+            data: components["schemas"]["InboundRoute"][];
+        };
+        CreateInboundRouteRequest: {
+            name: string;
+            /** @description Explicit evaluation position; omit for one past the project's maximum. */
+            position?: number;
+            /** @description Defaults to `true` */
+            enabled?: boolean;
+            conditions?: components["schemas"]["InboundRouteConditions"];
+            action: components["schemas"]["InboundRouteAction"];
+            action_config?: components["schemas"]["InboundRouteActionConfig"];
+        };
+        /** @description Partial update; at least one field is required. The merged rule is re-validated. */
+        UpdateInboundRouteRequest: {
+            name?: string;
+            position?: number;
+            enabled?: boolean;
+            conditions?: components["schemas"]["InboundRouteConditions"];
+            action?: components["schemas"]["InboundRouteAction"];
+            action_config?: components["schemas"]["InboundRouteActionConfig"];
         };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";
@@ -5824,6 +5949,138 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listInboundRoutes: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRouteList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRoute"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRoute"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateInboundRoute: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInboundRouteRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundRoute"];
+                };
             };
             default: components["responses"]["Error"];
         };

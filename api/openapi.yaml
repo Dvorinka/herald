@@ -1724,6 +1724,111 @@ paths:
         "204": { description: Removed }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound-routes:
+    get:
+      tags: [inbound]
+      operationId: listInboundRoutes
+      summary: Inbound routing rules in evaluation order
+      description: >-
+        Requires the `admin` scope. Rules are ordered by `position`, then
+        `created_at`, then `id`; evaluation is first-match-wins over the
+        enabled rules in that order.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundRouteList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inbound]
+      operationId: createInboundRoute
+      summary: Create an inbound routing rule
+      description: >-
+        Requires the `admin` scope. All present conditions must match
+        (AND); an empty `conditions` object matches every message. The
+        first matching enabled rule applies: `webhook` delivers the
+        standard `inbound.received` payload only to
+        `action_config.endpoint_id` (which must be a webhook endpoint in
+        this project), `store` stores the message and emits
+        `inbound.received` with no webhook delivery, and `drop` stores
+        the raw message with status `dropped` and emits no
+        `inbound.received` event or webhook. With no matching rule the
+        default fan-out applies. `position` defaults to one past the
+        project's current maximum; `enabled` defaults to `true`.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInboundRouteRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundRoute" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-routes/{id}:
+    get:
+      tags: [inbound]
+      operationId: getInboundRoute
+      summary: One inbound routing rule
+      description: Requires the `admin` scope.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundRoute" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [inbound]
+      operationId: updateInboundRoute
+      summary: Update an inbound routing rule
+      description: >-
+        Requires the `admin` scope. Partial update: only the fields
+        present are changed, and the merged rule is re-validated (a
+        `webhook` action still needs a project-local `endpoint_id`).
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInboundRouteRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundRoute" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inbound]
+      operationId: deleteInboundRoute
+      summary: Remove an inbound routing rule
+      description: Requires the `admin` scope.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/suppressions:
     get:
       tags: [suppressions]
@@ -5391,7 +5496,7 @@ components:
 
     InboundStatus:
       type: string
-      enum: [received, parsed, duplicate, routed, failed]
+      enum: [received, parsed, duplicate, routed, failed, dropped]
 
     AuthResult:
       type: string
@@ -5525,6 +5630,13 @@ components:
                 conditions as `text`.
             headers: { type: array, items: { $ref: "#/components/schemas/Header" } }
             route: { type: [string, "null"], description: The route that took the message, if any }
+            route_rule_id:
+              type: [string, "null"]
+              description: >-
+                Id of the inbound routing rule (`inr_...`) that matched
+                this message at ingest, or null when no enabled rule
+                matched. Set for `webhook`, `store` and `drop` matches
+                alike; see `status` for the `drop` outcome.
             raw_retention_days:
               type: integer
               description: >-
@@ -5615,6 +5727,123 @@ components:
             Full email address, plus-addressing base, or wildcard
             (`*@domain`). Display-name forms and bare domains are rejected.
             The domain must be a receiving domain in this project.
+
+    InboundRouteAction:
+      type: string
+      enum: [webhook, store, drop]
+      description: >-
+        What happens when the rule is the first match: `webhook`
+        delivers the standard inbound payload to one endpoint only,
+        `store` keeps the message without any webhook delivery, `drop`
+        stores the raw message as `dropped` with no `inbound.received`
+        event or webhook. Forwarding is not an action yet.
+
+    InboundRouteHeaderCondition:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          description: Header name, matched case-insensitively
+        value_contains:
+          type: string
+          maxLength: 1000
+          description: >-
+            Case-insensitive substring of the header value. Omit (or
+            empty) to match on the header's presence alone.
+
+    InboundRouteConditions:
+      type: object
+      additionalProperties: false
+      description: >-
+        All present conditions must match (AND); an empty object matches
+        every message. Unknown keys are rejected.
+      properties:
+        recipient:
+          type: string
+          format: email
+          maxLength: 320
+          description: >-
+            Exact mailbox, case-insensitive, against the envelope
+            recipients and the parsed To header.
+        sender:
+          type: string
+          format: email
+          maxLength: 320
+          description: Exact sender mailbox (From), case-insensitive; a display name is ignored.
+        sender_domain:
+          type: string
+          maxLength: 253
+          description: Exact sender domain (part after `@` in the sender mailbox), case-insensitive.
+        subject_contains:
+          type: string
+          maxLength: 200
+          description: Case-insensitive substring of the parsed subject.
+        header: { $ref: "#/components/schemas/InboundRouteHeaderCondition" }
+
+    InboundRouteActionConfig:
+      type: object
+      additionalProperties: false
+      description: >-
+        Action-specific configuration. `webhook` requires `endpoint_id`;
+        `store` and `drop` take no configuration.
+      properties:
+        endpoint_id:
+          type: string
+          description: >-
+            Id of a webhook endpoint in this project. The standard
+            `inbound.received` payload is delivered to this endpoint
+            only for a `webhook` rule.
+
+    InboundRoute:
+      type: object
+      required: [id, position, enabled, name, conditions, action, action_config, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [inr_01JE6Y0B2K] }
+        position:
+          type: integer
+          description: Evaluation order; lower evaluates first. Ties break by created_at, then id.
+        enabled: { type: boolean }
+        name: { type: string, maxLength: 120 }
+        conditions: { $ref: "#/components/schemas/InboundRouteConditions" }
+        action: { $ref: "#/components/schemas/InboundRouteAction" }
+        action_config: { $ref: "#/components/schemas/InboundRouteActionConfig" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    InboundRouteList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundRoute" } }
+
+    CreateInboundRouteRequest:
+      type: object
+      required: [name, action]
+      additionalProperties: false
+      properties:
+        name: { type: string, maxLength: 120 }
+        position:
+          type: integer
+          description: Explicit evaluation position; omit for one past the project's maximum.
+        enabled: { type: boolean, description: Defaults to `true` }
+        conditions: { $ref: "#/components/schemas/InboundRouteConditions" }
+        action: { $ref: "#/components/schemas/InboundRouteAction" }
+        action_config: { $ref: "#/components/schemas/InboundRouteActionConfig" }
+
+    UpdateInboundRouteRequest:
+      type: object
+      additionalProperties: false
+      description: Partial update; at least one field is required. The merged rule is re-validated.
+      properties:
+        name: { type: string, maxLength: 120 }
+        position: { type: integer }
+        enabled: { type: boolean }
+        conditions: { $ref: "#/components/schemas/InboundRouteConditions" }
+        action: { $ref: "#/components/schemas/InboundRouteAction" }
+        action_config: { $ref: "#/components/schemas/InboundRouteActionConfig" }
 
     DomainStatus:
       type: string

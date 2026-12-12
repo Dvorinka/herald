@@ -78,7 +78,8 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 	out["text"] = text
 	out["html"] = html
 	out["headers"] = headers
-	out["route"] = nil
+	out["route"] = m.RouteRuleID
+	out["route_rule_id"] = m.RouteRuleID
 	out["raw_retention_days"] = m.RawRetentionDays
 	out["raw_present"] = m.RawPresent
 	if m.ParseError != nil {
@@ -423,7 +424,7 @@ type bulkReprocessRequest struct {
 	After  *string `json:"after,omitempty"`
 }
 
-var inboundStatuses = map[string]bool{"received": true, "parsed": true, "duplicate": true, "routed": true, "failed": true}
+var inboundStatuses = map[string]bool{"received": true, "parsed": true, "duplicate": true, "routed": true, "failed": true, "dropped": true}
 
 // reprocessOne reparses one stored message. rawExpired reports a swept raw
 // body; other errors are per-message failures in a bulk sweep.
@@ -462,7 +463,7 @@ func (h *handlers) bulkReprocessInbound(c *gin.Context) {
 	status := ""
 	if req.Status != nil {
 		if !inboundStatuses[*req.Status] {
-			fail(c, http.StatusBadRequest, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.")
+			fail(c, http.StatusBadRequest, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed, dropped.")
 			return
 		}
 		status = *req.Status

@@ -48,6 +48,7 @@ export interface ProjectStore {
   /** Mock-only credential store: the API never returns these, only credentials_set. */
   providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string }>;
   inboundSources: S["InboundSource"][];
+  inboundRoutes: S["InboundRoute"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
   inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
   templates: TemplateRecord[];
@@ -520,7 +521,7 @@ function inboundEvents(m: S["Inbound"]): S["Event"][] {
   });
   const out = [ev("inbound.stored", 0, "Raw message stored before the 202 was sent")];
   if (m.error?.code === "parse_failed") out.push(ev("inbound.failed", 120, m.error.message));
-  else out.push(ev("inbound.received", 120, `Pushed to POST /v1/inbound, ${(m.size_bytes / 1024).toFixed(1)} KB`));
+  else if (m.status !== "dropped") out.push(ev("inbound.received", 120, `Pushed to POST /v1/inbound, ${(m.size_bytes / 1024).toFixed(1)} KB`));
   if (m.status === "routed") out.push(ev("inbound.routed", 300, `Routed by ${m.route ?? "default"}`));
   if (m.error?.code === "route_failed") out.push(ev("inbound.route_failed", 10_300, m.error.message));
   return out;
@@ -581,6 +582,33 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
 
 const addresses = (v: string) => v.split(",").map((a) => a.trim()).filter(Boolean);
 
+const routeMailbox = (from: string): string => /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim().toLowerCase() ?? from.trim().toLowerCase();
+
+/** First enabled routing rule matching this message, in evaluation order
+ *  (position, then created_at, then id) — the mock mirror of the server's
+ *  first-match evaluation. Webhook enqueueing is not observable here
+ *  beyond the recorded rule; drop is visible as the dropped status. */
+function matchInboundRoute(store: ProjectStore, m: S["Inbound"]): S["InboundRoute"] | undefined {
+  const sender = routeMailbox(m.from);
+  return [...store.inboundRoutes]
+    .filter((r) => r.enabled)
+    .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+    .find((r) => {
+      const c = r.conditions;
+      const recipient = c.recipient?.toLowerCase();
+      if (recipient && ![...m.recipients, ...m.to].some((x) => x.toLowerCase() === recipient)) return false;
+      if (c.sender && sender !== c.sender.toLowerCase()) return false;
+      if (c.sender_domain && sender.slice(sender.lastIndexOf("@") + 1) !== c.sender_domain.toLowerCase()) return false;
+      if (c.subject_contains && !m.subject.toLowerCase().includes(c.subject_contains.toLowerCase())) return false;
+      if (c.header) {
+        const h = m.headers.find((x) => x.name.toLowerCase() === c.header?.name.toLowerCase());
+        if (!h) return false;
+        if (c.header.value_contains && !h.value.toLowerCase().includes(c.header.value_contains.toLowerCase())) return false;
+      }
+      return true;
+    });
+}
+
 /** A pushed raw message (POST /v1/inbound): stored byte for byte, headers
  *  parsed for the list and detail views, inbound.received recorded so the
  *  SSE tail emits it like the real server. */
@@ -614,10 +642,17 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
     html: "",
     headers,
     route: null,
+    route_rule_id: null,
     raw_retention_days: 90,
     raw_present: true,
     error: null,
   };
+  const matched = matchInboundRoute(store, m);
+  if (matched) {
+    m.route_rule_id = matched.id;
+    m.route = matched.id;
+    if (matched.action === "drop") m.status = "dropped";
+  }
   store.inbound.push(m);
   store.raw.set(id, raw);
   store.events.set(id, inboundEvents(m));
@@ -1203,6 +1238,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     providers: [],
     providerCreds: new Map(),
     inboundSources: [],
+    inboundRoutes: [],
     inboundSourceCreds: new Map(),
     templates: [],
     suppressions: [],

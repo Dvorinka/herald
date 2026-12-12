@@ -154,6 +154,7 @@ func New(d Deps) *gin.Engine {
 	h.registerSuppressionRoutes(v1)
 	h.registerContactRoutes(v1)
 	h.registerInboundAddressRoutes(v1)
+	h.registerInboundRouteRoutes(v1)
 	h.registerAudienceRoutes(v1)
 	h.registerOptInRoute(v1)
 	h.registerBroadcastRoutes(v1)
