@@ -1205,7 +1205,7 @@ export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
 /** Creates the store and registers the project like POST /v1/projects. */
 export function addProject(slug: string, name: string): ProjectStore {
   const created = iso(Date.now());
-  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0, created_at: created }, created);
+  const s = emptyStore({ id: newId("prj_"), slug, name, role: "admin", domains: 0, created_at: created, joined_at: created }, created);
   stores.set(slug, s);
   me.projects.push(s.project);
   return s;
