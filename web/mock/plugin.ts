@@ -1292,7 +1292,6 @@ const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
-  ["GET", /^\/v1\/providers$/, (_m, req) => [200, { data: storeFor(req).providers }]],
   ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], _req) => {
     const s = stores.get(slug);
     if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
