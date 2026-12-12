@@ -2672,6 +2672,8 @@ export interface components {
             segment_id?: string | null;
             topic_id?: string | null;
             status: components["schemas"]["BroadcastStatus"];
+            /** @description Creation-time guardrail note, currently set when the segment's current match count is more than twice the largest previous broadcast audience for the same segment. Null when nothing fired. */
+            warning?: string | null;
             /** Format: date-time */
             scheduled_at?: string | null;
             /** @description Contacts reached by fan-out so far (queued */

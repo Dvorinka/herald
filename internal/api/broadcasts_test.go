@@ -176,6 +176,71 @@ func TestBroadcastLifecycle(t *testing.T) {
 
 func strPtr(s string) *string { return &s }
 
+func TestBroadcastSpikeWarning(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	pub := "public-key"
+	dom, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, []byte("sealed"), &pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, strPtr("Hi {{name}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seg, err := d.Store.CreateSegment(ctx, proj.ID, "all", store.SegmentDefinition{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mk := func(email, name string) {
+		t.Helper()
+		if _, err := d.Store.CreateContact(ctx, proj.ID, email, []byte(`{"name":"`+name+`"}`), store.EventActor{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("ada@example.com", "Ada")
+	create := func(name string) map[string]any {
+		t.Helper()
+		rec := jsonRequest(t, r, "POST", "/v1/broadcasts", key, map[string]any{
+			"name": name, "template_id": tpl.ID, "from": "news@example.com", "segment_id": seg.ID,
+		}, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body)
+		}
+		return mustJSON[map[string]any](t, rec.Body.Bytes())
+	}
+	first := create("first")
+	if first["warning"] != nil {
+		t.Fatalf("first broadcast warning %v, want null", first["warning"])
+	}
+	rec := jsonRequest(t, r, "POST", "/v1/broadcasts/"+first["id"].(string)+"/start", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start first: %d %s", rec.Code, rec.Body)
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := d.Store.FanOutBroadcastOnce(ctx, store.FanOutOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Audience quadruples: the next create must warn.
+	mk("bea@example.com", "Bea")
+	mk("cy@example.com", "Cy")
+	mk("dee@example.com", "Dee")
+	second := create("second")
+	warning, _ := second["warning"].(string)
+	if warning == "" {
+		t.Fatalf("second broadcast warning missing: %v", second)
+	}
+}
+
 func TestBroadcastEngagementStats(t *testing.T) {
 	ctx := context.Background()
 	d := deps(testdb.New(t))

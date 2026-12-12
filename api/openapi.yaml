@@ -4618,6 +4618,9 @@ components:
         segment_id: { type: [string, "null"] }
         topic_id: { type: [string, "null"] }
         status: { $ref: "#/components/schemas/BroadcastStatus" }
+        warning:
+          type: ["string", "null"]
+          description: Creation-time guardrail note, currently set when the segment's current match count is more than twice the largest previous broadcast audience for the same segment. Null when nothing fired.
         scheduled_at: { type: [string, "null"], format: date-time }
         recipient_count: { type: integer, minimum: 0, description: Contacts reached by fan-out so far (queued, suppressed, or failed to render). }
         suppressed_count: { type: integer, minimum: 0 }

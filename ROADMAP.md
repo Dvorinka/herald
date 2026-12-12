@@ -439,7 +439,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 - [x] Broadcast = template + segment + topic + schedule
 - [x] Throttled fan-out (per-provider send rate), pause / resume / cancel
 - [x] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked
-- [ ] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes — verified-domain block shipped; spike warning pending
+- [x] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes
 
 **Triggered sends** (simple, not a workflow engine)
 - [x] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…
