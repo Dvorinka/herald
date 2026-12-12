@@ -56,6 +56,7 @@ export interface ProjectStore {
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
+  thresholds: S["AlertThresholds"];
   retention: S["RetentionSettings"];
   rateLimits: S["ProjectRateLimits"];
 }
@@ -80,6 +81,7 @@ function emailEvents(e: S["Email"], created: number): S["Event"][] {
   const ev = (type: S["EventType"], dt: number, detail: string, response: string | null = null, withActor = false): S["Event"] => ({
     id: newId("ev_"),
     type,
+    subject_type: "email",
     subject_id: e.id,
     created_at: iso(created + dt),
     detail,
@@ -174,6 +176,14 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
         : null,
     recipients: [{ kind: "to", address: to, status: recipientStatus(status) }],
     attempts: ["queued", "scheduled", "suppressed"].includes(status) ? 0 : 1,
+    next_attempt_at: status === "delayed" ? iso(T0 + 8 * MIN) : iso(created),
+    updated_at: iso(created),
+    last_error:
+      status === "failed"
+        ? "MessageRejected: Email address is not verified."
+        : status === "delayed"
+          ? "451 4.7.1 Greylisted, please try again later"
+          : null,
     idempotency_key: null,
     size_bytes: html.length + text.length,
     api_key_id: "key_7Hq2mPx4K9",
@@ -248,6 +258,7 @@ function seedEmails(store: ProjectStore) {
       evs.push({
         id: newId("ev_"),
         type: "email.delivered",
+        subject_type: "email",
         subject_id: e.id,
         created_at: iso(new Date(e.created_at).getTime() + 3600_000),
         detail: "Late delivery confirmation from the provider",
@@ -353,7 +364,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"]): S["Stats"] {
     range,
     totals,
     received: empty ? 0 : range === "24h" ? 1204 : range === "7d" ? 8231 : 33870,
-    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
+    thresholds: store.thresholds,
     buckets,
   };
 }
@@ -415,7 +426,7 @@ function rawMessage(m: { from: string; to: string; subject: string; date: number
 function inboundEvents(m: S["Inbound"]): S["Event"][] {
   const t = new Date(m.received_at).getTime();
   const ev = (type: S["EventType"], dt: number, detail: string): S["Event"] => ({
-    id: newId("ev_"), type, subject_id: m.id, created_at: iso(t + dt), detail, response: null,
+    id: newId("ev_"), type, subject_type: "inbound", subject_id: m.id, created_at: iso(t + dt), detail, response: null,
   });
   const out = [ev("inbound.stored", 0, "Raw message stored before the 202 was sent")];
   if (m.error?.code === "parse_failed") out.push(ev("inbound.failed", 120, m.error.message));
@@ -449,6 +460,7 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     date: iso(at),
     size_bytes: Buffer.byteLength(raw) + 148_210,
     received_at: iso(at),
+    processed_at: iso(at + 1000),
     message_id: `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: "",
     sha256: createHash("sha256").update(raw).digest("hex"),
@@ -539,7 +551,7 @@ function seedInbound(store: ProjectStore) {
 export function reprocess(store: ProjectStore, m: S["Inbound"]) {
   const now = Date.now();
   const ev = (type: S["EventType"], dt: number, detail: string): S["Event"] => ({
-    id: newId("ev_"), type, subject_id: m.id, created_at: iso(now + dt), detail, response: null,
+    id: newId("ev_"), type, subject_type: "inbound", subject_id: m.id, created_at: iso(now + dt), detail, response: null,
   });
   const list = store.events.get(m.id) ?? [];
   if (m.error?.code === "parse_failed") {
@@ -606,6 +618,8 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
+    dkim_selector: null,
+    dkim_public_key: null,
     checked_at: iso(T0 - 40_000),
     created_at: iso(created),
   };
@@ -614,7 +628,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
   recount(d, recs);
   const evType: S["EventType"] = d.status === "verified" ? "domain.verified" : "domain.failed";
   const evDetail = d.status === "verified" ? "The required DNS records were found" : "The required DNS records were not all found";
-  store.events.set(d.id, [{ id: newId("ev_"), type: evType, subject_id: d.id, created_at: iso(created + 60_000), detail: evDetail, response: null }]);
+  store.events.set(d.id, [{ id: newId("ev_"), type: evType, subject_type: "domain", subject_id: d.id, created_at: iso(created + 60_000), detail: evDetail, response: null }]);
   return d;
 }
 
@@ -831,6 +845,7 @@ function seedWebhooks(store: ProjectStore) {
         max_attempts: 8,
         next_attempt_at: down ? iso(T0 + (8 + k) * MIN) : null,
         created_at: iso(at),
+        updated_at: iso(at),
         request_body: JSON.stringify({ type, created_at: iso(at), data: { email_id: "em_2xK9fQ7mRw4k", to: ["jordan.lee@example.com"], tags: { invoice: "INV-2026-0142" } } }, null, 2),
         response_body: down ? "<html><head><title>502 Bad Gateway</title></head><body><center><h1>502 Bad Gateway</h1></center></body></html>" : '{"ok":true}',
       });
@@ -850,7 +865,8 @@ function seedWebhooks(store: ProjectStore) {
       max_attempts: 8,
       next_attempt_at: null,
       created_at: bounced.created_at,
-      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
+      updated_at: bounced.created_at,
+      request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_type: bounced.subject_type, subject_id: bounced.subject_id } }, null, 2),
       response_body: '{"ok":true}',
     });
   }
@@ -870,6 +886,7 @@ export function attempt(store: ProjectStore, d: S["WebhookDelivery"]) {
   });
   d.status = ok ? "delivered" : d.attempts.length >= (d.max_attempts ?? 8) ? "failed" : "retrying";
   d.next_attempt_at = ok ? null : iso(Date.now() + 15 * MIN);
+  d.updated_at = iso(Date.now());
   d.response_body = ok ? '{"ok":true}' : "<html><head><title>502 Bad Gateway</title></head></html>";
   return d;
 }
@@ -886,6 +903,7 @@ export function testDelivery(store: ProjectStore, ep: S["WebhookEndpoint"]) {
     max_attempts: 8,
     next_attempt_at: null,
     created_at: iso(now),
+    updated_at: iso(now),
     request_body: JSON.stringify({ type: "webhook.test", created_at: iso(now), data: {} }, null, 2),
     response_body: null,
   };
@@ -1099,6 +1117,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
+    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
     retention: { inbound_days: 90, outbound_days: 30 },
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
   };

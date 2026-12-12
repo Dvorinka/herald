@@ -733,6 +733,7 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
 const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
@@ -996,7 +997,7 @@ const routes: Route[] = [
     e.status = "canceled";
     const now = new Date().toISOString();
     const evs = s.events.get(e.id) ?? [];
-    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_type: "email", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
     return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
@@ -1009,6 +1010,10 @@ const routes: Route[] = [
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
     const type = url.searchParams.get("type") ?? "";
+    const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+    const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+    const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+    if (!validType) throw new HttpError(400, "invalid_filter", "That event type is not in the catalog.");
     const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
     if (subject) {
       const email = s.emails.find((e) => e.id === subject);
@@ -1040,6 +1045,18 @@ const routes: Route[] = [
     if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
     s.retention = next;
     return [200, s.retention];
+  }],
+  ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
+  ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const bounce = isObj(body) ? field(body, "bounce_rate") : undefined;
+    const complaint = isObj(body) ? field(body, "complaint_rate") : undefined;
+    if (bounce === undefined && complaint === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
+    if (!validRate(bounce) || !validRate(complaint)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    if (typeof bounce === "number") s.thresholds.bounce_rate = bounce;
+    if (typeof complaint === "number") s.thresholds.complaint_rate = complaint;
+    return [200, s.thresholds];
   }],
   ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
     const s = stores.get(slug);
@@ -1654,6 +1671,13 @@ function streamEvents(req: IncomingMessage, res: ServerResponse, url: URL) {
   };
   const subject = url.searchParams.get("subject_id") ?? "";
   const type = url.searchParams.get("type") ?? "";
+  const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+  const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+  const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+  if (!validType) {
+    send(res, 400, { error: { code: "invalid_filter", message: "That event type is not in the catalog." } });
+    return;
+  }
   const matches = (e: S["Event"]) =>
     (subject === "" || e.subject_id === subject) && (type === "" || (type.endsWith(".*") ? e.type.startsWith(type.slice(0, -1)) : e.type === type));
   // Mock events are regenerated (new ids) as an email settles, and parallel

@@ -355,7 +355,7 @@ stay unticked until each item lands — the legend's `[x]` means shipped.
 The stack covers the dashboard, session auth, Resend compatibility,
 delivery feedback, batch/templates/attachments, object storage,
 multi-project, rate limits, retention and its blob GC, SMTP submission,
-the local MTA profile, CLI/SDKs, stats, the SSE event stream, the inbound
+the local MTA profile, CLI/SDKs, stats, per-project stats alert thresholds, the stored email last-error, next-attempt and updated-at facts and the stored webhook-delivery updated-at fact and the stored inbound processed-at fact, the event `subject_type` fact and an exact `type` filter on the event log read, the SSE event stream, the inbound
 detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
 inbound pusher fact (key and peer IP at accept), email-detail
 completion (recipients, all-fields aside, Sending journey step, late-event
@@ -438,8 +438,8 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 **Broadcasts**
 - [x] Broadcast = template + segment + topic + schedule
 - [x] Throttled fan-out (per-provider send rate), pause / resume / cancel
-- [ ] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked — sent/delivered/bounced/complained/suppressed shipped; unsubscribed and tracking counts land with the preference center/tracking
-- [ ] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes — verified-domain block shipped; spike warning pending
+- [x] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked
+- [x] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes
 
 **Triggered sends** (simple, not a workflow engine)
 - [x] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…
