@@ -1,12 +1,18 @@
-import { ChevronsUpDown, Search } from "lucide-react";
+import { ChevronsUpDown, KeyRound, LogOut, Search } from "lucide-react";
+import { useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
-import { useHealth, useInboundList, useMe, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useWebhookEndpoints } from "@/api/queries";
+
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
+import { SecurityDialog } from "@/components/security-dialog";
+import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { modeSuffix, useMode } from "@/lib/mode";
 import { springLayout } from "@/lib/motion";
+import { setupSteps } from "@/lib/setup-checklist";
 import { useProject } from "@/lib/project";
 
 import { NAV } from "./nav";
@@ -53,7 +59,7 @@ function ProjectSwitcher() {
 }
 
 function Counts({ k }: { k: string }) {
-  const failedInbound = useInboundList("failed");
+  const failedInbound = useInboundList({ status: "failed" });
   const hooks = useWebhookEndpoints();
   if (k === "inbound") {
     const n = failedInbound.data?.pages[0]?.data.length ?? 0;
@@ -64,6 +70,32 @@ function Counts({ k }: { k: string }) {
     return n > 0 ? <span className="count"><Mark status="failing" label={`${n} failing`} />{n}</span> : null;
   }
   return null;
+}
+
+// ui.md 4.1 step 4: while setup is unfinished, the Overview item carries the
+// number of steps left, derived with the same inputs as the Overview
+// checklist (#90). One component, so the four list queries mount once in the
+// shell (react-query dedupes them against the Overview's own hooks).
+function SetupCounter() {
+  const project = useProject();
+  const domains = useDomains();
+  const apiKeys = useApiKeys();
+  const endpoints = useWebhookEndpoints();
+  const inbound = useInboundList();
+  const steps = setupSteps(project, {
+    domains: domains.data?.data,
+    apiKeys: apiKeys.isError ? null : apiKeys.data?.data,
+    endpoints: endpoints.data?.data,
+    inboundReceived: inbound.data?.pages[0]?.data.length,
+  });
+  const left = steps?.filter((s) => !s.done).length ?? 0;
+  if (left === 0) return null;
+  return (
+    <span className="count" data-testid="setup-counter">
+      <Mark status="pending" label={`${left} setup ${left === 1 ? "step" : "steps"} left`} />
+      {left}
+    </span>
+  );
 }
 
 function Health() {
@@ -88,9 +120,13 @@ function Health() {
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const project = useProject();
   const me = useMe();
+  const logout = useLogout();
+  const navigate = useNavigate();
   const { openPalette } = useShell();
   const user = me.data?.user;
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
+  const [securityOpen, setSecurityOpen] = useState(false);
+  const mode = useMode();
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
     <nav className="sidebar h-full" aria-label="Main">
@@ -104,14 +140,14 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         {NAV.map((g, gi) => (
           <div className="nav-group" key={g.label ?? gi}>
             {g.label && <div className="nav-label">{g.label}</div>}
-            {g.items.map((it) => (
-              <NavLink key={it.key} to={`/p/${project}/${it.path}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
+            {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => (
+              <NavLink key={it.key} to={`/p/${project}/${it.path}${modeSuffix(mode)}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
                 {({ isActive }) => (
                   <>
                     {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
                     <it.icon size={17} strokeWidth={1.5} />
                     <span>{it.label}</span>
-                    <Counts k={it.key} />
+                    {it.key === "overview" ? <SetupCounter /> : <Counts k={it.key} />}
                   </>
                 )}
               </NavLink>
@@ -126,9 +162,31 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <span className="avatar">{user.name.split(" ").map((s) => s[0]).join("").slice(0, 2)}</span>
             <span className="truncate">{user.name}</span>
             {role && <span className="role capitalize">{role}</span>}
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Security settings"
+              title="Security settings"
+              data-testid="security-open"
+              onClick={() => setSecurityOpen(true)}
+            >
+              <KeyRound size={16} />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Sign out"
+              title="Sign out"
+              data-testid="sign-out"
+              disabled={logout.isPending}
+              onClick={() => logout.mutate(undefined, { onSuccess: () => void navigate("/login", { replace: true }) })}
+            >
+              <LogOut size={16} />
+            </Button>
           </div>
         )}
       </div>
+      <SecurityDialog open={securityOpen} onOpenChange={setSecurityOpen} />
     </nav>
     </LayoutGroup>
   );
