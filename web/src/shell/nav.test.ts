@@ -6,6 +6,7 @@ describe("routeForId", () => {
   it("opens every real id prefix on its screen or inspector", () => {
     expect(routeForId("em_2xK9fQ7mRw4k")).toBe("emails/em_2xK9fQ7mRw4k");
     expect(routeForId("in_5Tg8wQ2nHk3c")).toBe("inbound/in_5Tg8wQ2nHk3c");
+    expect(routeForId("inr_SeedRoute1A")).toBe("routes");
     expect(routeForId("we_3Kp8wQ2nHk3c")).toBe("webhooks/we_3Kp8wQ2nHk3c");
     expect(routeForId("dom_3Kp8wQ2nHk3c")).toBe("domains/dom_3Kp8wQ2nHk3c");
     expect(routeForId("pv_3SmtpRelay9Qw")).toBe("providers/pv_3SmtpRelay9Qw");

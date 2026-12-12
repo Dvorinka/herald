@@ -8,6 +8,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["sandbox", `${P}/sandbox?mode=test`, "sandbox-list"],
   ["inbound", `${P}/inbound`, "inbound-table"],
   ["inbound message", `${P}/inbound/in_5Tg8wQ2nHk3c`, "notice"],
+  ["routes", `${P}/routes`, "routes-table"],
   ["domains", `${P}/domains`, "verify"],
   ["providers", `${P}/providers`, "providers-table"],
   ["providers inbound", `${P}/providers?tab=inbound`, "inbound-sources-table"],

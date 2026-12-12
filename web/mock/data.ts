@@ -666,6 +666,19 @@ function seedInbound(store: ProjectStore) {
   makeInbound(store, "in_5Tg8wQ2nHk3d", T0 - 120 * DAY, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0101", "ok");
   const sweptIn = store.inbound.find((m) => m.id === "in_5Tg8wQ2nHk3d");
   if (sweptIn) sweptIn.raw_present = false;
+  // Pinned routing rules: narrow conditions no seeded or e2e message matches.
+  store.inboundRoutes.push(
+    {
+      id: "inr_SeedRoute1A", position: 0, enabled: true, name: "Seeded store rule",
+      conditions: { sender_domain: "seeded.invalid" }, action: "store", action_config: {},
+      created_at: iso(T0 - 3 * DAY), updated_at: iso(T0 - 3 * DAY),
+    },
+    {
+      id: "inr_SeedRoute2B", position: 1, enabled: false, name: "Seeded drop rule",
+      conditions: { subject_contains: "seeded-route-never-matches" }, action: "drop", action_config: {},
+      created_at: iso(T0 - 2 * DAY), updated_at: iso(T0 - 2 * DAY),
+    },
+  );
   makeInbound(store, newId("in_"), T0 - 3 * HOUR - 12 * MIN, "Riley Chen <riley.chen@example.org>", "support@in.acme.test", "Can I change my billing email?", "route");
   const subjects = ["Re: Your invoice is ready", "Question about my plan", "Re: Payment received", "Update card details", "Re: Reset your password", "VAT number on invoices"];
   for (let k = 0; k < 34; k++) {

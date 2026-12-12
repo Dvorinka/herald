@@ -1,4 +1,4 @@
-import { Ban, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -18,6 +18,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "emails", label: "Emails", path: "emails", icon: Send, hotkey: "e" },
       { key: "inbound", label: "Inbound", path: "inbound", icon: Inbox, hotkey: "i" },
+      { key: "routes", label: "Routes", path: "routes", icon: Route, hotkey: "g" },
       { key: "templates", label: "Templates", path: "templates", icon: LayoutTemplate, hotkey: "t" },
       // Test mode only (ui.md sections 1.1, 3.18); sidebar and palette hide it in Live.
       { key: "sandbox", label: "Sandbox", path: "sandbox", icon: FlaskConical, hotkey: "" },
@@ -60,6 +61,7 @@ export const ALL_NAV = NAV.flatMap((g) => g.items);
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
+  if (/^inr_[A-Za-z0-9]{4,}$/.test(id)) return `routes`;
   if (/^bc_[A-Za-z0-9]{4,}$/.test(id)) return `broadcasts/${id}`;
   if (/^trg_[A-Za-z0-9]{4,}$/.test(id)) return `triggers/${id}`;
   if (/^sg_[A-Za-z0-9]{4,}$/.test(id)) return `segments/${id}`;

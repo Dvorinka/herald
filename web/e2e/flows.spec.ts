@@ -170,6 +170,42 @@ test("create, rotate and delete a push inbound source from the Inbound tab", asy
   await expect(page.getByTestId("inbound-source-row").filter({ hasText: name })).toHaveCount(0);
 });
 
+test("create, reorder, toggle, edit and delete an inbound route", async ({ page }) => {
+  const name = `E2E route ${Date.now().toString(36)}`;
+  await page.goto(`${P}/routes`);
+  await expect(page.getByTestId("routes-table")).toContainText("Seeded store rule");
+
+  await page.getByTestId("open-create-route").click();
+  await page.getByTestId("route-name").fill(name);
+  await page.getByTestId("route-subject").fill("e2e-route-subject");
+  await page.getByTestId("create-route-submit").click();
+
+  const row = page.getByTestId("route-row").filter({ hasText: name });
+  await expect(row).toContainText("subject contains “e2e-route-subject”");
+  await expect(row).toContainText("Store only");
+
+  // Move up: the new rule (appended last) passes the seeded drop rule.
+  const rows = page.getByTestId("route-row");
+  await expect(rows.nth(2)).toContainText(name);
+  await row.getByRole("button", { name: `Move ${name} up` }).click();
+  await expect(rows.nth(1)).toContainText(name);
+  await expect(rows.nth(2)).toContainText("Seeded drop rule");
+
+  // Toggle off, then edit the name.
+  await row.getByRole("button", { name: "Enabled" }).click();
+  await expect(row.getByRole("button", { name: "Disabled" })).toBeVisible();
+
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.getByTestId("route-name").fill(`${name} edited`);
+  await page.getByTestId("save-route-submit").click();
+  const edited = page.getByTestId("route-row").filter({ hasText: `${name} edited` });
+  await expect(edited).toBeVisible();
+
+  await edited.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-route").click();
+  await expect(page.getByTestId("route-row").filter({ hasText: name })).toHaveCount(0);
+});
+
 test("a domain selects and clears its provider row", async ({ page }) => {
   // acme.test is touched by no other test; mail.acme.test keeps its SES row so
   // the provider test above stays deterministic under fullyParallel mock sharing.
