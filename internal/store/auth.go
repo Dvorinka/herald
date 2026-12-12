@@ -1,0 +1,459 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+)
+
+type User struct {
+	ID           string
+	Name         string
+	Email        string
+	PasswordHash string
+	CreatedAt    time.Time
+}
+
+type Session struct {
+	ID         string
+	UserID     string
+	TokenHash  []byte
+	CSRFHash   []byte
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
+	LastSeenAt *time.Time
+	RevokedAt  *time.Time
+	// IPAddress and UserAgent are the sign-in provenance recorded at
+	// creation; nil for rows that predate provenance or signed in
+	// without a parseable peer / agent header.
+	IPAddress *string
+	UserAgent *string
+}
+
+type Membership struct {
+	ProjectID   string
+	ProjectSlug string
+	ProjectName string
+	Role        string
+	Domains     int
+}
+
+func scanUser(row pgx.Row) (User, error) {
+	var u User
+	err := row.Scan(&u.ID, &u.Name, &u.Email, &u.PasswordHash, &u.CreatedAt)
+	return u, err
+}
+
+const userColumns = `id, name, email, password_hash, created_at`
+
+// HasUsers reports whether the instance already has an account, which is
+// what closes the unauthenticated bootstrap.
+func (s *Store) HasUsers(ctx context.Context) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("count users: %w", err)
+	}
+	return exists, nil
+}
+
+// HasProjects reports whether the instance already has a project. A v0.1
+// deployment bootstrapped by `herald init` has one before it has any users,
+// which is what makes bootstrap demand the project's admin API key.
+func (s *Store) HasProjects(ctx context.Context) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM projects)`).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("count projects: %w", err)
+	}
+	return exists, nil
+}
+
+// BootstrapUser creates the first account, and its owner membership when
+// ownerProjectID names a project, in one transaction. The advisory lock
+// serializes racing first-run calls so two bootstraps cannot both pass the
+// empty-users check. ErrExists means a user got there first.
+func (s *Store) BootstrapUser(ctx context.Context, name, email, passwordHash, ownerProjectID string) (User, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return User{}, fmt.Errorf("begin bootstrap: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('herald.bootstrap'))`); err != nil {
+		return User{}, fmt.Errorf("lock bootstrap: %w", err)
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists); err != nil {
+		return User{}, fmt.Errorf("count users: %w", err)
+	}
+	if exists {
+		return User{}, ErrExists
+	}
+	u := User{ID: id.New("usr"), Name: strings.TrimSpace(name), Email: strings.ToLower(strings.TrimSpace(email)), PasswordHash: passwordHash}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (id, name, email, password_hash)
+		VALUES ($1, $2, $3, $4)
+		RETURNING created_at`, u.ID, u.Name, u.Email, u.PasswordHash,
+	).Scan(&u.CreatedAt)
+	if isUniqueViolation(err) {
+		return User{}, ErrExists
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("create user: %w", err)
+	}
+	if ownerProjectID != "" {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO project_memberships (project_id, user_id, role)
+			VALUES ($1, $2, 'owner')`, ownerProjectID, u.ID); err != nil {
+			return User{}, fmt.Errorf("grant owner membership: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return User{}, fmt.Errorf("commit bootstrap: %w", err)
+	}
+	return u, nil
+}
+
+// UserByEmail finds the account for login. Unknown emails are ErrNotFound;
+// callers answer the same as a wrong password so the endpoint does not
+// enumerate accounts.
+func (s *Store) UserByEmail(ctx context.Context, email string) (User, error) {
+	u, err := scanUser(s.db.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE email = $1`, strings.ToLower(strings.TrimSpace(email))))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("user by email: %w", err)
+	}
+	return u, nil
+}
+
+// UserByID reloads the account behind a session.
+func (s *Store) UserByID(ctx context.Context, userID string) (User, error) {
+	u, err := scanUser(s.db.QueryRow(ctx, `SELECT `+userColumns+` FROM users WHERE id = $1`, userID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return User{}, ErrNotFound
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("user by id: %w", err)
+	}
+	return u, nil
+}
+
+// CreateSession stores only the token hashes and returns the row; both
+// tokens go to cookies and are never persisted.
+func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash, csrfHash []byte, expiresAt time.Time, ipAddress, userAgent string) (Session, error) {
+	sess := Session{ID: id.New("ses"), UserID: userID, TokenHash: tokenHash, CSRFHash: csrfHash, ExpiresAt: expiresAt}
+	if ipAddress != "" {
+		sess.IPAddress = &ipAddress
+	}
+	if userAgent != "" {
+		sess.UserAgent = &userAgent
+	}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO sessions (id, user_id, token_hash, csrf_hash, expires_at, ip_address, user_agent)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at`, sess.ID, sess.UserID, sess.TokenHash, sess.CSRFHash, sess.ExpiresAt, sess.IPAddress, sess.UserAgent,
+	).Scan(&sess.CreatedAt)
+	if err != nil {
+		return Session{}, fmt.Errorf("create session: %w", err)
+	}
+	return sess, nil
+}
+
+// SessionByTokenHash resolves a live session cookie to its user. Expired and
+// revoked sessions are ErrNotFound; the caller treats them as signed out.
+func (s *Store) SessionByTokenHash(ctx context.Context, tokenHash []byte) (Session, User, error) {
+	var sess Session
+	var u User
+	err := s.db.QueryRow(ctx, `
+		SELECT s.id, s.user_id, s.token_hash, s.csrf_hash, s.created_at, s.expires_at, s.last_seen_at, s.revoked_at,
+		       u.id, u.name, u.email, u.password_hash, u.created_at
+		FROM sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > now()`, tokenHash,
+	).Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt,
+		&u.ID, &u.Name, &u.Email, &u.PasswordHash, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Session{}, User{}, ErrNotFound
+	}
+	if err != nil {
+		return Session{}, User{}, fmt.Errorf("session by token: %w", err)
+	}
+	// A write per request is wasted work; minute precision is plenty.
+	if sess.LastSeenAt == nil || time.Since(*sess.LastSeenAt) > time.Minute {
+		if _, err := s.db.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1`, sess.ID); err != nil {
+			return Session{}, User{}, fmt.Errorf("mark session used: %w", err)
+		}
+	}
+	return sess, u, nil
+}
+
+// RevokeSession signs one session out. It never deletes the audit row.
+func (s *Store) RevokeSession(ctx context.Context, sessionID string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL`, sessionID)
+	if err != nil {
+		return fmt.Errorf("revoke session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// ListSessionsForUser returns the user's live sessions, newest first.
+// Expired and revoked rows stay as audit history but are not listed.
+func (s *Store) ListSessionsForUser(ctx context.Context, userID string) ([]Session, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, user_id, token_hash, csrf_hash, created_at, expires_at, last_seen_at, revoked_at, ip_address, user_agent
+		FROM sessions
+		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
+		ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	defer rows.Close()
+	sessions := []Session{}
+	for rows.Next() {
+		var sess Session
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt, &sess.IPAddress, &sess.UserAgent); err != nil {
+			return nil, fmt.Errorf("scan session: %w", err)
+		}
+		sessions = append(sessions, sess)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	return sessions, nil
+}
+
+// RevokeSessionForUser revokes one session owned by the user; a session that
+// is unknown, already revoked, or another user's is ErrNotFound.
+func (s *Store) RevokeSessionForUser(ctx context.Context, userID, sessionID string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, sessionID, userID)
+	if err != nil {
+		return fmt.Errorf("revoke session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeOtherSessions revokes every live session of the user except the
+// given one and reports how many that was.
+func (s *Store) RevokeOtherSessions(ctx context.Context, userID, exceptID string) (int, error) {
+	tag, err := s.db.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > now()`, userID, exceptID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke other sessions: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// SetUserPassword replaces the user's password hash and revokes every live
+// session except the given one, so other devices must sign in again.
+func (s *Store) SetUserPassword(ctx context.Context, userID, passwordHash, exceptSessionID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, passwordHash); err != nil {
+		return fmt.Errorf("set password: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`, userID, exceptSessionID); err != nil {
+		return fmt.Errorf("revoke other sessions: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+// AddMembership grants a user a role in a project. The first owner is added
+// by hand or by a later invite flow; nothing here is reachable unauthenticated.
+func (s *Store) AddMembership(ctx context.Context, projectID, userID, role string) error {
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO project_memberships (project_id, user_id, role)
+		VALUES ($1, $2, $3)`, projectID, userID, role)
+	if isUniqueViolation(err) {
+		return ErrExists
+	}
+	if err != nil {
+		return fmt.Errorf("add membership: %w", err)
+	}
+	return nil
+}
+
+// TotpState is one user's authenticator-app enrollment. SecretEnc is set
+// only once TOTP is enabled; PendingEnc holds the secret between enrollment
+// start and confirmation. Both are sealed with HERALD_SECRET_KEY.
+type TotpState struct {
+	Enabled    bool
+	SecretEnc  []byte
+	PendingEnc []byte
+	LastStep   int64
+}
+
+func (s *Store) TotpForUser(ctx context.Context, userID string) (TotpState, error) {
+	var st TotpState
+	var enabledAt *time.Time
+	err := s.db.QueryRow(ctx, `
+		SELECT totp_secret_enc, totp_pending_enc, totp_enabled_at, totp_last_step
+		FROM users WHERE id = $1`, userID).Scan(&st.SecretEnc, &st.PendingEnc, &enabledAt, &st.LastStep)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TotpState{}, ErrNotFound
+	}
+	if err != nil {
+		return TotpState{}, fmt.Errorf("totp for user: %w", err)
+	}
+	st.Enabled = enabledAt != nil
+	return st, nil
+}
+
+// SetTotpPending stores a freshly generated enrollment secret. ErrExists
+// means TOTP is already enabled, so the pending secret must not replace it.
+func (s *Store) SetTotpPending(ctx context.Context, userID string, pendingEnc []byte) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE users SET totp_pending_enc = $2
+		WHERE id = $1 AND totp_enabled_at IS NULL`, userID, pendingEnc)
+	if err != nil {
+		return fmt.Errorf("set totp pending: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrExists
+	}
+	return nil
+}
+
+// EnableTotp promotes the pending secret, stamps the enable time, and
+// installs the recovery-code hashes in one transaction. ErrNotFound means
+// there is no pending enrollment to confirm.
+func (s *Store) EnableTotp(ctx context.Context, userID string, recoveryHashes [][]byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin enable totp: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
+		UPDATE users
+		SET totp_secret_enc = totp_pending_enc, totp_pending_enc = NULL,
+		    totp_enabled_at = now(), totp_last_step = 0
+		WHERE id = $1 AND totp_enabled_at IS NULL AND totp_pending_enc IS NOT NULL`, userID)
+	if err != nil {
+		return fmt.Errorf("enable totp: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if err := replaceRecoveryCodes(ctx, tx, userID, recoveryHashes); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit enable totp: %w", err)
+	}
+	return nil
+}
+
+// ConsumeTotpStep records a matched time step so the same code cannot be
+// replayed inside its validity window. False means the step was already used.
+func (s *Store) ConsumeTotpStep(ctx context.Context, userID string, step int64) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE users SET totp_last_step = $2
+		WHERE id = $1 AND totp_last_step < $2`, userID, step)
+	if err != nil {
+		return false, fmt.Errorf("consume totp step: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// UseRecoveryCode marks one recovery-code hash used. False means the code
+// is unknown or was already spent.
+func (s *Store) UseRecoveryCode(ctx context.Context, userID string, codeHash []byte) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE user_recovery_codes SET used_at = now()
+		WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL`, userID, codeHash)
+	if err != nil {
+		return false, fmt.Errorf("use recovery code: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ReplaceRecoveryCodes swaps in a fresh set of recovery-code hashes.
+func (s *Store) ReplaceRecoveryCodes(ctx context.Context, userID string, recoveryHashes [][]byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin replace recovery codes: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := replaceRecoveryCodes(ctx, tx, userID, recoveryHashes); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit replace recovery codes: %w", err)
+	}
+	return nil
+}
+
+func replaceRecoveryCodes(ctx context.Context, tx pgx.Tx, userID string, hashes [][]byte) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("clear recovery codes: %w", err)
+	}
+	for _, h := range hashes {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ($1, $2)`, userID, h); err != nil {
+			return fmt.Errorf("insert recovery code: %w", err)
+		}
+	}
+	return nil
+}
+
+// DisableTotp clears the TOTP secret, any pending enrollment, and every
+// recovery code. The account keeps its password and sessions.
+func (s *Store) DisableTotp(ctx context.Context, userID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin disable totp: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		UPDATE users
+		SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_enabled_at = NULL, totp_last_step = 0
+		WHERE id = $1`, userID); err != nil {
+		return fmt.Errorf("disable totp: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("clear recovery codes: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit disable totp: %w", err)
+	}
+	return nil
+}
+
+// ProjectsForUser lists the projects a dashboard session can open, with the
+// caller's role and how many domains each has.
+func (s *Store) ProjectsForUser(ctx context.Context, userID string) ([]Membership, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT p.id, p.slug, p.name, m.role,
+		       (SELECT count(*) FROM domains d WHERE d.project_id = p.id)
+		FROM project_memberships m
+		JOIN projects p ON p.id = m.project_id
+		WHERE m.user_id = $1
+		ORDER BY p.created_at, p.id`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("projects for user: %w", err)
+	}
+	defer rows.Close()
+	var out []Membership
+	for rows.Next() {
+		var m Membership
+		if err := rows.Scan(&m.ProjectID, &m.ProjectSlug, &m.ProjectName, &m.Role, &m.Domains); err != nil {
+			return nil, fmt.Errorf("scan membership: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}

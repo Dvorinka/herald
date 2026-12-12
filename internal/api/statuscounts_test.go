@@ -139,9 +139,9 @@ func TestListInboundStatusCounts(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 
-	pushInbound(t, r, key, "billing@in.acme.test",
+	pushInboundForFilter(t, r, key, "billing@in.acme.test",
 		[]byte("From: Morgan Diaz <morgan.diaz@example.net>\r\nTo: billing@in.acme.test\r\nSubject: Count bait one\r\nDate: Tue, 09 Dec 2026 10:00:00 +0000\r\nMessage-ID: <count-one@example.net>\r\n\r\none\r\n"))
-	pushInbound(t, r, key, "billing@in.acme.test",
+	pushInboundForFilter(t, r, key, "billing@in.acme.test",
 		[]byte("From: ops@other.example\r\nTo: billing@in.acme.test\r\nSubject: Count bait two\r\nDate: Tue, 09 Dec 2026 11:00:00 +0000\r\nMessage-ID: <count-two@example.net>\r\n\r\ntwo\r\n"))
 
 	sum := func(m map[string]int) int {

@@ -18,7 +18,7 @@ func TestMarkDomainCheckedEmitsVerifiedOncePerTransition(t *testing.T) {
 		t.Fatal(err)
 	}
 	publicKey := "public-key"
-	d, err := s.CreateDomain(ctx, p.ID, "example.com", nil, nil, []byte("sealed"), &publicKey)
+	d, err := s.CreateDomain(ctx, p.ID, "example.com", nil, nil, nil, []byte("sealed"), &publicKey)
 	if err != nil {
 		t.Fatal(err)
 	}

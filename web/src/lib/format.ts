@@ -1,5 +1,11 @@
 const nf = new Intl.NumberFormat("en-US");
 
+/** The viewer's preferred IANA zone from /v1/me/preferences; undefined = browser zone. */
+let displayTimeZone: string | undefined;
+export function setDisplayTimeZone(tz: string): void {
+  displayTimeZone = tz === "" ? undefined : tz;
+}
+
 export const formatNumber = (n: number) => nf.format(n);
 
 /** Facet counts are exact up to 10,000 and "10,000+" past that; the API caps counts at 10001. */
@@ -25,7 +31,7 @@ export function formatRelative(iso: string, now = Date.now()): string {
   const s = Math.round((now - new Date(iso).getTime()) / 1000);
   const a = Math.abs(s);
   if (a < 10) return "just now";
-  if (a >= 7 * 86400) return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  if (a >= 7 * 86400) return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: displayTimeZone });
   const v = a < 60 ? `${a} s` : a < 3600 ? `${Math.floor(a / 60)} min` : a < 86400 ? `${Math.floor(a / 3600)} h` : `${Math.floor(a / 86400)} d`;
   return s > 0 ? `${v} ago` : `in ${v}`;
 }
@@ -42,13 +48,13 @@ export function formatCountdown(iso: string, now = Date.now()): string {
 }
 
 export const formatTime = (iso: string) =>
-  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: displayTimeZone });
 
 export const formatHour = (iso: string) =>
-  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: displayTimeZone });
 
 export const formatDateTime = (iso: string) =>
-  new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: displayTimeZone });
 
 /** "Billing <billing@acme.test>" -> "billing@acme.test" */
 export function addressOf(s: string): string {
