@@ -95,7 +95,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	}
 
 	for i := 0; i < 5; i++ {
-		progress, err := d.Store.FanOutBroadcastOnce(ctx)
+		progress, err := d.Store.FanOutBroadcastOnce(ctx, store.FanOutOptions{})
 		if err != nil {
 			t.Fatalf("fan-out: %v", err)
 		}
@@ -161,7 +161,7 @@ func TestBroadcastLifecycle(t *testing.T) {
 	if later.Status != "scheduled" {
 		t.Fatalf("later %+v", later)
 	}
-	progress, err := d.Store.FanOutBroadcastOnce(ctx)
+	progress, err := d.Store.FanOutBroadcastOnce(ctx, store.FanOutOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -774,6 +774,29 @@ Fan-out runs in small batches on a one-second loop, so transactional sends are n
 queued behind a whole broadcast. `broadcast.started` fires when fan-out begins (manual
 start or the scheduled time) and `broadcast.completed` when the audience is exhausted.
 
+- `POST /v1/contacts/:id/subscriptions/:topic_id/optin-request` — `{ "template_id", "from" }`;
+  starts double opt-in: the subscription goes `pending` and a confirmation email renders the
+  template with `email`, `topic`, and `confirm_url` variables. Re-requesting while pending
+  re-sends; when already subscribed it answers `409 already_subscribed`
+
+Public contact pages (no API key or session; the signed token in the path is the
+credential, minted over the instance secret and expiring — confirmation 7 days,
+preference links in mail 90 days). All need `HERALD_PUBLIC_URL` set on the instance:
+
+- `GET /optin/confirm/:token` — confirms a double opt-in; sets the subscription to
+  `subscribed` and writes `contact.subscribed`
+- `GET /preferences/:token` / `POST /preferences/:token` — the hosted preference center:
+  one checkbox per topic for that contact; saving writes subscribed/unsubscribed rows
+  per topic (with events on change only)
+- `POST /unsubscribe/:token` — the RFC 8058 one-click endpoint: with a broadcast's
+  topic-scoped token it unsubscribes that topic, with a topic-less token every topic
+- `GET /unsubscribe/:token` — redirects to the preference center for humans following
+  the `List-Unsubscribe` link
+
+Broadcast sends include `List-Unsubscribe` (one-click URL) and
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers when `HERALD_PUBLIC_URL`
+is set, plus an `unsubscribe_url` template variable; without it, no headers are added.
+
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`

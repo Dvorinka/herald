@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Dvorinka/herald/internal/id"
+	"github.com/Dvorinka/herald/internal/optintoken"
 	"github.com/Dvorinka/herald/internal/render"
 )
 
@@ -194,13 +195,21 @@ func (s *Store) TransitionBroadcast(ctx context.Context, projectID, broadcastID,
 
 const fanOutBatch = 100
 
+// FanOutOptions carries the public-page configuration fan-out needs:
+// when PublicURL and TokenKey are set, sends include RFC 8058 one-click
+// unsubscribe headers (and an unsubscribe_url template variable).
+type FanOutOptions struct {
+	PublicURL string
+	TokenKey  []byte
+}
+
 // FanOutBroadcastOnce claims the oldest due broadcast and prepares one
 // batch of sends in a single transaction: suppressed contacts are
 // recorded without an email, render failures are recorded as failed, and
 // everyone else gets a real queued email through the shared create path
 // (so suppressions, events, and the outbox all behave as for API sends).
 // It reports whether a broadcast was claimed and processed.
-func (s *Store) FanOutBroadcastOnce(ctx context.Context) (bool, error) {
+func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return false, err
@@ -316,6 +325,21 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context) (bool, error) {
 		}
 		vars := flattenProperties(t.properties)
 		vars["email"] = t.email
+		headers := map[string]string{"X-Herald-Broadcast-ID": b.ID}
+		if opts.PublicURL != "" && len(opts.TokenKey) > 0 {
+			topicID := ""
+			if b.TopicID != nil {
+				topicID = *b.TopicID
+			}
+			tok := optintoken.Mint(opts.TokenKey, 90*24*time.Hour, optintoken.Claims{
+				Purpose: optintoken.PurposeContact, ProjectID: b.ProjectID,
+				ContactID: t.id, TopicID: topicID,
+			})
+			unsubURL := opts.PublicURL + "/unsubscribe/" + tok
+			headers["List-Unsubscribe"] = "<" + unsubURL + ">"
+			headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+			vars["unsubscribe_url"] = unsubURL
+		}
 		out, rerr := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text}, vars)
 		if rerr != nil {
 			detail := rerr.Error()
@@ -330,7 +354,7 @@ func (s *Store) FanOutBroadcastOnce(ctx context.Context) (bool, error) {
 		tid, ver := b.TemplateID, version
 		e, _, err := s.createEmailTx(ctx, tx, CreateEmailInput{
 			ProjectID: b.ProjectID, Sender: b.From, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
-			Headers:    map[string]string{"X-Herald-Broadcast-ID": b.ID},
+			Headers:    headers,
 			Tags:       map[string]string{"broadcast": b.ID},
 			To:         []string{t.email},
 			TemplateID: &tid, TemplateVersion: &ver, Variables: vars,

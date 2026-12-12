@@ -17,16 +17,17 @@ type Worker struct {
 	store    *store.Store
 	log      *slog.Logger
 	interval time.Duration
+	opts     store.FanOutOptions
 }
 
-func New(st *store.Store, log *slog.Logger) *Worker {
-	return &Worker{store: st, log: log, interval: time.Second}
+func New(st *store.Store, log *slog.Logger, opts store.FanOutOptions) *Worker {
+	return &Worker{store: st, log: log, interval: time.Second, opts: opts}
 }
 
 func (w *Worker) Run(ctx context.Context) {
 	for {
 		for {
-			progress, err := w.store.FanOutBroadcastOnce(ctx)
+			progress, err := w.store.FanOutBroadcastOnce(ctx, w.opts)
 			if err != nil {
 				w.log.ErrorContext(ctx, "broadcast pass", "error", err)
 			}

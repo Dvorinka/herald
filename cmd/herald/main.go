@@ -254,6 +254,7 @@ type background struct {
 	provider     mailprovider.Provider
 	guard        *netguard.Guard
 	bounceDomain string
+	publicURL    string
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -273,14 +274,14 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL}, nil
 }
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
-	go broadcast.New(b.store, log).Run(ctx)
+	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -348,7 +349,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 3, TrustedProxies: cfg.trustedProxies}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: 3, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

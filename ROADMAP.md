@@ -431,9 +431,9 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 - [x] Contacts with custom properties (JSONB), import CSV, export, API CRUD
 - [ ] Lists and dynamic segments (filter on properties and events: "opened in last 30 days") — properties/topic conditions shipped; event conditions land with tracking
 - [x] Subscription topics (newsletter, product updates…) with per-topic consent
-- [ ] Double opt-in flow with confirmation template
-- [ ] Hosted preference center and unsubscribe page (themable, per project)
-- [ ] One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) on every marketing send
+- [x] Double opt-in flow with confirmation template
+- [ ] Hosted preference center and unsubscribe page (themable, per project) — hosted pages shipped; per-project theming pending
+- [x] One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) on every marketing send
 
 **Broadcasts**
 - [x] Broadcast = template + segment + topic + schedule

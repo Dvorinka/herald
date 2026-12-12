@@ -46,6 +46,10 @@ type Deps struct {
 	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
 	// certificate fetches and subscription confirmation; tests inject a fake.
 	FeedbackHTTPClient *http.Client
+	// PublicURL is the instance base URL for public pages (double opt-in
+	// confirmation, preference center, one-click unsubscribe links).
+	// Empty disables link-building features.
+	PublicURL string
 	// RateLimitKeyPerMinute and RateLimitProjectPerMinute size the token
 	// buckets in requests per minute; zero disables that bucket.
 	RateLimitKeyPerMinute     int
@@ -84,6 +88,7 @@ type handlers struct {
 	version             string
 	workersRunning      int
 	workersTotal        int
+	publicURL           string
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -135,7 +140,8 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL}
+	h.registerPublicRoutes(r)
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
@@ -145,6 +151,7 @@ func New(d Deps) *gin.Engine {
 	h.registerContactRoutes(v1)
 	h.registerInboundAddressRoutes(v1)
 	h.registerAudienceRoutes(v1)
+	h.registerOptInRoute(v1)
 	h.registerBroadcastRoutes(v1)
 	h.registerWebhookRoutes(v1)
 	h.registerDomainRoutes(v1)

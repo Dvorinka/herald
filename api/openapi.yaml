@@ -1944,6 +1944,39 @@ paths:
               schema: { $ref: "#/components/schemas/Subscription" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/contacts/{id}/subscriptions/{topic_id}/optin-request:
+    post:
+      tags: [contacts]
+      operationId: requestContactOptIn
+      summary: Start double opt-in for one contact and topic
+      description: >-
+        Marks the subscription `pending` and sends the contact a
+        confirmation email rendered from the given template (variables:
+        `email`, `topic`, `confirm_url`). Following the emailed link sets
+        the subscription to `subscribed`. Requires `HERALD_PUBLIC_URL` on
+        the instance to build the confirmation link (`422
+        public_url_not_configured` when unset). Re-requesting while
+        pending re-sends; requesting when already subscribed answers
+        `409 already_subscribed`. Public pages (confirmation, preference
+        center, one-click unsubscribe) live outside `/v1` — see
+        docs/api.md.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - name: topic_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OptInRequest" }
+      responses:
+        "202": { description: Confirmation email queued }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/segments:
     get:
       tags: [contacts]
@@ -4259,6 +4292,13 @@ components:
       required: [status]
       properties:
         status: { $ref: "#/components/schemas/SubscriptionStatus" }
+
+    OptInRequest:
+      type: object
+      required: [template_id, from]
+      properties:
+        template_id: { type: string }
+        from: { type: string, format: email }
 
     SegmentDefinition:
       type: object

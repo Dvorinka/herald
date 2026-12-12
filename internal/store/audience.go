@@ -212,13 +212,21 @@ func (s *Store) SetSubscription(ctx context.Context, projectID, contactID, topic
 		RETURNING updated_at`, contactID, topicID, status).Scan(&sub.UpdatedAt); err != nil {
 		return Subscription{}, fmt.Errorf("set subscription: %w", err)
 	}
-	typ := "contact.subscribed"
-	if status == "unsubscribed" {
+	// 'pending' (double opt-in awaiting confirmation) writes no event:
+	// the catalog has no pending type, and the confirmation itself writes
+	// contact.subscribed when it lands.
+	typ := ""
+	switch status {
+	case "subscribed":
+		typ = "contact.subscribed"
+	case "unsubscribed":
 		typ = "contact.unsubscribed"
 	}
-	if _, err := insertEventActorTx(ctx, tx, projectID, typ, "contact", contactID,
-		map[string]any{"topic_id": topicID, "status": status}, actor); err != nil {
-		return Subscription{}, err
+	if typ != "" {
+		if _, err := insertEventActorTx(ctx, tx, projectID, typ, "contact", contactID,
+			map[string]any{"topic_id": topicID, "status": status}, actor); err != nil {
+			return Subscription{}, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return Subscription{}, fmt.Errorf("commit subscription: %w", err)
