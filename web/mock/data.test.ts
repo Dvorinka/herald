@@ -40,6 +40,17 @@ describe("mock reprocess", () => {
   });
 });
 
+describe("mock stats grouping", () => {
+  it("keeps the received total under group_by alone, like the server", () => {
+    const grouped = stats(acme, "30d", undefined, undefined, "domain");
+    expect(grouped.groups?.length).toBeGreaterThan(0);
+    expect(grouped.received).toBeGreaterThan(0);
+    expect(grouped.received).toBeLessThanOrEqual(acme.inbound.length);
+    expect(grouped.groups?.reduce((n, g) => n + g.received, 0)).toBeLessThanOrEqual(grouped.received);
+    expect(stats(acme, "30d", undefined, "kind=receipt", "tag").received).toBe(0);
+  });
+});
+
 describe("mock alert thresholds", () => {
   it("carries the defaults into stats and keeps per-project edits", () => {
     expect(acme.thresholds).toEqual({ bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" });

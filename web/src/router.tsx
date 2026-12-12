@@ -7,6 +7,7 @@ import { authGate } from "@/lib/auth";
 import { AppShell } from "@/shell/app-shell";
 
 const Overview = lazy(() => import("@/routes/overview"));
+const Analytics = lazy(() => import("@/routes/analytics"));
 const Emails = lazy(() => import("@/routes/emails"));
 const EmailDetail = lazy(() => import("@/routes/email"));
 const Inbound = lazy(() => import("@/routes/inbound"));
@@ -84,6 +85,7 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="overview" replace /> },
           { path: "overview", element: <Overview /> },
+          { path: "analytics", element: <Analytics /> },
           { path: "emails", element: <Emails /> },
           { path: "emails/:id", element: <EmailDetail /> },
           { path: "sandbox", element: <Sandbox /> },
