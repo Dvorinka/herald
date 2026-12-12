@@ -219,6 +219,12 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		m.RouteRuleID = &route.ID
 	}
 	applyParsed()
+	// DMARC aggregate reports ride inbound mail as gzipped XML attachments
+	// (the rua mailbox). Digesting them is best-effort and happens only on
+	// this non-duplicate path: an exact retry has already been digested (and
+	// the report store dedupes on org+report_id regardless), and a digest
+	// failure must never fail an ingest the source was already acked for.
+	ingestDmarcReports(ctx, st, projectID, m.ID, raw)
 	return m, false, nil
 }
 

@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import type { Schemas } from "@/api/client";
-import { useDomains, useMe, useStats } from "@/api/queries";
+import { useDmarcSummary, useDomains, useMe, useStats } from "@/api/queries";
 import { Swatch, Notice } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { smoothPath, VolumeChart } from "@/components/brand/volume-chart";
@@ -241,6 +241,73 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
   );
 }
 
+/** Share of a domain's DMARC messages that aligned (SPF or DKIM pass). */
+export function dmarcAlignedRate(row: Schemas["DmarcDomainSummary"]): number {
+  return row.messages > 0 ? row.aligned / row.messages : 0;
+}
+
+function DmarcSection({ range, domain }: { range: Range; domain: string }) {
+  const q = useDmarcSummary(range, domain || undefined);
+  const rows = q.data?.domains ?? [];
+  return (
+    <section className="card" aria-label="DMARC reports" data-testid="analytics-dmarc">
+      <div className="card-head">
+        <h2>DMARC reports</h2>
+        <span className="meta hidden sm:inline">aggregate (rua) reports from the last {RANGE_WORDS[range]}</span>
+      </div>
+      {q.isError ? (
+        <Notice tincture="gules" status="warn" title="Could not read DMARC reports">
+          The summary failed to load.{" "}
+          <Button variant="secondary" size="sm" onClick={() => void q.refetch()}>Retry</Button>
+        </Notice>
+      ) : !q.data ? (
+        <Skeleton className="h-[120px] w-full rounded-[20px] bg-bg-hover" />
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-fg-muted">
+          No DMARC aggregate reports in this range. Point a domain&rsquo;s <code>rua=</code> at an inbound
+          mailbox and providers&rsquo; daily reports will be parsed and charted here.
+        </p>
+      ) : (
+        <table className="table table-stack" aria-label="DMARC summary by domain">
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th className="num">Reports</th>
+              <th className="num">Messages</th>
+              <th className="num">Aligned %</th>
+              <th className="num" data-sm="hide">SPF pass</th>
+              <th className="num" data-sm="hide">DKIM pass</th>
+              <th className="num" data-sm="hide">Quarantine</th>
+              <th className="num" data-sm="hide">Reject</th>
+              <th data-sm="hide">Top failing sources</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.domain} data-testid="analytics-dmarc-row">
+                <td className="font-medium">{r.domain}</td>
+                <td className="num" data-sm="hide"><span className="gl-l">Reports</span>{formatNumber(r.reports)}</td>
+                <td className="num"><span className="gl-l">Messages</span>{formatNumber(r.messages)}</td>
+                <td className="num"><span className="gl-l">Aligned %</span>{formatPercent(dmarcAlignedRate(r))}%</td>
+                <td className="num" data-sm="hide"><span className="gl-l">SPF pass</span>{formatNumber(r.spf_pass)}</td>
+                <td className="num" data-sm="hide"><span className="gl-l">DKIM pass</span>{formatNumber(r.dkim_pass)}</td>
+                <td className="num" data-sm="hide"><span className="gl-l">Quarantine</span>{formatNumber(r.disposition_quarantine)}</td>
+                <td className="num" data-sm="hide"><span className="gl-l">Reject</span>{formatNumber(r.disposition_reject)}</td>
+                <td data-sm="hide">
+                  <span className="gl-l">Top failing sources</span>
+                  {r.top_failing_sources.length === 0
+                    ? "—"
+                    : r.top_failing_sources.map((s) => `${s.source_ip} (${s.header_from}) · ${formatNumber(s.messages)}`).join("; ")}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export default function Analytics() {
   const project = useProject();
   const [range, setRange] = useState<Range>("24h");
@@ -360,6 +427,9 @@ export default function Analytics() {
           )}
         </>
       )}
+      {/* DMARC reads its own endpoint, so it stays visible even when the
+          sending stats above are empty or errored. */}
+      <DmarcSection range={range} domain={domain} />
     </>
   );
 }

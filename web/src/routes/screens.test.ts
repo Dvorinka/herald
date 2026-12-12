@@ -25,7 +25,7 @@ import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
 import { actionSummary, conditionsFromForm, conditionsSummary, createRouteBody, emptyRouteForm, formFromRoute, swapAssignments, updateRouteBody } from "./routes";
 import { contactTimelineRow } from "./contacts";
-import { rateOf, rateSeries, ratesOf, thresholdState } from "./analytics";
+import { dmarcAlignedRate, rateOf, rateSeries, ratesOf, thresholdState } from "./analytics";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -503,6 +503,12 @@ describe("analytics rates", () => {
     expect(series.map((s) => s.start)).toEqual(["2026-12-11T00:00:00Z", "2026-12-12T00:00:00Z"]);
     expect(series[0]?.bounced).toBeCloseTo(0.03);
     expect(series[1]).toMatchObject({ delivered: 0, bounced: 0, complained: 0 });
+  });
+
+  it("computes the DMARC aligned share and guards zero messages", () => {
+    const row = { domain: "acme.test", reports: 2, messages: 200, spf_pass: 120, dkim_pass: 150, aligned: 180, disposition_none: 190, disposition_quarantine: 7, disposition_reject: 3, top_failing_sources: [] };
+    expect(dmarcAlignedRate(row)).toBeCloseTo(0.9);
+    expect(dmarcAlignedRate({ ...row, messages: 0, aligned: 0 })).toBe(0);
   });
 
   it("flags a breach only when a rate crosses its threshold", () => {

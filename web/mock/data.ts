@@ -49,6 +49,7 @@ export interface ProjectStore {
   providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string }>;
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
+  dmarc: S["DmarcReport"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
   inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string }>;
   templates: TemplateRecord[];
@@ -1256,6 +1257,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     providerCreds: new Map(),
     inboundSources: [],
     inboundRoutes: [],
+    dmarc: [],
     inboundSourceCreds: new Map(),
     templates: [],
     suppressions: [],
@@ -1720,6 +1722,7 @@ function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
+  seedDmarc(s);
   seedProviders(s);
   seedInboundSources(s);
   s.members = [
@@ -1762,6 +1765,118 @@ const member = (name: string, email: string, role: S["Member"]["role"], joinedDa
 // Northwind stays otherwise empty (setup checklist 0 of 4): one pending
 // sending domain and one verified receiving-only domain, so the sidebar
 // domains counter is exactly 1 on a fixture no other test mutates.
+// DMARC aggregate reports (mirrors internal/api/dmarc.go + store totals):
+// a record aligns when its SPF or DKIM result is pass, weighted by count.
+function dmarcTotalsOf(records: S["DmarcRecord"][]) {
+  const t = { messages: 0, spf_pass: 0, dkim_pass: 0, aligned: 0, disposition_none: 0, disposition_quarantine: 0, disposition_reject: 0 };
+  for (const r of records) {
+    t.messages += r.count;
+    const spf = r.spf === "pass";
+    const dkim = r.dkim === "pass";
+    if (spf) t.spf_pass += r.count;
+    if (dkim) t.dkim_pass += r.count;
+    if (spf || dkim) t.aligned += r.count;
+    if (r.disposition === "none") t.disposition_none += r.count;
+    else if (r.disposition === "quarantine") t.disposition_quarantine += r.count;
+    else if (r.disposition === "reject") t.disposition_reject += r.count;
+  }
+  return t;
+}
+
+function makeDmarcReport(domain: string, orgName: string, reportId: string, startMs: number, endMs: number, records: S["DmarcRecord"][]): S["DmarcReport"] {
+  return {
+    id: newId("dmr_"),
+    domain,
+    org_name: orgName,
+    report_id: reportId,
+    period_start: iso(startMs),
+    period_end: iso(endMs),
+    inbound_id: null,
+    policy: { domain, adkim: "r", aspf: "r", p: "quarantine", sp: "quarantine", pct: "100" },
+    ...dmarcTotalsOf(records),
+    records,
+    created_at: iso(endMs),
+  };
+}
+
+function dmarcWindow(range: S["StatsRange"] | undefined, fromMs?: number, toMs?: number) {
+  const now = Date.now();
+  if (fromMs !== undefined || toMs !== undefined) {
+    return { from: fromMs ?? 0, to: toMs ?? now, range: null };
+  }
+  const name = range ?? "30d";
+  const ms = name === "24h" ? 24 * HOUR : name === "7d" ? 7 * DAY : 30 * DAY;
+  return { from: now - ms, to: now, range: name };
+}
+
+const dmarcOverlaps = (r: S["DmarcReport"], fromMs: number, toMs: number) =>
+  new Date(r.period_end).getTime() > fromMs && new Date(r.period_start).getTime() < toMs;
+
+export function dmarcReports(store: ProjectStore, domain?: string, fromMs?: number, toMs?: number): S["DmarcReport"][] {
+  const w = dmarcWindow(undefined, fromMs, toMs);
+  return store.dmarc
+    .filter((r) => (domain === undefined || r.domain === domain) && dmarcOverlaps(r, w.from, w.to))
+    .toSorted((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+}
+
+export function dmarcSummary(store: ProjectStore, range?: S["StatsRange"], domain?: string, fromMs?: number, toMs?: number): S["DmarcSummary"] {
+  const w = dmarcWindow(range, fromMs, toMs);
+  const byDomain = new Map<string, { domain: string; reports: number; failing: Map<string, S["DmarcFailingSource"]> } & ReturnType<typeof dmarcTotalsOf>>();
+  for (const r of store.dmarc) {
+    if (domain !== undefined && r.domain !== domain) continue;
+    if (!dmarcOverlaps(r, w.from, w.to)) continue;
+    let row = byDomain.get(r.domain);
+    if (!row) {
+      row = { domain: r.domain, reports: 0, ...dmarcTotalsOf([]), failing: new Map() };
+      byDomain.set(r.domain, row);
+    }
+    row.reports += 1;
+    const t = dmarcTotalsOf(r.records);
+    row.messages += t.messages;
+    row.spf_pass += t.spf_pass;
+    row.dkim_pass += t.dkim_pass;
+    row.aligned += t.aligned;
+    row.disposition_none += t.disposition_none;
+    row.disposition_quarantine += t.disposition_quarantine;
+    row.disposition_reject += t.disposition_reject;
+    for (const rec of r.records) {
+      if (rec.spf === "pass" || rec.dkim === "pass") continue;
+      const key = `${rec.source_ip}\0${rec.header_from}`;
+      const src = row.failing.get(key) ?? { source_ip: rec.source_ip, header_from: rec.header_from, messages: 0 };
+      src.messages += rec.count;
+      row.failing.set(key, src);
+    }
+  }
+  return {
+    range: w.range,
+    from: iso(w.from),
+    to: iso(w.to),
+    domains: [...byDomain.values()]
+      .toSorted((a, b) => a.domain.localeCompare(b.domain))
+      .map(({ failing, ...row }) => ({
+        ...row,
+        top_failing_sources: [...failing.values()].toSorted((a, b) => b.messages - a.messages || a.source_ip.localeCompare(b.source_ip)).slice(0, 3),
+      })),
+  };
+}
+
+function seedDmarc(s: ProjectStore) {
+  s.dmarc.push(
+    makeDmarcReport("acme.test", "Google LLC", "mock-google-1", T0 - 2 * DAY, T0 - DAY, [
+      { count: 1234, source_ip: "203.0.113.10", envelope_from: "acme.test", header_from: "acme.test", spf: "pass", dkim: "pass", disposition: "none", policy: "quarantine" },
+      { count: 12, source_ip: "192.0.2.7", envelope_from: "acme.test", header_from: "acme.test", spf: "pass", dkim: "fail", disposition: "none", policy: "quarantine" },
+      { count: 7, source_ip: "198.51.100.99", envelope_from: "", header_from: "acme.test", spf: "fail", dkim: "fail", disposition: "quarantine", policy: "quarantine" },
+    ]),
+    makeDmarcReport("acme.test", "Yahoo Inc.", "mock-yahoo-1", T0 - DAY, T0, [
+      { count: 860, source_ip: "203.0.113.55", envelope_from: "acme.test", header_from: "acme.test", spf: "fail", dkim: "pass", disposition: "none", policy: "quarantine" },
+      { count: 3, source_ip: "198.51.100.4", envelope_from: "", header_from: "acme.test", spf: "fail", dkim: "fail", disposition: "reject", policy: "quarantine" },
+    ]),
+    makeDmarcReport("mail.acme.test", "Google LLC", "mock-google-2", T0 - 20 * DAY, T0 - 19 * DAY, [
+      { count: 500, source_ip: "203.0.113.10", envelope_from: "mail.acme.test", header_from: "mail.acme.test", spf: "pass", dkim: "pass", disposition: "none", policy: "quarantine" },
+    ]),
+  );
+}
+
 function seedNorthwind(): ProjectStore {
   const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2, created_at: iso(T0 - 30 * DAY), joined_at: iso(T0 - 30 * DAY) }, iso(T0 - 30 * DAY));
   s.members = [
