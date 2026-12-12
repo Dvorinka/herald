@@ -126,6 +126,7 @@ Full contract: [docs/api.md](docs/api.md).
 - [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
+- [Backup and restore](docs/backup.md) — what to back up (database, env/secrets, bucket), restore order, and `herald backup verify`
 - [Design system](docs/design/system.md) and [screens](docs/design/ui.md) — what the dashboard in `web/` is built from
 - [herald.tdvorak.dev](https://herald.tdvorak.dev) - the project site ([source](web/site)), built from the same tokens and devices as the dashboard
 - [Roadmap](ROADMAP.md) — what ships when, and what never ships

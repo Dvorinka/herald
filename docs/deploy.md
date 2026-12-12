@@ -33,7 +33,8 @@ curl localhost:8080/healthz localhost:8080/readyz
 
 Override the local-only database password and ports via `HERALD_DB_PORT`
 and `HERALD_PORT`. Back up the `db` volume; that volume is the whole
-instance. Upgrade with `docker compose pull && docker compose up -d`
+instance (see [Backup and restore](backup.md) for `pg_dump`, the env file
+and `herald backup verify`). Upgrade with `docker compose pull && docker compose up -d`
 (migrations run before the API starts).
 
 ## Fly.io
@@ -110,8 +111,10 @@ on the same VM) so the real client IP is used instead.
 ## Upgrades and rollback
 
 Migrations are append-only and backwards-compatible with the previous
-release, so: take a Postgres backup, deploy the new binary (Compose
+release, so: take a Postgres backup (see [Backup and restore](backup.md)),
+deploy the new binary (Compose
 `pull`, `fly deploy`, Railway redeploy, or replace the binary and
-`systemctl restart herald`), and confirm `/readyz`. Rolling back the
+`systemctl restart herald`), and confirm `/readyz` — run
+`herald backup verify` after a restore. Rolling back the
 binary is safe; rolling back migrations is not supported — restore from
 backup instead.
