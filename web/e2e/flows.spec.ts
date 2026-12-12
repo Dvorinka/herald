@@ -242,7 +242,6 @@ test("the palette opens an id", async ({ page }) => {
   await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
 });
 
-<<<<<<< HEAD
 test("overview stats filter by domain and tag", async ({ page }) => {
   await page.goto(`${P}/overview`);
   const hero = page.getByTestId("hero-figure");
