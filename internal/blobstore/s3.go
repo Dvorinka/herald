@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -82,6 +83,11 @@ func hmacSHA256(key []byte, data string) []byte {
 }
 
 func (s *s3Store) do(ctx context.Context, method, key string, body []byte) ([]byte, error) {
+	data, _, err := s.doHeaders(ctx, method, key, body)
+	return data, err
+}
+
+func (s *s3Store) doHeaders(ctx context.Context, method, key string, body []byte) ([]byte, http.Header, error) {
 	rawURL, canonicalURI := s.objectURL(key)
 	var reader io.Reader
 	if body != nil {
@@ -89,7 +95,7 @@ func (s *s3Store) do(ctx context.Context, method, key string, body []byte) ([]by
 	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, reader)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	now := s.now().UTC()
 	payloadHash := sha256.Sum256(body)
@@ -120,20 +126,20 @@ func (s *s3Store) do(ctx context.Context, method, key string, body []byte) ([]by
 
 	resp, err := s.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("blobstore %s %s: %w", strings.ToLower(method), key, err)
+		return nil, nil, fmt.Errorf("blobstore %s %s: %w", strings.ToLower(method), key, err)
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<62))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if resp.StatusCode == http.StatusNotFound && method == http.MethodGet {
-		return nil, ErrNotFound
+	if resp.StatusCode == http.StatusNotFound && (method == http.MethodGet || method == http.MethodHead) {
+		return nil, nil, ErrNotFound
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("blobstore %s %s: status %d: %s", strings.ToLower(method), key, resp.StatusCode, strings.TrimSpace(string(data)))
+		return nil, nil, fmt.Errorf("blobstore %s %s: status %d: %s", strings.ToLower(method), key, resp.StatusCode, strings.TrimSpace(string(data)))
 	}
-	return data, nil
+	return data, resp.Header, nil
 }
 
 func (s *s3Store) Put(ctx context.Context, key string, data []byte) error {
@@ -143,6 +149,21 @@ func (s *s3Store) Put(ctx context.Context, key string, data []byte) error {
 
 func (s *s3Store) Get(ctx context.Context, key string) ([]byte, error) {
 	return s.do(ctx, http.MethodGet, key, nil)
+}
+
+// Head reports the stored size of key without downloading its body. It is
+// the existence probe `herald backup verify` uses for sampled objects; it
+// is deliberately not part of the Store interface.
+func (s *s3Store) Head(ctx context.Context, key string) (int64, error) {
+	_, header, err := s.doHeaders(ctx, http.MethodHead, key, nil)
+	if err != nil {
+		return 0, err
+	}
+	size, err := strconv.ParseInt(header.Get("Content-Length"), 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("blobstore head %s: bad Content-Length %q", key, header.Get("Content-Length"))
+	}
+	return size, nil
 }
 
 func (s *s3Store) Delete(ctx context.Context, key string) error {

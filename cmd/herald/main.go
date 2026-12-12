@@ -10,6 +10,7 @@
 //	herald send --from .. --to ..   queue one email via the API (HERALD_API_URL, HERALD_API_KEY)
 //	herald events tail [--subject]  follow the event log
 //	herald webhooks replay <id>     replay matching deliveries in bulk
+//	herald backup verify [--json]   read-only post-restore checks (see docs/backup.md)
 //
 // Configuration comes from the environment; see .env.example.
 package main
@@ -71,6 +72,7 @@ const usage = `usage:
   herald keys list|create --name N --scopes S|revoke ID   manage API keys
   herald replay <delivery-id>       re-queue a webhook delivery
   herald webhooks replay <endpoint-id> [--status failed] [--after RFC3339] [--before RFC3339] [--dry-run]   replay matching deliveries in bulk
+  herald backup verify [--json] [--sample N]   read-only backup/restore checks (docs/backup.md)
   herald version                  print the binary version`
 
 func main() {
@@ -143,6 +145,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout 
 		return storageGC(ctx, cfg, args[1:], pool, stdout)
 	case "import":
 		return importResend(ctx, args[1:], cfg, store.New(pool), stdout)
+	case "backup":
+		return backupCLI(ctx, cfg, args[1:], pool, stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}

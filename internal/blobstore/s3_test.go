@@ -59,6 +59,14 @@ func (f *fakeS3) handler() http.Handler {
 		case http.MethodDelete:
 			delete(f.objects, key)
 			w.WriteHeader(http.StatusNoContent)
+		case http.MethodHead:
+			data, ok := f.objects[key]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			w.WriteHeader(http.StatusOK)
 		}
 	})
 }
@@ -133,6 +141,16 @@ func TestS3Roundtrip(t *testing.T) {
 	}
 	if _, err := bs.Get(ctx, "inbound/prj_1/nope"); !errors.Is(err, blobstore.ErrNotFound) {
 		t.Fatalf("missing get err = %v, want ErrNotFound", err)
+	}
+	if size, err := bs.(interface {
+		Head(context.Context, string) (int64, error)
+	}).Head(ctx, key); err != nil || size != int64(len("raw mime")) {
+		t.Fatalf("head: size=%d err=%v, want %d", size, err, len("raw mime"))
+	}
+	if _, err := bs.(interface {
+		Head(context.Context, string) (int64, error)
+	}).Head(ctx, "inbound/prj_1/nope"); !errors.Is(err, blobstore.ErrNotFound) {
+		t.Fatalf("missing head err = %v, want ErrNotFound", err)
 	}
 	if err := bs.Delete(ctx, key); err != nil {
 		t.Fatal(err)
