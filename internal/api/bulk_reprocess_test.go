@@ -24,7 +24,7 @@ func TestBulkReprocessInboundStatusFilterAndRawExpiredSkip(t *testing.T) {
 	accept := func(text string) string {
 		raw := []byte("From: a@example.com\r\nTo: b@example.com\r\nSubject: hi\r\n\r\n" + text + "\r\n")
 		sha := sha256.Sum256(raw)
-		stored, _, err := d.Store.StoreInboundRaw(ctx, projectID, "push", []string{"b@example.com"}, raw, sha[:], sha[:], nil)
+		stored, _, err := d.Store.StoreInboundRaw(ctx, projectID, "push", []string{"b@example.com"}, raw, sha[:], sha[:], nil, "", "")
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,11 +1,12 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,9 +33,17 @@ type InboundMessage struct {
 	DedupeHash         []byte
 	DuplicateOf        *string
 	Raw                []byte
+	BlobKey            *string // object-store key when Raw is in object storage; never exposed by the API
 	ParseError         *string
 	ReceivedAt         time.Time
 	ProcessedAt        *time.Time
+	// PusherAPIKeyID is the key that pushed this message (null for session
+	// pushes, keyless transports and pre-migration rows).
+	// PusherAPIKeyName is resolved on detail reads only. PusherIP is the
+	// TCP peer herald accepted the push from.
+	PusherAPIKeyID   *string
+	PusherAPIKeyName *string
+	PusherIP         *string
 	// RawRetentionDays is the project's inbound retention window at read
 	// time and RawPresent reports whether the raw MIME is still stored (the
 	// sweeper nulls it). Detail reads only.
@@ -43,13 +52,15 @@ type InboundMessage struct {
 }
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
-	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at`
+	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at, blob_key,
+	pusher_api_key_id, pusher_ip`
 
 func scanInbound(row pgx.Row) (InboundMessage, error) {
 	var m InboundMessage
 	var headersRaw []byte
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.To, &m.Cc, &m.Subject,
-		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt)
+		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt, &m.BlobKey,
+		&m.PusherAPIKeyID, &m.PusherIP)
 	if err != nil {
 		return InboundMessage{}, err
 	}
@@ -75,8 +86,11 @@ func scanInbound(row pgx.Row) (InboundMessage, error) {
 // the source. The boolean reports a duplicate retry. Byte-identical retries
 // are not stored twice. A transport-shifted copy is stored as a duplicate row
 // when Message-ID and the end-to-end content fingerprint both match; distinct
-// content is always stored and processed as new mail.
-func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha, dedupeHash []byte, messageID *string) (InboundMessage, bool, error) {
+// content is always stored and processed as new mail. pusherAPIKeyID and
+// pusherIP name the caller that pushed this copy; both empty stores NULL
+// (session pushes, keyless transports). A byte-identical retry returns the
+// existing row, so its first pusher stands.
+func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, recipients []string, raw []byte, sha, dedupeHash []byte, messageID *string, pusherAPIKeyID, pusherIP string) (InboundMessage, bool, error) {
 	if existing, err := s.inboundExact(ctx, projectID, sha); err == nil {
 		return existing, true, nil
 	} else if !errors.Is(err, ErrNotFound) {
@@ -87,7 +101,7 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 	if err != nil && !errors.Is(err, ErrNotFound) {
 		return InboundMessage{}, false, err
 	}
-	m := inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID)
+	m := inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID, pusherAPIKeyID, pusherIP)
 	if duplicateOf != "" {
 		m.Status = "duplicate"
 		m.DuplicateOf = &duplicateOf
@@ -114,7 +128,7 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 	if err != nil {
 		return InboundMessage{}, false, fmt.Errorf("store inbound raw: unique violation without a matching duplicate key: %w", err)
 	}
-	m = inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID)
+	m = inboundRawMessage(projectID, source, recipients, raw, sha, dedupeHash, messageID, pusherAPIKeyID, pusherIP)
 	m.Status = "duplicate"
 	m.DuplicateOf = &canonicalID
 	if err := s.insertInboundRaw(ctx, &m); err == nil {
@@ -129,21 +143,57 @@ func (s *Store) StoreInboundRaw(ctx context.Context, projectID, source string, r
 	}
 }
 
-func inboundRawMessage(projectID, source string, recipients []string, raw, sha, dedupeHash []byte, messageID *string) InboundMessage {
-	return InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients,
+func inboundRawMessage(projectID, source string, recipients []string, raw, sha, dedupeHash []byte, messageID *string, pusherAPIKeyID, pusherIP string) InboundMessage {
+	m := InboundMessage{ID: id.New("in"), ProjectID: projectID, Status: "received", Source: source, EnvelopeRecipients: recipients,
 		MessageID: messageID, SizeBytes: len(raw), SHA256: sha, DedupeHash: dedupeHash, Raw: raw}
+	if pusherAPIKeyID != "" {
+		m.PusherAPIKeyID = &pusherAPIKeyID
+	}
+	if pusherIP != "" {
+		m.PusherIP = &pusherIP
+	}
+	return m
+}
+
+// inboundBlobKey is the object key for one inbound raw body.
+func inboundBlobKey(projectID, inboundID string) string {
+	return "inbound/" + projectID + "/" + inboundID
 }
 
 func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage) error {
+	// Object storage mode: the object lands before the row commits, exactly
+	// like the bytea write did, so the source is still acknowledged only
+	// after the bytes are durable. A failed insert deletes the object again.
+	var rawParam any = m.Raw
+	if s.blobs != nil {
+		key := inboundBlobKey(m.ProjectID, m.ID)
+		if err := s.blobs.Put(ctx, key, m.Raw); err != nil {
+			return fmt.Errorf("store inbound raw object: %w", err)
+		}
+		committed := false
+		defer func() {
+			if !committed {
+				_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
+			}
+		}()
+		m.BlobKey = &key
+		rawParam = nil
+		return s.insertInboundRawRow(ctx, m, rawParam, &committed)
+	}
+	committed := true
+	return s.insertInboundRawRow(ctx, m, rawParam, &committed)
+}
+
+func (s *Store) insertInboundRawRow(ctx context.Context, m *InboundMessage, rawParam any, committed *bool) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
 	err = tx.QueryRow(ctx, `
-		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
-		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, m.Raw,
+		INSERT INTO inbound_messages (id, project_id, status, source, envelope_recipients, message_id, size_bytes, sha256, dedupe_hash, duplicate_of, raw, blob_key, pusher_api_key_id, pusher_ip)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+		RETURNING received_at`, m.ID, m.ProjectID, m.Status, m.Source, m.EnvelopeRecipients, m.MessageID, m.SizeBytes, m.SHA256, m.DedupeHash, m.DuplicateOf, rawParam, m.BlobKey, m.PusherAPIKeyID, m.PusherIP,
 	).Scan(&m.ReceivedAt)
 	if err != nil {
 		return fmt.Errorf("store inbound raw: %w", err)
@@ -166,6 +216,7 @@ func (s *Store) insertInboundRaw(ctx context.Context, m *InboundMessage) error {
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit inbound raw: %w", err)
 	}
+	*committed = true
 	return nil
 }
 
@@ -298,12 +349,21 @@ func (s *Store) GetInbound(ctx context.Context, projectID, messageID string) (In
 	if err != nil {
 		return InboundMessage{}, fmt.Errorf("read inbound: %w", err)
 	}
+	if m.PusherAPIKeyID != nil {
+		var keyName string
+		err = s.db.QueryRow(ctx, `SELECT name FROM api_keys WHERE project_id = $1 AND id = $2`, projectID, *m.PusherAPIKeyID).Scan(&keyName)
+		if err == nil {
+			m.PusherAPIKeyName = &keyName
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return InboundMessage{}, fmt.Errorf("read pusher api key name: %w", err)
+		}
+	}
 	retention, err := s.GetRetention(ctx, projectID)
 	if err != nil {
 		return InboundMessage{}, fmt.Errorf("read retention: %w", err)
 	}
 	m.RawRetentionDays = retention.InboundDays
-	if err := s.db.QueryRow(ctx, `SELECT raw IS NOT NULL FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&m.RawPresent); err != nil {
+	if err := s.db.QueryRow(ctx, `SELECT raw IS NOT NULL OR blob_key IS NOT NULL FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&m.RawPresent); err != nil {
 		return InboundMessage{}, fmt.Errorf("read raw presence: %w", err)
 	}
 	return m, nil
@@ -314,29 +374,137 @@ var ErrRawExpired = errors.New("raw expired")
 
 func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) ([]byte, error) {
 	var raw []byte
-	err := s.db.QueryRow(ctx, `SELECT raw FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&raw)
-	if err == nil && raw == nil {
-		return nil, ErrRawExpired
-	}
+	var blobKey *string
+	var sha []byte
+	err := s.db.QueryRow(ctx, `SELECT raw, blob_key, sha256 FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&raw, &blobKey, &sha)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read inbound raw: %w", err)
 	}
+	if blobKey != nil {
+		if s.blobs == nil {
+			return nil, ErrBlobUnavailable
+		}
+		data, err := s.blobs.Get(ctx, *blobKey)
+		if err != nil {
+			return nil, fmt.Errorf("read inbound raw object: %w", err)
+		}
+		sum := sha256.Sum256(data)
+		if !bytes.Equal(sum[:], sha) {
+			return nil, fmt.Errorf("read inbound raw object: sha256 mismatch for %s", *blobKey)
+		}
+		return data, nil
+	}
+	if raw == nil {
+		return nil, ErrRawExpired
+	}
 	return raw, nil
 }
 
-// escapeLike makes q literal inside an ILIKE ... ESCAPE '\' pattern.
-func escapeLike(q string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return r.Replace(q)
+// ListInboundForReprocess returns up to limit oldest messages with the given
+// status plus the total number matching the filter in this project, so a
+// capped bulk reprocess can report how much is left for the next call.
+func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status string, limit int) ([]InboundMessage, int, error) {
+	var matched int
+	if err := s.db.QueryRow(ctx, `SELECT count(*) FROM inbound_messages WHERE project_id = $1 AND status = $2 AND (raw IS NOT NULL OR blob_key IS NOT NULL)`, projectID, status).Scan(&matched); err != nil {
+		return nil, 0, fmt.Errorf("count inbound for reprocess: %w", err)
+	}
+	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages
+		WHERE project_id = $1 AND status = $2 AND (raw IS NOT NULL OR blob_key IS NOT NULL) ORDER BY received_at ASC, id ASC LIMIT $3`, projectID, status, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("list inbound for reprocess: %w", err)
+	}
+	defer rows.Close()
+	out := []InboundMessage{}
+	for rows.Next() {
+		m, err := scanInbound(rows)
+		if err != nil {
+			return nil, 0, fmt.Errorf("scan inbound for reprocess: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("list inbound for reprocess: %w", err)
+	}
+	return out, matched, nil
+}
+
+// inboundMailbox extracts the mailbox from a stored From value, anchored
+// at the end so a display name containing "<...>" text cannot win over
+// the real address (the same rule as the email list's senderMailbox).
+const inboundMailbox = `coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)`
+
+func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to, domain, cursor string, limit int) ([]InboundMessage, string, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args := []any{projectID}
+	where := "project_id = $1"
+	if status != "" {
+		args = append(args, status)
+		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if q != "" {
+		args = append(args, likeContains(q))
+		n := len(args)
+		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
+			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
+			n, n, n, n, n, n, n)
+	}
+	if from != "" {
+		args = append(args, from)
+		where += fmt.Sprintf(" AND lower(%s) = lower($%d::text)", inboundMailbox, len(args))
+	}
+	if to != "" {
+		args = append(args, to)
+		n := len(args)
+		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
+	}
+	if domain != "" {
+		args = append(args, domain)
+		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", inboundMailbox, len(args))
+	}
+	if cursor != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+			return nil, "", err
+		}
+		if !exists {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, cursor)
+		where += fmt.Sprintf(" AND id < $%d", len(args))
+	}
+	args = append(args, limit+1)
+	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages WHERE `+where+`
+		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, "", fmt.Errorf("list inbound: %w", err)
+	}
+	defer rows.Close()
+	var out []InboundMessage
+	for rows.Next() {
+		m, err := scanInbound(rows)
+		if err != nil {
+			return nil, "", fmt.Errorf("scan inbound: %w", err)
+		}
+		out = append(out, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		next = out[limit-1].ID
+		out = out[:limit]
+	}
+	return out, next, nil
 }
 
 // ListInboundOldest returns up to limit messages in the given status,
-// oldest first, for bulk reprocessing sweeps. A non-empty after resumes
-// strictly past that message id, so a sweep can advance past rows whose
-// status does not change when reprocessed.
+// oldest first, for bulk reprocessing sweeps.
 func (s *Store) ListInboundOldest(ctx context.Context, projectID, status, after string, limit int) ([]InboundMessage, error) {
 	if limit <= 0 || limit > 101 {
 		limit = 100
@@ -376,61 +544,3 @@ func (s *Store) ListInboundOldest(ctx context.Context, projectID, status, after 
 	return out, rows.Err()
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int, from, domain, q string) ([]InboundMessage, string, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	args := []any{projectID}
-	where := "project_id = $1"
-	if status != "" {
-		args = append(args, status)
-		where += fmt.Sprintf(" AND status = $%d", len(args))
-	}
-	if from != "" {
-		args = append(args, from)
-		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(mail_from from '<([^>]+)>'), ''), mail_from)) = lower($%d::text)", len(args))
-	}
-	if domain != "" {
-		args = append(args, domain)
-		where += fmt.Sprintf(" AND lower(substring(mail_from from '@([^>\\s]+)')) = lower($%d::text)", len(args))
-	}
-	if q != "" {
-		args = append(args, "%"+escapeLike(q)+"%")
-		where += fmt.Sprintf(" AND (mail_from ILIKE $%d ESCAPE '\\' OR mail_to::text ILIKE $%d ESCAPE '\\' OR coalesce(subject,'') ILIKE $%d ESCAPE '\\' OR coalesce(message_id,'') ILIKE $%d ESCAPE '\\' OR id ILIKE $%d ESCAPE '\\')", len(args), len(args), len(args), len(args), len(args))
-	}
-	if cursor != "" {
-		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
-			return nil, "", err
-		}
-		if !exists {
-			return nil, "", ErrInvalidCursor
-		}
-		args = append(args, cursor)
-		where += fmt.Sprintf(" AND id < $%d", len(args))
-	}
-	args = append(args, limit+1)
-	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages WHERE `+where+`
-		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
-	if err != nil {
-		return nil, "", fmt.Errorf("list inbound: %w", err)
-	}
-	defer rows.Close()
-	var out []InboundMessage
-	for rows.Next() {
-		m, err := scanInbound(rows)
-		if err != nil {
-			return nil, "", fmt.Errorf("scan inbound: %w", err)
-		}
-		out = append(out, m)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, "", err
-	}
-	next := ""
-	if len(out) > limit {
-		next = out[limit-1].ID
-		out = out[:limit]
-	}
-	return out, next, nil
-}

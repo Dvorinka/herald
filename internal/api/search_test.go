@@ -39,7 +39,7 @@ func TestSearchProjectGroupsMatches(t *testing.T) {
 	}
 	raw := []byte("From: jordanneedle@example.com\r\nTo: b@example.com\r\nSubject: hi\r\n\r\nbody\r\n")
 	sha := sha256.Sum256(raw)
-	stored, _, err := d.Store.StoreInboundRaw(ctx, projectID, "push", []string{"b@example.com"}, raw, sha[:], sha[:], nil)
+	stored, _, err := d.Store.StoreInboundRaw(ctx, projectID, "push", []string{"b@example.com"}, raw, sha[:], sha[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

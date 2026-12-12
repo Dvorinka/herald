@@ -1,0 +1,669 @@
+import { Download, Pencil, Plus, Search, Trash2, Upload, Users } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useSearchParams } from "react-router";
+import { toast } from "sonner";
+
+import { ApiError, type Schemas } from "@/api/client";
+import {
+  useContacts,
+  useCreateContact,
+  useDeleteContact,
+  useEvents,
+  useExportContacts,
+  useImportContactsCsv,
+  useUpdateContact,
+} from "@/api/queries";
+import { Mark } from "@/components/brand/marks";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, propertyColumns, propertyValueText } from "@/lib/contacts";
+import { formatDateTime, formatRelative, formatTime } from "@/lib/format";
+
+type Contact = Schemas["Contact"];
+
+const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+const mailbox = (raw: string) => raw.trim().toLowerCase().replace(/^.*<([^<>]+)>$/, "$1").trim();
+const emailValid = (raw: string) => {
+  const box = mailbox(raw);
+  return box.length <= 320 && /^[^\s@]+@[^\s@]+$/.test(box);
+};
+
+const TEXTAREA =
+  "w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 py-2 font-mono text-sm text-fg transition-[border-color] duration-[120ms] outline-none placeholder:text-fg-subtle focus-visible:border-fg disabled:cursor-not-allowed disabled:opacity-50";
+
+function ContactFormDialog({
+  contact,
+  open,
+  onOpenChange,
+}: {
+  /** Null for create; the contact being edited otherwise. */
+  contact: Contact | null;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const create = useCreateContact();
+  const update = useUpdateContact();
+  const editing = contact !== null;
+  const origin = contact?.id ?? "new";
+  const [email, setEmail] = useState(() => contact?.email_address ?? "");
+  const [propsText, setPropsText] = useState(() => (contact ? JSON.stringify(propertiesOf(contact), null, 2) : "{}"));
+  const [error, setError] = useState<string | null>(null);
+  // A different contact (or create) after the last close starts from its own values.
+  const [seenOrigin, setSeenOrigin] = useState(origin);
+  if (seenOrigin !== origin) {
+    setSeenOrigin(origin);
+    setEmail(contact?.email_address ?? "");
+    setPropsText(contact ? JSON.stringify(propertiesOf(contact), null, 2) : "{}");
+    setError(null);
+  }
+
+  const parsed = parsePropertiesJson(propsText);
+  const patch = editing && parsed.properties ? patchProperties(propertiesOf(contact), parsed.properties) : {};
+  const emailChanged = editing && mailbox(email) !== contact.email_address;
+  const unchanged = editing && !emailChanged && Object.keys(patch).length === 0;
+  const pending = create.isPending || update.isPending;
+
+  const reset = () => {
+    setEmail("");
+    setPropsText("{}");
+    setError(null);
+  };
+  const close = (next: boolean) => {
+    onOpenChange(next);
+    if (!next) reset();
+  };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!parsed.properties) {
+      setError(parsed.error);
+      return;
+    }
+    try {
+      if (!editing) {
+        const created = await create.mutateAsync({ email_address: email.trim(), properties: asProperties(parsed.properties) });
+        toast.success("Contact added", { description: created.email_address });
+      } else {
+        const updated = await update.mutateAsync({
+          id: contact.id,
+          body: {
+            ...(emailChanged ? { email_address: email.trim() } : {}),
+            ...(Object.keys(patch).length > 0 ? { properties: asProperties(patch) } : {}),
+          },
+        });
+        toast.success("Contact updated", { description: updated.email_address });
+      }
+      close(false);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid={editing ? "edit-contact-dialog" : "add-contact-dialog"}>
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{editing ? "Edit contact" : "Add contact"}</DialogTitle>
+          <DialogDescription>
+            {editing
+              ? "Change the address or the properties. Only the keys that differ are sent."
+              : "One person per project. A second contact with the same address is refused."}
+          </DialogDescription>
+        </DialogHeader>
+        <form id="contact-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          <div className="field">
+            <Label htmlFor="contact-email">Email address</Label>
+            <Input
+              id="contact-email"
+              required
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="customer@example.com"
+              data-testid="contact-email"
+            />
+            {email.trim() !== "" && !emailValid(email) && (
+              <p className="text-sm text-gules-text" role="alert">Enter a valid email address.</p>
+            )}
+          </div>
+          <div className="field">
+            <Label htmlFor="contact-properties">
+              Properties <span className="text-fg-subtle">JSON, optional</span>
+            </Label>
+            <textarea
+              id="contact-properties"
+              value={propsText}
+              onChange={(e) => setPropsText(e.target.value)}
+              placeholder={'{\n  "name": "Jordan Lee",\n  "plan": "pro"\n}'}
+              rows={7}
+              spellCheck={false}
+              className={TEXTAREA}
+              data-testid="contact-properties"
+            />
+            {parsed.error ? (
+              <p className="text-sm text-gules-text" role="alert">{parsed.error}</p>
+            ) : (
+              <p className="field-help">
+                {editing
+                  ? "A JSON object. Removing a key here deletes that property; setting it to null does the same."
+                  : "A JSON object of anything you know about this person: name, plan, customer id. Keys become table columns."}
+              </p>
+            )}
+          </div>
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        </form>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={() => close(false)}>Cancel</Button>
+          <Button
+            type="submit"
+            form="contact-form"
+            disabled={pending || !emailValid(email) || parsed.error !== null || unchanged}
+            data-testid={editing ? "save-contact-submit" : "create-contact-submit"}
+          >
+            {pending ? "Saving" : editing ? "Save changes" : "Add contact"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+const EVENT_LABEL = new Map<string, string>([
+  ["contact.created", "Contact created"],
+  ["contact.updated", "Contact updated"],
+  ["contact.deleted", "Contact deleted"],
+]);
+const EVENT_MARK = new Map<string, string>([
+  ["contact.created", "found"],
+  ["contact.updated", "sent"],
+  ["contact.deleted", "disabled"],
+]);
+
+/** The contact's own events (contact.created/updated/deleted), oldest first. */
+function ContactTimeline({ contact }: { contact: Contact }) {
+  const events = useEvents(contact.id);
+  if (events.isPending) return <p className="text-sm text-fg-muted" role="status">Loading the timeline</p>;
+  if (events.isError) return <ErrorState error={events.error} retry={() => void events.refetch()} />;
+  const list = events.data?.data ?? [];
+  if (list.length === 0) return <p className="text-sm text-fg-muted">No events recorded for this contact yet.</p>;
+  return (
+    <ol className="timeline" data-testid="contact-timeline">
+      {list.map((ev) => (
+        <li key={ev.id} className="ev">
+          <div className="rail"><Mark status={EVENT_MARK.get(ev.type) ?? "none"} /></div>
+          <div className="min-w-0">
+            <div className="head">
+              <span className="summary">{ev.detail ?? EVENT_LABEL.get(ev.type) ?? ev.type}</span>
+              <span className="type">{ev.type}</span>
+            </div>
+          </div>
+          <div className="when" title={formatDateTime(ev.created_at)}>{formatTime(ev.created_at)}</div>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function ContactDetailDialog({
+  contact,
+  onClose,
+  onEdit,
+  onDelete,
+}: {
+  contact: Contact | null;
+  onClose: () => void;
+  onEdit: (c: Contact) => void;
+  onDelete: (c: Contact) => void;
+}) {
+  const props = contact ? propertiesOf(contact) : {};
+  const keys = Object.keys(props).toSorted();
+  return (
+    <Dialog open={contact !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[calc(100vh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-xl" data-testid="contact-detail-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold break-anywhere">{contact?.email_address ?? "Contact"}</DialogTitle>
+          <DialogDescription>
+            {contact ? (
+              <>Contact <span className="mono">{contact.id}</span> · added {formatRelative(contact.created_at)} · updated {formatRelative(contact.updated_at)}</>
+            ) : (
+              ""
+            )}
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-6">
+          <section aria-labelledby="contact-properties-heading">
+            <h3 id="contact-properties-heading" className="mb-2 text-md font-semibold">Properties</h3>
+            {keys.length === 0 ? (
+              <p className="text-sm text-fg-muted">No properties on this contact.</p>
+            ) : (
+              <dl className="dl">
+                {keys.map((key) => (
+                  <div key={key} className="contents">
+                    <dt>{key}</dt>
+                    <dd>
+                      <span className="trunc" title={propertyValueText(props[key])}>{propertyValueText(props[key])}</span>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+          </section>
+          <section aria-labelledby="contact-timeline-heading">
+            <h3 id="contact-timeline-heading" className="mb-3 text-md font-semibold">Timeline</h3>
+            <p className="mb-3 text-sm text-fg-muted">Events recorded against this contact.</p>
+            {contact && <ContactTimeline contact={contact} />}
+          </section>
+        </div>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>Close</Button>
+          <Button variant="danger" onClick={() => contact && onDelete(contact)} disabled={!contact} data-testid="detail-delete-contact">
+            <Trash2 />Delete
+          </Button>
+          <Button onClick={() => contact && onEdit(contact)} disabled={!contact} data-testid="detail-edit-contact">
+            <Pencil />Edit contact
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteContactDialog({ contact, onClose }: { contact: Contact | null; onClose: () => void }) {
+  const remove = useDeleteContact();
+  const [error, setError] = useState<string | null>(null);
+  const close = () => {
+    setError(null);
+    onClose();
+  };
+  const submit = async () => {
+    if (!contact) return;
+    setError(null);
+    try {
+      await remove.mutateAsync(contact.id);
+      toast.success("Contact deleted", { description: contact.email_address });
+      close();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <Dialog open={contact !== null} onOpenChange={(open) => { if (!open) close(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-contact-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Delete {contact?.email_address ?? "contact"}</DialogTitle>
+          <DialogDescription>The contact and its properties leave this project. Its events stay in the log.</DialogDescription>
+        </DialogHeader>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={close}>Cancel</Button>
+          <Button variant="danger" onClick={() => void submit()} disabled={remove.isPending} data-testid="confirm-delete-contact">
+            {remove.isPending ? "Deleting" : "Delete contact"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const importContacts = useImportContactsCsv();
+  const [text, setText] = useState("");
+  const [result, setResult] = useState<Schemas["ContactImportResult"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const file = useRef<HTMLInputElement>(null);
+
+  const reset = () => {
+    setText("");
+    setResult(null);
+    setError(null);
+  };
+  const close = (next: boolean) => {
+    onOpenChange(next);
+    if (!next) reset();
+  };
+  const edit = (v: string) => {
+    setText(v);
+    setResult(null);
+    setError(null);
+  };
+  const submit = async () => {
+    setError(null);
+    try {
+      setResult(await importContacts.mutateAsync(text));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent className="max-h-[calc(100vh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-xl" data-testid="import-contacts-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Import CSV</DialogTitle>
+          <DialogDescription>
+            The header row must contain an email_address column; every other column becomes a property on that row. Up to
+            1000 contacts at a time. Addresses already in this project are counted as existing and left unchanged.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4">
+          <div className="field">
+            <Label htmlFor="import-contacts-csv">CSV</Label>
+            <textarea
+              id="import-contacts-csv"
+              value={text}
+              onChange={(e) => edit(e.target.value)}
+              placeholder={"email_address,name,plan\ncustomer@example.com,Jordan Lee,pro"}
+              rows={7}
+              spellCheck={false}
+              className={TEXTAREA}
+              data-testid="import-contacts-csv"
+            />
+            <div className="flex items-center gap-3">
+              <Button variant="secondary" size="sm" onClick={() => file.current?.click()}>
+                <Upload />Choose a .csv file
+              </Button>
+              <input
+                ref={file}
+                type="file"
+                accept=".csv,text/csv,text/plain"
+                className="hidden"
+                aria-label="Choose a CSV file"
+                data-testid="import-contacts-file"
+                onChange={async (e) => {
+                  const f = e.target.files?.[0];
+                  if (f) edit(await f.text());
+                  e.target.value = "";
+                }}
+              />
+              <p className="field-help">The file stays in this browser; only the rows below are sent.</p>
+            </div>
+          </div>
+          {result && (
+            <div data-testid="import-contacts-result" role="status">
+              <p className="text-sm">
+                Import finished: <b>{result.created}</b> created, <b>{result.existing}</b> already contacts,{" "}
+                <b>{result.invalid.length}</b> invalid.
+              </p>
+              {result.invalid.slice(0, 5).map((inv) => (
+                <p key={inv.index} className="text-sm text-fg-muted">
+                  Row {inv.index + 1}: {inv.message}
+                </p>
+              ))}
+              {result.invalid.length > 5 && <p className="text-sm text-fg-muted">And {result.invalid.length - 5} more invalid rows.</p>}
+            </div>
+          )}
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        </div>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={() => close(false)} data-testid="close-import-contacts">Close</Button>
+          <Button onClick={() => void submit()} disabled={importContacts.isPending || text.trim() === ""} data-testid="import-contacts-submit">
+            {importContacts.isPending ? "Importing" : "Import contacts"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export default function Contacts() {
+  const [params, setParams] = useSearchParams();
+  const q = params.get("q") ?? "";
+  const [draft, setDraft] = useState(q);
+  const search = useRef<HTMLInputElement>(null);
+  const [seenQ, setSeenQ] = useState(q);
+  if (seenQ !== q) {
+    setSeenQ(q);
+    setDraft(q);
+  }
+
+  const contacts = useContacts(q);
+  const exportContacts = useExportContacts();
+  // SAFETY: the list query only ever returns the JSON page shape; the csv shape is requested separately for export.
+  const rows = useMemo(() => contacts.data?.pages.flatMap((p) => (p as Schemas["ContactList"]).data) ?? [], [contacts.data]);
+  const columns = useMemo(() => propertyColumns(rows), [rows]);
+
+  const [adding, setAdding] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [editing, setEditing] = useState<Contact | null>(null);
+  const [detail, setDetail] = useState<Contact | null>(null);
+  const [deleting, setDeleting] = useState<Contact | null>(null);
+  const [sel, setSel] = useState(0);
+  if (rows.length > 0 && sel >= rows.length) setSel(rows.length - 1);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input, textarea, select, [role='dialog'], [role='listbox'], [role='menu']"))) return;
+      if (e.key === "/") {
+        e.preventDefault();
+        search.current?.focus();
+      } else if (e.key === "j") setSel((i) => Math.min(Math.max(0, rows.length - 1), i + 1));
+      else if (e.key === "k") setSel((i) => Math.max(0, i - 1));
+      else if (e.key === "Enter" && rows[sel] && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) {
+        setDetail(rows[sel]);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [rows, sel]);
+
+  const setParam = (key: string, value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set(key, value);
+    else next.delete(key);
+    setParams(next, { replace: true });
+  };
+
+  const exportCsv = async () => {
+    try {
+      const csv = await exportContacts.mutateAsync(q);
+      const blob = new Blob([csv], { type: "text/csv" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "contacts.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success("Contacts exported", { description: "contacts.csv" });
+    } catch (err) {
+      toast.error("Export failed", { description: errorText(err) });
+    }
+  };
+
+  if (contacts.isError) return <ErrorState error={contacts.error} retry={() => void contacts.refetch()} />;
+
+  return (
+    <>
+      <PageHead
+        title="Contacts"
+        sub="Your audience: one person per project, with the properties you know about them."
+        actions={
+          <>
+            <CurlButton path={`/v1/contacts${q ? `?q=${encodeURIComponent(q)}` : ""}`} />
+            <Button
+              variant="secondary"
+              onClick={() => void exportCsv()}
+              disabled={rows.length === 0 || exportContacts.isPending}
+              data-testid="export-contacts"
+            >
+              <Download />Export
+            </Button>
+            <Button variant="secondary" onClick={() => setImporting(true)} data-testid="open-import-contacts">
+              <Upload />Import CSV
+            </Button>
+            <Button onClick={() => setAdding(true)} data-testid="open-add-contact">
+              <Plus />Add contact
+            </Button>
+          </>
+        }
+      />
+      <div className="filterbar">
+        <form
+          className="input search"
+          role="search"
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            setParam("q", draft.trim());
+          }}
+        >
+          <Search size={18} className="text-fg-subtle" />
+          <input
+            ref={search}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => draft.trim() !== q && setParam("q", draft.trim())}
+            placeholder="Search by email address"
+            aria-label="Search contacts"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="contact-search"
+          />
+        </form>
+      </div>
+      {!contacts.data ? (
+        <Loading rows={4} />
+      ) : rows.length === 0 ? (
+        q ? (
+          <Empty title="No contacts match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</Button>}>
+            Nothing matching &ldquo;{q}&rdquo; in this project.
+          </Empty>
+        ) : (
+          <Empty
+            title="No contacts yet"
+            action={
+              <>
+                <Button onClick={() => setAdding(true)}><Plus />Add contact</Button>{" "}
+                <Button variant="secondary" onClick={() => setImporting(true)}><Upload />Import CSV</Button>
+              </>
+            }
+          >
+            Contacts show up here when you add them or import a CSV with an email_address column.
+          </Empty>
+        )
+      ) : (
+        <section className="section" aria-labelledby="contacts-heading">
+          <div className="section-head">
+            <h2 id="contacts-heading">Audience</h2>
+            <span className="meta">{rows.length} shown{q ? " matching" : ""}</span>
+          </div>
+          <div style={{ opacity: contacts.isPlaceholderData ? 0.6 : 1 }}>
+            <table className="table table-stack contacts" aria-label="Contacts" data-testid="contacts-table">
+              <colgroup>
+                <col style={{ width: 250 }} />
+                {columns.map((key) => (
+                  <col key={key} style={{ width: 140 }} />
+                ))}
+                <col style={{ width: 110 }} />
+                <col style={{ width: 204 }} />
+              </colgroup>
+              <thead>
+                <tr>
+                  <th>Email</th>
+                  {columns.map((key) => (
+                    <th key={key} data-sm="hide">{key}</th>
+                  ))}
+                  <th className="num" data-sm="hide">Added</th>
+                  <th className="num" data-sm="end">
+                    <span className="sr-only">Actions</span>
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((c, i) => {
+                  const props = propertiesOf(c);
+                  return (
+                    <tr
+                      key={c.id}
+                      data-testid="contact-row"
+                      aria-selected={i === sel}
+                      onClick={() => setDetail(c)}
+                      onMouseEnter={() => setSel(i)}
+                    >
+                      <td>
+                        <div className="two">
+                          <span className="mono" style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>{c.email_address}</span>
+                          <span className="s mono">{c.id}</span>
+                        </div>
+                      </td>
+                      {columns.map((key) => (
+                        <td key={key} data-sm="hide">
+                          {propertyValueText(props[key]) !== "" ? (
+                            <span title={propertyValueText(props[key])}>{propertyValueText(props[key])}</span>
+                          ) : (
+                            <span className="subtle">—</span>
+                          )}
+                        </td>
+                      ))}
+                      <td className="num subtle" data-sm="hide" title={formatDateTime(c.created_at)}>
+                        {formatRelative(c.created_at)}
+                      </td>
+                      <td className="num" data-sm="end">
+                        <span className="inline-flex gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditing(c);
+                            }}
+                            data-testid={`edit-${c.id}`}
+                          >
+                            <Pencil />Edit
+                          </Button>
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleting(c);
+                            }}
+                            data-testid={`delete-${c.id}`}
+                          >
+                            <Trash2 />Delete
+                          </Button>
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="list-foot">
+            <span className="inline-flex items-center gap-2">
+              <Users size={14} /> {rows.length} shown
+              {contacts.hasNextPage && (
+                <>
+                  {" - "}
+                  <button type="button" className="link underline decoration-border-strong underline-offset-3" onClick={() => void contacts.fetchNextPage()} disabled={contacts.isFetchingNextPage} data-testid="load-more-contacts">
+                    {contacts.isFetchingNextPage ? "Loading" : "Load more"}
+                  </button>
+                </>
+              )}
+            </span>
+            <span className="keys hide-sm">
+              <span><kbd className="kbd">J</kbd><kbd className="kbd">K</kbd> Move</span>
+              <span><kbd className="kbd">Enter</kbd> Open</span>
+            </span>
+          </div>
+        </section>
+      )}
+      <ContactFormDialog contact={null} open={adding} onOpenChange={setAdding} />
+      <ContactFormDialog
+        contact={editing}
+        open={editing !== null}
+        onOpenChange={(open) => { if (!open) setEditing(null); }}
+      />
+      <ContactDetailDialog
+        contact={detail}
+        onClose={() => setDetail(null)}
+        onEdit={(c) => { setDetail(null); setEditing(c); }}
+        onDelete={(c) => { setDetail(null); setDeleting(c); }}
+      />
+      <DeleteContactDialog contact={deleting} onClose={() => setDeleting(null)} />
+      <ImportContactsDialog open={importing} onOpenChange={setImporting} />
+    </>
+  );
+}

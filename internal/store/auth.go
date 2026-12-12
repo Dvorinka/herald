@@ -29,6 +29,11 @@ type Session struct {
 	ExpiresAt  time.Time
 	LastSeenAt *time.Time
 	RevokedAt  *time.Time
+	// IPAddress and UserAgent are the sign-in provenance recorded at
+	// creation; nil for rows that predate provenance or signed in
+	// without a parseable peer / agent header.
+	IPAddress *string
+	UserAgent *string
 }
 
 type Membership struct {
@@ -145,12 +150,18 @@ func (s *Store) UserByID(ctx context.Context, userID string) (User, error) {
 
 // CreateSession stores only the token hashes and returns the row; both
 // tokens go to cookies and are never persisted.
-func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash, csrfHash []byte, expiresAt time.Time) (Session, error) {
+func (s *Store) CreateSession(ctx context.Context, userID string, tokenHash, csrfHash []byte, expiresAt time.Time, ipAddress, userAgent string) (Session, error) {
 	sess := Session{ID: id.New("ses"), UserID: userID, TokenHash: tokenHash, CSRFHash: csrfHash, ExpiresAt: expiresAt}
+	if ipAddress != "" {
+		sess.IPAddress = &ipAddress
+	}
+	if userAgent != "" {
+		sess.UserAgent = &userAgent
+	}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO sessions (id, user_id, token_hash, csrf_hash, expires_at)
-		VALUES ($1, $2, $3, $4, $5)
-		RETURNING created_at`, sess.ID, sess.UserID, sess.TokenHash, sess.CSRFHash, sess.ExpiresAt,
+		INSERT INTO sessions (id, user_id, token_hash, csrf_hash, expires_at, ip_address, user_agent)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at`, sess.ID, sess.UserID, sess.TokenHash, sess.CSRFHash, sess.ExpiresAt, sess.IPAddress, sess.UserAgent,
 	).Scan(&sess.CreatedAt)
 	if err != nil {
 		return Session{}, fmt.Errorf("create session: %w", err)
@@ -197,6 +208,72 @@ func (s *Store) RevokeSession(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// ListSessionsForUser returns the user's live sessions, newest first.
+// Expired and revoked rows stay as audit history but are not listed.
+func (s *Store) ListSessionsForUser(ctx context.Context, userID string) ([]Session, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id, user_id, token_hash, csrf_hash, created_at, expires_at, last_seen_at, revoked_at, ip_address, user_agent
+		FROM sessions
+		WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()
+		ORDER BY created_at DESC`, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	defer rows.Close()
+	sessions := []Session{}
+	for rows.Next() {
+		var sess Session
+		if err := rows.Scan(&sess.ID, &sess.UserID, &sess.TokenHash, &sess.CSRFHash, &sess.CreatedAt, &sess.ExpiresAt, &sess.LastSeenAt, &sess.RevokedAt, &sess.IPAddress, &sess.UserAgent); err != nil {
+			return nil, fmt.Errorf("scan session: %w", err)
+		}
+		sessions = append(sessions, sess)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list sessions: %w", err)
+	}
+	return sessions, nil
+}
+
+// RevokeSessionForUser revokes one session owned by the user; a session that
+// is unknown, already revoked, or another user's is ErrNotFound.
+func (s *Store) RevokeSessionForUser(ctx context.Context, userID, sessionID string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL`, sessionID, userID)
+	if err != nil {
+		return fmt.Errorf("revoke session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeOtherSessions revokes every live session of the user except the
+// given one and reports how many that was.
+func (s *Store) RevokeOtherSessions(ctx context.Context, userID, exceptID string) (int, error) {
+	tag, err := s.db.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > now()`, userID, exceptID)
+	if err != nil {
+		return 0, fmt.Errorf("revoke other sessions: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
+// SetUserPassword replaces the user's password hash and revokes every live
+// session except the given one, so other devices must sign in again.
+func (s *Store) SetUserPassword(ctx context.Context, userID, passwordHash, exceptSessionID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `UPDATE users SET password_hash = $2 WHERE id = $1`, userID, passwordHash); err != nil {
+		return fmt.Errorf("set password: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `UPDATE sessions SET revoked_at = now() WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`, userID, exceptSessionID); err != nil {
+		return fmt.Errorf("revoke other sessions: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
 // AddMembership grants a user a role in a project. The first owner is added
 // by hand or by a later invite flow; nothing here is reachable unauthenticated.
 func (s *Store) AddMembership(ctx context.Context, projectID, userID, role string) error {
@@ -208,6 +285,152 @@ func (s *Store) AddMembership(ctx context.Context, projectID, userID, role strin
 	}
 	if err != nil {
 		return fmt.Errorf("add membership: %w", err)
+	}
+	return nil
+}
+
+// TotpState is one user's authenticator-app enrollment. SecretEnc is set
+// only once TOTP is enabled; PendingEnc holds the secret between enrollment
+// start and confirmation. Both are sealed with HERALD_SECRET_KEY.
+type TotpState struct {
+	Enabled    bool
+	SecretEnc  []byte
+	PendingEnc []byte
+	LastStep   int64
+}
+
+func (s *Store) TotpForUser(ctx context.Context, userID string) (TotpState, error) {
+	var st TotpState
+	var enabledAt *time.Time
+	err := s.db.QueryRow(ctx, `
+		SELECT totp_secret_enc, totp_pending_enc, totp_enabled_at, totp_last_step
+		FROM users WHERE id = $1`, userID).Scan(&st.SecretEnc, &st.PendingEnc, &enabledAt, &st.LastStep)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return TotpState{}, ErrNotFound
+	}
+	if err != nil {
+		return TotpState{}, fmt.Errorf("totp for user: %w", err)
+	}
+	st.Enabled = enabledAt != nil
+	return st, nil
+}
+
+// SetTotpPending stores a freshly generated enrollment secret. ErrExists
+// means TOTP is already enabled, so the pending secret must not replace it.
+func (s *Store) SetTotpPending(ctx context.Context, userID string, pendingEnc []byte) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE users SET totp_pending_enc = $2
+		WHERE id = $1 AND totp_enabled_at IS NULL`, userID, pendingEnc)
+	if err != nil {
+		return fmt.Errorf("set totp pending: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrExists
+	}
+	return nil
+}
+
+// EnableTotp promotes the pending secret, stamps the enable time, and
+// installs the recovery-code hashes in one transaction. ErrNotFound means
+// there is no pending enrollment to confirm.
+func (s *Store) EnableTotp(ctx context.Context, userID string, recoveryHashes [][]byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin enable totp: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `
+		UPDATE users
+		SET totp_secret_enc = totp_pending_enc, totp_pending_enc = NULL,
+		    totp_enabled_at = now(), totp_last_step = 0
+		WHERE id = $1 AND totp_enabled_at IS NULL AND totp_pending_enc IS NOT NULL`, userID)
+	if err != nil {
+		return fmt.Errorf("enable totp: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	if err := replaceRecoveryCodes(ctx, tx, userID, recoveryHashes); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit enable totp: %w", err)
+	}
+	return nil
+}
+
+// ConsumeTotpStep records a matched time step so the same code cannot be
+// replayed inside its validity window. False means the step was already used.
+func (s *Store) ConsumeTotpStep(ctx context.Context, userID string, step int64) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE users SET totp_last_step = $2
+		WHERE id = $1 AND totp_last_step < $2`, userID, step)
+	if err != nil {
+		return false, fmt.Errorf("consume totp step: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// UseRecoveryCode marks one recovery-code hash used. False means the code
+// is unknown or was already spent.
+func (s *Store) UseRecoveryCode(ctx context.Context, userID string, codeHash []byte) (bool, error) {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE user_recovery_codes SET used_at = now()
+		WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL`, userID, codeHash)
+	if err != nil {
+		return false, fmt.Errorf("use recovery code: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
+}
+
+// ReplaceRecoveryCodes swaps in a fresh set of recovery-code hashes.
+func (s *Store) ReplaceRecoveryCodes(ctx context.Context, userID string, recoveryHashes [][]byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin replace recovery codes: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if err := replaceRecoveryCodes(ctx, tx, userID, recoveryHashes); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit replace recovery codes: %w", err)
+	}
+	return nil
+}
+
+func replaceRecoveryCodes(ctx context.Context, tx pgx.Tx, userID string, hashes [][]byte) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("clear recovery codes: %w", err)
+	}
+	for _, h := range hashes {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO user_recovery_codes (user_id, code_hash) VALUES ($1, $2)`, userID, h); err != nil {
+			return fmt.Errorf("insert recovery code: %w", err)
+		}
+	}
+	return nil
+}
+
+// DisableTotp clears the TOTP secret, any pending enrollment, and every
+// recovery code. The account keeps its password and sessions.
+func (s *Store) DisableTotp(ctx context.Context, userID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin disable totp: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	if _, err := tx.Exec(ctx, `
+		UPDATE users
+		SET totp_secret_enc = NULL, totp_pending_enc = NULL, totp_enabled_at = NULL, totp_last_step = 0
+		WHERE id = $1`, userID); err != nil {
+		return fmt.Errorf("disable totp: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM user_recovery_codes WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("clear recovery codes: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit disable totp: %w", err)
 	}
 	return nil
 }
