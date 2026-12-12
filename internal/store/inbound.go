@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -326,7 +327,13 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int, from, domain string) ([]InboundMessage, string, error) {
+// escapeLike makes q literal inside an ILIKE ... ESCAPE '\' pattern.
+func escapeLike(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(q)
+}
+
+func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int, from, domain, q string) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -343,6 +350,10 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor strin
 	if domain != "" {
 		args = append(args, domain)
 		where += fmt.Sprintf(" AND lower(substring(mail_from from '@([^>\\s]+)')) = lower($%d::text)", len(args))
+	}
+	if q != "" {
+		args = append(args, "%"+escapeLike(q)+"%")
+		where += fmt.Sprintf(" AND (mail_from ILIKE $%d ESCAPE '\\' OR mail_to::text ILIKE $%d ESCAPE '\\' OR coalesce(subject,'') ILIKE $%d ESCAPE '\\' OR coalesce(message_id,'') ILIKE $%d ESCAPE '\\' OR id ILIKE $%d ESCAPE '\\')", len(args), len(args), len(args), len(args), len(args))
 	}
 	if cursor != "" {
 		var exists bool

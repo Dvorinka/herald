@@ -406,6 +406,24 @@ const routes: Route[] = [
     }
     throw new HttpError(404, "not_found", "There is no event with that id in this project.");
   }],
+  ["GET", /^\/v1\/search$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    if (!q) throw new HttpError(400, "invalid_query", "q is required and must not be blank.");
+    const hit = (...xs: (string | null | undefined)[]) => xs.some((x) => (x ?? "").toLowerCase().includes(q));
+    const emails = s.emails
+      .map((e) => settle(s, e))
+      .filter((e) => hit(e.from, e.subject, ...e.to, ...Object.values(e.tags)))
+      .slice(0, 5)
+      .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
+    const inbound = s.inbound
+      .filter((m) => hit(m.from, m.subject, m.message_id, m.id, ...(m.to ?? []), ...(m.recipients ?? [])))
+      .slice(0, 5)
+      .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
+    const suppressions = s.suppressions.filter((x) => hit(x.address, x.domain)).slice(0, 5);
+    const domains = s.domains.filter((d) => d.name.toLowerCase().includes(q)).slice(0, 5);
+    return [200, { emails, inbound, suppressions, domains } satisfies S["SearchResults"]];
+  }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");

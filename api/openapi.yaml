@@ -212,6 +212,44 @@ paths:
               schema: { $ref: "#/components/schemas/Stats" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/search:
+    get:
+      tags: [search]
+      operationId: searchProject
+      summary: Grouped substring search across this project's mail and address book
+      description: >-
+        One case-insensitive substring (`q`, required) matched as plain text
+        (`%` and `_` are literal on the inbound side; the emails side reuses
+        the list `q` semantics) against emails (subject, sender, recipients
+        and tags), inbound messages (subject, sender,
+        recipients, Message-ID and id), suppressions (address and domain)
+        and domains (name). Each group returns at most five newest matches
+        (domains alphabetical), in the same summary shapes as the list
+        reads, so the command palette can render one row per resource. This
+        is the read behind ui.md section 7's Search row; id-prefix jumps
+        (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation
+        because the detail reads already resolve them in one hop.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: q
+          in: query
+          required: true
+          description: Non-empty substring; surrounding whitespace is trimmed.
+          schema: { type: string, minLength: 1, maxLength: 320 }
+      responses:
+        "200":
+          description: OK. Groups are always present, possibly empty.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResults" }
+        "400":
+          description: "The q parameter is missing or blank (invalid_query)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails:
     get:
       tags: [emails]
@@ -1874,6 +1912,27 @@ components:
                 required: [start]
                 properties:
                   start: { type: string, format: date-time }
+
+    SearchResults:
+      type: object
+      required: [emails, inbound, suppressions, domains]
+      properties:
+        emails:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/EmailSummary" }
+        inbound:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/InboundSummary" }
+        suppressions:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Suppression" }
+        domains:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Domain" }
 
     EmailStatus:
       type: string
