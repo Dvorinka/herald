@@ -134,7 +134,7 @@ func TestMXRoundTripStoresByteIdenticalRaw(t *testing.T) {
 		t.Fatalf("quit: %v", err)
 	}
 
-	messages, _, err := st.ListInbound(context.Background(), project.ID, "", "", "", "", "", 10)
+	messages, _, err := st.ListInbound(context.Background(), project.ID, "", "", "", "", "", "", 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +194,7 @@ func TestMXRoutesOneMessageToEachRecipientProject(t *testing.T) {
 		project   store.Project
 		recipient string
 	}{{first, "one@first.example"}, {second, "two@second.example"}} {
-		messages, _, err := st.ListInbound(context.Background(), test.project.ID, "", "", "", "", "", 10)
+		messages, _, err := st.ListInbound(context.Background(), test.project.ID, "", "", "", "", "", "", 10)
 		if err != nil {
 			t.Fatal(err)
 		}
