@@ -22,7 +22,7 @@ func TestInboundReadsCarryStoredSource(t *testing.T) {
 	r := New(d)
 	raw := []byte("From: a@example.com\r\nTo: b@example.com\r\nSubject: hi\r\n\r\nbody\r\n")
 	sha := sha256.Sum256(raw)
-	m, _, err := d.Store.StoreInboundRaw(ctx, projectID, "push", []string{"b@example.com"}, raw, sha[:], sha[:], nil)
+	m, _, err := d.Store.StoreInboundRaw(ctx, projectID, "push", []string{"b@example.com"}, raw, sha[:], sha[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

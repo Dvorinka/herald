@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 
@@ -62,8 +63,17 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 	out["duplicate_of"] = duplicateOf
 	out["processed_at"] = m.ProcessedAt
 	out["sha256"] = hex.EncodeToString(m.SHA256)
+	out["source"] = m.Source
+	out["pusher_api_key_id"] = m.PusherAPIKeyID
+	out["pusher_api_key_name"] = m.PusherAPIKeyName
+	out["pusher_ip"] = m.PusherIP
 	out["auth"] = gin.H{"spf": authSPF, "dkim": authDKIM, "dmarc": authDMARC}
-	out["parts"] = inboundPartsJSON(parts)
+	partList := []gin.H{}
+	for _, p := range parts {
+		partList = append(partList, gin.H{"path": p.Path, "content_type": p.ContentType, "charset": p.Charset,
+			"filename": p.Filename, "size_bytes": p.SizeBytes, "depth": p.Depth, "error": p.Error})
+	}
+	out["parts"] = partList
 	out["text"] = text
 	out["html"] = html
 	out["headers"] = headers
@@ -85,24 +95,6 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 	return out
 }
 
-// inboundPartsJSON renders the MIME tree for the detail read. An empty
-// (non-nil) slice when the raw body is gone: the tree cannot be rebuilt
-// from metadata once the sweeper has nulled the raw bytes.
-func inboundPartsJSON(parts []inbound.Part) []gin.H {
-	out := []gin.H{}
-	for _, p := range parts {
-		var filename, errText any
-		if p.Filename != nil {
-			filename = *p.Filename
-		}
-		if p.Error != nil {
-			errText = *p.Error
-		}
-		out = append(out, gin.H{"path": p.Path, "content_type": p.ContentType, "size_bytes": p.SizeBytes, "depth": p.Depth, "filename": filename, "error": errText})
-	}
-	return out
-}
-
 func parseRecipientsHeader(v string) []string {
 	var out []string
 	for _, part := range strings.Split(v, ",") {
@@ -113,9 +105,40 @@ func parseRecipientsHeader(v string) []string {
 	return out
 }
 
+// acceptInbound is push transport v0.1, authenticated by an inbound-scope
+// API key. Push sources managed over the API (see inbound_sources.go) share
+// the same accept path with their own token; both name their source in the
+// stored message and its events.
+// pusherKeyID is the api_keys row id behind this push, or "" for a
+// dashboard session (whose synthetic key id is not a key row) — session
+// pushes store no API-key identity.
+func pusherKeyID(c *gin.Context) string {
+	if sessionOf(c).ID != "" {
+		return ""
+	}
+	return keyOf(c).ID
+}
+
+// pusherIP is the TCP peer this push arrived from. RemoteAddr is the
+// address herald accepted the connection from; forwarded headers are
+// never trusted for this fact, so behind a proxy it names the proxy.
+func pusherIP(c *gin.Context) string {
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err != nil || net.ParseIP(host) == nil {
+		return ""
+	}
+	return host
+}
+
 // acceptInbound is push transport v0.1. Its important property is invisible:
 // inbound.Accept commits raw before this handler is allowed to answer 202.
 func (h *handlers) acceptInbound(c *gin.Context) {
+	h.acceptInboundRaw(c, keyOf(c).ProjectID, "push")
+}
+
+// acceptInboundRaw's important property is invisible: inbound.Accept
+// commits raw before this handler is allowed to answer 202.
+func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 	var raw []byte
 	var recipients []string
 	ct := c.ContentType()
@@ -165,14 +188,43 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	m, duplicate, err := inbound.Accept(c.Request.Context(), h.store, keyOf(c).ProjectID, "push", recipients, raw)
+	// Receiving disabled for every recipient domain refuses the push before
+	// anything is stored: the pusher keeps the message (pushers retry on
+	// non-2xx) and can deliver it after the operator re-enables receiving.
+	// Any recipient outside a receiving-disabled domain stores normally, as
+	// do unregistered recipient domains (v0.1 behaviour).
+	disabled := map[string]bool{}
+	allDisabled := true
+	for _, rcpt := range recipients {
+		domain := rcpt[strings.LastIndex(rcpt, "@")+1:]
+		off, seen := disabled[domain]
+		if !seen {
+			d, err := h.store.DomainByName(c.Request.Context(), projectID, domain)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				h.log.ErrorContext(c.Request.Context(), "read recipient domain", "error", err)
+				fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
+				return
+			}
+			off = err == nil && !d.Receiving
+			disabled[domain] = off
+		}
+		if !off {
+			allDisabled = false
+			break
+		}
+	}
+	if allDisabled {
+		fail(c, http.StatusForbidden, "domain_receiving_disabled", "Receiving is disabled for every recipient domain. Nothing was stored; retry after the operator re-enables receiving.")
+		return
+	}
+	m, duplicate, err := inbound.AcceptPushed(c.Request.Context(), h.store, projectID, source, recipients, raw, pusherKeyID(c), pusherIP(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be stored; it was not acknowledged.")
 		return
 	}
 	if !duplicate {
-		h.processDSN(c.Request.Context(), raw)
+		h.processDSN(c.Request.Context(), projectID, recipients, raw)
 	}
 	out := gin.H{"id": m.ID, "duplicate": duplicate}
 	if m.DuplicateOf != nil {
@@ -182,25 +234,19 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
-	from := ""
-	if raw, present := c.GetQuery("from"); present {
-		addresses, err := parseAddressList([]string{raw})
-		if err != nil || len(addresses) != 1 {
-			fail(c, http.StatusBadRequest, "invalid_filter", "from must be one valid email address.")
-			return
-		}
-		from = addresses[0]
+	from, ok := queryMailbox(c, "from")
+	if !ok {
+		return
 	}
-	domain := ""
-	if raw, present := c.GetQuery("domain"); present {
-		d, ok := validListDomain(raw)
-		if !ok {
-			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a valid domain name.")
-			return
-		}
-		domain = d
+	to, ok := queryMailbox(c, "to")
+	if !ok {
+		return
 	}
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("cursor"), pageLimit(c), from, domain)
+	domain, ok := queryDomain(c)
+	if !ok {
+		return
+	}
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), from, to, domain, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return
@@ -228,17 +274,36 @@ func (h *handlers) getInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
 	}
-	var parts []inbound.Part
-	text, html := "", ""
-	authSPF, authDKIM, authDMARC := "none", "none", "none"
-	if m.RawPresent {
-		if raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id")); err == nil {
-			parts = inbound.Parts(raw)
-			text, html = inbound.Bodies(raw)
-			authSPF, authDKIM, authDMARC = inbound.AuthResults(raw)
-		}
+	// The MIME tree is derived from the stored raw bytes on every read, so
+	// it can never drift from them. A missing raw body (retention removed
+	// it) yields an empty tree rather than an error.
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrRawExpired) {
+		h.log.ErrorContext(c.Request.Context(), "get inbound raw for parts", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
+		return
 	}
-	c.JSON(http.StatusOK, inboundDetail(m, parts, text, html, authSPF, authDKIM, authDMARC))
+	text, html := inbound.Bodies(raw)
+	authSPF, authDKIM, authDMARC := inbound.AuthResults(raw)
+	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw), text, html, authSPF, authDKIM, authDMARC))
+}
+
+func (h *handlers) getInboundRaw(c *gin.Context) {
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get inbound raw", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
+		return
+	}
+	c.Data(http.StatusOK, "message/rfc822", raw)
 }
 
 // getInboundAttachment serves one attachment part of the stored message,
@@ -268,22 +333,24 @@ func (h *handlers) getInboundAttachment(c *gin.Context) {
 	c.Data(http.StatusOK, part.ContentType, part.Body)
 }
 
-func (h *handlers) getInboundRaw(c *gin.Context) {
-	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
-	if errors.Is(err, store.ErrNotFound) {
-		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
-		return
+// reprocessMessage reparses one stored message from its raw bytes and
+// returns its updated row plus the raw bytes (for DSN replay). Shared by
+// the single and bulk endpoints.
+func (h *handlers) reprocessMessage(ctx context.Context, projectID string, m store.InboundMessage) (store.InboundMessage, []byte, error) {
+	raw, err := h.store.GetInboundRaw(ctx, projectID, m.ID)
+	if err != nil {
+		return store.InboundMessage{}, nil, err
 	}
-	if errors.Is(err, store.ErrRawExpired) {
-		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper.")
-		return
+	if m.Status == "duplicate" || m.DuplicateOf != nil {
+		err = h.store.CompleteDuplicateParse(ctx, m.ID, inbound.Parse(raw))
+	} else {
+		err = h.store.CompleteInboundParse(ctx, m.ID, inbound.Parse(raw))
 	}
 	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "get inbound raw", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
-		return
+		return store.InboundMessage{}, nil, err
 	}
-	c.Data(http.StatusOK, "message/rfc822", raw)
+	updated, err := h.store.GetInbound(ctx, projectID, m.ID)
+	return updated, raw, err
 }
 
 func (h *handlers) reprocessInbound(c *gin.Context) {
@@ -297,19 +364,10 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
 	}
-	raw, err := h.store.GetInboundRaw(c.Request.Context(), projectID, messageID)
+	updated, raw, err := h.reprocessMessage(c.Request.Context(), projectID, m)
 	if errors.Is(err, store.ErrRawExpired) {
 		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper and cannot be reprocessed.")
 		return
-	}
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the raw message. Try again shortly.")
-		return
-	}
-	if m.Status == "duplicate" || m.DuplicateOf != nil {
-		err = h.store.CompleteDuplicateParse(c.Request.Context(), messageID, inbound.Parse(raw))
-	} else {
-		err = h.store.CompleteInboundParse(c.Request.Context(), messageID, inbound.Parse(raw))
 	}
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "reprocess inbound", "error", err)
@@ -317,27 +375,79 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 		return
 	}
 	// Reprocessing is also the replay path for stored DSNs.
-	h.processDSN(c.Request.Context(), raw)
-	m, _ = h.store.GetInbound(c.Request.Context(), projectID, messageID)
-	c.JSON(http.StatusAccepted, inboundSummary(m))
+	h.processDSN(c.Request.Context(), projectID, m.EnvelopeRecipients, raw)
+	c.JSON(http.StatusAccepted, inboundSummary(updated))
 }
 
 // processDSN applies delivery-status reports found in inbound raw through
 // any source. It is best-effort: the raw message is already committed, so a
 // failure is logged and never surfaced to the source — the stored raw stays
 // replayable through POST /v1/inbound/:id/reprocess.
-func (h *handlers) processDSN(ctx context.Context, raw []byte) {
-	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold)
-	if err := svc.ProcessDSN(ctx, raw); err != nil {
+
+func (h *handlers) processDSN(ctx context.Context, projectID string, recipients []string, raw []byte) {
+	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
+	if err := svc.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
 		h.log.WarnContext(ctx, "dsn feedback failed", "error", err)
 	}
 }
 
+const maxBulkReprocess = 100
+
+var inboundStatuses = map[string]bool{"received": true, "parsed": true, "duplicate": true, "routed": true, "failed": true}
+
+type bulkReprocessRequest struct {
+	Status string `json:"status"`
+}
+
+// bulkReprocessInbound reparses the oldest matching messages after a parser
+// fix. Each message completes in its own transaction, so a failure partway
+// leaves the already-reprocessed messages done and reports 503.
+func (h *handlers) bulkReprocessInbound(c *gin.Context) {
+	var req bulkReprocessRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
+		return
+	}
+	status := req.Status
+	if status == "" {
+		status = "failed"
+	}
+	if !inboundStatuses[status] {
+		fail(c, http.StatusBadRequest, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.")
+		return
+	}
+	projectID := keyOf(c).ProjectID
+	msgs, matched, err := h.store.ListInboundForReprocess(c.Request.Context(), projectID, status, maxBulkReprocess)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "list inbound for reprocess", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list matching inbound mail. Try again shortly.")
+		return
+	}
+	results := []gin.H{}
+	for _, m := range msgs {
+		updated, raw, err := h.reprocessMessage(c.Request.Context(), projectID, m)
+		if errors.Is(err, store.ErrRawExpired) {
+			// Swept raw bytes cannot be reparsed; the store query excludes
+			// them, so this is only a race guard.
+			continue
+		}
+		if err != nil {
+			h.log.ErrorContext(c.Request.Context(), "bulk reprocess inbound", "error", err, "inbound_id", m.ID)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not reprocess every matching message. Messages already reprocessed stay reprocessed; try again.")
+			return
+		}
+		h.processDSN(c.Request.Context(), projectID, m.EnvelopeRecipients, raw)
+		results = append(results, inboundSummary(updated))
+	}
+	c.JSON(http.StatusAccepted, gin.H{"matched": matched, "reprocessed": len(results), "results": results})
+}
+
 func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/inbound", need(apikey.Inbound), h.acceptInbound)
+	v1.POST("/inbound", need(apikey.Inbound), needLiveKey(), h.acceptInbound)
 	v1.GET("/inbound", need(apikey.Read), h.listInbound)
 	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
 	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)
 	v1.GET("/inbound/:id/attachments/:part", need(apikey.Read), h.getInboundAttachment)
+	v1.POST("/inbound/reprocess", need(apikey.Admin), h.bulkReprocessInbound)
 	v1.POST("/inbound/:id/reprocess", need(apikey.Admin), h.reprocessInbound)
 }
