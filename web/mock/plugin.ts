@@ -1836,7 +1836,7 @@ const routes: Route[] = [
       if (!Array.isArray(rawChain) || rawChain.length > 5 || rawChain.some((v) => typeof v !== "string" || v.trim() === "")) {
         throw new HttpError(400, "invalid_provider_chain", "provider_chain must be an array of at most five provider ids in this project.");
       }
-      chain = [...new Set((rawChain as string[]).map((v) => v.trim()))];
+      chain = [...new Set(rawChain.filter((v): v is string => typeof v === "string").map((v) => v.trim()))];
       for (const id of chain) {
         if (!s.providers.some((p) => p.id === id)) throw new HttpError(400, "invalid_provider_chain", "provider_chain must list providers in this project.");
       }
@@ -1887,7 +1887,7 @@ const routes: Route[] = [
         if (!Array.isArray(rawChain) || rawChain.length > 5 || rawChain.some((v: unknown) => typeof v !== "string" || v.trim() === "")) {
           throw new HttpError(400, "invalid_provider_chain", "provider_chain must be an array of at most five provider ids in this project.");
         }
-        chain = [...new Set((rawChain as string[]).map((v) => v.trim()))];
+        chain = [...new Set(rawChain.filter((v): v is string => typeof v === "string").map((v) => v.trim()))];
         for (const id of chain) {
           if (!s.providers.some((p) => p.id === id)) throw new HttpError(400, "invalid_provider_chain", "provider_chain must list providers in this project.");
         }
