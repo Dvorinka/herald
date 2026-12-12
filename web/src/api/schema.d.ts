@@ -572,6 +572,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One event by id
+         * @description The event row itself, for deep links (the dashboard Event log inspector opens by id). An event id unknown to this project answers `404 not_found`.
+         */
+        get: operations["getEvent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound-sources": {
         parameters: {
             query?: never;
@@ -678,23 +698,6 @@ export interface paths {
          * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
          */
         post: operations["pushToInboundSource"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/v1/events/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** One event by id, for deep links to a row older than the loaded list page */
-        get: operations["getEvent"];
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5236,6 +5239,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listInboundSources: {
         parameters: {
             query?: never;
@@ -5447,32 +5476,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AcceptInboundResponse"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getEvent: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Event"];
                 };
             };
             default: components["responses"]["Error"];

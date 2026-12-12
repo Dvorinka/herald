@@ -207,7 +207,7 @@ export function AppShell() {
           <SheetContent side="left" className="w-[280px] p-0" showCloseButton={false}>
             <SheetTitle className="sr-only">Navigation</SheetTitle>
             <div className="sheet-nav h-full">
-              <Sidebar onNavigate={() => setMenu(false)} />
+              {menu && <Sidebar onNavigate={() => setMenu(false)} />}
             </div>
           </SheetContent>
         </Sheet>
