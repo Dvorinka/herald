@@ -3326,10 +3326,13 @@ paths:
         Resend's `POST /domains`. Requires the `admin` scope. `name` and
         `region` are honored (`region` is stored for setup instructions; the
         instance's configured provider region still governs sending, and it
-        is ignored on SMTP instances). Options herald does not implement —
-        open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`,
-        and `capabilities.receiving` — are accepted only at their Resend
-        defaults; any other value is `422 unsupported_option`.
+        is ignored on SMTP instances). `capabilities.sending` and
+        `capabilities.receiving` are honored onto herald's stored domain
+        switches (omitted fields default to `enabled`; both `disabled` is
+        `400 invalid_request`). Options herald does not implement —
+        open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`
+        — are accepted only at their Resend defaults; any other value is
+        `422 unsupported_option`.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -3354,7 +3357,8 @@ paths:
       description: >-
         Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The
         `records` array merges herald's local DNS view with provider-managed
-        instructions; `capabilities.receiving` is always `disabled` in v0.2.
+        instructions; `capabilities` reflects the domain's stored
+        sending/receiving switches.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -3763,7 +3767,11 @@ paths:
         domain's own selection and before the instance env provider), and
         explicit `null` clears it back to the instance provider. An id
         that names no provider in this project is `400 invalid_provider_id`.
-        At least one of `name` or `default_provider_id` must be present.
+        It also sets the hosted-page branding (v0.3): `brand_color` is a
+        `#rrggbb` accent color and `brand_name` the sender display name
+        shown on the preference center and unsubscribe pages; explicit
+        `null` clears either one. At least one of `name`,
+        `default_provider_id`, `brand_color` or `brand_name` must be present.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/ProjectSlug"
@@ -4172,6 +4180,8 @@ components:
         name: { type: string }
         role: { type: string, enum: [owner, admin, developer, viewer] }
         domains: { type: integer, minimum: 0 }
+        brand_color: { type: [string, "null"], pattern: "^#[0-9a-fA-F]{6}$", description: "Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling" }
+        brand_name: { type: [string, "null"], maxLength: 120, description: Sender display name shown on the project's hosted pages in place of the generic sender wording, or null for the default wording }
         created_at: { type: string, format: date-time, description: When the project was created. }
         joined_at: { type: string, format: date-time, description: When this membership was granted, the stored project_memberships.created_at. }
 
@@ -5254,6 +5264,8 @@ components:
         slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
         name: { type: string }
         default_provider_id: { type: [string, "null"], description: The project's default provider row, or null when sends fall back to the instance provider }
+        brand_color: { type: [string, "null"], pattern: "^#[0-9a-fA-F]{6}$", description: "Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling" }
+        brand_name: { type: [string, "null"], maxLength: 120, description: Sender display name shown on the project's hosted pages in place of the generic sender wording, or null for the default wording }
         created_at: { type: string, format: date-time }
 
     ProjectList:
@@ -5287,6 +5299,21 @@ components:
         default_provider_id:
           type: [string, "null"]
           description: Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged.
+        brand_color:
+          type: [string, "null"]
+          pattern: "^#[0-9a-fA-F]{6}$"
+          description: >-
+            Accent color (`#rrggbb`) for the hosted preference center and
+            unsubscribe pages, or null to clear it back to the default
+            styling. Omit to leave unchanged. A value that is not a
+            six-digit hex color is `400 invalid_request`.
+        brand_name:
+          type: [string, "null"]
+          maxLength: 120
+          description: >-
+            Sender display name shown on the hosted pages in place of the
+            generic sender wording, or null to clear it. An empty string
+            also clears it. Omit to leave unchanged.
 
     EventType:
       type: string
@@ -5372,6 +5399,10 @@ components:
       type: string
       enum: [pass, fail, softfail, none]
 
+    Verdict:
+      type: string
+      enum: [pass, fail, none]
+
     InboundSummary:
       type: object
       required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at, source]
@@ -5418,7 +5449,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present, text, html]
+          required: [message_id, in_reply_to, sha256, auth, verdicts, parts, headers, raw_retention_days, raw_present, text, html]
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
@@ -5467,6 +5498,19 @@ components:
                 spf: { $ref: "#/components/schemas/AuthResult" }
                 dkim: { $ref: "#/components/schemas/AuthResult" }
                 dmarc: { $ref: "#/components/schemas/AuthResult" }
+            verdicts:
+              type: object
+              description: >-
+                Spam/virus verdicts surfaced from the delivering source's own
+                headers (SES `X-SES-Spam-Verdict`/`X-SES-Virus-Verdict`, else
+                `X-Spam-Status`), derived at read time from the stored raw
+                message. `none` when the source sent no verdict header or the
+                raw body was swept. Herald does not scan mail itself; these
+                are the source's verdicts, passed through.
+              required: [spam, virus]
+              properties:
+                spam: { $ref: "#/components/schemas/Verdict" }
+                virus: { $ref: "#/components/schemas/Verdict" }
             parts: { type: array, items: { $ref: "#/components/schemas/MimePart" } }
             text:
               type: string
@@ -6074,7 +6118,7 @@ components:
         receiving:
           type: string
           enum: [enabled, disabled]
-          description: Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+          description: Mirrors the domain's stored receiving switch.
 
     ResendDomain:
       type: object

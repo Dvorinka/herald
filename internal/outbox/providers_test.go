@@ -149,7 +149,7 @@ func TestProjectDefaultProviderDeliversWhenDomainSelectsNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateProject(ctx, "acme", "Acme", &row.ID); err != nil {
+	if _, err := st.UpdateProject(ctx, "acme", "Acme", &row.ID, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	// The sending domain exists but selects no provider of its own.
