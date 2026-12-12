@@ -381,6 +381,8 @@ canvas.dither { display: block; color: var(--fg); }
   .audit-log td[data-label="Detail"], .audit-log td[data-label="Actor"] { grid-column: 1 / -1; }
   .audit-log td[data-label="Event"], .audit-log td[data-label="Subject"], .audit-log td[data-label="Detail"] { white-space: normal; overflow: visible; }
   .ev { grid-template-columns: 24px minmax(0, 1fr); }
+  .table-stack tr.member-row, .table-stack tr.invite-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .table-stack tr.member-row td[data-label=""], .table-stack tr.invite-row td[data-label=""] { grid-column: 1 / -1; }
   .ev .when { grid-column: 2; text-align: left; order: -1; }
   .filterbar .search { flex-basis: 100%; max-width: none; }
   .facets { flex-wrap: nowrap; overflow-x: auto; margin-right: calc(-1 * var(--gutter)); padding-right: var(--gutter); scrollbar-width: none; }
