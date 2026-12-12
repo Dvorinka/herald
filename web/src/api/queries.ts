@@ -558,6 +558,14 @@ export function useRotateInboundSourceToken() {
   });
 }
 
+export function useTestProviderConnection() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/providers/{id}/test-connection", { params: { header: scoped(p), path: { id } } })),
+  });
+}
+
 export function useUpdateDomainProvider() {
   const p = useProject();
   const qc = useQueryClient();
@@ -690,6 +698,53 @@ export function useDeleteDomain() {
       qc.removeQueries({ queryKey: [p, "domain-records", id] });
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
     },
+  });
+}
+
+export function useSuppressions(filter: { type?: Schemas["SuppressionType"] | undefined; q?: string | undefined } = {}) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "suppressions", filter.type ?? "", filter.q?.trim() ?? ""],
+    // SAFETY: never sends format=csv, so the response is always the JSON list
+    // shape (same cast as useSuppressionMatches).
+    queryFn: () =>
+      unwrap(
+        api.GET("/v1/suppressions", {
+          params: { header: scoped(p), query: { type: filter.type, q: filter.q?.trim() || undefined } },
+        }),
+      ) as Promise<{ data: Schemas["Suppression"][] }>,
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
+export function useCreateSuppression() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateSuppressionRequest"]) =>
+      unwrap(api.POST("/v1/suppressions", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
+  });
+}
+
+export function useDeleteSuppression() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/suppressions/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
+  });
+}
+
+export function useImportSuppressions() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (entries: Schemas["CreateSuppressionRequest"][]) =>
+      unwrap(api.POST("/v1/suppressions/import", { params: { header: scoped(p) }, body: { entries } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
   });
 }
 

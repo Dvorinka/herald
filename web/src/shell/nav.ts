@@ -1,4 +1,4 @@
-import { FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
+import { Ban, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -28,6 +28,8 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
       { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "v" },
+      // G S in ui.md section 1.1 is Settings on main's nav; suppressions takes G U.
+      { key: "suppressions", label: "Suppressions", path: "suppressions", icon: Ban, hotkey: "u" },
     ],
   },
   {
