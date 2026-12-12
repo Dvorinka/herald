@@ -630,7 +630,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
   quotes or newlines are quoted, and a missing notes value is an empty
   field. Any other `format` value is `400 invalid_request`. The CSV needs
   the same `read` scope as the JSON list — it is the same data.
-- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason, case-insensitively, and combines with `type`; over 200 characters is `400 invalid_filter`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,

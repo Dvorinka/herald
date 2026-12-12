@@ -1083,6 +1083,48 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
   };
 }
 
+// ---------- Suppressions ----------
+function seedSuppressions(store: ProjectStore) {
+  store.suppressions.push(
+    {
+      id: "sup_2xK9fQ7mRw4k",
+      type: "bounce",
+      address: "jordan.lee@example.com",
+      domain: null,
+      reason: "550 5.1.1: the receiving server says the mailbox does not exist",
+      notes: "Created after the recipient permanently rejected invoice INV-2026-0142.",
+      created_at: iso(T0 - 2 * HOUR - 5 * MIN),
+    },
+    {
+      id: newId("sup_"),
+      type: "complaint",
+      address: "casey.nguyen@example.net",
+      domain: null,
+      reason: "The recipient marked invoice mail as spam",
+      notes: null,
+      created_at: iso(T0 - 6 * DAY),
+    },
+    {
+      id: newId("sup_"),
+      type: "manual",
+      address: null,
+      domain: "inactive.example",
+      reason: "Legacy customer domain no longer receives mail",
+      notes: "Imported from the old provider before cutover.",
+      created_at: iso(T0 - 18 * DAY),
+    },
+    {
+      id: newId("sup_"),
+      type: "manual",
+      address: "postmaster@example.com",
+      domain: null,
+      reason: "Role address was imported by mistake",
+      notes: null,
+      created_at: iso(T0 - 24 * DAY),
+    },
+  );
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -1093,10 +1135,7 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
-  s.suppressions.push(
-    { id: "sup_9Kx2mQ7wR4tA", type: "bounce", address: "jordan.lee@example.com", domain: null, reason: "Hard bounce from provider", notes: null, created_at: iso(T0 - 2 * HOUR) },
-    { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
-  );
+  seedSuppressions(s);
   seedWebhooks(s);
   s.rateLimits = { slug: s.project.slug, key_per_minute: 120, project_per_minute: null };
   s.apiKeys.push(

@@ -881,9 +881,9 @@ client.
 | Webhook endpoint detail and edit | `GET/PATCH /v1/webhook-endpoints/:id` | Webhooks |
 | Rotate secret | `POST /v1/webhook-endpoints/:id/rotate-secret` | Webhooks |
 | DNS check results | `GET /v1/domains/:id/records` returning `found` values and per-record state | Domains, onboarding |
-| Domain edit | `PATCH /v1/domains/:id` (delete shipped in v0.2 as `DELETE /v1/domains/:id`) | Domains |
-| Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` | Suppressions |
-| Grouped/filtered stats | `group_by=&domain=&tag=` on `GET /v1/stats` (the basic range endpoint exists) | Overview, analytics |
+| Domain edit and delete | `PATCH/DELETE /v1/domains/:id` | Domains |
+| Suppression search and import | `GET /v1/suppressions?q=`, `POST /v1/suppressions/import` (both shipped; the dashboard converts CSV rows to import entries) | Suppressions |
+| Stats | `GET /v1/stats?range=&group_by=&domain=&tag=` (aggregated from events) | Overview, analytics |
 | Search | `GET /v1/search?q=` across resources, with id-prefix detection | Palette |
 | Instance health | `GET /v1/instance/health` exists (workers, queue depth, oldest job, version) | Sidebar footer, overview |
 | Session and projects | `GET /v1/me`, `GET/POST /v1/projects`; members and invites shipped in v0.2 as `GET/PATCH/DELETE /v1/members`, `GET/POST/DELETE /v1/invites`, `POST /v1/invites/accept` | Shell, switcher, settings |

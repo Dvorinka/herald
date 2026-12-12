@@ -303,6 +303,59 @@ test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
   await expect(page.getByText("Endpoint created")).toBeVisible();
 });
 
+test("add and remove a suppression", async ({ page }) => {
+  const address = `flow-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/suppressions`);
+  await expect(page.getByTestId("suppressions-table")).toBeVisible();
+  await page.getByTestId("open-add-suppression").click();
+  await page.getByTestId("suppression-target").fill(address);
+  await page.getByTestId("suppression-reason").fill("Playwright imported bounce");
+  await page.getByTestId("create-suppression-submit").click();
+  const row = page.getByTestId("suppression-row").filter({ hasText: address });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.getByTestId("confirm-remove-suppression").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("import CSV previews add, skip and reject, then imports the new rows", async ({ page }) => {
+  const fresh = `imp-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("open-import-suppression").click();
+  await page.getByTestId("import-csv").fill(
+    ["address,type,reason", "jordan.lee@example.com,bounce,already suppressed", `${fresh},manual,imported bounce`, "not-an-address,manual,broken row"].join("\n"),
+  );
+  await expect(page.getByTestId("import-preview")).toContainText("1 to add");
+  await expect(page.getByTestId("import-preview")).toContainText("1 already suppressed");
+  await expect(page.getByTestId("import-preview")).toContainText("1 to reject");
+  await page.getByTestId("import-submit").click();
+  await expect(page.getByTestId("import-result")).toContainText("Imported 1 new suppression");
+  await page.getByTestId("close-import").click();
+  await expect(page.getByTestId("suppression-row").filter({ hasText: fresh })).toBeVisible();
+});
+
+test("suppression search and type facets filter the list", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("suppression-search").fill("casey");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/q=casey/);
+  await expect(page.getByTestId("suppression-row")).toHaveCount(1);
+  await expect(page.getByText("casey.nguyen@example.net")).toBeVisible();
+  await expect(page.getByText("jordan.lee@example.com")).toHaveCount(0);
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("filter-complaint").click();
+  await expect(page).toHaveURL(/type=complaint/);
+  await expect(page.getByTestId("suppression-row")).toHaveCount(1);
+});
+
+test("a bounced email notice links to its suppression", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await page.getByTestId("view-suppression").click();
+  await expect(page).toHaveURL(/suppressions\?q=jordan\.lee%40example\.com/);
+  await expect(page.getByTestId("suppression-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();
