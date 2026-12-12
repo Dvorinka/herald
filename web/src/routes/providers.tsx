@@ -61,6 +61,7 @@ export function routingSummary(p: Provider): string {
   if (p.type === "ses") return p.region ?? "SES";
   if (p.type === "postmark") return p.host ? `Postmark API (${p.host})` : "Postmark API";
   if (p.type === "mailgun") return p.host ? `Mailgun API (${p.host})` : "Mailgun API";
+  if (p.type === "direct") return p.helo ? `Direct to MX (HELO ${p.helo})` : "Direct to MX";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -94,6 +95,13 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
   }
+  if (f.type === "direct") {
+    // SAFETY: port/security are required by the generated type but ignored for direct by the API.
+    return {
+      name, type: "direct", port: 25, security: "starttls",
+      ...(f.helo.trim() !== "" ? { helo: f.helo.trim() } : {}),
+    };
+  }
   return {
     name, type: "smtp", host: f.host.trim(), port: portOf(f.port) ?? 587, security: f.security,
     ...(f.username !== "" ? { username: f.username } : {}),
@@ -121,6 +129,8 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.signingKey !== "") out.signing_key = f.signingKey;
     if (f.domain.trim() !== "") out.domain = f.domain.trim();
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "direct") {
+    if (f.helo.trim() !== "" && f.helo.trim() !== (p.helo ?? "")) out.helo = f.helo.trim();
   } else {
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
     const port = portOf(f.port);
@@ -285,7 +295,9 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
       ? form.serverToken.trim() !== ""
       : form.type === "mailgun"
         ? form.apiKey.trim() !== ""
-        : form.host.trim() !== "" && portOf(form.port) !== undefined));
+        : form.type === "direct"
+          ? true
+          : form.host.trim() !== "" && portOf(form.port) !== undefined));
 
   const credHelp = editing ? "Leave blank to keep the stored credentials." : undefined;
 
@@ -307,7 +319,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "direct", label: "Direct" }]} />
             </div>
           )}
           {form.type === "ses" ? (
@@ -353,6 +365,15 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
               </Field>
               <Field id="provider-signing-key" label="Webhook signing key (optional)" help={editing ? credHelp : "When set, Mailgun event webhooks must carry a valid signature."}>
                 <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
+              </Field>
+            </>
+          ) : form.type === "direct" ? (
+            <>
+              <p className="text-sm text-fg-muted">
+                No credentials: herald resolves each recipient domain&apos;s MX and delivers over port 25 itself, signing with the sending domain&apos;s herald DKIM key. Run <code>herald doctor direct</code> first — it checks outbound port 25, reverse DNS, HELO, SPF, DKIM and blocklists.
+              </p>
+              <Field id="provider-helo" label="HELO name (optional)" help="Blank uses the instance HERALD_DIRECT_HELO. The name should forward-resolve to this host.">
+                <Input id="provider-helo" maxLength={255} value={form.helo} onChange={(e) => set({ helo: e.target.value })} placeholder="mail.example.com" data-testid="provider-helo" />
               </Field>
             </>
           ) : (

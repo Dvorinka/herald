@@ -1611,7 +1611,7 @@ export interface paths {
         put?: never;
         /**
          * Configure an outbound provider with encrypted credentials
-         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. For `direct`, no fields are required and no credentials exist: herald resolves each recipient domain's MX and delivers over port 25 itself, signing with the sending domain's herald DKIM key; `helo` (optional) is the EHLO name presented to recipient servers. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
          */
         post: operations["createProvider"];
         delete?: never;
@@ -3934,7 +3934,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "direct";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -3959,7 +3959,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "direct";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -4037,7 +4037,7 @@ export interface components {
              * @enum {string}
              */
             security: "starttls" | "tls" | "none";
-            /** @description SMTP only. */
+            /** @description SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO. */
             helo?: string;
         };
         UpdateProviderRequest: {
