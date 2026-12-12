@@ -3301,6 +3301,17 @@ components:
                 Display name of that API key, resolved at read time. Keys
                 are revoked, never deleted, so the name stays available
                 after revocation. Null whenever api_key_id is null.
+            body_retention_days:
+              type: integer
+              description: >-
+                This project's outbound body-retention window in days at
+                read time (see `GET /v1/settings/retention`). `0` means the
+                sweeper may null bodies of any age.
+            body_present:
+              type: boolean
+              description: >-
+                False once the retention sweeper has nulled html and text;
+                metadata, recipients and events are kept.
 
     EmailRecipient:
       type: object
@@ -3864,7 +3875,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, in_reply_to, sha256, auth, parts, headers]
+          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present]
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
@@ -3904,6 +3915,18 @@ components:
             parts: { type: array, items: { $ref: "#/components/schemas/MimePart" } }
             headers: { type: array, items: { $ref: "#/components/schemas/Header" } }
             route: { type: [string, "null"], description: The route that took the message, if any }
+            raw_retention_days:
+              type: integer
+              description: >-
+                This project's raw inbound retention window in days at read
+                time (see `GET /v1/settings/retention`). `0` means the
+                sweeper may null raw bodies of any age.
+            raw_present:
+              type: boolean
+              description: >-
+                False once the retention sweeper has nulled the raw MIME;
+                metadata and events are kept, and the raw and reprocess
+                endpoints answer `410 raw_expired`.
             error:
               type: [object, "null"]
               required: [code, message]

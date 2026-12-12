@@ -888,15 +888,6 @@ client.
 | Instance health | `GET /v1/instance/health` exists (workers, queue depth, oldest job, version) | Sidebar footer, overview |
 | Session and projects | `GET /v1/me`, `GET/POST /v1/projects`; members and invites shipped in v0.2 as `GET/PATCH/DELETE /v1/members`, `GET/POST/DELETE /v1/invites`, `POST /v1/invites/accept` | Shell, switcher, settings |
 
-Two inconsistencies in api.md worth fixing at the same time:
-
-- The status enum lists `queued → sent → delivered | bounced | complained |
-  failed`, while ROADMAP §4.2 also has `scheduled`, `sending`, `delayed` and
-  `suppressed`. The UI is designed for the ROADMAP set.
-- The webhooks section says the secret verifies `Herald-Signature`, while the
-  signature paragraph below it (and ROADMAP §4.6) uses the Standard Webhooks
-  `webhook-signature` header. The UI shows the Standard Webhooks headers.
-
 ---
 
 ## 8. Prototype and renders

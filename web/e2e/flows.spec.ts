@@ -796,6 +796,23 @@ test("email detail shows the Sending step, a late-event note, all fields and the
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src https:/);
 });
 
+test("detail asides show retention windows, and a swept body says so in the preview", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.locator("aside")).toContainText("Body retention");
+  await expect(page.locator("aside")).toContainText("30 days");
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.locator("aside")).toContainText("Raw retention");
+  await expect(page.locator("aside")).toContainText("90 days");
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3d`);
+  await expect(page.locator("aside")).toContainText("Removed");
+  await page.getByTestId("tab-raw").click();
+  await expect(page.getByText(/removed by the retention sweeper/)).toBeVisible();
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4m`);
+  await expect(page.locator("aside")).toContainText("Removed");
+  await page.getByTestId("tab-preview").click();
+  await expect(page.getByTestId("body-expired-notice")).toContainText("Content removed after 30 days by the retention policy. Metadata and events are kept.");
+});
+
 test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
   await page.goto(`${P}/inbound`);
   await expect(page.getByTestId("inbound-live")).toHaveText("Live");
