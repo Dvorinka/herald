@@ -822,6 +822,32 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}:
+    patch:
+      tags: [domains]
+      operationId: updateDomain
+      summary: Edit a domain's sending and receiving switches
+      x-herald-since: v0.2
+      description: >-
+        Sets `sending` and/or `receiving` on the domain; omitted fields keep
+        their stored values. The name, provider, region and DKIM material
+        are not editable. A domain that would end up doing neither is
+        refused with `400 invalid_domain_switches`; a body setting neither
+        field is `400 invalid_request`.
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateDomainRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Domain" }
+        default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [domains]
       operationId: deleteDomain
@@ -2658,6 +2684,13 @@ components:
           type: string
           maxLength: 64
           description: The provider region, when the provider has one (for SES, the AWS region).
+
+    UpdateDomainRequest:
+      type: object
+      properties:
+        sending: { type: boolean }
+        receiving: { type: boolean }
+      description: At least one of `sending` or `receiving` must be set, and the merged result must not switch both off.
 
     DnsRecord:
       type: object

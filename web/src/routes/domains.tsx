@@ -4,7 +4,7 @@ import { Navigate, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainRecords, useDomains } from "@/api/queries";
+import { useDeleteDomain, useDomainRecords, useDomains, useUpdateDomain } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
@@ -77,6 +77,39 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
           <DnsActions id={d.id} records={records} checkedAt={d.checked_at} every={done ? null : 60_000} />
         </div>
       </div>
+    </section>
+  );
+}
+
+/** Sending/receiving switches (ui.md section 7 domain edit). A domain doing neither is refused by the API. */
+function DomainSwitches({ d }: { d: Domain }) {
+  const upd = useUpdateDomain();
+  const [error, setError] = useState<string | null>(null);
+  const toggle = async (body: Schemas["UpdateDomainRequest"]) => {
+    setError(null);
+    try {
+      await upd.mutateAsync({ id: d.id, body });
+      toast.success("Domain updated", { description: d.name });
+    } catch (err) {
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+    }
+  };
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>Role</h2>
+      </div>
+      <label className="subtle text-sm">
+        <input type="checkbox" checked={d.sending} disabled={upd.isPending} onChange={() => void toggle({ sending: !d.sending })} data-testid="domain-sending" /> Sending
+      </label>
+      <label className="subtle text-sm">
+        <input type="checkbox" checked={d.receiving} disabled={upd.isPending} onChange={() => void toggle({ receiving: !d.receiving })} data-testid="domain-receiving" /> Receiving
+      </label>
+      {error && (
+        <p className="text-sm text-gules-text" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }
@@ -229,6 +262,7 @@ export default function Domains() {
                 </div>
                 <DnsRecords records={records.data.records} />
               </section>
+              <DomainSwitches d={d} />
               <DeleteDomain d={d} />
             </>
           )}

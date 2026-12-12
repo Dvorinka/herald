@@ -133,6 +133,22 @@ func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string) er
 	return nil
 }
 
+// UpdateDomainSwitches sets the sending/receiving switches on a domain row
+// and returns it. The name, provider and DKIM material are not editable.
+func (s *Store) UpdateDomainSwitches(ctx context.Context, projectID, domainID string, sending, receiving bool) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `
+		UPDATE domains SET sending = $3, receiving = $4
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+domainColumns, projectID, domainID, sending, receiving))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("update domain switches: %w", err)
+	}
+	return d, nil
+}
+
 func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {

@@ -239,6 +239,19 @@ export function useVerifyDomain() {
   });
 }
 
+export function useUpdateDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateDomainRequest"] }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: (_data, { id }) => {
+      qc.removeQueries({ queryKey: [p, "domain-records", id] });
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+    },
+  });
+}
+
 export function useDeleteDomain() {
   const p = useProject();
   const qc = useQueryClient();
