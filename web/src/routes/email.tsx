@@ -4,11 +4,11 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCancelEmail, useEmail, useEvents, useSendEmail } from "@/api/queries";
+import { useCancelEmail, useEmail, useEvents, useLiveDetail, useSendEmail } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Pennant } from "@/components/brand/marks";
-import { CurlButton, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -43,6 +43,8 @@ export function emailJourney(e: Email, events: Ev[]): JourneyStep[] {
       return [accepted, end("sup", "Suppressed", "suppressed", "argent", "not sent"), pend("sent", "Sent"), pend("del", "Delivered")];
     case "canceled":
       return [accepted, end("can", "Canceled", "canceled", "argent"), pend("sent", "Sent"), pend("del", "Delivered")];
+    case "test":
+      return [accepted, end("tst", "Test mode", "test", "azure", "never handed to a provider"), pend("sent", "Sent"), pend("del", "Delivered")];
     case "failed":
       return [accepted, checked, sending, end("fail", "Failed", "failed", "gules", time("email.failed")), pend("del", "Delivered")];
     case "delayed":
@@ -117,10 +119,17 @@ function Diagnosis({ e, events, project }: { e: Email; events: Ev[]; project: st
       </Notice>
     );
   }
+  if (e.status === "test") {
+    return (
+      <Notice tincture="azure" status="test" title="herald did not send this">
+        This email was accepted with a test-mode key. herald recorded it here in the sandbox and never handed it to a provider.
+      </Notice>
+    );
+  }
   return null;
 }
 
-function Preview({ e }: { e: Email }) {
+export function Preview({ e }: { e: Email }) {
   const [part, setPart] = useState<"html" | "text">(e.html ? "html" : "text");
   const [width, setWidth] = useState<"desktop" | "mobile">("desktop");
   const [remote, setRemote] = useState(false);
@@ -271,6 +280,7 @@ export default function EmailDetail() {
   const project = useProject();
   const email = useEmail(id);
   const events = useEvents(id);
+  const streamState = useLiveDetail(id, "email");
   const play = useFirstTime(`journey-${id}`);
   const [tab, setTab] = useState<"timeline" | "preview" | "headers" | "recipients" | "json">("timeline");
   const [allFields, setAllFields] = useState(false);
@@ -286,6 +296,7 @@ export default function EmailDetail() {
           <>
             <span className={`pill t-${s.tincture}`}><Mark status={e.status} label="" />{s.label}</span>
             <span className="subtle text-sm">{e.last_event_at ? formatRelative(e.last_event_at) : formatRelative(e.created_at)}</span>
+            <LiveIndicator state={streamState} testId="email-live" />
           </>
         }
         title={e.subject}
@@ -348,6 +359,7 @@ export default function EmailDetail() {
             {e.provider && (<><dt>Provider</dt><dd>{e.provider.toUpperCase()}</dd></>)}
             {e.api_key_id && (<><dt>API key</dt><dd>{e.api_key_name ? <span className="trunc">{e.api_key_name}</span> : <span className="mono trunc">{e.api_key_id}</span>}<CopyButton value={e.api_key_id} label="Copy API key id" /></dd></>)}
             {e.provider_message_id && (<><dt>Provider id</dt><dd><span className="mono trunc">{e.provider_message_id}</span><CopyButton value={e.provider_message_id} label="Copy provider id" /></dd></>)}
+            {e.last_error && (<><dt>Last error</dt><dd><span className="block trunc" title={e.last_error}>{e.last_error}</span></dd></>)}
             {e.reply_to && (<><dt>Reply to</dt><dd className="trunc">{e.reply_to}</dd></>)}
             {Object.keys(e.tags).length > 0 && (
               <>
@@ -357,6 +369,10 @@ export default function EmailDetail() {
             )}
             {allFields && (
               <>
+                <dt>Updated</dt>
+                <dd className="tabular">{e.updated_at ? formatDateTime(e.updated_at) : "—"}</dd>
+                <dt>Next attempt</dt>
+                <dd className="tabular">{e.next_attempt_at ? formatDateTime(e.next_attempt_at) : "—"}</dd>
                 <dt>Attempts</dt>
                 <dd className="tabular">{e.attempts ?? 0}</dd>
                 <dt>Size</dt>
@@ -381,6 +397,15 @@ export default function EmailDetail() {
                     ? "None"
                     : `${(e.attachments ?? []).length} ${(e.attachments ?? []).length === 1 ? "file" : "files"}: ${(e.attachments ?? []).map((a) => a.filename).join(", ")}`}
                 </dd>
+                {e.bounce && (
+                  <>
+                    <dt>Bounce</dt>
+                    <dd>
+                      <span className="block trunc">{e.bounce.type}{e.bounce.smtp_code ? ` · ${e.bounce.smtp_code}` : ""}{e.bounce.suppressed ? " · suppressed" : ""}</span>
+                      {e.bounce.diagnostic && <span className="subtle block trunc">{e.bounce.diagnostic}</span>}
+                    </dd>
+                  </>
+                )}
               </>
             )}
           </dl>

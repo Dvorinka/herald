@@ -204,6 +204,24 @@ func TestListEventsIsProjectScopedAndOrdered(t *testing.T) {
 	if len(all.Data) != 2 || all.Data[0].Subject != secondID || all.Data[1].Subject != firstID {
 		t.Fatalf("project events %+v, want newest send first", all.Data)
 	}
+
+	prefix := getEvents("/v1/events?type=email.*&limit=10", key)
+	if len(prefix.Data) != 2 {
+		t.Fatalf("type=email.* events %+v, want both queued events", prefix.Data)
+	}
+	for _, e := range prefix.Data {
+		if !strings.HasPrefix(e.Type, "email.") {
+			t.Fatalf("type=email.* leaked %q", e.Type)
+		}
+	}
+	exact := getEvents("/v1/events?type=email.queued&limit=10", key)
+	if len(exact.Data) != 2 {
+		t.Fatalf("type=email.queued events %+v, want both sends", exact.Data)
+	}
+	none := getEvents("/v1/events?type=inbound.*&limit=10", key)
+	if len(none.Data) != 0 {
+		t.Fatalf("type=inbound.* events %+v, want none in this project yet", none.Data)
+	}
 }
 
 func TestInboundRawRoundTripAndDuplicate(t *testing.T) {
@@ -376,7 +394,7 @@ func TestInboundParseFailureEventContract(t *testing.T) {
 		}
 	}
 
-	rows, err := d.DB.Query(context.Background(), `SELECT type, data->>'source', COALESCE(data->>'response', '') FROM events WHERE subject_id = $1 ORDER BY id`, accepted.ID)
+	rows, err := d.DB.Query(context.Background(), `SELECT type, data->>'source', COALESCE(data->>'response', '') FROM events WHERE subject_id = $1 ORDER BY seq`, accepted.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
