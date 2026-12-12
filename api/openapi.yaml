@@ -828,6 +828,27 @@ paths:
         - name: range
           in: query
           schema: { $ref: "#/components/schemas/StatsRange" }
+        - name: domain
+          in: query
+          description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND.
+          schema: { type: string, minLength: 1, maxLength: 253 }
+        - name: tag
+          in: query
+          description: Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set.
+          schema: { type: string, minLength: 3, maxLength: 400, pattern: '^[^=]+=.+' }
+        - name: group_by
+          in: query
+          description: >-
+            Break the range totals down into per-key groups (`groups` in the
+            response, sorted by key; `buckets` always stay ungrouped).
+            `domain` groups email counts by sender domain and `received` by
+            inbound envelope sender domain, like the `domain` filter. `tag`
+            groups by exact tag pair `key=value`; an email with several tags
+            counts in each of its groups, and `received` is zero in tag
+            groups. An email whose sender has no domain, or an inbound
+            message with an empty envelope sender, counts in the totals but
+            in no group. Combines with `domain` and `tag` filters.
+          schema: { type: string, enum: [domain, tag] }
       responses:
         "200":
           description: OK
@@ -4151,6 +4172,16 @@ components:
         failed: { type: integer }
         suppressed: { type: integer }
 
+    StatsGroup:
+      type: object
+      required: [key, totals, received]
+      properties:
+        key:
+          type: string
+          description: Group key — a sender domain for `group_by=domain`, or an exact tag pair `key=value` for `group_by=tag`.
+        totals: { $ref: "#/components/schemas/StatsCounts" }
+        received: { type: integer, description: Inbound messages in the range for this group; zero in tag groups }
+
     Stats:
       type: object
       required: [range, totals, received, buckets, thresholds]
@@ -4158,6 +4189,10 @@ components:
         range: { $ref: "#/components/schemas/StatsRange" }
         totals: { $ref: "#/components/schemas/StatsCounts" }
         received: { type: integer, description: Inbound messages in the range }
+        groups:
+          type: array
+          description: Range totals broken down per group, present only when `group_by` is set, sorted by key. Buckets always stay ungrouped.
+          items: { $ref: "#/components/schemas/StatsGroup" }
         thresholds:
           type: object
           required: [bounce_rate, complaint_rate]

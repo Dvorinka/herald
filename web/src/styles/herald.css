@@ -206,6 +206,7 @@ svg.mark { color: var(--hue, var(--argent)); }
 .table tbody tr[aria-selected="true"] td { background: var(--bg-hover); }
 .table tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--fg); }
 .table td.num, .table th.num { text-align: right; }
+.table .gl-l { display: none; }
 .table .two { display: flex; flex-direction: column; justify-content: center; line-height: 20px; min-width: 0; }
 .table .two > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table .two .s { color: var(--fg-subtle); font-size: var(--text-sm); }
@@ -375,6 +376,7 @@ canvas.dither { display: block; color: var(--fg); }
   .table-stack td { height: auto; padding: 0; border: 0; }
   .table-stack td[data-sm="hide"] { display: none; }
   .table-stack td[data-sm="end"] { text-align: right; color: var(--fg-subtle); font-size: var(--text-sm); }
+  .table-stack .gl-l { display: inline; color: var(--fg-subtle); font-size: var(--text-sm); margin-right: var(--space-2); }
   .table-stack td.provider-actions { grid-column: 1 / -1; }
   .table-stack tbody tr[aria-selected="true"] td:first-child { box-shadow: none; }
   .event-log td[data-label="Summary"], .event-log td[data-label="Actor"] { grid-column: 1 / -1; }
