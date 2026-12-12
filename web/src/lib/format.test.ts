@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBytes, formatCountdown, formatPercent, formatRelative, formatRetention } from "./format";
+import { formatBytes, formatCountdown, formatDateTime, formatPercent, formatRelative, formatRetention, formatTime, setDisplayTimeZone } from "./format";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const at = (seconds: number) => new Date(now + seconds * 1000).toISOString();
@@ -44,6 +44,18 @@ describe("formatRetention", () => {
     expect(formatRetention(0, true)).toBe("0 days");
     expect(formatRetention(30, false)).toBe("Removed");
     expect(formatRetention(undefined, undefined)).toBe("—");
+  });
+});
+
+describe("display time zone preference", () => {
+  it("renders absolute times in the preferred zone and clears with empty", () => {
+    const iso = "2026-12-08T17:00:00Z";
+    setDisplayTimeZone("America/New_York");
+    expect(formatTime(iso)).toBe("12:00:00");
+    expect(formatDateTime(iso)).toContain("12:00");
+    setDisplayTimeZone("UTC");
+    expect(formatTime(iso)).toBe("17:00:00");
+    setDisplayTimeZone("");
   });
 });
 
