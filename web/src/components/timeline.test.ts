@@ -9,6 +9,7 @@ type Ev = Schemas["Event"];
 const ev = (type: Ev["type"], id: string, subject_id = "em_1"): Ev => ({
   id,
   type,
+  subject_type: "email",
   subject_id,
   created_at: "2026-12-11T00:00:00Z",
   detail: null,

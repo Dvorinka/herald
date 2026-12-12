@@ -385,6 +385,66 @@ test("suppression search and type facets filter the list", async ({ page }) => {
   await expect(page.getByTestId("suppression-row")).toHaveCount(1);
 });
 
+test("add, view, edit and delete a contact", async ({ page }) => {
+  const email = `flow-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/contacts`);
+  await expect(page.getByTestId("contacts-table")).toBeVisible();
+  await expect(page.getByTestId("contact-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await page.getByTestId("open-add-contact").click();
+  await page.getByTestId("contact-email").fill(email);
+  await page.getByTestId("contact-properties").fill('{"name":"Flow User","plan":"pro"}');
+  await page.getByTestId("create-contact-submit").click();
+  const row = page.getByTestId("contact-row").filter({ hasText: email });
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("contact-detail-dialog")).toBeVisible();
+  await expect(page.getByTestId("contact-detail-dialog")).toContainText("Flow User");
+  await expect(page.getByTestId("contact-timeline")).toContainText("contact.created");
+  await page.getByTestId("detail-edit-contact").click();
+  await expect(page.getByTestId("edit-contact-dialog")).toBeVisible();
+  // Removing the name key deletes the property; plan changes to team.
+  await page.getByTestId("contact-properties").fill('{"plan":"team"}');
+  await page.getByTestId("save-contact-submit").click();
+  await expect(page.getByText("Contact updated")).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("contact-detail-dialog")).toContainText("team");
+  await expect(page.getByTestId("contact-detail-dialog")).not.toContainText("Flow User");
+  await page.getByTestId("detail-delete-contact").click();
+  await expect(page.getByTestId("delete-contact-dialog")).toBeVisible();
+  await page.getByTestId("confirm-delete-contact").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("contact search filters by email address", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("contact-search").fill("morgan.diaz");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/q=morgan\.diaz/);
+  await expect(page.getByTestId("contact-row")).toHaveCount(1);
+  await expect(page.getByText("jordan.lee@example.com")).toHaveCount(0);
+});
+
+test("import CSV posts text/csv and reports created, existing and invalid counts", async ({ page }) => {
+  const fresh = `imp-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("open-import-contacts").click();
+  await page.getByTestId("import-contacts-csv").fill(
+    ["email_address,name,plan", "jordan.lee@example.com,Jordan Lee,pro", `${fresh},Flow Import,free`, "not-an-address,Nope,free"].join("\n"),
+  );
+  await page.getByTestId("import-contacts-submit").click();
+  await expect(page.getByTestId("import-contacts-result")).toContainText("Import finished: 1 created, 1 already contacts, 1 invalid.");
+  await page.getByTestId("close-import-contacts").click();
+  await expect(page.getByTestId("contact-row").filter({ hasText: fresh })).toBeVisible();
+});
+
+test("export downloads contacts.csv from the API", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await expect(page.getByTestId("contacts-table")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByTestId("export-contacts").click();
+  expect((await download).suggestedFilename()).toBe("contacts.csv");
+});
+
 test("suppressions keyboard: J/K select, Enter opens remove, / focuses search", async ({ page }) => {
   await page.goto(`${P}/suppressions`);
   const table = page.getByTestId("suppressions-table");

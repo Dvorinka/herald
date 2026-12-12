@@ -278,7 +278,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 }
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
-	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain).Run(ctx)
+	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL).Run(ctx)
 	go webhook.NewDispatcher(b.store, log, b.secret, b.guard).Run(ctx)
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)

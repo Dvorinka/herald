@@ -13,6 +13,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["providers inbound", `${P}/providers?tab=inbound`, "inbound-sources-table"],
   ["api keys", `${P}/api-keys`, "api-keys-table"],
   ["suppressions", `${P}/suppressions`, "suppressions-table"],
+  ["contacts", `${P}/contacts`, "contacts-table"],
   ["segments", `${P}/segments`, "segments-table"],
   ["broadcasts", `${P}/broadcasts`, "broadcasts-table"],
   ["broadcast", `${P}/broadcasts/bc_2xK9fQ7mRw4k`, "broadcast-stats"],

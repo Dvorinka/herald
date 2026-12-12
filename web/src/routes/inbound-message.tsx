@@ -371,6 +371,7 @@ export default function InboundMessage() {
             <dd><span className="mono trunc">{m.id}</span><CopyButton value={m.id} label="Copy id" /></dd>
             <dt>Received</dt>
             <dd className="tabular">{formatDateTime(m.received_at)}</dd>
+            {m.processed_at && (<><dt>Processed</dt><dd className="tabular">{formatDateTime(m.processed_at)}</dd></>)}
             <dt>Size</dt>
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
             <dt>Source</dt>

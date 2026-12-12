@@ -231,6 +231,7 @@ export function useEvents(subjectId: string) {
   const p = useProject();
   return useQuery({
     queryKey: [p, "events", subjectId],
+    enabled: subjectId !== "",
     queryFn: () =>
       unwrap(api.GET("/v1/events", { params: { header: scoped(p), query: { subject_id: subjectId, limit: 100 } } })),
   });
@@ -770,6 +771,91 @@ export function useImportSuppressions() {
     mutationFn: (entries: Schemas["CreateSuppressionRequest"][]) =>
       unwrap(api.POST("/v1/suppressions/import", { params: { header: scoped(p) }, body: { entries } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
+  });
+}
+
+export function useContacts(q: string) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "contacts", q],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/contacts", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, q: q || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    // SAFETY: the JSON page shape; the csv shape is only requested by useExportContacts.
+    getNextPageParam: (last) => (last as Schemas["ContactList"]).next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
+export function useCreateContact() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateContactRequest"]) =>
+      unwrap(api.POST("/v1/contacts", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "contacts"] }),
+  });
+}
+
+export function useUpdateContact() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (arg: { id: string; body: Schemas["UpdateContactRequest"] }) =>
+      unwrap(api.PATCH("/v1/contacts/{id}", { params: { header: scoped(p), path: { id: arg.id } }, body: arg.body })),
+    onSuccess: (_data, arg) => {
+      void qc.invalidateQueries({ queryKey: [p, "contacts"] });
+      void qc.invalidateQueries({ queryKey: [p, "events", arg.id] });
+    },
+  });
+}
+
+export function useDeleteContact() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/contacts/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "contacts"] }),
+  });
+}
+
+/** Import by posting the CSV text itself; the server counts created, existing and invalid rows. */
+export function useImportContactsCsv() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (csv: string) =>
+      unwrap(
+        api.POST("/v1/contacts/import", {
+          params: { header: scoped(p) },
+          body: csv,
+          headers: { "Content-Type": "text/csv" },
+          // The default serializer JSON-stringifies every body; the CSV text goes as-is.
+          bodySerializer: (body) => body,
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "contacts"] }),
+  });
+}
+
+/** Every contact matching `q` as CSV text, for the Export download. */
+export function useExportContacts() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (q: string) =>
+      unwrap(
+        api.GET("/v1/contacts", {
+          params: { header: scoped(p), query: { format: "csv", q: q || undefined } },
+          parseAs: "text",
+        }),
+      ),
   });
 }
 

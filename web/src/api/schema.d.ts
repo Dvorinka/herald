@@ -985,6 +985,26 @@ export interface paths {
         patch: operations["updateTopic"];
         trace?: never;
     };
+    "/v1/contacts/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A contact's unified timeline
+         * @description Newest-first merged feed of the contact's own events (app events, subscription changes, contact lifecycle) and the emails sent to this contact's address. Email rows stand for their whole send story; open the email for its event-by-event timeline.
+         */
+        get: operations["getContactTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/contacts/{id}/subscriptions": {
         parameters: {
             query?: never;
@@ -1295,6 +1315,27 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tracking settings for this project
+         * @description Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+         */
+        get: operations["getTrackingSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Enable or disable tracking for this project */
+        patch: operations["patchTrackingSettings"];
         trace?: never;
     };
     "/v1/domains": {
@@ -2063,6 +2104,30 @@ export interface paths {
         patch: operations["updateRetentionSettings"];
         trace?: never;
     };
+    "/v1/settings/alert-thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's stats alert thresholds
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         */
+        get: operations["getAlertThresholds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's stats alert thresholds
+         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         */
+        patch: operations["updateAlertThresholds"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2076,6 +2141,17 @@ export interface components {
         RetentionSettingsUpdate: {
             inbound_days?: number;
             outbound_days?: number;
+        };
+        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%). */
+        AlertThresholds: {
+            /** @description Bounce-rate alert level; default 0.02 */
+            bounce_rate: number;
+            /** @description Complaint-rate alert level; default 0.001 */
+            complaint_rate: number;
+        };
+        AlertThresholdsUpdate: {
+            bounce_rate?: number;
+            complaint_rate?: number;
         };
         Error: {
             error: {
@@ -2276,7 +2352,7 @@ export interface components {
             totals: components["schemas"]["StatsCounts"];
             /** @description Inbound messages in the range */
             received: number;
-            /** @description Alert levels, as fractions (0.02 = 2%). */
+            /** @description This project's alert levels, as fractions (0.02 = 2%); see `GET /v1/settings/alert-thresholds`. */
             thresholds: {
                 bounce_rate: number;
                 complaint_rate: number;
@@ -2317,6 +2393,18 @@ export interface components {
             /** @example ses */
             provider?: string | null;
             provider_message_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When this email row last changed (status, attempts, provider handoff, or event bookkeeping); the stored updated_at.
+             */
+            updated_at?: string;
+            /**
+             * Format: date-time
+             * @description When the worker next attempts (or last scheduled) this email's provider handoff; the stored outbox due time, refreshed on each retryable failure.
+             */
+            next_attempt_at?: string;
+            /** @description The stored provider handoff error: set when the most recent attempt failed (retryable or terminal), cleared on a successful handoff. Null until the worker first claims the email, and after a successful send. */
+            last_error?: string | null;
             /** @description Headers as sent, in order. */
             headers?: components["schemas"]["Header"][];
             html?: string | null;
@@ -2538,6 +2626,30 @@ export interface components {
         SubscriptionList: {
             data: components["schemas"]["Subscription"][];
         };
+        TimelineItem: {
+            /** @enum {string} */
+            kind: "event" | "email";
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description Event type */
+            type?: string;
+            /** @description Event payload, for kind=event. */
+            data?: Record<string, never>;
+            /**
+             * Format: email
+             * @description For kind=email.
+             */
+            sender?: string;
+            /** @description For kind=email. */
+            subject?: string;
+            /** @description Current email status */
+            status?: string;
+        };
+        TimelinePage: {
+            data: components["schemas"]["TimelineItem"][];
+            next_cursor?: string | null;
+        };
         SetSubscriptionRequest: {
             status: components["schemas"]["SubscriptionStatus"];
         };
@@ -2558,6 +2670,11 @@ export interface components {
             topic?: {
                 topic_id: string;
                 status: components["schemas"]["SubscriptionStatus"];
+            };
+            /** @description The contact has at least one event of this type: directly on the contact (app events), or on an email sent to this address (for example `email.opened`). Bot-flagged opens and clicks do not count. `within_days` bounds recency when given. */
+            event?: {
+                type: string;
+                within_days?: number;
             };
         };
         Segment: {
@@ -2602,6 +2719,8 @@ export interface components {
             segment_id?: string | null;
             topic_id?: string | null;
             status: components["schemas"]["BroadcastStatus"];
+            /** @description Creation-time guardrail note, currently set when the segment's current match count is more than twice the largest previous broadcast audience for the same segment. Null when nothing fired. */
+            warning?: string | null;
             /** Format: date-time */
             scheduled_at?: string | null;
             /** @description Contacts reached by fan-out so far (queued */
@@ -2615,6 +2734,12 @@ export interface components {
             delivered_count: number;
             bounced_count: number;
             complained_count: number;
+            /** @description Recipients who now hold an explicit unsubscribed row for any topic. */
+            unsubscribed_count: number;
+            /** @description Human (non-bot) email.opened events across this broadcast's sends. */
+            opened_count: number;
+            /** @description Human (non-bot) email.clicked events across this broadcast's sends. */
+            clicked_count: number;
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -2637,6 +2762,9 @@ export interface components {
              * @description Optional future start. Omit for a draft that waits for the start call.
              */
             scheduled_at?: string;
+        };
+        TrackingSettings: {
+            tracking_enabled: boolean;
         };
         IngestEventRequest: {
             /** @description Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected. */
@@ -2895,6 +3023,8 @@ export interface components {
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
+            /** @enum {string} */
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -2957,6 +3087,11 @@ export interface components {
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
             in_reply_to: string;
+            /**
+             * Format: date-time
+             * @description When the parser finished structuring this message (header and MIME extraction). Null until processed; duplicates are never processed.
+             */
+            processed_at?: string | null;
             /** @description The canonical inbound message when this row is a stored shifted duplicate copy */
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
@@ -3044,6 +3179,10 @@ export interface components {
             region?: string | null;
             records_required: number;
             records_found: number;
+            /** @description Stored DKIM selector for domains herald signs itself (for example `herald`); null for provider-managed signing such as SES. */
+            dkim_selector?: string | null;
+            /** @description Stored base64 PKIX public key matching `dkim_selector` when herald holds the private key; null for SES/provider-managed signing and for rows created before a key was generated. The private key is never exposed. */
+            dkim_public_key?: string | null;
             /** Format: date-time */
             checked_at?: string | null;
             /** Format: date-time */
@@ -3232,6 +3371,11 @@ export interface components {
             next_attempt_at?: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description When this delivery row last changed (attempt recorded, retry scheduled, or replay); the stored updated_at.
+             */
+            updated_at: string;
             /** @description The JSON body as signed and sent */
             request_body: string;
             /** @description The last response */
@@ -4864,7 +5008,7 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
-                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`) */
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`. */
                 type?: string;
             };
             header?: {
@@ -5894,6 +6038,36 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getContactTimeline: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelinePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listContactSubscriptions: {
         parameters: {
             query?: never;
@@ -6509,6 +6683,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EmailList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
                 };
             };
             default: components["responses"]["Error"];
@@ -7993,6 +8219,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertThresholdsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
                 };
             };
             default: components["responses"]["Error"];

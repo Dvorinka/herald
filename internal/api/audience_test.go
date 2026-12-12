@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -208,5 +209,81 @@ func TestTopicsSubscriptionsAndSegments(t *testing.T) {
 	}
 	if n := preview(map[string]any{"topic": map[string]any{"topic_id": updates.ID, "status": "subscribed"}}); n != 1 {
 		t.Fatalf("updates subscribed count %d, want 1", n)
+	}
+}
+
+func TestSegmentEventCondition(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	mk := func(email string) string {
+		rec := jsonRequest(t, r, "POST", "/v1/contacts", key, map[string]any{"email_address": email}, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", email, rec.Code, rec.Body)
+		}
+		return mustJSON[contactBody](t, rec.Body.Bytes()).ID
+	}
+	adaID := mk("ada@example.com")
+	mk("bea@example.com")
+	mk("cy@example.com")
+	sendTo := func(addr string) string {
+		em, _, err := d.Store.CreateEmail(ctx, store.CreateEmailInput{
+			ProjectID: proj.ID, Sender: "news@example.com", Subject: "Hi", To: []string{addr},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return em.ID
+	}
+	// Human open for ada, bot-only open for bea, old human open for cy.
+	if _, err := d.Store.RecordEvent(ctx, proj.ID, "email.opened", "email", sendTo("ada@example.com"), map[string]any{"bot": false}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.RecordEvent(ctx, proj.ID, "email.opened", "email", sendTo("bea@example.com"), map[string]any{"bot": true}); err != nil {
+		t.Fatal(err)
+	}
+	oldID := sendTo("cy@example.com")
+	if _, err := d.Store.RecordEvent(ctx, proj.ID, "email.opened", "email", oldID, map[string]any{"bot": false}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.DB.Exec(ctx, `UPDATE events SET created_at = now() - interval '40 days' WHERE subject_id = $1 AND type = 'email.opened'`, oldID); err != nil {
+		t.Fatal(err)
+	}
+	// App event directly on ada.
+	if _, err := d.Store.IngestAppEvent(ctx, proj.ID, "user.signed_up", adaID, map[string]any{}, store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+
+	preview := func(def map[string]any) int {
+		t.Helper()
+		rec := jsonRequest(t, r, "POST", "/v1/segments/preview", key, map[string]any{"definition": def}, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("preview %v: %d %s", def, rec.Code, rec.Body)
+		}
+		return mustJSON[struct {
+			Count int `json:"count"`
+		}](t, rec.Body.Bytes()).Count
+	}
+	// Human opens ever: ada + cy (bea's bot open does not count).
+	if n := preview(map[string]any{"event": map[string]any{"type": "email.opened"}}); n != 2 {
+		t.Fatalf("opened ever %d, want 2", n)
+	}
+	// Opened in the last 30 days: ada only (cy's open is 40 days old).
+	if n := preview(map[string]any{"event": map[string]any{"type": "email.opened", "within_days": 30}}); n != 1 {
+		t.Fatalf("opened 30d %d, want 1", n)
+	}
+	if n := preview(map[string]any{"event": map[string]any{"type": "user.signed_up"}}); n != 1 {
+		t.Fatalf("signed_up %d, want 1", n)
+	}
+	// Invalid event conditions are rejected.
+	rec := jsonRequest(t, r, "POST", "/v1/segments/preview", key, map[string]any{
+		"definition": map[string]any{"event": map[string]any{"type": "email.opened", "within_days": 0}},
+	}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("within_days 0: %d %s", rec.Code, rec.Body)
 	}
 }
