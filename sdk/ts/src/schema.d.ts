@@ -419,7 +419,7 @@ export interface paths {
         };
         /**
          * Grouped substring search across this project's mail and address book
-         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row; id-prefix jumps (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation because the detail reads already resolve them in one hop.
+         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row. When `q` looks like a herald id or a prefix of one (`em_`, `in_`, `sup_` or `dom_` plus at least one id-body character), rows whose id starts with `q` lead their group (id-prefix detection), ahead of plain substring hits; the body is matched case-insensitively.
          */
         get: operations["searchProject"];
         put?: never;
@@ -2430,6 +2430,25 @@ export interface components {
          * @enum {string}
          */
         Mode: "live" | "test";
+        BulkReprocessInboundRequest: {
+            status?: components["schemas"]["InboundStatus"];
+            /**
+             * @description Maximum messages to reprocess in this call, oldest first.
+             * @default 100
+             */
+            limit: number;
+            /** @description Resume strictly past this message id (the previous `next_after`). Unknown or foreign ids answer 400 `invalid_cursor`. */
+            after?: string;
+        };
+        BulkReprocessInboundResponse: {
+            reprocessed: components["schemas"]["InboundSummary"][];
+            /** @description Messages skipped because retention swept their raw body. */
+            skipped_raw_expired: number;
+            /** @description Messages whose reparse failed; the sweep continued past them. */
+            failed: number;
+            /** @description Pass as `after` on the next call to continue the sweep; null when no eligible messages remain past this page. */
+            next_after: string | null;
+        };
         /** @enum {string} */
         EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test";
         EmailSummary: {
@@ -3215,17 +3234,6 @@ export interface components {
             inbound: components["schemas"]["InboundSummary"][];
             suppressions: components["schemas"]["Suppression"][];
             domains: components["schemas"]["Domain"][];
-        };
-        BulkReprocessInboundRequest: {
-            /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
-            status?: components["schemas"]["InboundStatus"];
-        };
-        BulkReprocessInboundResponse: {
-            /** @description Messages in this project matching the filter when the call started */
-            matched: number;
-            /** @description Messages reparsed by this call (at most 100 */
-            reprocessed: number;
-            results: components["schemas"]["InboundSummary"][];
         };
         InboundAddress: {
             /** @example in_a_01JE6Y0B2K */

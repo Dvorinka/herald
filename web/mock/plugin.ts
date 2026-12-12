@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, bulkReprocess, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -1485,16 +1485,27 @@ const routes: Route[] = [
   }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
-    const body = await readJson(req);
+    const body = await readJson(req).catch(() => ({}));
     const rawStatus = isObj(body) ? field(body, "status") : undefined;
-    const status = typeof rawStatus === "string" && rawStatus !== "" ? rawStatus : "failed";
-    if (!["received", "parsed", "duplicate", "routed", "failed"].includes(status)) {
-      throw new HttpError(400, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.");
+    const status = typeof rawStatus === "string" ? rawStatus : undefined;
+    const rawLimit = isObj(body) ? field(body, "limit") : undefined;
+    const limit = typeof rawLimit === "number" ? rawLimit : 100;
+    const rawAfter = isObj(body) ? field(body, "after") : undefined;
+    const after = typeof rawAfter === "string" ? rawAfter : undefined;
+    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
+    if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That cursor is unknown or belongs to another project.");
+    const matching = s.inbound.filter((m) => (status === undefined || m.status === status) && (after === undefined || m.id > after));
+    const eligible = matching.slice(0, limit);
+    const next_after = matching.length > limit ? eligible[eligible.length - 1]?.id ?? null : null;
+    const reprocessed: S["InboundSummary"][] = [];
+    let skipped_raw_expired = 0;
+    for (const m of eligible) {
+      if (m.raw_present === false) { skipped_raw_expired++; continue; }
+      const out = reprocess(s, m);
+      reprocessed.push({ id: out.id, status: out.status, source: out.source, from: out.from, to: out.to, cc: out.cc, recipients: out.recipients, subject: out.subject, date: out.date, size_bytes: out.size_bytes, received_at: out.received_at });
     }
-    // SAFETY: status was checked against the InboundStatus enum values above.
-    const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
-    const summaries = results.map((m) => ({ id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
-    return [202, { matched, reprocessed: summaries.length, results: summaries }];
+    return [202, { reprocessed, skipped_raw_expired, failed: 0, next_after } satisfies S["BulkReprocessInboundResponse"]];
 
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {

@@ -395,7 +395,7 @@ export function useBulkReprocessInbound() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (status: Schemas["InboundStatus"]) =>
-      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status } })),
+      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status, limit: 100 } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "inbound"] }),
   });
 }
