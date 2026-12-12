@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"regexp"
 	"sort"
 	"strconv"
@@ -97,9 +98,6 @@ func (r resendSendEmailRequest) unsupported() *requestError {
 	if r.TopicID != nil && *r.TopicID != "" {
 		return unsupportedOption("topic_id is not supported; herald has no topics.")
 	}
-	if len(r.ReplyTo) > 1 {
-		return unsupportedOption("reply_to takes a single address; herald stores one.")
-	}
 	return nil
 }
 
@@ -116,9 +114,19 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 		}
 		tags[t.Name] = t.Value
 	}
+	// Resend accepts a reply_to list; herald stores the RFC 5322 header
+	// value, so the addresses join with ", " (validated as a list by the
+	// shared send path) and split again on the Resend read below.
 	var replyTo *string
-	if len(r.ReplyTo) == 1 && r.ReplyTo[0] != "" {
-		replyTo = &r.ReplyTo[0]
+	var replyAddrs []string
+	for _, a := range r.ReplyTo {
+		if a = strings.TrimSpace(a); a != "" {
+			replyAddrs = append(replyAddrs, a)
+		}
+	}
+	if len(replyAddrs) > 0 {
+		joined := strings.Join(replyAddrs, ", ")
+		replyTo = &joined
 	}
 	attachments := make([]sendAttachment, 0, len(r.Attachments))
 	for _, a := range r.Attachments {
@@ -280,7 +288,15 @@ func resendEmailJSON(e store.Email) gin.H {
 	out["html"] = e.HTML
 	out["text"] = e.Text
 	if e.ReplyTo != nil && *e.ReplyTo != "" {
-		out["reply_to"] = []string{*e.ReplyTo}
+		if addrs, err := mail.ParseAddressList(*e.ReplyTo); err == nil {
+			list := make([]string, len(addrs))
+			for i, a := range addrs {
+				list[i] = a.Address
+			}
+			out["reply_to"] = list
+		} else {
+			out["reply_to"] = []string{*e.ReplyTo}
+		}
 	}
 	out["tags"] = resendTags(e.Tags)
 	atts := make([]gin.H, 0, len(e.Attachments))
