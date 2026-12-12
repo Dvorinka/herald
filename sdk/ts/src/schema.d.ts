@@ -3144,6 +3144,8 @@ export interface components {
         InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed";
         /** @enum {string} */
         AuthResult: "pass" | "fail" | "softfail" | "none";
+        /** @enum {string} */
+        Verdict: "pass" | "fail" | "none";
         InboundSummary: {
             /** @example in_01JE6Y0B2K */
             id: string;
@@ -3212,6 +3214,11 @@ export interface components {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
                 dmarc: components["schemas"]["AuthResult"];
+            };
+            /** @description Spam/virus verdicts surfaced from the delivering source's own headers (SES `X-SES-Spam-Verdict`/`X-SES-Virus-Verdict`, else `X-Spam-Status`), derived at read time from the stored raw message. `none` when the source sent no verdict header or the raw body was swept. Herald does not scan mail itself; these are the source's verdicts, passed through. */
+            verdicts: {
+                spam: components["schemas"]["Verdict"];
+                virus: components["schemas"]["Verdict"];
             };
             parts: components["schemas"]["MimePart"][];
             /** @description First text/plain leaf body, transfer-decoded, derived from the stored raw message at read time. Empty when the message has no such part, the part is over 2 MiB, or the sweeper has nulled the raw body (`raw_present` false). */

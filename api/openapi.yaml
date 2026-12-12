@@ -5370,6 +5370,10 @@ components:
       type: string
       enum: [pass, fail, softfail, none]
 
+    Verdict:
+      type: string
+      enum: [pass, fail, none]
+
     InboundSummary:
       type: object
       required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at, source]
@@ -5416,7 +5420,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present, text, html]
+          required: [message_id, in_reply_to, sha256, auth, verdicts, parts, headers, raw_retention_days, raw_present, text, html]
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
@@ -5465,6 +5469,19 @@ components:
                 spf: { $ref: "#/components/schemas/AuthResult" }
                 dkim: { $ref: "#/components/schemas/AuthResult" }
                 dmarc: { $ref: "#/components/schemas/AuthResult" }
+            verdicts:
+              type: object
+              description: >-
+                Spam/virus verdicts surfaced from the delivering source's own
+                headers (SES `X-SES-Spam-Verdict`/`X-SES-Virus-Verdict`, else
+                `X-Spam-Status`), derived at read time from the stored raw
+                message. `none` when the source sent no verdict header or the
+                raw body was swept. Herald does not scan mail itself; these
+                are the source's verdicts, passed through.
+              required: [spam, virus]
+              properties:
+                spam: { $ref: "#/components/schemas/Verdict" }
+                virus: { $ref: "#/components/schemas/Verdict" }
             parts: { type: array, items: { $ref: "#/components/schemas/MimePart" } }
             text:
               type: string
