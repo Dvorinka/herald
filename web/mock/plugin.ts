@@ -1427,22 +1427,6 @@ const routes: Route[] = [
     const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
     const summaries = results.map((m) => ({ id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
     return [202, { matched, reprocessed: summaries.length, results: summaries }];
-    const body = await readJson(req).catch(() => ({}));
-    const rawStatus = isObj(body) ? (body as Record<string, unknown>).status : undefined;
-    const status = typeof rawStatus === "string" ? rawStatus : undefined;
-    const rawLimit = isObj(body) ? (body as Record<string, unknown>).limit : undefined;
-    const limit = typeof rawLimit === "number" ? rawLimit : 100;
-    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
-    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
-    const eligible = s.inbound.filter((m) => status === undefined || m.status === status).slice(0, limit);
-    const reprocessed: S["InboundSummary"][] = [];
-    let skipped_raw_expired = 0;
-    for (const m of eligible) {
-      if (m.raw_present === false) { skipped_raw_expired++; continue; }
-      const out = reprocess(s, m);
-      reprocessed.push({ id: out.id, status: out.status, source: out.source, from: out.from, to: out.to, cc: out.cc, recipients: out.recipients, subject: out.subject, date: out.date, size_bytes: out.size_bytes, received_at: out.received_at });
-    }
-    return [202, { reprocessed, skipped_raw_expired, failed: 0 } satisfies S["BulkReprocessInboundResponse"]];
 
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
