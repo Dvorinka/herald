@@ -283,6 +283,13 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
   expect((await download).suggestedFilename()).toBe("in_5Tg8wQ2nHk3c.eml");
 });
 
+test("the parsed tab shows the decoded text and HTML bodies", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  // The pinned message's HTML part is the broken one, so the text part shows.
+  await expect(page.getByTestId("inbound-text")).toBeVisible();
+  await expect(page.getByTestId("inbound-text")).toContainText("charged twice");
+});
+
 test("the raw viewer wraps and jumps to a line, and the aside lists all fields", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await expect(page.getByText("utf-8").first()).toBeVisible();
@@ -378,6 +385,86 @@ test("suppression search and type facets filter the list", async ({ page }) => {
   await expect(page.getByTestId("suppression-row")).toHaveCount(1);
 });
 
+test("add, view, edit and delete a contact", async ({ page }) => {
+  const email = `flow-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/contacts`);
+  await expect(page.getByTestId("contacts-table")).toBeVisible();
+  await expect(page.getByTestId("contact-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await page.getByTestId("open-add-contact").click();
+  await page.getByTestId("contact-email").fill(email);
+  await page.getByTestId("contact-properties").fill('{"name":"Flow User","plan":"pro"}');
+  await page.getByTestId("create-contact-submit").click();
+  const row = page.getByTestId("contact-row").filter({ hasText: email });
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("contact-detail-dialog")).toBeVisible();
+  await expect(page.getByTestId("contact-detail-dialog")).toContainText("Flow User");
+  await expect(page.getByTestId("contact-timeline")).toContainText("contact.created");
+  await page.getByTestId("detail-edit-contact").click();
+  await expect(page.getByTestId("edit-contact-dialog")).toBeVisible();
+  // Removing the name key deletes the property; plan changes to team.
+  await page.getByTestId("contact-properties").fill('{"plan":"team"}');
+  await page.getByTestId("save-contact-submit").click();
+  await expect(page.getByText("Contact updated")).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("contact-detail-dialog")).toContainText("team");
+  await expect(page.getByTestId("contact-detail-dialog")).not.toContainText("Flow User");
+  await page.getByTestId("detail-delete-contact").click();
+  await expect(page.getByTestId("delete-contact-dialog")).toBeVisible();
+  await page.getByTestId("confirm-delete-contact").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("contact search filters by email address", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("contact-search").fill("morgan.diaz");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/q=morgan\.diaz/);
+  await expect(page.getByTestId("contact-row")).toHaveCount(1);
+  await expect(page.getByText("jordan.lee@example.com")).toHaveCount(0);
+});
+
+test("import CSV posts text/csv and reports created, existing and invalid counts", async ({ page }) => {
+  const fresh = `imp-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("open-import-contacts").click();
+  await page.getByTestId("import-contacts-csv").fill(
+    ["email_address,name,plan", "jordan.lee@example.com,Jordan Lee,pro", `${fresh},Flow Import,free`, "not-an-address,Nope,free"].join("\n"),
+  );
+  await page.getByTestId("import-contacts-submit").click();
+  await expect(page.getByTestId("import-contacts-result")).toContainText("Import finished: 1 created, 1 already contacts, 1 invalid.");
+  await page.getByTestId("close-import-contacts").click();
+  await expect(page.getByTestId("contact-row").filter({ hasText: fresh })).toBeVisible();
+});
+
+test("export downloads contacts.csv from the API", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await expect(page.getByTestId("contacts-table")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByTestId("export-contacts").click();
+  expect((await download).suggestedFilename()).toBe("contacts.csv");
+});
+
+test("suppressions keyboard: J/K select, Enter opens remove, / focuses search", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  const table = page.getByTestId("suppressions-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("k");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("/");
+  await expect(page.getByTestId("suppression-search")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("suppressions-table").locator("tbody").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeHidden();
+});
+
 test("a bounced email notice links to its suppression", async ({ page }) => {
   await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
   await page.getByTestId("view-suppression").click();
@@ -391,6 +478,26 @@ test("check DNS now refreshes the domain", async ({ page }) => {
   await expect(page.getByText(/Checked (just now|\d+ s ago)/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "SPF sender policy is missing" })).toBeVisible();
   await expect(page.getByTestId("provider-instructions")).toContainText("Easy DKIM");
+});
+
+test("edit sending turns a domain's sending off and back on", async ({ page }) => {
+  const name = `gate-${Date.now().toString(36)}.example.com`;
+  await page.goto(`${P}/setup`);
+  await page.getByTestId("domain-input").fill(name);
+  await page.getByTestId("add-domain").click();
+  await expect(page.getByTestId("dns-records")).toBeVisible();
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").filter({ hasText: name }).click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
+  await page.getByTestId("edit-sending").click();
+  await expect(page.getByTestId("domain-edit-dialog")).toBeVisible();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "Off" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending off");
+  await page.getByTestId("edit-sending").click();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "On" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
 });
 
 test("setup: add a domain, watch DNS verify, send the first email", async ({ page }) => {
@@ -770,6 +877,8 @@ test("email detail shows the Sending step, a late-event note, all fields and the
   await expect(page.locator("aside")).toContainText("Idempotency key");
   await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
   await expect(page.locator("aside")).toContainText("Attempts");
+  await expect(page.locator("aside")).toContainText("Bounce");
+  await expect(page.locator("aside")).toContainText("550 5.1.1");
   await page.getByTestId("tab-preview").click();
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
   await page.getByTestId("remote-images-toggle").click();
@@ -791,6 +900,117 @@ test("detail asides show retention windows, and a swept body says so in the prev
   await expect(page.locator("aside")).toContainText("Removed");
   await page.getByTestId("tab-preview").click();
   await expect(page.getByTestId("body-expired-notice")).toContainText("Content removed after 30 days by the retention policy. Metadata and events are kept.");
+  await expect(page.getByTestId("send-again")).toBeDisabled();
+  await expect(page.getByTestId("send-again-swept-note")).toBeVisible();
+});
+
+test("topics: create, duplicate is refused, rename, delete", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `Alerts ${stamp}`;
+  await page.goto(`${P}/segments?tab=topics`);
+  await expect(page.getByTestId("topics-table")).toBeVisible();
+  await page.getByTestId("open-create-topic").click();
+  await page.getByTestId("topic-name").fill(name);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByText("Topic created")).toBeVisible();
+  const row = page.getByTestId("topic-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+
+  await page.getByTestId("open-create-topic").click();
+  await page.getByTestId("topic-name").fill(name);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByTestId("topic-dialog")).toContainText("topic_exists");
+  await page.keyboard.press("Escape");
+
+  await row.getByRole("button", { name: "Rename" }).click();
+  await page.getByTestId("topic-name").fill(`${name} renamed`);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByText("Topic renamed")).toBeVisible();
+  await expect(page.getByTestId("topic-row").filter({ hasText: `${name} renamed` })).toBeVisible();
+
+  await page.getByTestId("topic-row").filter({ hasText: `${name} renamed` }).getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-topic").click();
+  await expect(page.getByText("Topic deleted")).toBeVisible();
+  await expect(page.getByTestId("topic-row").filter({ hasText: `${name} renamed` })).toHaveCount(0);
+});
+
+test("segments: builder previews a live count, saving shows members", async ({ page }) => {
+  const name = `Pro plan flow ${Date.now().toString(36)}`;
+  await page.goto(`${P}/segments`);
+  await expect(page.getByTestId("segments-table")).toBeVisible();
+  await page.getByTestId("open-create-segment").click();
+  await page.getByTestId("segment-name").fill(name);
+  await page.getByTestId("segment-add-property").click();
+  await page.getByTestId("segment-property-key-0").fill("plan");
+  await page.getByTestId("segment-property-value-0").fill("pro");
+  await expect(page.getByTestId("segment-preview-count")).toHaveText("5", { timeout: 10_000 });
+  await page.getByTestId("segment-submit").click();
+  await expect(page.getByText("Segment created")).toBeVisible();
+  const row = page.getByTestId("segment-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await expect(row.getByTestId("segment-count")).toHaveText("5");
+  await row.getByRole("button", { name: "View" }).click();
+  await expect(page.getByTestId("segment-contacts-table")).toBeVisible();
+  await expect(page.getByTestId("segment-contact-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("morgan.diaz@example.net");
+});
+
+test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
+  const name = `Flow broadcast ${Date.now().toString(36)}`;
+  await page.goto(`${P}/broadcasts/new`);
+  await page.getByTestId("broadcast-name").fill(name);
+  await page.getByTestId("broadcast-from").fill("billing@mail.acme.test");
+  await page.getByTestId("broadcast-submit").click();
+  await expect(page).toHaveURL(/\/broadcasts\/bc_/);
+  await expect(page.getByTestId("broadcast-stats")).toContainText("No fan-out yet");
+
+  // Start it behind the open page's back, then click the stale Start: the API 409 must surface.
+  const id = page.url().split("/broadcasts/")[1] ?? "";
+  const started = await page.request.post(`/v1/broadcasts/${id}/start`, { headers: { "Herald-Project": "acme-billing" } });
+  expect(started.status()).toBe(200);
+  await page.getByTestId("broadcast-start").click();
+  await expect(page.getByTestId("broadcast-action-error")).toContainText("broadcast_state_conflict");
+
+  await page.reload();
+  await page.getByTestId("broadcast-pause").click();
+  await expect(page.getByText("Broadcast paused")).toBeVisible();
+  await page.getByTestId("broadcast-resume").click();
+  await expect(page.getByText("Broadcast resumed")).toBeVisible();
+  await page.getByTestId("broadcast-cancel").click();
+  await page.getByTestId("confirm-cancel-broadcast").click();
+  await expect(page.getByText("Broadcast canceled")).toBeVisible();
+});
+
+test("triggers: create, duplicate refused, toggle off, firings list", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `Signup welcome ${stamp}`;
+  await page.goto(`${P}/triggers`);
+  await expect(page.getByTestId("triggers-table")).toBeVisible();
+  await page.getByTestId("open-create-trigger").click();
+  await page.getByTestId("trigger-name").fill(name);
+  await page.getByTestId("trigger-event").fill("user.signed_up");
+  await page.getByTestId("trigger-from").fill("billing@mail.acme.test");
+  await page.getByTestId("trigger-submit").click();
+  await expect(page.getByText("Trigger created")).toBeVisible();
+  const row = page.getByTestId("trigger-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+
+  await page.getByTestId("open-create-trigger").click();
+  await page.getByTestId("trigger-name").fill(name);
+  await page.getByTestId("trigger-event").fill("user.signed_up");
+  await page.getByTestId("trigger-from").fill("billing@mail.acme.test");
+  await page.getByTestId("trigger-submit").click();
+  await expect(page.getByTestId("trigger-dialog")).toContainText("trigger_exists");
+  await page.keyboard.press("Escape");
+
+  const toggle = page.getByTestId(/trigger-toggle-/).first();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("trigger-row").filter({ hasText: name }).locator("[role='switch']").click();
+  await expect(page.getByText("Trigger disabled")).toBeVisible();
+
+  await page.goto(`${P}/triggers/trg_2xK9fQ7mRw4k`);
+  await expect(page.getByTestId("trigger-firings-table")).toBeVisible();
+  await expect(page.getByTestId("trigger-firing-row").filter({ hasText: "sky.martin@example.com" })).toBeVisible();
 });
 
 test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {

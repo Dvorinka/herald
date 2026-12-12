@@ -185,12 +185,16 @@ function SendAgain({ e }: { e: Email }) {
       toast.error("Not sent", { description: err instanceof ApiError ? err.message : "The request failed." });
     }
   };
+  // A swept email has no stored bodies left to copy, and a send with neither
+  // html nor text is rejected, so the action is disabled rather than failing.
+  const swept = e.body_present === false || (!e.html && !e.text);
   return (
     <>
-      <Button variant="secondary" onClick={() => setOpen(true)} title="Creates a new email with the same content">
+      <Button variant="secondary" onClick={() => setOpen(true)} disabled={swept} data-testid="send-again" title={swept ? "Body removed by the retention policy; nothing to resend" : "Creates a new email with the same content"}>
         <RotateCw />
         Send again
       </Button>
+      {swept && <span className="text-xs text-fg-subtle" data-testid="send-again-swept-note">Body removed by retention; nothing to resend.</span>}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
           <DialogHeader>
@@ -355,6 +359,7 @@ export default function EmailDetail() {
             {e.provider && (<><dt>Provider</dt><dd>{e.provider.toUpperCase()}</dd></>)}
             {e.api_key_id && (<><dt>API key</dt><dd>{e.api_key_name ? <span className="trunc">{e.api_key_name}</span> : <span className="mono trunc">{e.api_key_id}</span>}<CopyButton value={e.api_key_id} label="Copy API key id" /></dd></>)}
             {e.provider_message_id && (<><dt>Provider id</dt><dd><span className="mono trunc">{e.provider_message_id}</span><CopyButton value={e.provider_message_id} label="Copy provider id" /></dd></>)}
+            {e.last_error && (<><dt>Last error</dt><dd><span className="block trunc" title={e.last_error}>{e.last_error}</span></dd></>)}
             {e.reply_to && (<><dt>Reply to</dt><dd className="trunc">{e.reply_to}</dd></>)}
             {Object.keys(e.tags).length > 0 && (
               <>
@@ -364,6 +369,10 @@ export default function EmailDetail() {
             )}
             {allFields && (
               <>
+                <dt>Updated</dt>
+                <dd className="tabular">{e.updated_at ? formatDateTime(e.updated_at) : "—"}</dd>
+                <dt>Next attempt</dt>
+                <dd className="tabular">{e.next_attempt_at ? formatDateTime(e.next_attempt_at) : "—"}</dd>
                 <dt>Attempts</dt>
                 <dd className="tabular">{e.attempts ?? 0}</dd>
                 <dt>Size</dt>
@@ -388,6 +397,15 @@ export default function EmailDetail() {
                     ? "None"
                     : `${(e.attachments ?? []).length} ${(e.attachments ?? []).length === 1 ? "file" : "files"}: ${(e.attachments ?? []).map((a) => a.filename).join(", ")}`}
                 </dd>
+                {e.bounce && (
+                  <>
+                    <dt>Bounce</dt>
+                    <dd>
+                      <span className="block trunc">{e.bounce.type}{e.bounce.smtp_code ? ` · ${e.bounce.smtp_code}` : ""}{e.bounce.suppressed ? " · suppressed" : ""}</span>
+                      {e.bounce.diagnostic && <span className="subtle block trunc">{e.bounce.diagnostic}</span>}
+                    </dd>
+                  </>
+                )}
               </>
             )}
           </dl>
