@@ -25,15 +25,26 @@ func (h *handlers) getThresholds(c *gin.Context) {
 }
 
 type thresholdsRequest struct {
-	BounceRate    *float64 `json:"bounce_rate"`
-	ComplaintRate *float64 `json:"complaint_rate"`
+	BounceRate      *float64  `json:"bounce_rate"`
+	ComplaintRate   *float64  `json:"complaint_rate"`
+	AlertEmails     *[]string `json:"alert_emails"`
+	AlertWebhookURL *string   `json:"alert_webhook_url"`
 }
 
 func (h *handlers) patchThresholds(c *gin.Context) {
 	var req thresholdsRequest
-	if err := c.ShouldBindJSON(&req); err != nil || (req.BounceRate == nil && req.ComplaintRate == nil) {
-		fail(c, http.StatusBadRequest, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.")
+	if err := c.ShouldBindJSON(&req); err != nil || (req.BounceRate == nil && req.ComplaintRate == nil && req.AlertEmails == nil && req.AlertWebhookURL == nil) {
+		fail(c, http.StatusBadRequest, "invalid_request", "bounce_rate, complaint_rate, alert_emails and/or alert_webhook_url are required.")
 		return
+	}
+	// A non-empty alert webhook is an outbound POST target, so it gets the
+	// same public-address resolution check as a webhook endpoint URL. The
+	// store still validates the syntactic shape for non-HTTP callers.
+	if req.AlertWebhookURL != nil && *req.AlertWebhookURL != "" && store.ValidAlertWebhookURL(*req.AlertWebhookURL) {
+		if err := h.webhookGuard.ValidateURL(c.Request.Context(), *req.AlertWebhookURL); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_webhook_url", "The alert webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.")
+			return
+		}
 	}
 	cur, err := h.store.GetAlertThresholds(c.Request.Context(), keyOf(c).ProjectID)
 	if err != nil {
@@ -46,10 +57,16 @@ func (h *handlers) patchThresholds(c *gin.Context) {
 	if req.ComplaintRate != nil {
 		cur.ComplaintRate = *req.ComplaintRate
 	}
+	if req.AlertEmails != nil {
+		cur.AlertEmails = *req.AlertEmails
+	}
+	if req.AlertWebhookURL != nil {
+		cur.AlertWebhookURL = *req.AlertWebhookURL
+	}
 	out, err := h.store.SetAlertThresholds(c.Request.Context(), keyOf(c).ProjectID, cur)
 	if err != nil {
 		if err == store.ErrInvalidThresholds {
-			fail(c, http.StatusBadRequest, "invalid_request", "Alert rates must be greater than 0 and at most 1.")
+			fail(c, http.StatusBadRequest, "invalid_request", "Alert rates must be greater than 0 and at most 1, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.")
 			return
 		}
 		h.log.ErrorContext(c.Request.Context(), "set alert thresholds", "error", err)

@@ -726,7 +726,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Stats
 
-### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag`
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider`
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -755,7 +755,11 @@ and `received`. `group_by=domain` keys email counts by sender domain and
 `received` by inbound envelope sender domain, like the `domain` filter.
 `group_by=tag` keys by exact tag pair `key=value`; an email with several
 tags counts in each of its groups — also when a `tag` filter narrows the
-subjects first — and `received` is zero in tag groups. An email whose sender
+subjects first — and `received` is zero in tag groups.
+`group_by=provider` keys by the provider kind the send was handed to
+(`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a
+provider (suppressed, test-mode, or still queued) counts in no group, and
+`received` is zero in provider groups. An email whose sender
 has no domain, or an inbound message with an empty envelope sender, counts
 in the totals but in no group. Any other `group_by` value is
 `400 invalid_filter`.
@@ -1007,13 +1011,13 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
 
 ## Webhooks (outbound)
 
-- `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
+- `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description", "inbound_include": ["raw"] }`
   → returns `secret` once, for verifying `webhook-signature`
 - `GET /v1/webhook-endpoints`, `GET /v1/webhook-endpoints/:id`,
   `DELETE /v1/webhook-endpoints/:id`
-- `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events` and
-  `description` (maximum 1024 characters); a changed URL passes the same SSRF
-  validation as creation
+- `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events`,
+  `description` (maximum 1024 characters) and `inbound_include`; a changed URL
+  passes the same SSRF validation as creation
 - `POST /v1/webhook-endpoints/:id/rotate-secret` — returns the replacement
   `secret` once and keeps every replaced secret as an additional signature for
   24 h
@@ -1032,11 +1036,32 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
 Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed
 when it was created, but uses the endpoint URL and signing state visible when
-the delivery is claimed.
+the delivery is claimed. `inbound_include` follows the claim-time rule: it is
+applied from the endpoint's current selection when an `inbound.*` delivery is
+claimed, and the enriched body is then saved back onto the delivery, so the
+delivery log's `request_body` shows the bytes actually posted and retries
+resend them unchanged.
 
 Payload: `{ "type", "occurred_at", "data": { "event_id", "subject_type",
 "subject_id", "actor_api_key_id", "actor_api_key_name", "actor_user_id",
 "actor_user_name", "fields" } }`. `fields` is the event's stored data object.
+
+An endpoint may request extra inbound sections with `inbound_include`
+(`raw`, `parsed`, `attachments`; empty — the default — delivers the legacy
+payload unchanged; meaningful only for `inbound.*` subscriptions, stored
+permissively otherwise, and unknown values are `400 invalid_request`).
+Requested sections are added under `data` on `inbound.*` deliveries:
+`data.raw` is the stored raw MIME as a string, `data.parsed` is
+`{subject, from, to, cc, text, html}` (headers from the ingest-time parse,
+bodies re-derived from the raw bytes, each body capped as on the inbound
+detail read), and `data.attachments` lists filename parts as
+`{path, content_type, filename, size_bytes, data_base64}` with the
+transfer-decoded bytes base64-encoded. A decoded attachment over 2 MiB is
+listed with `truncated: true` and no `data_base64`. Sections are omitted —
+never delivery-failing — when their source is unavailable: a raw body swept
+by retention omits `data.raw` and `data.attachments` and leaves parsed
+text/html empty, and any other read error logs and delivers the standard
+payload without the affected keys.
 The actor fields name who performed the action the event records - the API
 key or dashboard user behind the request that wrote it - with the name
 resolved when the delivery was queued; all four are null for system events
@@ -1160,7 +1185,8 @@ integration migrates by changing only the base URL and the key — herald
 Resend. Dashboard sessions are not accepted here.
 
 Covered: `POST /resend/emails`, `GET /resend/emails`,
-`GET /resend/emails/:email_id`, `POST /resend/emails/batch` (≤100),
+`GET /resend/emails/:email_id`, `POST /resend/emails/:email_id/cancel`,
+`POST /resend/emails/batch` (≤100),
 `GET`/`POST /resend/domains`, `GET`/`DELETE /resend/domains/:domain_id`,
 `POST /resend/domains/:domain_id/verify`, and `GET`/`POST`/`DELETE`
 `/resend/api-keys(/:api_key_id)`. Everything else Resend exposes —
@@ -1184,9 +1210,13 @@ Differences an integrator should know:
 - `reply_to` takes one address or a list; herald stores the joined
   RFC 5322 header value (`a@x.com, b@x.com`) and returns the bare
   addresses on Resend reads.
+- Domain `open_tracking`/`click_tracking` set herald's single per-project
+  tracking switch (the same one `PATCH /v1/settings/tracking` toggles):
+  present values must agree or the create is `422 unsupported_option`, and
+  domain reads report that switch in both fields.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: `template`, `topic_id`, multi-value
-  `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
+  than silently ignored: a `template` given by alias only,
+  domain tracking options (`open_tracking`, `click_tracking`,
   `tls: enforced`, `custom_return_path`, `tracking_subdomain`), and
   `domain_id` on key creation, and `before` on
   the paginated email list.
@@ -1212,6 +1242,10 @@ Differences an integrator should know:
 - Timestamps are RFC 3339 (herald's convention), not Resend's
   `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
   SDKs.
+- `POST /resend/emails/:email_id/cancel` cancels a still-`scheduled` email
+  (`200 { "object": "email", "id", "status": "canceled" }`), mirroring
+  `POST /v1/emails/:id/cancel`; any other status returns
+  `409 email_not_cancellable`, an unknown id `404 not_found`.
 - `POST /resend/api-keys` returns the plaintext `hk_` key once as `token`.
   `permission: sending_access` maps to the `send` scope only;
   `full_access` maps to all four scopes.
@@ -1311,6 +1345,17 @@ Sending with a template — `POST /v1/emails` gains three optional fields:
 
 The email stores the rendered subject/body plus `template_id`, the resolved
 `template_version` and the `variables`, visible on `GET /v1/emails/:id`.
+
+Sending to topic subscribers — `POST /v1/emails` gains an optional
+`topic_id` (a subscription topic in this project): recipients whose contact
+holds an explicit `unsubscribed` row for the topic are dropped at
+acceptance, like suppressions; non-contacts and contacts with no row or a
+`subscribed` row still receive. Dropping is acceptance-time only. If every
+recipient is dropped the email lands in the terminal `suppressed` status.
+An unknown topic is a `400 invalid_request`. `topic_id` is not supported in
+batch sends (per-item `400 invalid_request`); the Resend layer's `topic_id`
+maps onto the same field. The email stores `topic_id`, visible on
+`GET /v1/emails/:id`.
 Unknown template or version is a `404`; a variable value that puts a newline
 in the rendered subject is a `400 invalid_subject`. Idempotency hashes the
 client fields (`template_id`, `template_version`, `variables`) before
@@ -1371,4 +1416,4 @@ shown once), rename, open, and delete with the protections below.
 
 `GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
 
-`GET`/`PATCH /v1/settings/alert-thresholds` (`admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them.
+`GET`/`PATCH /v1/settings/alert-thresholds` (`admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them. The same object carries the v0.5 alert delivery targets — `alert_emails` (at most 20 plain addresses; stored lowercased, deduplicated; `[]` clears) and `alert_webhook_url` (an http(s) URL that must resolve only to public addresses, like a webhook endpoint URL; `""` clears). A background evaluator (every 5 minutes, in `serve` and `worker`) compares the trailing-24h `bounced / sent` and `complained / sent` rates — the same definitions as the overview gauges — against the levels; on a breach it mails every `alert_emails` address (from `alerts@` on the project's first sending domain, or the instance bounce domain) and POSTs a JSON notice (`kind`, `project_id`, `rate`, `threshold`, `fired_at`, plus a Slack-compatible `text`) to `alert_webhook_url`. One notice fires per breach episode (`alert_states` dedup): it does not repeat while the rate stays over its level, delivery failures are logged and not retried, and clearing sends no recovery notice.

@@ -46,6 +46,11 @@ type Deps struct {
 	// FeedbackHTTPClient overrides the SSRF-guarded client used for SNS
 	// certificate fetches and subscription confirmation; tests inject a fake.
 	FeedbackHTTPClient *http.Client
+	// SESS3Endpoint overrides the AWS S3 endpoint a ses inbound source
+	// reads receipt objects from (path-style addressing against it);
+	// empty means AWS S3 virtual-hosted style derived from the source's
+	// region. Tests point it at a fake S3 server.
+	SESS3Endpoint string
 	// PublicURL is the instance base URL for public pages (double opt-in
 	// confirmation, preference center, one-click unsubscribe links).
 	// Empty disables link-building features.
@@ -84,6 +89,7 @@ type handlers struct {
 	softBounceThreshold int
 	bounceDomain        string
 	feedbackClient      *http.Client
+	sesS3Endpoint       string
 	secureCookies       bool
 	version             string
 	workersRunning      int
@@ -144,12 +150,13 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL}
 	h.registerPublicRoutes(r)
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
 	h.registerEventRoutes(v1)
 	h.registerStatsRoutes(v1)
+	h.registerDmarcRoutes(v1)
 	h.registerInboundRoutes(v1)
 	h.registerSuppressionRoutes(v1)
 	h.registerContactRoutes(v1)
@@ -165,6 +172,7 @@ func New(d Deps) *gin.Engine {
 	h.registerProviderRoutes(v1)
 	h.registerAPIKeyRoutes(v1)
 	h.registerInboundSourceRoutes(v1, r)
+	h.registerSESInboundRoute(r)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerProjectRoutes(v1)

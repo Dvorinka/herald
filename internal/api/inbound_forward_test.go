@@ -28,7 +28,7 @@ func TestInboundRouteForwardEvaluation(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := New(d)
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "", []string{"inbound.*"}, []byte("sealed"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "", []string{"inbound.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}

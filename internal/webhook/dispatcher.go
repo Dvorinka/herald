@@ -7,6 +7,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -106,12 +109,16 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 	} else if err := d.guard.ValidateURL(ctx, endpoint.URL); err != nil {
 		deliverErr = err
 	} else {
-		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(delivery.RequestBody)))
+		bodyStr := delivery.RequestBody
+		if len(endpoint.InboundInclude) > 0 {
+			bodyStr = d.enrichInboundBody(ctx, delivery, endpoint)
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.URL, bytes.NewReader([]byte(bodyStr)))
 		if err != nil {
 			deliverErr = err
 		} else {
 			ts := start.Unix()
-			body := []byte(delivery.RequestBody)
+			body := []byte(bodyStr)
 			sigs := make([]string, 0, len(secrets))
 			for _, signingSecret := range secrets {
 				sig, signErr := signature(signingSecret, delivery.ID, ts, body)
@@ -143,4 +150,137 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 		return true, err
 	}
 	return true, nil
+}
+
+// maxWebhookAttachmentBytes caps one decoded attachment carried inline in a
+// delivery, mirroring the 2 MiB parsed-body cap on the inbound detail read.
+// Larger parts are listed with truncated:true and no data_base64.
+const maxWebhookAttachmentBytes = 2 << 20
+
+// enrichInboundBody adds the endpoint's requested inbound sections under
+// data (data.raw, data.parsed, data.attachments) for inbound.* deliveries.
+// Enrichment happens at claim time (like the endpoint URL and signing
+// secrets), never breaks delivery: any fetch or parse failure logs and
+// returns the standard payload, preserving sections already persisted by an
+// earlier attempt. A changed body is persisted back to the delivery row so
+// the delivery log shows the bytes actually posted and retries resend them.
+func (d *Dispatcher) enrichInboundBody(ctx context.Context, delivery store.WebhookDelivery, endpoint store.WebhookEndpoint) string {
+	original := delivery.RequestBody
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(original), &payload); err != nil {
+		d.log.WarnContext(ctx, "webhook inbound enrichment skipped: body is not JSON", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", err)
+		return original
+	}
+	typ, _ := payload["type"].(string)
+	if !strings.HasPrefix(typ, "inbound.") {
+		return original
+	}
+	data, ok := payload["data"].(map[string]any)
+	if !ok {
+		return original
+	}
+	subjectType, _ := data["subject_type"].(string)
+	subjectID, _ := data["subject_id"].(string)
+	if subjectType != "inbound" || subjectID == "" {
+		return original
+	}
+	wants := map[string]bool{}
+	for _, v := range endpoint.InboundInclude {
+		if v == "raw" || v == "parsed" || v == "attachments" {
+			wants[v] = true
+		}
+	}
+	if len(wants) == 0 {
+		return original
+	}
+
+	// One raw fetch serves every section; a swept raw body (retention)
+	// omits the sections that need it instead of failing the delivery.
+	var raw []byte
+	if wants["raw"] || wants["parsed"] || wants["attachments"] {
+		var err error
+		raw, err = d.store.GetInboundRaw(ctx, delivery.ProjectID, subjectID)
+		if err != nil {
+			raw = nil
+			if !errors.Is(err, store.ErrRawExpired) && !errors.Is(err, store.ErrNotFound) {
+				d.log.WarnContext(ctx, "webhook inbound enrichment: raw unavailable", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", err)
+			}
+		}
+	}
+
+	if wants["raw"] && raw != nil {
+		data["raw"] = string(raw)
+	}
+
+	if wants["parsed"] {
+		msg, err := d.store.GetInbound(ctx, delivery.ProjectID, subjectID)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				d.log.WarnContext(ctx, "webhook inbound enrichment: message unavailable", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", err)
+			}
+		} else {
+			// Headers come from the stored row (the ingest-time parse, as
+			// on the detail read); text/html are re-derived from the raw
+			// bytes so a swept raw degrades to empty bodies, not an error.
+			subject, from := "", ""
+			if msg.Subject != nil {
+				subject = *msg.Subject
+			}
+			if msg.From != nil {
+				from = *msg.From
+			}
+			to, cc := msg.To, msg.Cc
+			if to == nil {
+				to = []string{}
+			}
+			if cc == nil {
+				cc = []string{}
+			}
+			text, html := "", ""
+			if raw != nil {
+				text, html = inbound.Bodies(raw)
+			}
+			data["parsed"] = map[string]any{
+				"subject": subject, "from": from, "to": to, "cc": cc, "text": text, "html": html,
+			}
+		}
+	}
+
+	if wants["attachments"] && raw != nil {
+		attachments := []any{}
+		for _, p := range inbound.Parts(raw) {
+			if p.Filename == nil {
+				continue
+			}
+			entry := map[string]any{
+				"path": p.Path, "content_type": p.ContentType, "filename": *p.Filename, "size_bytes": p.SizeBytes,
+			}
+			if p.SizeBytes > maxWebhookAttachmentBytes {
+				entry["truncated"] = true
+				attachments = append(attachments, entry)
+				continue
+			}
+			part, ok := inbound.PartBody(raw, p.Path)
+			if !ok {
+				continue
+			}
+			entry["size_bytes"] = len(part.Body)
+			entry["data_base64"] = base64.StdEncoding.EncodeToString(part.Body)
+			attachments = append(attachments, entry)
+		}
+		data["attachments"] = attachments
+	}
+
+	enriched, err := json.Marshal(payload)
+	if err != nil {
+		d.log.WarnContext(ctx, "webhook inbound enrichment skipped: cannot marshal payload", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", err)
+		return original
+	}
+	body := string(enriched)
+	if body != original {
+		if err := d.store.SetWebhookDeliveryRequestBody(ctx, delivery.ID, body); err != nil {
+			d.log.WarnContext(ctx, "webhook inbound enrichment: cannot persist enriched body", "endpoint_id", endpoint.ID, "delivery_id", delivery.ID, "error", err)
+		}
+	}
+	return body
 }

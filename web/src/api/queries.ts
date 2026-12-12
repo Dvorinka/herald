@@ -161,12 +161,23 @@ export function useHealth() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | undefined } = {}) {
+export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | "provider" | undefined } = {}) {
   const p = useProject();
   return useQuery({
     queryKey: [p, "stats", range, filter],
     queryFn: () =>
       unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range, domain: filter.domain || undefined, tag: filter.tag || undefined, group_by: filter.groupBy || undefined } } })),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
+export function useDmarcSummary(range: Schemas["StatsRange"], domain?: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "dmarc-summary", range, domain ?? ""],
+    queryFn: () =>
+      unwrap(api.GET("/v1/dmarc/summary", { params: { header: scoped(p), query: { range, domain: domain || undefined } } })),
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });
@@ -614,6 +625,52 @@ export function useRotateInboundSourceToken() {
     mutationFn: (id: string) =>
       unwrap(api.POST("/v1/inbound-sources/{id}/rotate-token", { params: { header: scoped(p), path: { id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+/** Inbound routing rules in evaluation order (admin scope); the Routes screen lists and edits them. */
+export function useInboundRoutes() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound-routes"],
+    queryFn: () => unwrap(api.GET("/v1/inbound-routes", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateInboundRoute() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateInboundRouteRequest"]) =>
+      unwrap(api.POST("/v1/inbound-routes", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-routes"] }),
+  });
+}
+
+export function useUpdateInboundRoute() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateInboundRouteRequest"] }) =>
+      unwrap(api.PATCH("/v1/inbound-routes/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-routes"] }),
+  });
+}
+
+export function useDeleteInboundRoute() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    // A 204 has no body, so unwrap (which expects data) does not fit here.
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/inbound-routes/{id}", { params: { header: scoped(p), path: { id } } });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-routes"] }),
   });
 }
 

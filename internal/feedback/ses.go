@@ -33,6 +33,7 @@ type SNSEnvelope struct {
 	SigningCertURL   string `json:"SigningCertURL"`
 	Subject          string `json:"Subject"`
 	SubscribeURL     string `json:"SubscribeURL"`
+	Token            string `json:"Token"`
 }
 
 // sesEvent is the SES notification payload inside SNSEnvelope.Message.
@@ -79,6 +80,7 @@ type sesEvent struct {
 }
 
 // snsSignedFields are the envelope fields SNS signs, in canonical order.
+// A SubscriptionConfirmation additionally signs SubscribeURL and Token.
 func snsStringToSign(env SNSEnvelope) string {
 	fields := map[string]string{
 		"Message":   env.Message,
@@ -89,6 +91,10 @@ func snsStringToSign(env SNSEnvelope) string {
 	}
 	if env.Subject != "" {
 		fields["Subject"] = env.Subject
+	}
+	if env.Type == "SubscriptionConfirmation" {
+		fields["SubscribeURL"] = env.SubscribeURL
+		fields["Token"] = env.Token
 	}
 	names := make([]string, 0, len(fields))
 	for n := range fields {
@@ -142,6 +148,20 @@ func signingCertURL(raw string) bool {
 		return false
 	}
 	return snsHost(raw) && strings.HasSuffix(strings.ToLower(u.Path), ".pem")
+}
+
+// VerifySNSSignature checks an SNS envelope's signature against the
+// certificate at its SigningCertURL (AWS SNS hosts only). Exported for
+// the SES inbound endpoint, which authenticates the same way feedback
+// does; client must be SSRF-guarded.
+func VerifySNSSignature(ctx context.Context, client *http.Client, env SNSEnvelope) error {
+	return verifySNSSignature(ctx, client, env)
+}
+
+// ConfirmSubscription GETs an SNS SubscribeURL, completing the handshake.
+// Only AWS SNS hosts are contacted.
+func ConfirmSubscription(ctx context.Context, client *http.Client, raw string) error {
+	return confirmSubscription(ctx, client, raw)
 }
 
 // verifySNSSignature checks the SNS signature against the certificate at

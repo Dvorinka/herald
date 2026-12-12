@@ -190,30 +190,11 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
-	// Receiving disabled for every recipient domain refuses the push before
-	// anything is stored: the pusher keeps the message (pushers retry on
-	// non-2xx) and can deliver it after the operator re-enables receiving.
-	// Any recipient outside a receiving-disabled domain stores normally, as
-	// do unregistered recipient domains (v0.1 behaviour).
-	disabled := map[string]bool{}
-	allDisabled := true
-	for _, rcpt := range recipients {
-		domain := rcpt[strings.LastIndex(rcpt, "@")+1:]
-		off, seen := disabled[domain]
-		if !seen {
-			d, err := h.store.DomainByName(c.Request.Context(), projectID, domain)
-			if err != nil && !errors.Is(err, store.ErrNotFound) {
-				h.log.ErrorContext(c.Request.Context(), "read recipient domain", "error", err)
-				fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
-				return
-			}
-			off = err == nil && !d.Receiving
-			disabled[domain] = off
-		}
-		if !off {
-			allDisabled = false
-			break
-		}
+	allDisabled, err := h.allReceivingDisabled(c.Request.Context(), projectID, recipients)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read recipient domain", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
+		return
 	}
 	if allDisabled {
 		fail(c, http.StatusForbidden, "domain_receiving_disabled", "Receiving is disabled for every recipient domain. Nothing was stored; retry after the operator re-enables receiving.")
@@ -233,6 +214,30 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 		out["duplicate_of"] = *m.DuplicateOf
 	}
 	c.JSON(http.StatusAccepted, out)
+}
+
+// allReceivingDisabled reports whether receiving is disabled for every
+// recipient domain: the push (and SES) transports refuse those before
+// anything is stored. Any recipient outside a receiving-disabled domain
+// stores normally, as do unregistered recipient domains (v0.1 behaviour).
+func (h *handlers) allReceivingDisabled(ctx context.Context, projectID string, recipients []string) (bool, error) {
+	disabled := map[string]bool{}
+	for _, rcpt := range recipients {
+		domain := rcpt[strings.LastIndex(rcpt, "@")+1:]
+		off, seen := disabled[domain]
+		if !seen {
+			d, err := h.store.DomainByName(ctx, projectID, domain)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				return false, err
+			}
+			off = err == nil && !d.Receiving
+			disabled[domain] = off
+		}
+		if !off {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (h *handlers) listInbound(c *gin.Context) {

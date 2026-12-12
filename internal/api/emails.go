@@ -42,7 +42,10 @@ type sendEmailRequest struct {
 	TemplateID      string            `json:"template_id,omitempty"`
 	TemplateVersion int               `json:"template_version,omitempty"`
 	Variables       map[string]string `json:"variables,omitempty"`
-	Attachments     []sendAttachment  `json:"attachments"`
+	// TopicID carries omitempty for the same reason as the template
+	// fields: a plain send's canonical hash stays byte-identical.
+	TopicID     string           `json:"topic_id,omitempty"`
+	Attachments []sendAttachment `json:"attachments"`
 }
 
 type sendAttachment struct {
@@ -278,6 +281,7 @@ func emailJSON(e store.Email) gin.H {
 	out["text"] = e.Text
 	out["template_id"] = e.TemplateID
 	out["template_version"] = e.TemplateVersion
+	out["topic_id"] = e.TopicID
 	vars := e.Variables
 	if vars == nil {
 		vars = map[string]string{}
@@ -534,11 +538,40 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 	}
 	dropped := hits
 	req.To, req.CC, req.BCC = without(req.To), without(req.CC), without(req.BCC)
+	// A topic-scoped send drops recipients whose contact explicitly
+	// unsubscribed from the topic (section 4.7). Acceptance-time only,
+	// like the suppression drop above; non-contacts and unset rows pass.
+	var topicIDPtr *string
+	if req.TopicID != "" {
+		if _, err := h.store.GetTopic(ctx, projectID, req.TopicID); errors.Is(err, store.ErrNotFound) {
+			return store.Email{}, false, badRequest("invalid_request", "topic_id does not exist in this project.")
+		} else if err != nil {
+			h.log.ErrorContext(ctx, "read topic", "error", err)
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the topic. Try again shortly."}
+		}
+		topicIDPtr = &req.TopicID
+		remaining := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
+		unsub, err := h.store.TopicUnsubscribedAddresses(ctx, projectID, req.TopicID, remaining)
+		if err != nil {
+			h.log.ErrorContext(ctx, "check topic subscriptions", "error", err)
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check topic subscriptions. Try again shortly."}
+		}
+		keep := func(values []string) []string {
+			out := []string{}
+			for _, v := range values {
+				if !unsub[v] {
+					out = append(out, v)
+				}
+			}
+			return out
+		}
+		req.To, req.CC, req.BCC = keep(req.To), keep(req.CC), keep(req.BCC)
+	}
 	e, duplicate, err := h.store.CreateEmail(ctx, store.CreateEmailInput{
 		ProjectID: projectID, Mode: mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
 		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
-		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, APIKeyID: actor.APIKeyID, ActorUserID: actor.UserID,
+		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, TopicID: topicIDPtr, APIKeyID: actor.APIKeyID, ActorUserID: actor.UserID,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
@@ -625,6 +658,10 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		}
 		if item.TemplateID != "" {
 			results[i] = batchError("invalid_request", "template_id is not supported in batch sends; use POST /v1/emails.")
+			continue
+		}
+		if item.TopicID != "" {
+			results[i] = batchError("invalid_request", "topic_id is not supported in batch sends; use POST /v1/emails.")
 			continue
 		}
 		if len(item.IdempotencyKey) > 255 {

@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -148,6 +148,16 @@ function createdBound(url: URL, name: "after" | "before"): number | null {
   const validTime = parts?.[4] === undefined || (Number(parts[4]) < 24 && Number(parts[5]) < 60 && Number(parts[6]) < 60 && (parts[7] === undefined || (Number(parts[8]) < 24 && Number(parts[9]) < 60)));
   const ms = validDate && validTime && parts ? Date.parse(parts[4] === undefined ? `${raw}T00:00:00Z` : raw) : Number.NaN;
   if (Number.isNaN(ms)) throw new HttpError(400, "invalid_filter", `${name} must be an RFC 3339 timestamp or YYYY-MM-DD.`);
+  return ms;
+}
+
+function dmarcBound(url: URL, name: "from" | "to"): number | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return null;
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(raw);
+  const ms = Date.parse(dateOnly ? `${raw}T00:00:00Z` : raw);
+  const ok = !Number.isNaN(ms) && (dateOnly ? new Date(ms).toISOString().slice(0, 10) === raw : /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/.test(raw));
+  if (!ok) throw new HttpError(400, "invalid_filter", `${name} must be an RFC 3339 timestamp or YYYY-MM-DD.`);
   return ms;
 }
 
@@ -524,8 +534,11 @@ function endpointOut(ep: S["WebhookEndpoint"]) {
   if (ep.old_secret_expires_at != null && Date.parse(ep.old_secret_expires_at) <= Date.now()) {
     ep.old_secret_expires_at = null;
   }
+  ep.inbound_include ??= [];
   return ep;
 }
+
+const inboundIncludeValues = ["raw", "parsed", "attachments"];
 
 function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
@@ -556,7 +569,16 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
     if ([...description].length > 1024) throw new HttpError(400, "invalid_request", "description must be at most 1024 characters.");
     out.description = description;
   }
-  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events or description is required.");
+  const inboundInclude = field(v, "inbound_include");
+  if (inboundInclude !== undefined) {
+    present = true;
+    if (!Array.isArray(inboundInclude) || inboundInclude.some((x) => typeof x !== "string")) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    const bad = inboundInclude.find((x) => !inboundIncludeValues.includes(String(x)));
+    if (bad) throw new HttpError(400, "invalid_request", `${String(bad)} is not a valid inbound_include value (raw, parsed, attachments).`);
+    // SAFETY: every element was just checked to be a string in inboundIncludeValues.
+    out.inbound_include = [...new Set(inboundInclude.map(String))] as S["InboundInclude"][];
+  }
+  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events, description or inbound_include is required.");
   if (!partial && (out.url === undefined || out.events === undefined)) throw new HttpError(400, "invalid_request", "url must be http or https and events must not be empty.");
   return out;
 }
@@ -758,12 +780,12 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string };
+type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
   const push = src.type === "push";
-  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret) };
+  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret || c?.access_key_id || c?.secret_access_key || c?.region) };
 }
 
 interface ParsedInboundSource {
@@ -771,7 +793,7 @@ interface ParsedInboundSource {
   host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
 }
 
-const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap"];
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses"];
 
 /** Validates a create (existing undefined) or partial update the way the Go handler does. */
 function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
@@ -783,15 +805,15 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   const typeRaw = field(v, "type");
   if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
   const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
-  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap or ses are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
-    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap or ses are required.");
   }
   if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   }
   const checkedType: S["InboundSourceType"] | undefined =
-    type === "push" || type === "smtp" || type === "provider" || type === "imap" ? type : undefined;
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" ? type : undefined;
   const kind = existing?.type ?? checkedType;
   const out: ParsedInboundSource = { creds: null };
   if (name !== undefined) out.name = name;
@@ -838,7 +860,7 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "api_key", "signing_secret"] as const) {
+    for (const k of ["password", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
       if (typeof raw !== "string" || [...raw].length > 512) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
@@ -1263,8 +1285,25 @@ const routes: Route[] = [
     const sep = rawTag?.indexOf("=") ?? -1;
     if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
     const rawGroupBy = url.searchParams.get("group_by");
-    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag") throw new HttpError(400, "invalid_filter", "group_by must be domain or tag.");
+    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag" && rawGroupBy !== "provider") throw new HttpError(400, "invalid_filter", "group_by must be domain, tag or provider.");
     return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
+  }],
+  ["GET", /^\/v1\/dmarc\/reports$/, (_m, req, url) => {
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    return [200, page(dmarcReports(storeFor(req), domain, from ?? undefined, to ?? undefined), url)];
+  }],
+  ["GET", /^\/v1\/dmarc\/summary$/, (_m, req, url) => {
+    const rawRange = url.searchParams.get("range");
+    if (rawRange !== null && rawRange !== "24h" && rawRange !== "7d" && rawRange !== "30d") throw new HttpError(400, "invalid_filter", "range must be 24h, 7d or 30d.");
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    const range = rawRange === "7d" || rawRange === "30d" || rawRange === "24h" ? rawRange : undefined;
+    return [200, dmarcSummary(storeFor(req), range, domain, from ?? undefined, to ?? undefined)];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -1476,10 +1515,33 @@ const routes: Route[] = [
     const body = await readJson(req);
     const bounce = isObj(body) ? field(body, "bounce_rate") : undefined;
     const complaint = isObj(body) ? field(body, "complaint_rate") : undefined;
-    if (bounce === undefined && complaint === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
+    const emails = isObj(body) ? field(body, "alert_emails") : undefined;
+    const webhook = isObj(body) ? field(body, "alert_webhook_url") : undefined;
+    if (bounce === undefined && complaint === undefined && emails === undefined && webhook === undefined) throw new HttpError(400, "invalid_request", "bounce_rate, complaint_rate, alert_emails and/or alert_webhook_url are required.");
     if (!validRate(bounce) || !validRate(complaint)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    // Delivery targets mirror the server: plain addresses, lowercased and
+    // deduplicated (at most 20), and an http(s) webhook URL ("" clears).
+    let nextEmails: string[] | undefined;
+    if (emails !== undefined) {
+      if (!Array.isArray(emails) || emails.length > 20 || emails.some((e) => typeof e !== "string" || ![...e].length || [...e].length > 320 || /[<>]/.test(e) || !/^[^@\s]+@[^@\s]+$/.test(e.trim()))) {
+        throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.");
+      }
+      nextEmails = [...new Set(emails.map((e) => String(e).trim().toLowerCase()))];
+    }
+    let nextWebhook: string | undefined;
+    if (webhook !== undefined) {
+      if (typeof webhook !== "string" || (webhook !== "" && webhookURL(webhook))) {
+        if (typeof webhook === "string" && webhook !== "" && webhookURL(webhook) === "invalid_webhook_url") {
+          throw new HttpError(400, "invalid_webhook_url", "The alert webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.");
+        }
+        throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.");
+      }
+      nextWebhook = webhook;
+    }
     if (typeof bounce === "number") s.thresholds.bounce_rate = bounce;
     if (typeof complaint === "number") s.thresholds.complaint_rate = complaint;
+    if (nextEmails !== undefined) s.thresholds.alert_emails = nextEmails;
+    if (nextWebhook !== undefined) s.thresholds.alert_webhook_url = nextWebhook;
     return [200, s.thresholds];
   }],
   ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
@@ -1915,7 +1977,8 @@ const routes: Route[] = [
     if (s.inboundSources.some((x) => x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
     const now = iso(Date.now());
     const isPush = parsed.type === "push";
-    const { token, prefix } = isPush ? newSourceToken() : { token: null, prefix: null };
+    const tokenBearing = isPush || parsed.type === "ses";
+    const { token, prefix } = tokenBearing ? newSourceToken() : { token: null, prefix: null };
     const src: S["InboundSource"] = {
       id: newId("src_"),
       name: parsed.name ?? "",
@@ -1966,7 +2029,7 @@ const routes: Route[] = [
   ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const src = find(s.inboundSources, id, "inbound source");
-    if (src.type !== "push") throw new HttpError(400, "invalid_request", "Only a push source has a token to rotate.");
+    if (src.type !== "push" && src.type !== "ses") throw new HttpError(400, "invalid_request", "Only a push or ses source has a token to rotate.");
     const { token, prefix } = newSourceToken();
     src.token_prefix = prefix;
     src.updated_at = iso(Date.now());
@@ -2302,6 +2365,7 @@ const routes: Route[] = [
       url: body.url ?? "",
       description: body.description ?? "",
       events: body.events ?? [],
+      inbound_include: body.inbound_include ?? [],
       status: "enabled",
       failing_since: null,
       old_secret_expires_at: null,

@@ -256,7 +256,7 @@ func TestWebhookPayloadCarriesEventActor(t *testing.T) {
 	if err := d.Store.AddMembership(ctx, project.ID, u.ID, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, project.ID, "https://example.com/hook", "test", []string{"email.*"}, []byte("sealed"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, project.ID, "https://example.com/hook", "test", []string{"email.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}

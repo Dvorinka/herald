@@ -7,10 +7,12 @@ import { authGate } from "@/lib/auth";
 import { AppShell } from "@/shell/app-shell";
 
 const Overview = lazy(() => import("@/routes/overview"));
+const Analytics = lazy(() => import("@/routes/analytics"));
 const Emails = lazy(() => import("@/routes/emails"));
 const EmailDetail = lazy(() => import("@/routes/email"));
 const Inbound = lazy(() => import("@/routes/inbound"));
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
+const Routes = lazy(() => import("@/routes/routes"));
 const Sandbox = lazy(() => import("@/routes/sandbox"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Suppressions = lazy(() => import("@/routes/suppressions"));
@@ -83,11 +85,13 @@ export const router = createBrowserRouter([
         children: [
           { index: true, element: <Navigate to="overview" replace /> },
           { path: "overview", element: <Overview /> },
+          { path: "analytics", element: <Analytics /> },
           { path: "emails", element: <Emails /> },
           { path: "emails/:id", element: <EmailDetail /> },
           { path: "sandbox", element: <Sandbox /> },
           { path: "inbound", element: <Inbound /> },
           { path: "inbound/:id", element: <InboundMessage /> },
+          { path: "routes", element: <Routes /> },
           { path: "domains", element: <Domains /> },
           { path: "domains/:id", element: <Domains /> },
           { path: "suppressions", element: <Suppressions /> },

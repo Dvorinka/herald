@@ -43,7 +43,7 @@ func TestInboundRouteCRUDAndValidation(t *testing.T) {
 	}
 	r := New(d)
 
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "", []string{"inbound.*"}, []byte("sealed"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "", []string{"inbound.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestInboundRouteCRUDAndValidation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	foreignEP, err := d.Store.CreateWebhookEndpoint(ctx, other.ID, "https://example.com/foreign", "", []string{"inbound.*"}, []byte("sealed"))
+	foreignEP, err := d.Store.CreateWebhookEndpoint(ctx, other.ID, "https://example.com/foreign", "", []string{"inbound.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -174,7 +174,7 @@ func TestInboundRouteEvaluation(t *testing.T) {
 	}
 	r := New(d)
 	mkEP := func(url string) string {
-		ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, url, "", []string{"inbound.*"}, []byte("sealed"))
+		ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, url, "", []string{"inbound.*"}, nil, []byte("sealed"))
 		if err != nil {
 			t.Fatal(err)
 		}

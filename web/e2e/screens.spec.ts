@@ -3,11 +3,13 @@ import { expect, test, type Page } from "@playwright/test";
 const P = "/p/acme-billing";
 const SCREENS: [name: string, path: string, ready: string][] = [
   ["overview", `${P}/overview`, "attn-card"],
+  ["analytics", `${P}/analytics`, "analytics-totals"],
   ["emails", `${P}/emails`, "emails-table"],
   ["email", `${P}/emails/em_2xK9fQ7mRw4k`, "timeline"],
   ["sandbox", `${P}/sandbox?mode=test`, "sandbox-list"],
   ["inbound", `${P}/inbound`, "inbound-table"],
   ["inbound message", `${P}/inbound/in_5Tg8wQ2nHk3c`, "notice"],
+  ["routes", `${P}/routes`, "routes-table"],
   ["domains", `${P}/domains`, "verify"],
   ["providers", `${P}/providers`, "providers-table"],
   ["providers inbound", `${P}/providers?tab=inbound`, "inbound-sources-table"],

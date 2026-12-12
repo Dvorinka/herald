@@ -224,15 +224,12 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		m.RouteRuleID = &route.ID
 	}
 	applyParsed()
-	// A forward match queues its outbound copy here, after the parse
-	// commit and only on the non-duplicate path above: a byte-identical
-	// retry or a shifted duplicate returns earlier and never forwards
-	// twice. Best-effort by contract — the raw message is already
-	// stored and acknowledged on success, so a queue failure logs and
-	// records inbound.route_failed instead of failing ingest.
-	if route != nil && route.Action == "forward" {
-		queueForward(ctx, st, projectID, m, route, parsed, raw)
-	}
+	// DMARC aggregate reports ride inbound mail as gzipped XML attachments
+	// (the rua mailbox). Digesting them is best-effort and happens only on
+	// this non-duplicate path: an exact retry has already been digested (and
+	// the report store dedupes on org+report_id regardless), and a digest
+	// failure must never fail an ingest the source was already acked for.
+	ingestDmarcReports(ctx, st, projectID, m.ID, raw)
 	return m, false, nil
 }
 

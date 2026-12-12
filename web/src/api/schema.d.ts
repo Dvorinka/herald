@@ -410,6 +410,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dmarc/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * DMARC aggregate (rua) reports ingested from inbound mail, newest first
+         * @description Reports herald parsed out of DMARC aggregate feedback attachments (`feedbacktype=dmarc` XML, plain or gzipped) on inbound mail. One row per report, deduped on (project, org_name, report_id): a re-sent report is a no-op. `domain` filters on the policy domain the report covers, case-insensitive. `from`/`to` keep reports whose reporting period overlaps the window (`period_end > from`, `period_start < to`); each accepts an RFC 3339 timestamp or a calendar date as UTC midnight. Each row carries the record-level totals the Analytics screen charts (messages, SPF/DKIM pass counts and the aligned count) plus the full per-record rows as stored.
+         */
+        get: operations["listDmarcReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dmarc/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-domain DMARC alignment totals over a range
+         * @description Server-side aggregation of the ingested reports for the Analytics DMARC section: one row per policy domain with report and message counts, SPF/DKIM pass counts, the aligned count (a record aligns when its SPF or its DKIM result is `pass`, weighted by the record count), disposition totals, and the top failing sources (unaligned messages grouped by source IP and header-from domain, at most three, most messages first). The window is `range` (`24h`, `7d` or `30d`, default `30d`, bucketed like `GET /v1/stats`) unless `from`/`to` bound it explicitly; reports match on period overlap, like the list.
+         */
+        get: operations["getDmarcSummary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/search": {
         parameters: {
             query?: never;
@@ -621,13 +661,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -694,8 +734,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a push source's token
-         * @description Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+         * Replace a push or ses source's token
+         * @description Requires the `admin` scope. Push and ses sources only. The old token stops working at once; the new one is shown only in this response.
          */
         post: operations["rotateInboundSourceToken"];
         delete?: never;
@@ -718,6 +758,26 @@ export interface paths {
          * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
          */
         post: operations["pushToInboundSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/ses/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SES receipt notification over SNS for one ses source
+         * @description The endpoint an SES receipt rule's SNS topic subscription points at for one `ses` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation), and every request must carry a valid SNS signature. `SubscriptionConfirmation` messages are signature-checked and confirmed automatically. A `Notification` whose SES payload is a `Received` receipt with an S3 action (`receipt.action.bucketName`/`objectKey`) makes herald fetch the raw message from that bucket with the source's AWS credentials and store it through the one inbound accept path (source `ses`, envelope recipients `receipt.recipients`) before answering `200`; an S3 fetch failure answers `503` so SNS retries, and nothing is stored. The SES setup-test notification is answered `200` and ignored. Unknown, disabled or non-ses tokens answer `404`.
+         */
+        post: operations["sesInboundNotification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1640,7 +1700,7 @@ export interface paths {
         head?: never;
         /**
          * Update mutable webhook endpoint fields
-         * @description Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
+         * @description Partial update of `url`, `events`, `description` and `inbound_include`. At least one field is required; an empty `inbound_include` array clears the selection. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
          */
         patch: operations["updateWebhookEndpoint"];
         trace?: never;
@@ -1838,13 +1898,13 @@ export interface paths {
         };
         /**
          * List emails (Resend shape)
-         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is accepted for SDK compatibility but rejected with `400 unsupported_option` because herald pages forward only.
+         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is the `id` of the first email of the current page and returns the page immediately newer than it (newest first); `has_more` then reports whether a further page exists in that direction. `after` and `before` together are `400 invalid_request`.
          */
         get: operations["resendListEmails"];
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template` and `topic_id` — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — a `template` with only an alias — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `topic_id` names a herald subscription topic: recipients explicitly unsubscribed from it are dropped at acceptance (unknown topic is `400 invalid_request`). `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -1887,6 +1947,26 @@ export interface paths {
         get: operations["resendGetEmail"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/resend/emails/{email_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a scheduled email (Resend shape)
+         * @description Resend's `POST /emails/{email_id}/cancel`. Requires the `send` scope. Cancels a still-`scheduled` email, mirroring `POST /v1/emails/{id}/cancel`: `200` with the canceled email's id and Resend-mapped status. Any other status returns `409 email_not_cancellable`; an unknown or cross-project id returns `404 not_found`.
+         */
+        post: operations["resendCancelEmail"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2226,7 +2306,7 @@ export interface paths {
         };
         /**
          * This project's stats alert thresholds
-         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001. `alert_emails` and `alert_webhook_url` (v0.5) are the delivery targets for threshold alerts: herald's alert evaluator compares each rate against its level over the trailing 24h (the same `bounced / sent` and `complained / sent` definitions as the overview gauges) and, on a breach, mails every `alert_emails` address and POSTs a JSON notice to `alert_webhook_url` when one is set. One alert fires per breach episode — it does not repeat while the rate stays over its level, and clearing sends no recovery notice.
          */
         get: operations["getAlertThresholds"];
         put?: never;
@@ -2236,7 +2316,7 @@ export interface paths {
         head?: never;
         /**
          * Change this project's stats alert thresholds
-         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         * @description Requires the `admin` scope. At least one field is required; each rate is a fraction greater than 0 and at most 1. `alert_emails` replaces the alert mail recipients (at most 20 plain addresses, stored lowercased and deduplicated) and `alert_webhook_url` replaces the alert webhook URL — an empty string clears it, and a non-empty value must be an http or https URL that resolves only to public addresses, like a webhook endpoint URL. Omitted fields keep their values.
          */
         patch: operations["updateAlertThresholds"];
         trace?: never;
@@ -2255,16 +2335,24 @@ export interface components {
             inbound_days?: number;
             outbound_days?: number;
         };
-        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%). */
+        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%), plus the v0.5 alert delivery targets. */
         AlertThresholds: {
             /** @description Bounce-rate alert level; default 0.02 */
             bounce_rate: number;
             /** @description Complaint-rate alert level; default 0.001 */
             complaint_rate: number;
+            /** @description Addresses mailed when a threshold breach fires (v0.5); empty means no mail delivery */
+            alert_emails: string[];
+            /** @description http(s) URL POSTed a JSON alert notice on a breach (v0.5), Slack-compatible; empty means no webhook delivery */
+            alert_webhook_url: string;
         };
         AlertThresholdsUpdate: {
             bounce_rate?: number;
             complaint_rate?: number;
+            /** @description Replacement alert recipients (v0.5); an empty array clears */
+            alert_emails?: string[];
+            /** @description Replacement alert webhook URL (v0.5); an empty string clears */
+            alert_webhook_url?: string;
         };
         Error: {
             error: {
@@ -2480,10 +2568,10 @@ export interface components {
             suppressed: number;
         };
         StatsGroup: {
-            /** @description Group key — a sender domain for `group_by=domain`, or an exact tag pair `key=value` for `group_by=tag`. */
+            /** @description Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`. */
             key: string;
             totals: components["schemas"]["StatsCounts"];
-            /** @description Inbound messages in the range for this group; zero in tag groups */
+            /** @description Inbound messages in the range for this group; zero in tag and provider groups */
             received: number;
         };
         Stats: {
@@ -2503,6 +2591,116 @@ export interface components {
                 /** Format: date-time */
                 start: string;
             })[];
+        };
+        /** @description One `<record>` row of a DMARC aggregate report, as stored. `count` is how many messages the row averages over; `spf`/`dkim` are the report's alignment results for the row (`pass` when any DKIM result passed); `disposition`/`policy` are the evaluated disposition and the policy it was evaluated against. */
+        DmarcRecord: {
+            count: number;
+            /** @description The sending IP in the report (`row/source_ip`). */
+            source_ip: string;
+            /** @description `identifiers/envelope_from`; empty when the report omits it. */
+            envelope_from: string;
+            /** @description `identifiers/header_from`, the domain mail claimed to come from. */
+            header_from: string;
+            /** @description SPF alignment result as reported (`pass`, `fail`, `softfail`, …). */
+            spf: string;
+            /** @description DKIM alignment result as reported; `pass` when any DKIM signature aligned. */
+            dkim: string;
+            /** @description Evaluated disposition (`none`, `quarantine` or `reject`). */
+            disposition: string;
+            /** @description The DMARC policy the disposition was evaluated against. */
+            policy: string;
+        };
+        /** @description One ingested DMARC aggregate report. The count fields are record totals weighted by each record's `count`: `aligned` counts records whose SPF or DKIM result is `pass`. */
+        DmarcReport: {
+            /** @example dmr_01JE6X2M8Q */
+            id: string;
+            /** @description `policy_published/domain`, lowercased. */
+            domain: string;
+            /** @description `report_metadata/org_name` — the reporting organisation (e.g. a mailbox provider). */
+            org_name: string;
+            /** @description `report_metadata/report_id`; synthesized from the period when a report omits it. */
+            report_id: string;
+            /**
+             * Format: date-time
+             * @description `report_metadata/date_range/begin_date`.
+             */
+            period_start: string;
+            /**
+             * Format: date-time
+             * @description `report_metadata/date_range/end_date`.
+             */
+            period_end: string;
+            /** @description The inbound message the report arrived on */
+            inbound_id?: string | null;
+            /** @description `policy_published` as reported (domain, p, sp, pct, adkim, aspf, …), string values. */
+            policy?: {
+                [key: string]: string;
+            };
+            /** @description Sum of record counts in the report. */
+            messages: number;
+            /** @description Messages whose record SPF result is `pass`. */
+            spf_pass: number;
+            /** @description Messages whose record DKIM result is `pass`. */
+            dkim_pass: number;
+            /** @description Messages whose record SPF or DKIM result is `pass`. */
+            aligned: number;
+            /** @description Messages evaluated `none`. */
+            disposition_none: number;
+            /** @description Messages evaluated `quarantine`. */
+            disposition_quarantine: number;
+            /** @description Messages evaluated `reject`. */
+            disposition_reject: number;
+            records: components["schemas"]["DmarcRecord"][];
+            /**
+             * Format: date-time
+             * @description When herald ingested the report.
+             */
+            created_at: string;
+        };
+        DmarcReportList: {
+            data: components["schemas"]["DmarcReport"][];
+            /** @description Pass as `cursor` for the next page; null when no more reports match. */
+            next_cursor: string | null;
+        };
+        /** @description Unaligned messages from one source, in a summary row. */
+        DmarcFailingSource: {
+            source_ip: string;
+            header_from: string;
+            /** @description Unaligned messages from this source in the window. */
+            messages: number;
+        };
+        DmarcDomainSummary: {
+            domain: string;
+            /** @description Reports for this domain in the window. */
+            reports: number;
+            messages: number;
+            spf_pass: number;
+            dkim_pass: number;
+            aligned: number;
+            disposition_none: number;
+            disposition_quarantine: number;
+            disposition_reject: number;
+            /** @description Most-message unaligned sources (SPF and DKIM both not `pass`), most messages first. */
+            top_failing_sources: components["schemas"]["DmarcFailingSource"][];
+        };
+        DmarcSummary: {
+            /**
+             * @description The named range the window came from; null when `from`/`to` bounded it.
+             * @enum {string|null}
+             */
+            range?: "24h" | "7d" | "30d" | null;
+            /**
+             * Format: date-time
+             * @description Window start (inclusive by period overlap).
+             */
+            from: string;
+            /**
+             * Format: date-time
+             * @description Window end.
+             */
+            to: string;
+            /** @description Per-domain totals, sorted by domain. */
+            domains: components["schemas"]["DmarcDomainSummary"][];
         };
         /**
          * @description `live` is real mail. `test` (v0.2) is accepted and evented but never delivered; sends keep it in the sandbox, keys carry it as the `hk_test_` prefix.
@@ -2571,6 +2769,8 @@ export interface components {
             text?: string | null;
             /** @description Template this email was rendered from */
             template_id?: string | null;
+            /** @description Subscription topic this send belonged to */
+            topic_id?: string | null;
             /** @description Resolved template version used for this email */
             template_version?: number | null;
             variables?: components["schemas"]["TemplateVariables"];
@@ -2646,6 +2846,8 @@ export interface components {
             scheduled_at?: string | null;
             /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
             attachments?: components["schemas"]["SendAttachment"][];
+            /** @description A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Not supported in batch sends (`400 invalid_request` per item); single sends only. */
+            topic_id?: string;
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
             /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
@@ -3002,12 +3204,18 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap";
-        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned. */
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses";
+        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             password?: string;
             api_key?: string;
             signing_secret?: string;
+            /** @description AWS access key id a `ses` source reads its receipt bucket with */
+            access_key_id?: string;
+            /** @description AWS secret access key for a `ses` source */
+            secret_access_key?: string;
+            /** @description AWS region of the receipt bucket for a `ses` source; default `us-east-1` */
+            region?: string;
         };
         InboundSource: {
             id: string;
@@ -3019,7 +3227,7 @@ export interface components {
             port?: number | null;
             username?: string | null;
             credentials_set: boolean;
-            /** @description Display prefix of a push source's token; the token itself is never returned after creation or rotation */
+            /** @description Display prefix of a push or ses source's token; the token itself is never returned after creation or rotation */
             token_prefix?: string | null;
             /** @description The transport's resume position */
             cursor: string;
@@ -3044,7 +3252,7 @@ export interface components {
             credentials?: components["schemas"]["InboundSourceCredentials"];
         };
         CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
-            /** @description A push source's token */
+            /** @description A push or ses source's token */
             token: string | null;
         };
         UpdateInboundSourceRequest: {
@@ -3111,6 +3319,11 @@ export interface components {
             code: string;
             message: string;
         };
+        /**
+         * @description One extra inbound payload section requested on `inbound.*` deliveries: `raw` is the stored raw MIME as a string, `parsed` is `{subject, from, to, cc, text, html}`, and `attachments` lists filename parts with base64 data. Sections are added under `data` (`data.raw`, `data.parsed`, `data.attachments`) and omitted when unavailable.
+         * @enum {string}
+         */
+        InboundInclude: "raw" | "parsed" | "attachments";
         CreateWebhookEndpointRequest: {
             /**
              * Format: uri
@@ -3120,6 +3333,11 @@ export interface components {
             events: string[];
             /** @default  */
             description: string;
+            /**
+             * @description Extra inbound sections to add to `inbound.*` deliveries. Empty (the default) delivers the legacy payload unchanged. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
+             * @default []
+             */
+            inbound_include: components["schemas"]["InboundInclude"][];
         };
         UpdateWebhookEndpointRequest: {
             /**
@@ -3129,6 +3347,8 @@ export interface components {
             url?: string;
             events?: string[];
             description?: string;
+            /** @description Replacement extra inbound sections; an empty array clears the selection back to the legacy payload. Omitted keeps the stored selection. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise. */
+            inbound_include?: components["schemas"]["InboundInclude"][];
         };
         WebhookEndpointSecretResponse: components["schemas"]["WebhookEndpoint"] & {
             /** @description Write it down now; herald never returns it again */
@@ -3598,6 +3818,8 @@ export interface components {
             url: string;
             description: string;
             events: string[];
+            /** @description Extra inbound sections added to `inbound.*` deliveries under `data`; empty delivers the legacy payload unchanged. */
+            inbound_include?: components["schemas"]["InboundInclude"][];
             /** @enum {string} */
             status: "enabled" | "failing" | "disabled";
             /** Format: date-time */
@@ -3724,7 +3946,7 @@ export interface components {
             attachments?: components["schemas"]["ResendAttachment"][];
             /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
             tags?: components["schemas"]["ResendTag"][];
-            /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
+            /** @description A herald subscription topic in this project (`top_...`). Recipients whose contact explicitly unsubscribed from the topic are dropped at acceptance; an unknown topic is `400 invalid_request`. */
             topic_id?: string;
         };
         ResendAttachment: {
@@ -3852,9 +4074,9 @@ export interface components {
             capabilities: components["schemas"]["ResendDomainCapabilities"];
             /** @description Present on get/create/verify responses. */
             records?: components["schemas"]["ResendDomainRecord"][];
-            /** @description Always false in v0.2 */
+            /** @description The project's tracking switch (herald governs opens and clicks together) */
             open_tracking?: boolean;
-            /** @description Always false in v0.2 */
+            /** @description Same single switch as open_tracking */
             click_tracking?: boolean;
             tracking_subdomain?: string | null;
         };
@@ -3885,9 +4107,9 @@ export interface components {
             region?: "us-east-1" | "eu-west-1" | "sa-east-1" | "ap-northeast-1";
             /** @description Accepted only when absent; any value is `422 unsupported_option`. */
             custom_return_path?: string;
-            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            /** @description Sets the project's single tracking switch (also toggled by `PATCH /v1/settings/tracking`). When both flags are sent they must agree, else `422 unsupported_option`; omitted leaves the switch unchanged. */
             open_tracking?: boolean;
-            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            /** @description Same single switch as `open_tracking`; see that field. */
             click_tracking?: boolean;
             /**
              * @description Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
@@ -4078,7 +4300,7 @@ export interface components {
         ResendLimit: number;
         /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
         ResendAfter: string;
-        /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+        /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
         ResendBefore: string;
     };
     requestBodies: never;
@@ -5042,8 +5264,8 @@ export interface operations {
                 domain?: string;
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
                 tag?: string;
-                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
-                group_by?: "domain" | "tag";
+                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. `provider` groups email counts by the provider kind the send was handed to (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a provider (suppressed, test-mode, or still queued) counts in no group, and `received` is zero in provider groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
+                group_by?: "domain" | "tag" | "provider";
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -5061,6 +5283,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDmarcReports: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Exact policy domain (`policy_published/domain` in the report), case-insensitive. */
+                domain?: string;
+                /** @description Only reports whose period ends after this instant (period overlap). */
+                from?: string;
+                /** @description Only reports whose period starts before this instant (period overlap). */
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DmarcReportList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDmarcSummary: {
+        parameters: {
+            query?: {
+                /** @description Named window like `GET /v1/stats`; omitted means `30d` (daily reports make a 24h default useless). */
+                range?: "24h" | "7d" | "30d";
+                /** @description Exact policy domain, case-insensitive. */
+                domain?: string;
+                /** @description Window start (period overlap); overrides `range` when present. */
+                from?: string;
+                /** @description Window end (period overlap); overrides `range` when present. */
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DmarcSummary"];
                 };
             };
             default: components["responses"]["Error"];
@@ -5507,7 +5796,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created; a push source's `token` is shown only in this response */
+            /** @description Created; a push or ses source's `token` is shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -5681,6 +5970,44 @@ export interface operations {
                 };
             };
             default: components["responses"]["Error"];
+        };
+    };
+    sesInboundNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ses source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Confirmed, stored, or ignored (setup test / non-Received) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                        /** @description Stored inbound message id */
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listInbound: {
@@ -8020,7 +8347,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;
@@ -8120,6 +8447,35 @@ export interface operations {
             default: components["responses"]["ResendError"];
         };
     };
+    resendCancelEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example email */
+                        object: string;
+                        id: string;
+                        /** @example canceled */
+                        status: string;
+                    };
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
     resendListDomains: {
         parameters: {
             query?: {
@@ -8127,7 +8483,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;
@@ -8249,7 +8605,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;

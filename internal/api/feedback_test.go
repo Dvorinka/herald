@@ -88,6 +88,10 @@ func (s *snsTestSigner) signSNS(t *testing.T, env map[string]string) map[string]
 	if env["Subject"] != "" {
 		fields["Subject"] = env["Subject"]
 	}
+	if env["Type"] == "SubscriptionConfirmation" {
+		fields["SubscribeURL"] = env["SubscribeURL"]
+		fields["Token"] = env["Token"]
+	}
 	sum := sha256.Sum256([]byte(snsCanonical(fields)))
 	sig, err := rsa.SignPKCS1v15(rand.Reader, s.key, crypto.SHA256, sum[:])
 	if err != nil {

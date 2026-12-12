@@ -1,0 +1,448 @@
+import { ChevronDown, ChevronUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
+
+import { ApiError, type Schemas } from "@/api/client";
+import { useCreateInboundRoute, useDeleteInboundRoute, useInboundRoutes, useUpdateInboundRoute, useWebhookEndpoints } from "@/api/queries";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, errorText } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+
+type Route = Schemas["InboundRoute"];
+type Action = Schemas["InboundRouteAction"];
+type Endpoint = Schemas["WebhookEndpoint"];
+
+export interface RouteForm {
+  name: string;
+  enabled: boolean;
+  recipient: string;
+  sender: string;
+  senderDomain: string;
+  subjectContains: string;
+  headerName: string;
+  headerValue: string;
+  action: Action;
+  endpointId: string;
+}
+
+export const emptyRouteForm: RouteForm = {
+  name: "", enabled: true, recipient: "", sender: "", senderDomain: "",
+  subjectContains: "", headerName: "", headerValue: "", action: "store", endpointId: "",
+};
+
+/** The form's conditions: trimmed, blank fields omitted (blank means unset, and an empty object matches every message). */
+export function conditionsFromForm(f: RouteForm): Schemas["InboundRouteConditions"] {
+  const out: Schemas["InboundRouteConditions"] = {};
+  if (f.recipient.trim() !== "") out.recipient = f.recipient.trim();
+  if (f.sender.trim() !== "") out.sender = f.sender.trim();
+  if (f.senderDomain.trim() !== "") out.sender_domain = f.senderDomain.trim();
+  if (f.subjectContains.trim() !== "") out.subject_contains = f.subjectContains.trim();
+  if (f.headerName.trim() !== "") {
+    out.header = f.headerValue.trim() !== ""
+      ? { name: f.headerName.trim(), value_contains: f.headerValue.trim() }
+      : { name: f.headerName.trim() };
+  }
+  return out;
+}
+
+function sameConditions(a: Schemas["InboundRouteConditions"], b: Schemas["InboundRouteConditions"]): boolean {
+  return a.recipient === b.recipient && a.sender === b.sender && a.sender_domain === b.sender_domain
+    && a.subject_contains === b.subject_contains
+    && (a.header?.name ?? "") === (b.header?.name ?? "")
+    && (a.header?.value_contains ?? "") === (b.header?.value_contains ?? "");
+}
+
+/** Create payload: every condition travels (an empty object is the catch-all); only a webhook rule carries an endpoint. */
+export function createRouteBody(f: RouteForm): Schemas["CreateInboundRouteRequest"] {
+  return {
+    name: f.name.trim(),
+    enabled: f.enabled,
+    conditions: conditionsFromForm(f),
+    action: f.action,
+    ...(f.action === "webhook" ? { action_config: { endpoint_id: f.endpointId } } : {}),
+  };
+}
+
+/**
+ * Partial update payload: only changed fields. Conditions travel as a whole
+ * replacement when they differ, so clearing a field clears it on the server.
+ * When the action or its endpoint changes, both `action` and `action_config`
+ * travel together — switching away from webhook sends an empty config so the
+ * stored endpoint_id is cleared and the merged rule re-validates.
+ */
+export function updateRouteBody(r: Route, f: RouteForm): Schemas["UpdateInboundRouteRequest"] {
+  const out: Schemas["UpdateInboundRouteRequest"] = {};
+  if (f.name.trim() !== "" && f.name.trim() !== r.name) out.name = f.name.trim();
+  if (f.enabled !== r.enabled) out.enabled = f.enabled;
+  const cond = conditionsFromForm(f);
+  if (!sameConditions(cond, r.conditions)) out.conditions = cond;
+  const endpointId = f.action === "webhook" ? f.endpointId : "";
+  if (f.action !== r.action || endpointId !== (r.action_config.endpoint_id ?? "")) {
+    out.action = f.action;
+    out.action_config = f.action === "webhook" ? { endpoint_id: f.endpointId } : {};
+  }
+  return out;
+}
+
+export function formFromRoute(r: Route): RouteForm {
+  return {
+    ...emptyRouteForm,
+    name: r.name,
+    enabled: r.enabled,
+    recipient: r.conditions.recipient ?? "",
+    sender: r.conditions.sender ?? "",
+    senderDomain: r.conditions.sender_domain ?? "",
+    subjectContains: r.conditions.subject_contains ?? "",
+    headerName: r.conditions.header?.name ?? "",
+    headerValue: r.conditions.header?.value_contains ?? "",
+    action: r.action,
+    endpointId: r.action_config.endpoint_id ?? "",
+  };
+}
+
+/**
+ * The two position PATCHes that swap the rule at `index` with its neighbour
+ * in `dir` (−1 up, +1 down). Positions are not unique in the API (ties break
+ * by created_at, then id), so equal positions step apart by one instead of
+ * swapping; either way the two PATCHes land in the intended order.
+ */
+export function swapAssignments(rules: Route[], index: number, dir: -1 | 1): { id: string; position: number }[] {
+  const a = rules[index];
+  const b = rules[index + dir];
+  if (!a || !b) return [];
+  if (a.position === b.position) {
+    return [
+      { id: a.id, position: b.position + dir },
+      { id: b.id, position: b.position - dir },
+    ];
+  }
+  return [
+    { id: a.id, position: b.position },
+    { id: b.id, position: a.position },
+  ];
+}
+
+/** One-line match summary for the list; an empty condition set matches everything. */
+export function conditionsSummary(c: Schemas["InboundRouteConditions"]): string {
+  const parts: string[] = [];
+  if (c.recipient) parts.push(`to ${c.recipient}`);
+  if (c.sender) parts.push(`from ${c.sender}`);
+  if (c.sender_domain) parts.push(`from @${c.sender_domain}`);
+  if (c.subject_contains) parts.push(`subject contains “${c.subject_contains}”`);
+  if (c.header) parts.push(c.header.value_contains ? `header ${c.header.name}: “${c.header.value_contains}”` : `has header ${c.header.name}`);
+  return parts.length > 0 ? parts.join(" · ") : "Matches every message";
+}
+
+const endpointLabel = (e: Endpoint): string => (e.description !== "" ? e.description : e.url);
+
+/** One-line action summary; the endpoint's name when the rule posts to one. */
+export function actionSummary(r: Route, endpoints: Endpoint[]): string {
+  if (r.action === "store") return "Store only — no webhook";
+  if (r.action === "drop") return "Drop — stored, no event";
+  const id = r.action_config.endpoint_id ?? "";
+  const ep = endpoints.find((e) => e.id === id);
+  return ep ? `Webhook → ${endpointLabel(ep)}` : `Webhook → ${id}`;
+}
+
+const selectClass = "h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50";
+
+function Field({ id, label, help, children }: { id: string; label: string; help?: string; children: ReactNode }) {
+  return (
+    <div className="field">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {help && <p className="field-help">{help}</p>}
+    </div>
+  );
+}
+
+function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null; endpoints: Endpoint[]; open: boolean; onClose: () => void }) {
+  const create = useCreateInboundRoute();
+  const update = useUpdateInboundRoute();
+  const editing = route !== null;
+  const [form, setForm] = useState<RouteForm>(() => (route ? formFromRoute(route) : emptyRouteForm));
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<RouteForm>) => setForm((f) => ({ ...f, ...patch }));
+  const pending = create.isPending || update.isPending;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      if (route) {
+        const body = updateRouteBody(route, form);
+        if (Object.keys(body).length === 0) {
+          toast("No changes to save");
+          onClose();
+          return;
+        }
+        const saved = await update.mutateAsync({ id: route.id, body });
+        toast.success("Route updated", { description: saved.name });
+      } else {
+        const saved = await create.mutateAsync(createRouteBody(form));
+        toast.success("Route created", { description: saved.name });
+      }
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  const canSubmit = !pending && form.name.trim() !== "" && (form.action !== "webhook" || form.endpointId !== "");
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="route-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{editing ? `Edit ${route.name}` : "Add a route"}</DialogTitle>
+          <DialogDescription>
+            The first enabled rule that matches a message decides what happens to it. All filled conditions must match; leave them blank to match on the rest. An empty set matches every message.
+          </DialogDescription>
+        </DialogHeader>
+        <form id="route-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          <Field id="route-name" label="Name">
+            <Input id="route-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Billing mailbox to ops webhook" data-testid="route-name" />
+          </Field>
+          <div className="field">
+            <span className="field-label">State</span>
+            <Seg label="Route state" value={form.enabled ? "on" : "off"} onChange={(v) => set({ enabled: v === "on" })} options={[{ value: "on", label: "Enabled" }, { value: "off", label: "Disabled" }]} />
+          </div>
+          <fieldset className="grid gap-4">
+            <legend className="field-label">Conditions (optional)</legend>
+            <div className="grid grid-cols-2 gap-4">
+              <Field id="route-recipient" label="Recipient">
+                <Input id="route-recipient" type="email" maxLength={320} value={form.recipient} onChange={(e) => set({ recipient: e.target.value })} placeholder="billing@in.example.com" data-testid="route-recipient" />
+              </Field>
+              <Field id="route-sender" label="Sender">
+                <Input id="route-sender" type="email" maxLength={320} value={form.sender} onChange={(e) => set({ sender: e.target.value })} placeholder="alerts@bank.example" data-testid="route-sender" />
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <Field id="route-sender-domain" label="Sender domain">
+                <Input id="route-sender-domain" maxLength={253} value={form.senderDomain} onChange={(e) => set({ senderDomain: e.target.value })} placeholder="example.com" data-testid="route-sender-domain" />
+              </Field>
+              <Field id="route-subject" label="Subject contains">
+                <Input id="route-subject" maxLength={200} value={form.subjectContains} onChange={(e) => set({ subjectContains: e.target.value })} placeholder="invoice" data-testid="route-subject" />
+              </Field>
+            </div>
+            <div className="grid grid-cols-2 gap-4">
+              <Field id="route-header-name" label="Header name">
+                <Input id="route-header-name" maxLength={200} value={form.headerName} onChange={(e) => set({ headerName: e.target.value })} placeholder="X-Route" data-testid="route-header-name" />
+              </Field>
+              <Field id="route-header-value" label="Header value contains (optional)" help={form.headerName.trim() !== "" && form.headerValue.trim() === "" ? "Matches on the header's presence alone." : undefined}>
+                <Input id="route-header-value" maxLength={1000} value={form.headerValue} onChange={(e) => set({ headerValue: e.target.value })} placeholder="ops" data-testid="route-header-value" />
+              </Field>
+            </div>
+          </fieldset>
+          <div className="field">
+            <span className="field-label">Action</span>
+            <Seg
+              label="Route action"
+              value={form.action}
+              onChange={(action) => set({ action })}
+              options={[
+                { value: "webhook", label: "Webhook" },
+                { value: "store", label: "Store" },
+                { value: "drop", label: "Drop" },
+              ]}
+            />
+            <span className="field-help">
+              {form.action === "webhook"
+                ? "Posts the inbound message to one webhook endpoint only."
+                : form.action === "store"
+                  ? "Stores the message with no webhook delivery."
+                  : "Stores the raw message as dropped, with no event or webhook."}
+            </span>
+          </div>
+          {form.action === "webhook" && (
+            <Field
+              id="route-endpoint"
+              label="Webhook endpoint"
+              help={endpoints.length === 0 ? "This project has no webhook endpoints yet — create one on the Webhooks screen first." : undefined}
+            >
+              <select id="route-endpoint" className={selectClass} value={form.endpointId} onChange={(e) => set({ endpointId: e.target.value })} data-testid="route-endpoint">
+                <option value="">Select an endpoint</option>
+                {endpoints.map((ep) => (
+                  <option key={ep.id} value={ep.id}>{endpointLabel(ep)} ({ep.url})</option>
+                ))}
+              </select>
+            </Field>
+          )}
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        </form>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="route-form" disabled={!canSubmit} data-testid={editing ? "save-route-submit" : "create-route-submit"}>
+            {pending ? "Saving" : editing ? "Save changes" : "Add route"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteRouteDialog({ route, onClose }: { route: Route | null; onClose: () => void }) {
+  const del = useDeleteInboundRoute();
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    if (!route) return;
+    setError(null);
+    try {
+      await del.mutateAsync(route.id);
+      toast.success("Route deleted", { description: route.name });
+      onClose();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+  return (
+    <Dialog open={route !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-route-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Delete {route?.name}</DialogTitle>
+          <DialogDescription>
+            Messages that matched it fall through to the next rule, or to the default fan-out when none match. Stored messages keep their history.
+          </DialogDescription>
+        </DialogHeader>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="danger" onClick={() => void submit()} disabled={del.isPending} data-testid="confirm-delete-route">
+            {del.isPending ? "Deleting" : "Delete route"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export default function Routes() {
+  const routes = useInboundRoutes();
+  const endpoints = useWebhookEndpoints();
+  const update = useUpdateInboundRoute();
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Route | null>(null);
+  const [deleting, setDeleting] = useState<Route | null>(null);
+  const [movingId, setMovingId] = useState<string | null>(null);
+
+  const list = routes.data?.data ?? [];
+  const endpointList = endpoints.data?.data ?? [];
+
+  const move = async (index: number, dir: -1 | 1) => {
+    const assignments = swapAssignments(list, index, dir);
+    const moved = list[index];
+    if (assignments.length === 0 || !moved) return;
+    setMovingId(moved.id);
+    try {
+      // Sequential on purpose: the second PATCH must not race the first.
+      for (const a of assignments) {
+        await update.mutateAsync({ id: a.id, body: { position: a.position } });
+      }
+      toast.success("Route moved", { description: moved.name });
+    } catch (err) {
+      toast.error("Move failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    } finally {
+      setMovingId(null);
+    }
+  };
+
+  const toggle = (r: Route) => {
+    update.mutate(
+      { id: r.id, body: { enabled: !r.enabled } },
+      {
+        onSuccess: () => toast.success(r.enabled ? "Route disabled" : "Route enabled", { description: r.name }),
+        onError: (err) => toast.error("Update failed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      },
+    );
+  };
+
+  if (routes.isError) return <ErrorState error={routes.error} retry={() => void routes.refetch()} />;
+  if (!routes.data) return <Loading rows={4} />;
+
+  return (
+    <>
+      <PageHead
+        title="Routes"
+        sub="Inbound routing rules, first match wins. The first enabled rule whose conditions all match decides what happens to a message; with no match the default fan-out applies."
+        actions={(
+          <>
+            <CurlButton path="/v1/inbound-routes" />
+            <Button onClick={() => setCreating(true)} data-testid="open-create-route"><Plus />Add route</Button>
+          </>
+        )}
+      />
+      {list.length === 0 ? (
+        <Empty title="No routes yet" action={<Button onClick={() => setCreating(true)}><Plus />Add route</Button>}>
+          Without rules every inbound message fans out to all webhook endpoints. Add a rule to route one sender, mailbox or subject to a single endpoint — or to store it quietly, or drop it.
+        </Empty>
+      ) : (
+        <section className="section" aria-labelledby="routes-heading">
+          <div className="section-head">
+            <h2 id="routes-heading">Routing rules</h2>
+            <span className="meta">{list.length} in evaluation order</span>
+          </div>
+          <table className="table table-stack" aria-label="Inbound routing rules" data-testid="routes-table">
+            <colgroup>
+              <col style={{ width: 96 }} />
+              <col />
+              <col style={{ width: 300 }} />
+              <col style={{ width: 210 }} />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 230 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Order</th>
+                <th>Rule</th>
+                <th data-sm="hide">Matches</th>
+                <th data-sm="hide">Action</th>
+                <th data-sm="hide">State</th>
+                <th className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((r, i) => (
+                <tr key={r.id} data-testid="route-row">
+                  <td>
+                    <span className="flex items-center gap-1">
+                      <span className="mono subtle" title={`position ${r.position}`}>{i + 1}</span>
+                      <Button variant="secondary" size="icon" onClick={() => void move(i, -1)} disabled={i === 0 || movingId !== null} aria-label={`Move ${r.name} up`} title="Move up — evaluates earlier" data-testid={`move-up-${r.id}`}><ChevronUp /></Button>
+                      <Button variant="secondary" size="icon" onClick={() => void move(i, 1)} disabled={i === list.length - 1 || movingId !== null} aria-label={`Move ${r.name} down`} title="Move down — evaluates later" data-testid={`move-down-${r.id}`}><ChevronDown /></Button>
+                    </span>
+                  </td>
+                  <td>
+                    <div className="two">
+                      <span>{r.name}</span>
+                      <span className="s mono" title={r.id}>{r.id}</span>
+                    </div>
+                  </td>
+                  <td data-sm="hide">{conditionsSummary(r.conditions)}</td>
+                  <td data-sm="hide">{actionSummary(r, endpointList)}</td>
+                  <td data-sm="hide">
+                    <Button variant="secondary" size="sm" onClick={() => toggle(r)} disabled={update.isPending} aria-pressed={r.enabled} data-testid={`toggle-${r.id}`}>
+                      {r.enabled ? "Enabled" : "Disabled"}
+                    </Button>
+                  </td>
+                  <td className="num" data-sm="end">
+                    <span className="flex justify-end gap-2">
+                      <Button variant="secondary" size="sm" onClick={() => setEditing(r)} data-testid={`edit-${r.id}`}><Pencil />Edit</Button>
+                      <Button variant="danger" size="sm" onClick={() => setDeleting(r)} data-testid={`delete-${r.id}`}><Trash2 />Delete</Button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="list-foot">
+            <span>Rules are evaluated top to bottom; the first enabled match wins. Move a rule up to evaluate it earlier.</span>
+          </div>
+        </section>
+      )}
+      {creating && <RouteDialog key="new" route={null} endpoints={endpointList} open onClose={() => setCreating(false)} />}
+      {editing && <RouteDialog key={editing.id} route={editing} endpoints={endpointList} open onClose={() => setEditing(null)} />}
+      <DeleteRouteDialog route={deleting} onClose={() => setDeleting(null)} />
+    </>
+  );
+}
