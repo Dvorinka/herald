@@ -904,6 +904,115 @@ test("detail asides show retention windows, and a swept body says so in the prev
   await expect(page.getByTestId("send-again-swept-note")).toBeVisible();
 });
 
+test("topics: create, duplicate is refused, rename, delete", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `Alerts ${stamp}`;
+  await page.goto(`${P}/segments?tab=topics`);
+  await expect(page.getByTestId("topics-table")).toBeVisible();
+  await page.getByTestId("open-create-topic").click();
+  await page.getByTestId("topic-name").fill(name);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByText("Topic created")).toBeVisible();
+  const row = page.getByTestId("topic-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+
+  await page.getByTestId("open-create-topic").click();
+  await page.getByTestId("topic-name").fill(name);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByTestId("topic-dialog")).toContainText("topic_exists");
+  await page.keyboard.press("Escape");
+
+  await row.getByRole("button", { name: "Rename" }).click();
+  await page.getByTestId("topic-name").fill(`${name} renamed`);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByText("Topic renamed")).toBeVisible();
+  await expect(page.getByTestId("topic-row").filter({ hasText: `${name} renamed` })).toBeVisible();
+
+  await page.getByTestId("topic-row").filter({ hasText: `${name} renamed` }).getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-topic").click();
+  await expect(page.getByText("Topic deleted")).toBeVisible();
+  await expect(page.getByTestId("topic-row").filter({ hasText: `${name} renamed` })).toHaveCount(0);
+});
+
+test("segments: builder previews a live count, saving shows members", async ({ page }) => {
+  const name = `Pro plan flow ${Date.now().toString(36)}`;
+  await page.goto(`${P}/segments`);
+  await expect(page.getByTestId("segments-table")).toBeVisible();
+  await page.getByTestId("open-create-segment").click();
+  await page.getByTestId("segment-name").fill(name);
+  await page.getByTestId("segment-add-property").click();
+  await page.getByTestId("segment-property-key-0").fill("plan");
+  await page.getByTestId("segment-property-value-0").fill("pro");
+  await expect(page.getByTestId("segment-preview-count")).toHaveText("5", { timeout: 10_000 });
+  await page.getByTestId("segment-submit").click();
+  await expect(page.getByText("Segment created")).toBeVisible();
+  const row = page.getByTestId("segment-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await expect(row.getByTestId("segment-count")).toHaveText("5");
+  await row.getByRole("button", { name: "View" }).click();
+  await expect(page.getByTestId("segment-contacts-table")).toBeVisible();
+  await expect(page.getByTestId("segment-contact-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("morgan.diaz@example.net");
+});
+
+test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
+  const name = `Flow broadcast ${Date.now().toString(36)}`;
+  await page.goto(`${P}/broadcasts/new`);
+  await page.getByTestId("broadcast-name").fill(name);
+  await page.getByTestId("broadcast-from").fill("billing@mail.acme.test");
+  await page.getByTestId("broadcast-submit").click();
+  await expect(page).toHaveURL(/\/broadcasts\/bc_/);
+  await expect(page.getByTestId("broadcast-stats")).toContainText("No fan-out yet");
+
+  // Start it behind the open page's back, then click the stale Start: the API 409 must surface.
+  const id = page.url().split("/broadcasts/")[1] ?? "";
+  const started = await page.request.post(`/v1/broadcasts/${id}/start`, { headers: { "Herald-Project": "acme-billing" } });
+  expect(started.status()).toBe(200);
+  await page.getByTestId("broadcast-start").click();
+  await expect(page.getByTestId("broadcast-action-error")).toContainText("broadcast_state_conflict");
+
+  await page.reload();
+  await page.getByTestId("broadcast-pause").click();
+  await expect(page.getByText("Broadcast paused")).toBeVisible();
+  await page.getByTestId("broadcast-resume").click();
+  await expect(page.getByText("Broadcast resumed")).toBeVisible();
+  await page.getByTestId("broadcast-cancel").click();
+  await page.getByTestId("confirm-cancel-broadcast").click();
+  await expect(page.getByText("Broadcast canceled")).toBeVisible();
+});
+
+test("triggers: create, duplicate refused, toggle off, firings list", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `Signup welcome ${stamp}`;
+  await page.goto(`${P}/triggers`);
+  await expect(page.getByTestId("triggers-table")).toBeVisible();
+  await page.getByTestId("open-create-trigger").click();
+  await page.getByTestId("trigger-name").fill(name);
+  await page.getByTestId("trigger-event").fill("user.signed_up");
+  await page.getByTestId("trigger-from").fill("billing@mail.acme.test");
+  await page.getByTestId("trigger-submit").click();
+  await expect(page.getByText("Trigger created")).toBeVisible();
+  const row = page.getByTestId("trigger-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+
+  await page.getByTestId("open-create-trigger").click();
+  await page.getByTestId("trigger-name").fill(name);
+  await page.getByTestId("trigger-event").fill("user.signed_up");
+  await page.getByTestId("trigger-from").fill("billing@mail.acme.test");
+  await page.getByTestId("trigger-submit").click();
+  await expect(page.getByTestId("trigger-dialog")).toContainText("trigger_exists");
+  await page.keyboard.press("Escape");
+
+  const toggle = page.getByTestId(/trigger-toggle-/).first();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("trigger-row").filter({ hasText: name }).locator("[role='switch']").click();
+  await expect(page.getByText("Trigger disabled")).toBeVisible();
+
+  await page.goto(`${P}/triggers/trg_2xK9fQ7mRw4k`);
+  await expect(page.getByTestId("trigger-firings-table")).toBeVisible();
+  await expect(page.getByTestId("trigger-firing-row").filter({ hasText: "sky.martin@example.com" })).toBeVisible();
+});
+
 test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
   await page.goto(`${P}/inbound`);
   await expect(page.getByTestId("inbound-live")).toHaveText("Live");
