@@ -1,0 +1,87 @@
+// Package dnscheck is the shared expected-records logic behind both the
+// interactive domain verification (internal/api) and the daily domain
+// health checker (internal/domainhealth), so the two paths can never
+// disagree about what a domain should publish.
+package dnscheck
+
+import (
+	"context"
+	"errors"
+	"net"
+	"strings"
+
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+// Record is one expected DNS record for a domain.
+type Record struct {
+	Purpose  string
+	Type     string
+	Host     string
+	Value    string
+	Required bool
+}
+
+// Provider resolves a domain's effective provider type: its stored
+// selection, else the instance provider.
+func Provider(d store.Domain, instanceProvider string) string {
+	if d.Provider != nil {
+		if provider := strings.ToLower(strings.TrimSpace(*d.Provider)); provider != "" {
+			return provider
+		}
+	}
+	return instanceProvider
+}
+
+// Records returns the records a domain is expected to publish. SES manages
+// its own DKIM identity in AWS, so it gets no herald DKIM record here.
+func Records(d store.Domain, instanceProvider string) []Record {
+	spf := "v=spf1 mx ~all"
+	if Provider(d, instanceProvider) == "ses" {
+		spf = "v=spf1 include:amazonses.com ~all"
+	}
+	records := []Record{
+		{Purpose: "SPF sender policy", Type: "TXT", Host: d.Name, Value: spf, Required: true},
+	}
+	if Provider(d, instanceProvider) != "ses" && d.DKIMPublicKey != nil && *d.DKIMPublicKey != "" {
+		records = append(records, Record{Purpose: "DKIM key 1", Type: "TXT", Host: d.DKIMSelector + "._domainkey." + d.Name,
+			Value: "v=DKIM1; k=rsa; p=" + *d.DKIMPublicKey, Required: true})
+	}
+	return append(records, Record{Purpose: "DMARC policy", Type: "TXT", Host: "_dmarc." + d.Name,
+		Value: "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + d.Name, Required: false})
+}
+
+// LookupTXT is the default resolver lookup, shared by the API handlers and
+// the health checker; both accept an injected replacement for tests.
+func LookupTXT(ctx context.Context, host string) ([]string, error) {
+	return net.DefaultResolver.LookupTXT(ctx, host)
+}
+
+// CheckRequired resolves every required record and reports how many match
+// their expected value exactly. A not-found answer counts as missing; any
+// other lookup failure (resolver down, timeout, SERVFAIL) reports
+// lookupFailed, because an instance problem is never evidence a record is
+// absent — the same rule the verify path applies before it marks status.
+func CheckRequired(ctx context.Context, d store.Domain, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) (found, required int, lookupFailed bool) {
+	for _, r := range Records(d, instanceProvider) {
+		if !r.Required {
+			continue
+		}
+		required++
+		values, err := lookupTXT(ctx, r.Host)
+		if err != nil {
+			var dnsErr *net.DNSError
+			if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+				lookupFailed = true
+			}
+			continue
+		}
+		for _, value := range values {
+			if value == r.Value {
+				found++
+				break
+			}
+		}
+	}
+	return found, required, lookupFailed
+}

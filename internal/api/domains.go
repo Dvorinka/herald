@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/dnscheck"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -57,12 +58,7 @@ func dkimSelector(d store.Domain) *string {
 }
 
 func domainProvider(d store.Domain, instanceProvider string) string {
-	if d.Provider != nil {
-		if provider := strings.ToLower(strings.TrimSpace(*d.Provider)); provider != "" {
-			return provider
-		}
-	}
-	return instanceProvider
+	return dnscheck.Provider(d, instanceProvider)
 }
 
 func requiredRecordCount(records []gin.H) int {
@@ -79,7 +75,7 @@ func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
 		"provider": d.Provider, "provider_id": d.ProviderID, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
 		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
-		"checked_at": d.CheckedAt, "created_at": d.CreatedAt}
+		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "created_at": d.CreatedAt}
 }
 
 func (h *handlers) domainFoundCount(d store.Domain) int {
@@ -90,19 +86,11 @@ func (h *handlers) domainFoundCount(d store.Domain) int {
 }
 
 func dnsRecords(d store.Domain, instanceProvider string) []gin.H {
-	spf := "v=spf1 mx ~all"
-	if domainProvider(d, instanceProvider) == "ses" {
-		spf = "v=spf1 include:amazonses.com ~all"
+	records := []gin.H{}
+	for _, r := range dnscheck.Records(d, instanceProvider) {
+		records = append(records, gin.H{"purpose": r.Purpose, "type": r.Type, "host": r.Host, "value": r.Value, "required": r.Required})
 	}
-	records := []gin.H{
-		{"purpose": "SPF sender policy", "type": "TXT", "host": d.Name, "value": spf, "required": true},
-	}
-	if domainProvider(d, instanceProvider) != "ses" && d.DKIMPublicKey != nil && *d.DKIMPublicKey != "" {
-		records = append(records, gin.H{"purpose": "DKIM key 1", "type": "TXT", "host": d.DKIMSelector + "._domainkey." + d.Name,
-			"value": "v=DKIM1; k=rsa; p=" + *d.DKIMPublicKey, "required": true})
-	}
-	return append(records, gin.H{"purpose": "DMARC policy", "type": "TXT", "host": "_dmarc." + d.Name,
-		"value": "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + d.Name, "required": false})
+	return records
 }
 
 func domainInstructions(d store.Domain, instanceProvider string) []string {
@@ -120,11 +108,7 @@ func domainInstructions(d store.Domain, instanceProvider string) []string {
 }
 
 func lookupTXTs(ctx context.Context, host string) ([]string, error) {
-	values, err := net.DefaultResolver.LookupTXT(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	return values, nil
+	return dnscheck.LookupTXT(ctx, host)
 }
 
 // checkRecords runs the live TXT check per record. A not-found answer is

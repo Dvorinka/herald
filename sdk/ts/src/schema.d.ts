@@ -3670,6 +3670,13 @@ export interface components {
             dkim_public_key?: string | null;
             /** Format: date-time */
             checked_at?: string | null;
+            /** @description Set by the daily domain health check when a verified domain's required DNS records no longer resolve to their expected values; clears when they match again. */
+            dns_drift?: boolean;
+            /**
+             * Format: date-time
+             * @description When the daily domain health check last ran for this domain; null until its first pass.
+             */
+            dns_checked_at?: string | null;
             /** Format: date-time */
             created_at: string;
         };

@@ -36,6 +36,7 @@ import (
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/broadcast"
+	"github.com/Dvorinka/herald/internal/domainhealth"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
@@ -332,9 +333,10 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 }
 
 // backgroundLoops is how many background goroutines start runs:
-// outbox, webhook dispatcher, retention sweeper, broadcast fan-out and
-// the threshold alert evaluator. The instance health endpoint reports it.
-const backgroundLoops = 5
+// outbox, webhook dispatcher, retention sweeper, broadcast fan-out,
+// the threshold alert evaluator and the daily domain health checker.
+// The instance health endpoint reports it.
+const backgroundLoops = 6
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL).Run(ctx)
@@ -342,6 +344,11 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
 	go alerts.New(b.store, log, b.guard, b.bounceDomain).Run(ctx)
+	providerName := ""
+	if b.provider != nil {
+		providerName = b.provider.Name()
+	}
+	go domainhealth.New(b.store, log, providerName, nil).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -358,7 +365,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
 	b.start(ctx, log)
-	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + alerts", "http", "disabled")
+	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + alerts + domain health", "http", "disabled")
 	<-ctx.Done()
 	log.Info("worker shutting down")
 	return nil

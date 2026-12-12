@@ -211,6 +211,144 @@ func TestThresholdAlertFiresOnceClearsAndRefires(t *testing.T) {
 	}
 }
 
+func TestDNSDriftAlertFiresOnceClearsAndRefires(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "acme", "Acme Inc", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := "test-public-key"
+	d, err := st.CreateDomain(ctx, p.ID, "mail.acme.test", nil, nil, nil, []byte("sealed"), &publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	capture := &webhookCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
+	t.Cleanup(srv.Close)
+
+	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
+		BounceRate: 0.02, ComplaintRate: 0.001,
+		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "")
+
+	alertEmails := func() (count int, subject, text string) {
+		t.Helper()
+		err := pool.QueryRow(ctx, `
+			SELECT count(*), coalesce(max(subject), ''), coalesce(max(text), '')
+			FROM emails WHERE project_id = $1 AND tags ->> 'alert' = 'dns_drift'`, p.ID).
+			Scan(&count, &subject, &text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count, subject, text
+	}
+
+	now := time.Now().UTC().Truncate(time.Hour).Add(30 * time.Minute)
+
+	// No drift yet: no state, no notices.
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetAlertState(ctx, p.ID, KindDNSDrift); err == nil {
+		t.Fatal("dns_drift state exists before any drift")
+	}
+	if capture.count() != 0 {
+		t.Fatalf("webhook posts before drift: %d, want 0", capture.count())
+	}
+
+	// The health checker flags the domain: one notice per episode.
+	if err := st.SetDomainHealth(ctx, d.ID, true, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.GetAlertState(ctx, p.ID, KindDNSDrift)
+	if err != nil {
+		t.Fatalf("dns_drift state: %v", err)
+	}
+	if state.ClearedAt != nil {
+		t.Fatalf("state after drift: %+v, want active", state)
+	}
+	if n, subject, text := alertEmails(); n != 1 {
+		t.Fatalf("drift alert emails: %d, want 1", n)
+	} else if !strings.Contains(subject, "DNS drift") || !strings.Contains(text, "mail.acme.test") {
+		t.Fatalf("drift alert mail:\nsubject: %s\nbody:\n%s", subject, text)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts: %d, want 1", capture.count())
+	}
+	got := capture.payload(t, 0)
+	if got["kind"] != KindDNSDrift || got["project_id"] != p.ID {
+		t.Fatalf("webhook payload: %v, want dns_drift/%s", got, p.ID)
+	}
+	domains, _ := got["domains"].([]any)
+	if len(domains) != 1 || domains[0] != "mail.acme.test" {
+		t.Fatalf("webhook domains %v, want [mail.acme.test]", got["domains"])
+	}
+	if _, err := st.GetAlertState(ctx, p.ID, KindBounceRate); err == nil {
+		t.Fatal("bounce state exists, want none (drift only)")
+	}
+
+	// Still drifting: no duplicate firing.
+	if err := e.EvaluateOnce(ctx, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _ := alertEmails(); n != 1 {
+		t.Fatalf("alert emails after second pass: %d, want 1 (no duplicate)", n)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts after second pass: %d, want 1 (no duplicate)", capture.count())
+	}
+
+	// Records restored: episode clears silently.
+	if err := st.SetDomainHealth(ctx, d.ID, false, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Hour)
+	if err := e.EvaluateOnce(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.GetAlertState(ctx, p.ID, KindDNSDrift)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.ClearedAt == nil {
+		t.Fatalf("state after restore: %+v, want cleared", state)
+	}
+	if n, _, _ := alertEmails(); n != 1 {
+		t.Fatalf("alert emails after clear: %d, want 1 (no recovery notice)", n)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts after clear: %d, want 1 (no recovery notice)", capture.count())
+	}
+
+	// A fresh drift episode fires again.
+	if err := st.SetDomainHealth(ctx, d.ID, true, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.EvaluateOnce(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _ := alertEmails(); n != 2 {
+		t.Fatalf("alert emails after re-drift: %d, want 2", n)
+	}
+	if capture.count() != 2 {
+		t.Fatalf("webhook posts after re-drift: %d, want 2", capture.count())
+	}
+}
+
 func TestNoTargetsNoEvaluation(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()

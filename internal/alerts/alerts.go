@@ -1,8 +1,10 @@
-// Package alerts evaluates per-project bounce/complaint thresholds and
-// delivers breach notices (ROADMAP v0.5). Rates reuse the stats overview
-// definitions over the trailing 24h window: bounced/sent and complained/sent
-// from the same EmailStats aggregation the gauges read. One notice fires per
-// breach episode (alert_states dedup); clearing an episode sends nothing.
+// Package alerts evaluates per-project bounce/complaint thresholds and DNS
+// drift and delivers breach notices (ROADMAP v0.5). Rates reuse the stats
+// overview definitions over the trailing 24h window: bounced/sent and
+// complained/sent from the same EmailStats aggregation the gauges read.
+// DNS drift fires while any of the project's domains is flagged by the
+// domain health checker. One notice fires per breach episode
+// (alert_states dedup); clearing an episode sends nothing.
 package alerts
 
 import (
@@ -14,6 +16,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/netguard"
@@ -23,6 +26,10 @@ import (
 const (
 	KindBounceRate    = "bounce_rate"
 	KindComplaintRate = "complaint_rate"
+	// KindDNSDrift fires when the daily domain health checker has flagged
+	// at least one of the project's domains; it carries no rate threshold
+	// (breach = any drifting domain) but shares the episode dedup.
+	KindDNSDrift = "dns_drift"
 
 	windowName      = "24h"
 	defaultInterval = 5 * time.Minute
@@ -86,6 +93,8 @@ type firing struct {
 	count     int
 	sent      int
 	firedAt   time.Time
+	// domains names the drifting domains for a dns_drift firing.
+	domains []string
 }
 
 // EvaluateOnce runs one evaluation pass at `now` over every project with a
@@ -129,7 +138,25 @@ func (e *Evaluator) evaluateProject(ctx context.Context, target store.AlertTarge
 			e.log.ErrorContext(ctx, "alert evaluation", "project_id", target.ProjectID, "kind", k.kind, "error", err)
 		}
 	}
+	if err := e.evaluateDrift(ctx, target, now); err != nil {
+		e.log.ErrorContext(ctx, "alert evaluation", "project_id", target.ProjectID, "kind", KindDNSDrift, "error", err)
+	}
 	return nil
+}
+
+// evaluateDrift maps the health checker's per-domain drift flags onto the
+// shared episode machinery: any drifting domain is a breach (rate 1 over a
+// zero threshold), none drifting clears the episode silently.
+func (e *Evaluator) evaluateDrift(ctx context.Context, target store.AlertTarget, now time.Time) error {
+	domains, err := e.store.DriftingDomainNames(ctx, target.ProjectID)
+	if err != nil {
+		return fmt.Errorf("list drifting domains: %w", err)
+	}
+	f := firing{target: target, kind: KindDNSDrift, threshold: 0, count: len(domains), firedAt: now, domains: domains}
+	if len(domains) > 0 {
+		f.rate = 1
+	}
+	return e.evaluateKind(ctx, f)
 }
 
 func (e *Evaluator) evaluateKind(ctx context.Context, f firing) error {
@@ -178,10 +205,24 @@ func (e *Evaluator) deliver(ctx context.Context, f firing) {
 }
 
 func rateLabel(kind string) string {
-	if kind == KindBounceRate {
+	switch kind {
+	case KindBounceRate:
 		return "Bounce rate"
+	case KindDNSDrift:
+		return "DNS drift"
 	}
 	return "Complaint rate"
+}
+
+// noticeText renders the one-line summary of a firing for the webhook
+// payload and the email body.
+func (f firing) noticeText() string {
+	if f.kind == KindDNSDrift {
+		return fmt.Sprintf("[herald] DNS drift alert for %s (%s): %d domain(s) no longer publish their verified DNS records: %s.",
+			f.target.Name, f.target.Slug, f.count, strings.Join(f.domains, ", "))
+	}
+	return fmt.Sprintf("[herald] %s alert for %s (%s): %.2f%% over %.2f%% threshold over the last 24h (%d of %d sent).",
+		rateLabel(f.kind), f.target.Name, f.target.Slug, f.rate*100, f.threshold*100, f.count, f.sent)
 }
 
 func (e *Evaluator) deliverEmail(ctx context.Context, f firing) error {
@@ -194,18 +235,23 @@ func (e *Evaluator) deliverEmail(ctx context.Context, f firing) error {
 	}
 	subject := fmt.Sprintf("[herald] %s alert for %s: %.2f%% over %.2f%% threshold (24h)",
 		rateLabel(f.kind), f.target.Slug, f.rate*100, f.threshold*100)
-	text := fmt.Sprintf(`%s breached its alert threshold for project %s (%s, %s).
+	detail := fmt.Sprintf("Rate over the last 24h: %.2f%% (%d of %d sent)\nThreshold: %.2f%%", f.rate*100, f.count, f.sent, f.threshold*100)
+	lead := fmt.Sprintf("%s breached its alert threshold for project %s (%s, %s).", rateLabel(f.kind), f.target.Name, f.target.Slug, f.target.ProjectID)
+	if f.kind == KindDNSDrift {
+		subject = fmt.Sprintf("[herald] DNS drift alert for %s: %d domain(s) changed", f.target.Slug, f.count)
+		lead = fmt.Sprintf("The daily DNS check found published records no longer match what was verified for project %s (%s, %s).", f.target.Name, f.target.Slug, f.target.ProjectID)
+		detail = fmt.Sprintf("Drifting domains: %s", strings.Join(f.domains, ", "))
+	}
+	text := fmt.Sprintf(`%s
 
 Kind: %s
-Rate over the last 24h: %.2f%% (%d of %d sent)
-Threshold: %.2f%%
+%s
 Fired at: %s
 
-This notice fires once per breach episode. It will not repeat while the rate stays over the threshold, and no recovery notice is sent when it clears.
+This notice fires once per breach episode. It will not repeat while the problem persists, and no recovery notice is sent when it clears.
 
 — herald alerts
-`, rateLabel(f.kind), f.target.Name, f.target.Slug, f.target.ProjectID,
-		f.kind, f.rate*100, f.count, f.sent, f.threshold*100, f.firedAt.UTC().Format(time.RFC3339))
+`, lead, f.kind, detail, f.firedAt.UTC().Format(time.RFC3339))
 
 	// Mirror normal sends: suppressed addresses are dropped before the row
 	// is queued, and the outbox rechecks suppression before provider handoff.
@@ -268,6 +314,8 @@ type webhookPayload struct {
 	Rate      float64 `json:"rate"`
 	Threshold float64 `json:"threshold"`
 	FiredAt   string  `json:"fired_at"`
+	// Domains names the drifting domains; present only for dns_drift.
+	Domains []string `json:"domains,omitempty"`
 	// Text is the Slack-compatible message body; Slack incoming webhooks
 	// render it and ignore the remaining fields.
 	Text string `json:"text"`
@@ -284,8 +332,8 @@ func (e *Evaluator) deliverWebhook(ctx context.Context, f firing) error {
 		Rate:      f.rate,
 		Threshold: f.threshold,
 		FiredAt:   f.firedAt.UTC().Format(time.RFC3339),
-		Text: fmt.Sprintf("[herald] %s alert for %s (%s): %.2f%% over %.2f%% threshold over the last 24h (%d of %d sent).",
-			rateLabel(f.kind), f.target.Name, f.target.Slug, f.rate*100, f.threshold*100, f.count, f.sent),
+		Domains:   f.domains,
+		Text:      f.noticeText(),
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
