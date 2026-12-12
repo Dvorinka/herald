@@ -1429,11 +1429,12 @@ const routes: Route[] = [
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
     const body = await readJson(req).catch(() => ({}));
-    const rawStatus = isObj(body) ? (body as Record<string, unknown>).status : undefined;
+    const rawStatus = isObj(body) ? field(body, "status") : undefined;
     const status = typeof rawStatus === "string" ? rawStatus : undefined;
-    const rawLimit = isObj(body) ? (body as Record<string, unknown>).limit : undefined;
+    const rawLimit = isObj(body) ? field(body, "limit") : undefined;
     const limit = typeof rawLimit === "number" ? rawLimit : 100;
-    const after = isObj(body) && typeof (body as Record<string, unknown>).after === "string" ? (body as Record<string, unknown>).after as string : undefined;
+    const rawAfter = isObj(body) ? field(body, "after") : undefined;
+    const after = typeof rawAfter === "string" ? rawAfter : undefined;
     if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
     if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That cursor is unknown or belongs to another project.");
