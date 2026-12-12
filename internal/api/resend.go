@@ -487,12 +487,26 @@ func resendDomainSwitches(caps *resendCaps) (sending, receiving bool, rerr *requ
 	return sending, receiving, nil
 }
 
-func resendDomainJSON(d store.Domain, records []gin.H) gin.H {
+// resendTracking reports the project's single tracking switch on both
+// Resend fields: herald governs opens and clicks together
+// (projects.tracking_enabled, /v1/settings/tracking), so a domain read
+// mirrors that one stored value in both places.
+func (h *handlers) resendTracking(c *gin.Context) (bool, bool) {
+	enabled, err := h.store.TrackingEnabled(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend domain tracking", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not read tracking settings. Try again shortly.")
+		return false, false
+	}
+	return enabled, true
+}
+
+func resendDomainJSON(d store.Domain, records []gin.H, tracking bool) gin.H {
 	out := gin.H{
 		"object": "domain", "id": d.ID, "name": d.Name,
 		"status": resendDomainStatus(d), "created_at": d.CreatedAt,
 		"region": d.Region, "capabilities": resendCapabilities(d),
-		"open_tracking": false, "click_tracking": false, "tracking_subdomain": nil,
+		"open_tracking": tracking, "click_tracking": tracking, "tracking_subdomain": nil,
 	}
 	if records != nil {
 		rs := make([]gin.H, 0, len(records))
@@ -504,11 +518,11 @@ func resendDomainJSON(d store.Domain, records []gin.H) gin.H {
 	return out
 }
 
-func resendDomainListItem(d store.Domain) gin.H {
+func resendDomainListItem(d store.Domain, tracking bool) gin.H {
 	return gin.H{
 		"id": d.ID, "name": d.Name, "status": resendDomainStatus(d),
 		"created_at": d.CreatedAt, "region": d.Region,
-		"open_tracking": false, "click_tracking": false,
+		"open_tracking": tracking, "click_tracking": tracking,
 		"capabilities": resendCapabilities(d),
 	}
 }
@@ -520,9 +534,13 @@ func (h *handlers) resendListDomains(c *gin.Context) {
 		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not list domains. Try again shortly.")
 		return
 	}
+	tracking, ok := h.resendTracking(c)
+	if !ok {
+		return
+	}
 	data := []gin.H{}
 	for _, d := range ds {
-		data = append(data, resendDomainListItem(d))
+		data = append(data, resendDomainListItem(d, tracking))
 	}
 	c.JSON(http.StatusOK, gin.H{"object": "list", "has_more": false, "data": data})
 }
@@ -547,11 +565,10 @@ func (r resendCreateDomainRequest) unsupported() *requestError {
 	if r.CustomReturnPath != nil && *r.CustomReturnPath != "" {
 		return unsupportedOption("custom_return_path is not supported; herald uses the provider default.")
 	}
-	if r.OpenTracking != nil && *r.OpenTracking {
-		return unsupportedOption("open_tracking is not supported; herald does not track opens in v0.2.")
-	}
-	if r.ClickTracking != nil && *r.ClickTracking {
-		return unsupportedOption("click_tracking is not supported; herald does not track clicks in v0.2.")
+	// Herald has one per-project tracking switch for opens and clicks
+	// together, so the two flags must agree when both are sent.
+	if r.OpenTracking != nil && r.ClickTracking != nil && *r.OpenTracking != *r.ClickTracking {
+		return unsupportedOption("open_tracking and click_tracking must match; herald has a single tracking switch per project.")
 	}
 	if r.TLS != nil && *r.TLS == "enforced" {
 		return unsupportedOption("tls enforced is not supported; herald uses opportunistic TLS.")
@@ -605,8 +622,28 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 		}
 		d = updated
 	}
+	// An explicit tracking flag sets the project's single switch (the
+	// flags must agree, checked in unsupported); omitted leaves it.
+	tracking, ok := h.resendTracking(c)
+	if !ok {
+		return
+	}
+	if req.OpenTracking != nil || req.ClickTracking != nil {
+		want := tracking
+		if req.OpenTracking != nil {
+			want = *req.OpenTracking
+		} else {
+			want = *req.ClickTracking
+		}
+		if err := h.store.SetTrackingEnabled(c.Request.Context(), keyOf(c).ProjectID, want); err != nil {
+			h.log.ErrorContext(c.Request.Context(), "resend create domain tracking", "error", err)
+			resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the tracking setting. Try again shortly.")
+			return
+		}
+		tracking = want
+	}
 	records := dnsRecords(d, h.outboundProvider)
-	c.JSON(http.StatusCreated, resendDomainJSON(d, records))
+	c.JSON(http.StatusCreated, resendDomainJSON(d, records, tracking))
 }
 
 func (h *handlers) resendGetDomain(c *gin.Context) {
@@ -615,7 +652,11 @@ func (h *handlers) resendGetDomain(c *gin.Context) {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	c.JSON(http.StatusOK, resendDomainJSON(d, records))
+	tracking, ok := h.resendTracking(c)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, resendDomainJSON(d, records, tracking))
 }
 
 func (h *handlers) resendDeleteDomain(c *gin.Context) {
@@ -642,7 +683,11 @@ func (h *handlers) resendVerifyDomain(c *gin.Context) {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	c.JSON(http.StatusOK, resendDomainJSON(d, records))
+	tracking, ok := h.resendTracking(c)
+	if !ok {
+		return
+	}
+	c.JSON(http.StatusOK, resendDomainJSON(d, records, tracking))
 }
 
 func resendAPIKeyJSON(k store.APIKey) gin.H {

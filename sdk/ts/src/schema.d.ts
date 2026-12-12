@@ -4069,9 +4069,9 @@ export interface components {
             capabilities: components["schemas"]["ResendDomainCapabilities"];
             /** @description Present on get/create/verify responses. */
             records?: components["schemas"]["ResendDomainRecord"][];
-            /** @description Always false in v0.2 */
+            /** @description The project's tracking switch (herald governs opens and clicks together) */
             open_tracking?: boolean;
-            /** @description Always false in v0.2 */
+            /** @description Same single switch as open_tracking */
             click_tracking?: boolean;
             tracking_subdomain?: string | null;
         };
@@ -4102,9 +4102,9 @@ export interface components {
             region?: "us-east-1" | "eu-west-1" | "sa-east-1" | "ap-northeast-1";
             /** @description Accepted only when absent; any value is `422 unsupported_option`. */
             custom_return_path?: string;
-            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            /** @description Sets the project's single tracking switch (also toggled by `PATCH /v1/settings/tracking`). When both flags are sent they must agree, else `422 unsupported_option`; omitted leaves the switch unchanged. */
             open_tracking?: boolean;
-            /** @description Accepted only as `false`; `true` is `422 unsupported_option`. */
+            /** @description Same single switch as `open_tracking`; see that field. */
             click_tracking?: boolean;
             /**
              * @description Accepted only as `opportunistic`; `enforced` is `422 unsupported_option`.
