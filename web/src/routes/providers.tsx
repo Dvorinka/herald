@@ -1,4 +1,4 @@
-import { Pencil, Plus, RotateCw, Trash2 } from "lucide-react";
+import { Pencil, PlugZap, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import {
   useInboundSources,
   useProviders,
   useRotateInboundSourceToken,
+  useTestProviderConnection,
   useUpdateInboundSource,
   useUpdateProvider,
 } from "@/api/queries";
@@ -721,6 +722,20 @@ export default function Providers() {
   const [editing, setEditing] = useState<Provider | null>(null);
   const [deleting, setDeleting] = useState<Provider | null>(null);
   const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const testConnection = useTestProviderConnection();
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  const runTest = (p: Provider) => {
+    setTestingId(p.id);
+    testConnection.mutate(p.id, {
+      onSuccess: (r) => {
+        if (r.ok) toast.success("Connection succeeded", { description: `${p.name} - ${r.latency_ms} ms` });
+        else toast.error("Connection failed", { description: r.detail ?? `${p.name} could not be reached.` });
+      },
+      onError: (err) => toast.error("Connection test failed", { description: errText(err) }),
+      onSettled: () => setTestingId(null),
+    });
+  };
 
   const list = providers.data?.data ?? [];
   const domainList = domains.data?.data ?? [];
@@ -784,11 +799,11 @@ export default function Providers() {
             <colgroup>
               <col />
               <col style={{ width: 90 }} />
-              <col style={{ width: 230 }} />
-              <col style={{ width: 130 }} />
-              <col style={{ width: 170 }} />
+              <col style={{ width: 210 }} />
               <col style={{ width: 110 }} />
-              <col style={{ width: 150 }} />
+              <col style={{ width: 170 }} />
+              <col style={{ width: 90 }} />
+              <col style={{ width: 260 }} />
             </colgroup>
             <thead>
               <tr>
@@ -817,8 +832,9 @@ export default function Providers() {
                     <td data-sm="hide">{p.credentials_set ? <span className="tag">Set</span> : <span className="subtle">Not set</span>}</td>
                     <td data-sm="hide">{users.length > 0 ? users.join(", ") : <span className="subtle">Not selected</span>}</td>
                     <td className="subtle" data-sm="hide" title={p.updated_at}>{formatRelative(p.updated_at)}</td>
-                    <td className="num" data-sm="end">
+                    <td className="num provider-actions" data-sm="end">
                       <span className="flex justify-end gap-2">
+                        <Button variant="secondary" size="sm" onClick={() => runTest(p)} disabled={testingId === p.id} data-testid={`test-connection-${p.id}`}><PlugZap />Test</Button>
                         <Button variant="secondary" size="sm" onClick={() => setEditing(p)} data-testid={`edit-${p.id}`}><Pencil />Edit</Button>
                         <Button variant="danger" size="sm" onClick={() => setDeleting(p)} data-testid={`delete-${p.id}`}><Trash2 />Delete</Button>
                       </span>

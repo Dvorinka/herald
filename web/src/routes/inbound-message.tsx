@@ -5,14 +5,14 @@ import { useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { inboundAttachmentQuery, inboundRawQuery, useEvents, useInbound, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
-import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
-import { formatBytes, formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
 import { mimeLines } from "@/lib/mime";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
@@ -166,6 +166,32 @@ function Headers({ m }: { m: Msg }) {
   );
 }
 
+function BodyView({ m }: { m: Msg }) {
+  const [part, setPart] = useState<"html" | "text">(m.html ? "html" : "text");
+  if (!m.html && !m.text) {
+    return (
+      <p className="subtle py-6" data-testid="inbound-body-notice">
+        {m.raw_present ? "This message has no plain-text or HTML part." : "Content removed by the retention policy. Metadata and events are kept."}
+      </p>
+    );
+  }
+  // Same sandbox rules as the email preview: no scripts, remote images off.
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`;
+  return (
+    <div>
+      <div className="row mb-3 flex-wrap">
+        <Seg label="Part" value={part} onChange={setPart} options={[{ value: "html", label: "HTML" }, { value: "text", label: "Plain text" }]} />
+        <span className="ml-auto text-xs text-fg-subtle">Sandboxed. Scripts blocked; remote images off.</span>
+      </div>
+      {part === "html" && m.html ? (
+        <iframe title="Inbound preview" sandbox="" srcDoc={csp + m.html} className="mail-frame" data-testid="inbound-preview" />
+      ) : (
+        <pre className="code whitespace-pre-wrap" data-testid="inbound-text">{m.text || "This message has no plain-text part."}</pre>
+      )}
+    </div>
+  );
+}
+
 function Diagnosis({ m }: { m: Msg }) {
   if (!m.error) return null;
   const tail =
@@ -191,6 +217,7 @@ export default function InboundMessage() {
   const raw = useInboundRaw(id, tab === "raw");
   const reprocess = useReprocessInbound();
   const [downloading, setDownloading] = useState(false);
+  const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
   const [allFields, setAllFields] = useState(false);
 
   if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
@@ -212,6 +239,21 @@ export default function InboundMessage() {
       toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const downloadFile = async (part: string, filename: string) => {
+    setDownloadingFile(part);
+    try {
+      const bytes = await qc.fetchQuery(inboundAttachmentQuery(project, id, part));
+      const url = URL.createObjectURL(new Blob([bytes]));
+      const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    } finally {
+      setDownloadingFile(null);
     }
   };
 
@@ -284,6 +326,10 @@ export default function InboundMessage() {
                   <Structure m={m} />
                 </section>
                 <section>
+                  <div className="section-head mb-3"><h2 className="text-lg">Body</h2></div>
+                  <BodyView m={m} />
+                </section>
+                <section>
                   <div className="section-head mb-2"><h2 className="text-lg">Headers</h2></div>
                   <Headers m={m} />
                 </section>
@@ -295,20 +341,24 @@ export default function InboundMessage() {
                 <p className="subtle py-6">This message has no attachments.</p>
               ) : (
                 <>
-                  <table className="table table-plain" aria-label="Attachments">
-                    <colgroup><col /><col style={{ width: 180 }} /><col style={{ width: 100 }} /></colgroup>
-                    <thead><tr><th>File</th><th>Type</th><th className="num">Size</th></tr></thead>
+                  <table className="table table-plain table-stack" aria-label="Attachments">
+                    <thead><tr><th>File</th><th>Type</th><th className="num">Size</th><th><span className="sr-only">Download</span></th></tr></thead>
                     <tbody>
                       {files.map((f) => (
                         <tr key={f.path}>
-                          <td>{f.filename}</td>
-                          <td className="mono subtle">{f.content_type}</td>
-                          <td className="num">{formatBytes(f.size_bytes)}</td>
+                          <td className="break-all">{f.filename}</td>
+                          <td className="mono subtle whitespace-nowrap" data-sm="hide">{f.content_type}</td>
+                          <td className="num whitespace-nowrap" data-sm="hide">{formatBytes(f.size_bytes)}</td>
+                          <td className="num whitespace-nowrap">
+                            <Button variant="ghost" size="sm" disabled={!m.raw_present || downloadingFile !== null} onClick={() => void downloadFile(f.path, f.filename ?? f.path)}>
+                              <Download />{downloadingFile === f.path ? "Saving" : "Download"}
+                            </Button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                  <p className="subtle mt-3 text-sm">Attachments are inside the stored message. Download the .eml to open them.</p>
+                  {!m.raw_present && <p className="subtle mt-3 text-sm">The stored message was removed by the retention sweeper, so its attachments can no longer be downloaded.</p>}
                 </>
               ))}
             {tab === "events" && (events.isError ? <ErrorState error={events.error} retry={() => void events.refetch()} /> : events.data ? <Timeline events={evs} /> : <Loading />)}
@@ -321,6 +371,7 @@ export default function InboundMessage() {
             <dd><span className="mono trunc">{m.id}</span><CopyButton value={m.id} label="Copy id" /></dd>
             <dt>Received</dt>
             <dd className="tabular">{formatDateTime(m.received_at)}</dd>
+            {m.processed_at && (<><dt>Processed</dt><dd className="tabular">{formatDateTime(m.processed_at)}</dd></>)}
             <dt>Size</dt>
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
             <dt>Source</dt>
@@ -328,6 +379,8 @@ export default function InboundMessage() {
             {m.pusher_api_key_id && (<><dt>Pusher</dt><dd>{m.pusher_api_key_name ? <span className="trunc">{m.pusher_api_key_name}</span> : <span className="mono trunc">{m.pusher_api_key_id}</span>}<CopyButton value={m.pusher_api_key_id} label="Copy pusher API key id" /></dd></>)}
             <dt>Route</dt>
             <dd>{m.route ?? <span className="subtle">none yet</span>}</dd>
+            <dt>Raw retention</dt>
+            <dd className="tabular">{formatRetention(m.raw_retention_days, m.raw_present)}</dd>
             <dt>Checks</dt>
             <dd>
               <Status status={m.auth.spf === "pass" && m.auth.dkim === "pass" && m.auth.dmarc === "pass" ? "pass" : "softfail"}>

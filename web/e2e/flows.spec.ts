@@ -79,6 +79,7 @@ test("clearing the sandbox deletes its test mail and leaves live mail alone", as
   expect(list.data.map((e) => e.id)).not.toContain(testBody.id);
 });
 
+
 test("create, edit and delete a provider; an in-use provider refuses to delete", async ({ page }) => {
   const name = `E2E relay ${Date.now().toString(36)}`;
   await page.goto(`${P}/providers`);
@@ -106,6 +107,34 @@ test("create, edit and delete a provider; an in-use provider refuses to delete",
   await page.getByTestId("provider-host").fill("relay-e2e2.example.net");
   await page.getByTestId("save-provider-submit").click();
   await expect(row).toContainText("relay-e2e2.example.net:2525");
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-provider").click();
+  await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
+});
+
+test("test a provider connection from its row", async ({ page }) => {
+  await page.goto(`${P}/providers`);
+  const row = page.getByTestId("provider-row").filter({ hasText: "Local relay" });
+  await page.getByTestId("test-connection-pv_3SmtpRelay9Qw").click();
+  await expect(page.getByText("Connection succeeded")).toBeVisible();
+  await expect(row).toBeVisible();
+});
+
+test("a failed provider connection test reports the failure detail", async ({ page }) => {
+  const name = `E2E unreachable ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers`);
+  await page.getByTestId("open-create-provider").click();
+  await page.getByTestId("provider-name").fill(name);
+  await page.getByRole("button", { name: "SMTP", exact: true }).click();
+  await page.getByTestId("provider-host").fill("unreachable-e2e.example.net");
+  await page.getByTestId("create-provider-submit").click();
+  const row = page.getByTestId("provider-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  // SAFETY: the row's own test button is the only match inside this row.
+  await row.getByRole("button", { name: "Test" }).click();
+  await expect(page.getByText("Connection failed")).toBeVisible();
+  await expect(page.getByText(/connection refused/)).toBeVisible();
 
   await row.getByRole("button", { name: "Delete" }).click();
   await page.getByTestId("confirm-delete-provider").click();
@@ -254,6 +283,13 @@ test("the raw message is byte-identical to what was stored", async ({ page }) =>
   expect((await download).suggestedFilename()).toBe("in_5Tg8wQ2nHk3c.eml");
 });
 
+test("the parsed tab shows the decoded text and HTML bodies", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  // The pinned message's HTML part is the broken one, so the text part shows.
+  await expect(page.getByTestId("inbound-text")).toBeVisible();
+  await expect(page.getByTestId("inbound-text")).toContainText("charged twice");
+});
+
 test("the raw viewer wraps and jumps to a line, and the aside lists all fields", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await expect(page.getByText("utf-8").first()).toBeVisible();
@@ -303,12 +339,165 @@ test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
   await expect(page.getByText("Endpoint created")).toBeVisible();
 });
 
+test("add and remove a suppression", async ({ page }) => {
+  const address = `flow-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/suppressions`);
+  await expect(page.getByTestId("suppressions-table")).toBeVisible();
+  await page.getByTestId("open-add-suppression").click();
+  await page.getByTestId("suppression-target").fill(address);
+  await page.getByTestId("suppression-reason").fill("Playwright imported bounce");
+  await page.getByTestId("create-suppression-submit").click();
+  const row = page.getByTestId("suppression-row").filter({ hasText: address });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.getByTestId("confirm-remove-suppression").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("import CSV previews add, skip and reject, then imports the new rows", async ({ page }) => {
+  const fresh = `imp-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("open-import-suppression").click();
+  await page.getByTestId("import-csv").fill(
+    ["address,type,reason", "jordan.lee@example.com,bounce,already suppressed", `${fresh},manual,imported bounce`, "not-an-address,manual,broken row"].join("\n"),
+  );
+  await expect(page.getByTestId("import-preview")).toContainText("1 to add");
+  await expect(page.getByTestId("import-preview")).toContainText("1 already suppressed");
+  await expect(page.getByTestId("import-preview")).toContainText("1 to reject");
+  await page.getByTestId("import-submit").click();
+  await expect(page.getByTestId("import-result")).toContainText("Imported 1 new suppression");
+  await page.getByTestId("close-import").click();
+  await expect(page.getByTestId("suppression-row").filter({ hasText: fresh })).toBeVisible();
+});
+
+test("suppression search and type facets filter the list", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("suppression-search").fill("casey");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/q=casey/);
+  await expect(page.getByTestId("suppression-row")).toHaveCount(1);
+  await expect(page.getByText("casey.nguyen@example.net")).toBeVisible();
+  await expect(page.getByText("jordan.lee@example.com")).toHaveCount(0);
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("filter-complaint").click();
+  await expect(page).toHaveURL(/type=complaint/);
+  await expect(page.getByTestId("suppression-row")).toHaveCount(1);
+});
+
+test("add, view, edit and delete a contact", async ({ page }) => {
+  const email = `flow-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/contacts`);
+  await expect(page.getByTestId("contacts-table")).toBeVisible();
+  await expect(page.getByTestId("contact-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await page.getByTestId("open-add-contact").click();
+  await page.getByTestId("contact-email").fill(email);
+  await page.getByTestId("contact-properties").fill('{"name":"Flow User","plan":"pro"}');
+  await page.getByTestId("create-contact-submit").click();
+  const row = page.getByTestId("contact-row").filter({ hasText: email });
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("contact-detail-dialog")).toBeVisible();
+  await expect(page.getByTestId("contact-detail-dialog")).toContainText("Flow User");
+  await expect(page.getByTestId("contact-timeline")).toContainText("contact.created");
+  await page.getByTestId("detail-edit-contact").click();
+  await expect(page.getByTestId("edit-contact-dialog")).toBeVisible();
+  // Removing the name key deletes the property; plan changes to team.
+  await page.getByTestId("contact-properties").fill('{"plan":"team"}');
+  await page.getByTestId("save-contact-submit").click();
+  await expect(page.getByText("Contact updated")).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("contact-detail-dialog")).toContainText("team");
+  await expect(page.getByTestId("contact-detail-dialog")).not.toContainText("Flow User");
+  await page.getByTestId("detail-delete-contact").click();
+  await expect(page.getByTestId("delete-contact-dialog")).toBeVisible();
+  await page.getByTestId("confirm-delete-contact").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("contact search filters by email address", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("contact-search").fill("morgan.diaz");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/q=morgan\.diaz/);
+  await expect(page.getByTestId("contact-row")).toHaveCount(1);
+  await expect(page.getByText("jordan.lee@example.com")).toHaveCount(0);
+});
+
+test("import CSV posts text/csv and reports created, existing and invalid counts", async ({ page }) => {
+  const fresh = `imp-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/contacts`);
+  await page.getByTestId("open-import-contacts").click();
+  await page.getByTestId("import-contacts-csv").fill(
+    ["email_address,name,plan", "jordan.lee@example.com,Jordan Lee,pro", `${fresh},Flow Import,free`, "not-an-address,Nope,free"].join("\n"),
+  );
+  await page.getByTestId("import-contacts-submit").click();
+  await expect(page.getByTestId("import-contacts-result")).toContainText("Import finished: 1 created, 1 already contacts, 1 invalid.");
+  await page.getByTestId("close-import-contacts").click();
+  await expect(page.getByTestId("contact-row").filter({ hasText: fresh })).toBeVisible();
+});
+
+test("export downloads contacts.csv from the API", async ({ page }) => {
+  await page.goto(`${P}/contacts`);
+  await expect(page.getByTestId("contacts-table")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByTestId("export-contacts").click();
+  expect((await download).suggestedFilename()).toBe("contacts.csv");
+});
+
+test("suppressions keyboard: J/K select, Enter opens remove, / focuses search", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  const table = page.getByTestId("suppressions-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("k");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("/");
+  await expect(page.getByTestId("suppression-search")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("suppressions-table").locator("tbody").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeHidden();
+});
+
+test("a bounced email notice links to its suppression", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await page.getByTestId("view-suppression").click();
+  await expect(page).toHaveURL(/suppressions\?q=jordan\.lee%40example\.com/);
+  await expect(page.getByTestId("suppression-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();
   await expect(page.getByText(/Checked (just now|\d+ s ago)/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "SPF sender policy is missing" })).toBeVisible();
   await expect(page.getByTestId("provider-instructions")).toContainText("Easy DKIM");
+});
+
+test("edit sending turns a domain's sending off and back on", async ({ page }) => {
+  const name = `gate-${Date.now().toString(36)}.example.com`;
+  await page.goto(`${P}/setup`);
+  await page.getByTestId("domain-input").fill(name);
+  await page.getByTestId("add-domain").click();
+  await expect(page.getByTestId("dns-records")).toBeVisible();
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").filter({ hasText: name }).click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
+  await page.getByTestId("edit-sending").click();
+  await expect(page.getByTestId("domain-edit-dialog")).toBeVisible();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "Off" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending off");
+  await page.getByTestId("edit-sending").click();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "On" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
 });
 
 test("setup: add a domain, watch DNS verify, send the first email", async ({ page }) => {
@@ -327,6 +516,36 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await page.getByTestId("continue").click();
   await page.getByTestId("send-test-email").click();
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
+});
+
+test("emails filter by sender domain and exact from", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await page.getByTestId("email-domain").fill("absent.example");
+  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByText(/at domain “absent.example”/)).toBeVisible();
+  await page.getByTestId("email-domain").fill("MAIL.ACME.TEST");
+  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByTestId("email-from").fill("billing@mail.acme.tes");
+  await page.getByTestId("email-from").press("Enter");
+  await expect(page.getByText(/from “billing@mail.acme.tes”/)).toBeVisible();
+  await page.getByTestId("email-from").fill("BILLING@MAIL.ACME.TEST");
+  await page.getByTestId("email-from").press("Enter");
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+});
+
+test("inbound filters by exact from and to", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await page.getByTestId("inbound-from").fill("morgan.diaz@example.net");
+  await page.getByTestId("inbound-from").press("Enter");
+  await expect(page.getByTestId("inbound-table")).toBeVisible();
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
+  await page.getByTestId("inbound-to").fill("absent@in.acme.test");
+  await page.getByTestId("inbound-to").press("Enter");
+  await expect(page.getByText(/to “absent@in.acme.test”/)).toBeVisible();
+  await page.getByTestId("inbound-to").fill("billing@in.acme.test");
+  await page.getByTestId("inbound-to").press("Enter");
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
 });
 
 test("templates: preview renders variables and test send queues the rendered email", async ({ page }) => {
@@ -416,11 +635,21 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
 
-test("settings: project info is read-only and the audit log filters by type", async ({ page }) => {
+test("settings: project info is read-only, retention and audit mirror their API calls, and the audit log filters by type with actors", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-write", "clipboard-read"]);
   await page.goto(`${P}/settings`);
   await expect(page.getByTestId("project-info")).toContainText("Acme Billing");
   await expect(page.getByTestId("project-info")).toContainText("prj_1");
   await expect(page.getByTestId("project-info")).toContainText("owner");
+  const curl = page.getByRole("button", { name: "Copy as cURL" });
+  await expect(curl).toHaveCount(0);
+  await page.getByRole("tab", { name: "Retention" }).click();
+  await expect(curl).toHaveCount(1);
+  const inbound = page.getByTestId("retention-inbound");
+  await inbound.fill(String(Number(await inbound.inputValue()) + 1));
+  await expect(curl).toHaveCount(2);
+  await curl.last().click();
+  await expect(page.getByText("PATCH /v1/settings/retention", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByTestId("audit-table");
   await expect(audit).toBeVisible();
@@ -428,6 +657,11 @@ test("settings: project info is read-only and the audit log filters by type", as
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
   await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
+  await curl.click();
+  await expect(page.getByText("GET /v1/events?limit=50&type=inbound.*", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await expect(audit.getByText("by API key Billing app").first()).toBeVisible();
   await page.getByRole("button", { name: "Domains", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("domain.");
 });
@@ -440,6 +674,7 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(table.locator("tbody tr").first()).toContainText("inbound.");
   await expect(table.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
 
   const live = page.getByTestId("event-live");
   await expect(live).toHaveAttribute("aria-pressed", "false");
@@ -477,6 +712,14 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByTestId("event-subject").press("Enter");
   await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);
   await expect(table.locator("tbody tr").first()).toContainText("in_5Tg8wQ2nHk3c");
+
+  await page.getByTestId("event-subject").fill("em_2xK9fQ7mRw4k");
+  await page.getByTestId("event-subject").press("Enter");
+  await expect(page).toHaveURL(/subject=em_2xK9fQ7mRw4k/);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("by API key Billing app");
+  await table.locator("tbody tr").first().getByRole("button", { name: "Inspect" }).click();
+  await expect(page.getByTestId("event-json")).toContainText("Billing app");
 });
 
 test("event log inspector links to the deliveries an event caused", async ({ page }) => {
@@ -573,46 +816,201 @@ test("settings: retention saves against the API and sticks", async ({ page }) =>
   await expect(inbound).toHaveValue("90");
 });
 
-test("settings: members can be re-roled, invited once, and revoked", async ({ page }) => {
-  await page.goto(`${P}/settings?tab=members`);
-  const table = page.getByTestId("members-table");
-  await expect(table).toBeVisible();
-  await expect(table).toContainText("sam.ortiz@example.com");
-  await expect(table).toContainText("tom.becker@example.net");
-  // The signed-in owner manages Tom's role; her own row stays locked.
-  const tom = table.locator("tr", { hasText: "tom.becker@example.net" });
-  const tomRole = tom.locator("select");
-  await expect(tomRole).toBeEnabled();
-  await tomRole.selectOption("viewer");
-  await expect(page.getByText("Role updated")).toBeVisible();
-  await expect(tomRole).toHaveValue("viewer");
-  const selfRole = table.locator("tr", { hasText: "sam.ortiz@example.com" }).locator("select");
-  await expect(selfRole).toBeDisabled();
-
-  // Invite: the token is shown once and the pending invite appears.
-  await page.getByTestId("invite-email").fill("new.person@example.com");
-  await page.getByTestId("invite-role").selectOption("admin");
-  await page.getByTestId("invite-send").click();
-  const notice = page.getByTestId("invite-token-notice");
-  await expect(notice).toBeVisible();
-  await expect(notice.locator("pre")).not.toBeEmpty();
-  const invites = page.getByTestId("invites-table");
-  await expect(invites).toContainText("new.person@example.com");
-  await expect(invites).toContainText("jordan.lee@example.com");
-
-  // Revoke the seeded pending invite.
-  const seeded = invites.locator("tr", { hasText: "jordan.lee@example.com" });
-  await seeded.getByRole("button", { name: "Revoke", exact: true }).click();
-  await seeded.getByRole("button", { name: "Confirm revoke" }).click();
-  await expect(invites).not.toContainText("jordan.lee@example.com");
+test("settings: rate limits save against the API, clear to the instance default, and stick", async ({ page }) => {
+  await page.goto(`${P}/settings?tab=rate-limits`);
+  const key = page.getByTestId("rate-limit-key");
+  const project = page.getByTestId("rate-limit-project");
+  await expect(key).toHaveValue("120");
+  await expect(project).toHaveValue("");
+  const save = page.getByTestId("rate-limits-save");
+  await expect(save).toBeDisabled();
+  await key.fill("-1");
+  await expect(page.getByRole("alert")).toContainText("whole number of requests per minute");
+  await expect(save).toBeDisabled();
+  await key.fill("0");
+  await project.fill("3000");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Rate limits updated")).toBeVisible();
+  await page.reload();
+  await expect(key).toHaveValue("0");
+  await expect(project).toHaveValue("3000");
+  await key.fill("");
+  await project.fill("");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Rate limits updated").last()).toBeVisible();
+  await page.reload();
+  await expect(key).toHaveValue("");
+  await expect(project).toHaveValue("");
 });
 
-test("settings: a developer sees members but not the invite form", async ({ page }) => {
-  await page.goto("/p/northwind/settings?tab=members");
-  await expect(page.getByTestId("members-table")).toBeVisible();
-  await expect(page.getByTestId("members-table")).toContainText("marta.kowal@example.com");
-  await expect(page.getByTestId("invites-admin-only")).toBeVisible();
-  await expect(page.getByTestId("invite-form")).toHaveCount(0);
+test("email detail shows recipients and cancels a scheduled send", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.locator(".timeline .delta").first()).toContainText("+");
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Bounced");
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4l`);
+  await expect(page.getByTestId("cancel-send")).toBeVisible();
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Queued");
+  await page.getByTestId("cancel-send").click();
+  await expect(page.getByTestId("cancel-send-dialog")).toBeVisible();
+  await page.getByTestId("cancel-send-confirm").click();
+  await expect(page.getByText("Scheduled email canceled")).toBeVisible();
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+});
+
+test("email detail shows the Sending step, a late-event note, all fields and the remote-image toggle", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.getByTestId("journey")).toContainText("Sending");
+  await expect(page.getByTestId("journey")).toContainText("attempt 1");
+  await expect(page.getByTestId("timeline")).toContainText("Arrived after a final status. Recorded; status stays Bounced.");
+  await expect(page.getByTestId("timeline")).toContainText("by API key Billing app");
+  await expect(page.locator("aside")).toContainText("API key");
+  await expect(page.locator("aside")).toContainText("Billing app");
+  await page.getByTestId("all-fields-toggle").click();
+  await expect(page.locator("aside")).toContainText("Idempotency key");
+  await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
+  await expect(page.locator("aside")).toContainText("Attempts");
+  await expect(page.locator("aside")).toContainText("Bounce");
+  await expect(page.locator("aside")).toContainText("550 5.1.1");
+  await page.getByTestId("tab-preview").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
+  await page.getByTestId("remote-images-toggle").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src https:/);
+});
+
+test("detail asides show retention windows, and a swept body says so in the preview", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.locator("aside")).toContainText("Body retention");
+  await expect(page.locator("aside")).toContainText("30 days");
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.locator("aside")).toContainText("Raw retention");
+  await expect(page.locator("aside")).toContainText("90 days");
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3d`);
+  await expect(page.locator("aside")).toContainText("Removed");
+  await page.getByTestId("tab-raw").click();
+  await expect(page.getByText(/removed by the retention sweeper/)).toBeVisible();
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4m`);
+  await expect(page.locator("aside")).toContainText("Removed");
+  await page.getByTestId("tab-preview").click();
+  await expect(page.getByTestId("body-expired-notice")).toContainText("Content removed after 30 days by the retention policy. Metadata and events are kept.");
+  await expect(page.getByTestId("send-again")).toBeDisabled();
+  await expect(page.getByTestId("send-again-swept-note")).toBeVisible();
+});
+
+test("topics: create, duplicate is refused, rename, delete", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `Alerts ${stamp}`;
+  await page.goto(`${P}/segments?tab=topics`);
+  await expect(page.getByTestId("topics-table")).toBeVisible();
+  await page.getByTestId("open-create-topic").click();
+  await page.getByTestId("topic-name").fill(name);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByText("Topic created")).toBeVisible();
+  const row = page.getByTestId("topic-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+
+  await page.getByTestId("open-create-topic").click();
+  await page.getByTestId("topic-name").fill(name);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByTestId("topic-dialog")).toContainText("topic_exists");
+  await page.keyboard.press("Escape");
+
+  await row.getByRole("button", { name: "Rename" }).click();
+  await page.getByTestId("topic-name").fill(`${name} renamed`);
+  await page.getByTestId("topic-submit").click();
+  await expect(page.getByText("Topic renamed")).toBeVisible();
+  await expect(page.getByTestId("topic-row").filter({ hasText: `${name} renamed` })).toBeVisible();
+
+  await page.getByTestId("topic-row").filter({ hasText: `${name} renamed` }).getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-topic").click();
+  await expect(page.getByText("Topic deleted")).toBeVisible();
+  await expect(page.getByTestId("topic-row").filter({ hasText: `${name} renamed` })).toHaveCount(0);
+});
+
+test("segments: builder previews a live count, saving shows members", async ({ page }) => {
+  const name = `Pro plan flow ${Date.now().toString(36)}`;
+  await page.goto(`${P}/segments`);
+  await expect(page.getByTestId("segments-table")).toBeVisible();
+  await page.getByTestId("open-create-segment").click();
+  await page.getByTestId("segment-name").fill(name);
+  await page.getByTestId("segment-add-property").click();
+  await page.getByTestId("segment-property-key-0").fill("plan");
+  await page.getByTestId("segment-property-value-0").fill("pro");
+  await expect(page.getByTestId("segment-preview-count")).toHaveText("5", { timeout: 10_000 });
+  await page.getByTestId("segment-submit").click();
+  await expect(page.getByText("Segment created")).toBeVisible();
+  const row = page.getByTestId("segment-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await expect(row.getByTestId("segment-count")).toHaveText("5");
+  await row.getByRole("button", { name: "View" }).click();
+  await expect(page.getByTestId("segment-contacts-table")).toBeVisible();
+  await expect(page.getByTestId("segment-contact-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("morgan.diaz@example.net");
+});
+
+test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
+  const name = `Flow broadcast ${Date.now().toString(36)}`;
+  await page.goto(`${P}/broadcasts/new`);
+  await page.getByTestId("broadcast-name").fill(name);
+  await page.getByTestId("broadcast-from").fill("billing@mail.acme.test");
+  await page.getByTestId("broadcast-submit").click();
+  await expect(page).toHaveURL(/\/broadcasts\/bc_/);
+  await expect(page.getByTestId("broadcast-stats")).toContainText("No fan-out yet");
+
+  // Start it behind the open page's back, then click the stale Start: the API 409 must surface.
+  const id = page.url().split("/broadcasts/")[1] ?? "";
+  const started = await page.request.post(`/v1/broadcasts/${id}/start`, { headers: { "Herald-Project": "acme-billing" } });
+  expect(started.status()).toBe(200);
+  await page.getByTestId("broadcast-start").click();
+  await expect(page.getByTestId("broadcast-action-error")).toContainText("broadcast_state_conflict");
+
+  await page.reload();
+  await page.getByTestId("broadcast-pause").click();
+  await expect(page.getByText("Broadcast paused")).toBeVisible();
+  await page.getByTestId("broadcast-resume").click();
+  await expect(page.getByText("Broadcast resumed")).toBeVisible();
+  await page.getByTestId("broadcast-cancel").click();
+  await page.getByTestId("confirm-cancel-broadcast").click();
+  await expect(page.getByText("Broadcast canceled")).toBeVisible();
+});
+
+test("triggers: create, duplicate refused, toggle off, firings list", async ({ page }) => {
+  const stamp = Date.now().toString(36);
+  const name = `Signup welcome ${stamp}`;
+  await page.goto(`${P}/triggers`);
+  await expect(page.getByTestId("triggers-table")).toBeVisible();
+  await page.getByTestId("open-create-trigger").click();
+  await page.getByTestId("trigger-name").fill(name);
+  await page.getByTestId("trigger-event").fill("user.signed_up");
+  await page.getByTestId("trigger-from").fill("billing@mail.acme.test");
+  await page.getByTestId("trigger-submit").click();
+  await expect(page.getByText("Trigger created")).toBeVisible();
+  const row = page.getByTestId("trigger-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+
+  await page.getByTestId("open-create-trigger").click();
+  await page.getByTestId("trigger-name").fill(name);
+  await page.getByTestId("trigger-event").fill("user.signed_up");
+  await page.getByTestId("trigger-from").fill("billing@mail.acme.test");
+  await page.getByTestId("trigger-submit").click();
+  await expect(page.getByTestId("trigger-dialog")).toContainText("trigger_exists");
+  await page.keyboard.press("Escape");
+
+  const toggle = page.getByTestId(/trigger-toggle-/).first();
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await page.getByTestId("trigger-row").filter({ hasText: name }).locator("[role='switch']").click();
+  await expect(page.getByText("Trigger disabled")).toBeVisible();
+
+  await page.goto(`${P}/triggers/trg_2xK9fQ7mRw4k`);
+  await expect(page.getByTestId("trigger-firings-table")).toBeVisible();
+  await expect(page.getByTestId("trigger-firing-row").filter({ hasText: "sky.martin@example.com" })).toBeVisible();
 });
 
 test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
@@ -699,3 +1097,45 @@ test("an open inbound detail gains reprocess events live", async ({ page }) => {
   }, P.split("/")[2] ?? "");
   await expect(timeline).toContainText("Reprocessed:", { timeout: 15_000 });
 });
+test("settings: members can be re-roled, invited once, and revoked", async ({ page }) => {
+  await page.goto(`${P}/settings?tab=members`);
+  const table = page.getByTestId("members-table");
+  await expect(table).toBeVisible();
+  await expect(table).toContainText("sam.ortiz@example.com");
+  await expect(table).toContainText("tom.becker@example.net");
+  // The signed-in owner manages Tom's role; her own row stays locked.
+  const tom = table.locator("tr", { hasText: "tom.becker@example.net" });
+  const tomRole = tom.locator("select");
+  await expect(tomRole).toBeEnabled();
+  await tomRole.selectOption("viewer");
+  await expect(page.getByText("Role updated")).toBeVisible();
+  await expect(tomRole).toHaveValue("viewer");
+  const selfRole = table.locator("tr", { hasText: "sam.ortiz@example.com" }).locator("select");
+  await expect(selfRole).toBeDisabled();
+
+  // Invite: the token is shown once and the pending invite appears.
+  await page.getByTestId("invite-email").fill("new.person@example.com");
+  await page.getByTestId("invite-role").selectOption("admin");
+  await page.getByTestId("invite-send").click();
+  const notice = page.getByTestId("invite-token-notice");
+  await expect(notice).toBeVisible();
+  await expect(notice.locator("pre")).not.toBeEmpty();
+  const invites = page.getByTestId("invites-table");
+  await expect(invites).toContainText("new.person@example.com");
+  await expect(invites).toContainText("jordan.lee@example.com");
+
+  // Revoke the seeded pending invite.
+  const seeded = invites.locator("tr", { hasText: "jordan.lee@example.com" });
+  await seeded.getByRole("button", { name: "Revoke", exact: true }).click();
+  await seeded.getByRole("button", { name: "Confirm revoke" }).click();
+  await expect(invites).not.toContainText("jordan.lee@example.com");
+});
+
+test("settings: a developer sees members but not the invite form", async ({ page }) => {
+  await page.goto("/p/northwind/settings?tab=members");
+  await expect(page.getByTestId("members-table")).toBeVisible();
+  await expect(page.getByTestId("members-table")).toContainText("marta.kowal@example.com");
+  await expect(page.getByTestId("invites-admin-only")).toBeVisible();
+  await expect(page.getByTestId("invite-form")).toHaveCount(0);
+});
+

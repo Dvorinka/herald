@@ -59,10 +59,12 @@ require the `admin` scope; an unknown slug is `404 not_found`:
 Overrides take effect on the next request; tokens already spent stay spent,
 and a bucket that was empty under the old size simply refills at the new
 rate. Dashboard sessions are not rate limited and never spend tokens.
-## Dashboard sessions (proposed v0.2)
 
-The draft session contract in `api/openapi.yaml` has three operations:
-`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
+## Dashboard sessions (v0.2)
+
+The session contract in `api/openapi.yaml` has three operations:
+`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`,
+plus the TOTP enrollment, password and session operations described below.
 Bootstrap is the only user-creating call that can run without a session, and
 only while the instance has no users. A fresh instance with no projects needs no
 credential. When a v0.1 deployment already has a project, the call must carry
@@ -82,10 +84,7 @@ that deployment with `HERALD_SECURE_COOKIES=true` rather than herald trusting
 forwarded-proto headers implicitly. A
 mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
-token bound to that session. Passwords are stored only as Argon2id hashes. The
-login request already reserves `totp_code` for accounts with TOTP enabled;
-TOTP enrollment is a separate proposed v0.2 slice. Invite management is
-implemented, next.
+token bound to that session. Passwords are stored only as Argon2id hashes.
 
 ### Members and invites (v0.2)
 
@@ -158,6 +157,48 @@ time zone on load and saves theme and density changes back here; `density`
 swaps the list row token (`compact` rows are 44 px against the 56 px default,
 phones always comfortable) via a `data-density` attribute on the document.
 `localStorage` remains only the pre-paint cache.
+
+Optional authenticator-app TOTP is per user, managed from the signed-in
+session (mutating calls need the CSRF header like logout):
+
+- `POST /v1/me/totp` — starts enrollment: returns a base32 `secret` and its
+  `otpauth_url` once and stores the secret sealed (pending) with
+  `HERALD_SECRET_KEY`. `409 totp_enabled` when already on.
+- `POST /v1/me/totp/confirm` — `{ "code" }` from the authenticator app.
+  A wrong code is `400 invalid_totp_code` and enrollment stays pending;
+  success enables TOTP and returns eight `recovery_codes` shown once
+  (herald stores only their SHA-256 hashes).
+- `POST /v1/me/totp/recovery-codes` — `{ "code" }` replaces the recovery
+  codes and returns new ones; old codes stop working.
+- `DELETE /v1/me/totp` — `{ "code" }` turns TOTP off and clears the secret
+  and every recovery code. `204` on success.
+
+Codes are RFC 6238 (SHA-1, 30-second steps, six digits, one step of skew);
+a matched time-step code is consumed, so it cannot be replayed inside its
+window. `GET /v1/me` reports `user.totp_enabled`. When TOTP is on, login
+requires `totp_code` — a current authenticator code or one unused recovery
+code — and a missing or wrong code returns the same
+`401 invalid_credentials` as a wrong password.
+
+The signed-in user's own password and sessions are managed the same way
+(session + CSRF; API keys are never accepted):
+
+- `GET /v1/me/sessions` — the user's live sessions, newest first, with the
+  requesting session marked `current`. Each row also carries `ip_address`
+  and `user_agent` recorded when that session signed in: the IP is the TCP
+  peer herald accepted the sign-in from (a proxy's address when herald sits
+  behind one; forwarded headers are never trusted for it), and the agent is
+  the `User-Agent` header truncated to 512 characters. Both are `null` for
+  sessions created before provenance was recorded. Tokens are never returned.
+- `DELETE /v1/me/sessions/{sessionId}` — revokes one of the user's sessions
+  (`404 not_found` for an unknown or other user's id). Revoking the current
+  session also clears both cookies, like logout. `204` on success.
+- `POST /v1/me/sessions/revoke-others` — revokes every live session except
+  the current one and answers `{ "revoked": n }`.
+- `PUT /v1/me/password` — `{ "current_password", "new_password" }`; a wrong
+  current password is `401 invalid_current_password`, a new password outside
+  12–1024 characters is `400 invalid_request`. On success every other
+  session is revoked, so other devices must sign in again. `204`.
 
 ## Outbound
 
@@ -272,20 +313,45 @@ than 100 items is rejected wholesale with `400 invalid_request`.
 
 ### `GET /v1/emails/:id`
 
-`{ "id", "status", "last_event", "created_at", "sent_at", ... }`
+The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
+`provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
+`template_id`/`template_version`/`variables` when the send used a template,
+`updated_at` (when the email row last changed), `next_attempt_at` (the stored outbox due time for the next provider handoff, refreshed on each retryable failure), `last_error` (the stored provider handoff error from the most recent failed attempt; null until the worker first claims the email and cleared on a successful handoff),
+`attachments` metadata (filename, content type, size — never the content),
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null; derived at read time from the latest `email.bounced` event, `suppressed` when a bounce suppression names that recipient),
+`body_retention_days` (the project's outbound retention window at read time)
+and `body_present` (`false` once the retention sweeper has nulled html and
+text; metadata, recipients and events are kept), and
+`recipients`: the envelope recipients herald holds for this email, each
+`{ kind: "to" | "cc" | "bcc", address, status }` with a per-recipient status
+(`queued` until the provider accepts the message, then `sent`, following
+provider feedback to `delivered`, `bounced` or `complained`; `suppressed`
+when the address was dropped before handoff). Addresses dropped as suppressed
+at acceptance are not listed — the `email.suppressed` events returned by
+`GET /v1/events?subject_id=` say which ones and why. `attempts` counts the
+provider handoff attempts claimed so far, `idempotency_key` is the key the
+send carried (null when none, or once it has expired), and `size_bytes` is
+the stored body size (html + text + attachment sizes). `api_key_id` and
+`api_key_name` name the API key that sent the email (the name resolves at
+read time and survives revocation); both are null for dashboard-session
+sends and for rows stored before the fields existed.
 
-Status enum: `queued → sent → delivered | bounced | complained | failed`, plus
-`scheduled`, `sending`, `suppressed`, `canceled`, and `test` (test-mode sends
-only; terminal, never delivered). Every email also carries `mode`: `live` or
-`test`.
+Status enum (the contract's `EmailStatus`): `scheduled`, `queued`, `sending`,
+`sent`, `delayed`, `delivered`, `bounced`, `complained`, `failed`,
+`suppressed`, `canceled`, `test` (`test` is test-mode sends only; terminal,
+never delivered). Every email also carries `mode`: `live` or `test`.
 
-### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
 - `status` — exact lifecycle status
 - `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
 - `to` — exact recipient mailbox in the To list, case-insensitive
+- `from` — exact sender mailbox, case-insensitive; a display name on the
+  stored From is ignored
+- `domain` — exact sender domain (the part after `@` in the sender mailbox),
+  case-insensitive
 - `after` / `before` — `created_at` bounds; `after` is inclusive, `before`
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
@@ -318,7 +384,8 @@ timeline.
 
 `POST /v1/emails/clear-sandbox` empties the sandbox: it hard-deletes this
 project's test-mode emails (including fully suppressed test sends) with their
-recipients and idempotency records, and answers `{ "deleted": <count> }`
+recipients, idempotency records and attachment rows, and in object-storage
+mode their stored attachment objects too, and answers `{ "deleted": <count> }`
 (`0` when the sandbox is already empty). Live email is untouched, and the
 event log rows (`email.test` and friends) are deliberately kept — events are
 the immutable audit log, and webhook deliveries already fanned out from them
@@ -329,8 +396,6 @@ confirmation. It requires the `admin` scope of a live key.
 
 Test-mode keys keep their scopes for sending and reading, but they cannot
 manage API keys, push inbound mail or clear the sandbox: all answer
-Test-mode keys keep their scopes for sending and reading, but they cannot
-manage API keys or push inbound mail: both answer
 `403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
 inject mail into the live inbound log.
 
@@ -358,9 +423,18 @@ message. Distinct content under the same Message-ID is accepted and processed as
 Messages are limited to 40 MiB by default. Operators can tune the byte limit
 with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
 
+When every recipient domain is registered in the project with receiving
+disabled (see Domains), the push is refused
+`403 domain_receiving_disabled` before anything is stored; the pusher
+retains the message and can retry it after the operator re-enables
+receiving. A message with at least one recipient outside a disabled domain
+is stored normally.
+
 ### `GET /v1/inbound/:id`
 
-Detail: the summary fields plus `message_id`, `in_reply_to`, `duplicate_of`
+Detail: the summary fields plus `message_id`, `in_reply_to`, `processed_at`
+(when the parser finished structuring the message; null until processed,
+and duplicates are never processed), `duplicate_of`
 (the canonical message for a stored shifted copy, else `null`), `sha256`,
 `source` (the transport that accepted the message, `push` for HTTPS push),
 `pusher_api_key_id` and its read-time resolved `pusher_api_key_name` (the
@@ -377,11 +451,33 @@ from the stored raw bytes on every read. Each part carries `path`
 `charset` (the Content-Type charset parameter, else `null`), `filename`,
 `size_bytes`, `depth` and `error` (why that part failed to parse — for
 example invalid base64 — else `null`). A part error marks the tree; it does
-not change the message's own status.
+not change the message's own status. The same read derives the first
+`text/plain` and first `text/html` leaf bodies (transfer-decoded) into
+`text` and `html`; each is empty when the message has no such part, the part
+exceeds 2 MiB, or the raw body was swept. The same read derives `auth`
+(spf/dkim/dmarc) from the stored message's `Authentication-Results`
+header(s) — first verdict per method, `none` when absent or outside the
+`pass|fail|softfail` vocabulary — and reports `none` across the board once
+the raw body was swept. When the message failed to parse, `error`
+(`{ code: "parse_failed", message, part }`) names the first part in the
+tree that failed to decode in `part`, derived at read time from the same
+walk; `part` is null when no part carries an error or the raw body was
+swept.
 
 ### `GET /v1/inbound/:id/raw`
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
+
+### `GET /v1/inbound/:id/attachments/:part`
+
+Returns one attachment part of the stored message, transfer-decoded, with
+the part's content type and a `Content-Disposition` naming the file. The
+part is addressed by its MIME-tree path from the detail read's `parts`
+list (e.g. `2`, `1.2`), and only a part carrying a filename is
+downloadable: any other path is a `404`. Leaf `size_bytes` in the tree
+counts transfer-decoded bytes, so an attachment's listed size is the size
+of what this endpoint returns. A raw body the retention sweeper has
+removed answers `410 raw_expired`, as on the raw read.
 
 ### Body storage (operator setting, no API change)
 
@@ -413,12 +509,17 @@ until it reports none left, then `herald migrate down` works as before.
 Both directions are rerun-safe and leave a half-migrated database readable
 by either storage mode.
 
-### `GET /v1/inbound?limit=&cursor=&status=&q=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&to=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
-`q` is a simple substring match over sender, any To or Cc address, envelope
-recipient, subject, herald id or the RFC 5322 Message-ID.
+Filters combine with AND: `status` — exact lifecycle status; `from` — exact
+sender mailbox from the parsed From header, case-insensitive (a display name
+is ignored); `to` — exact recipient mailbox, case-insensitive, matching the
+parsed To header or an envelope recipient. Malformed filters return `400`
+with code `invalid_filter`. `q` is a simple substring match over sender, any
+To or Cc address, envelope recipient, subject, herald id or the RFC 5322
+Message-ID.
 
 ### `POST /v1/inbound/:id/reprocess` and `POST /v1/inbound/reprocess`
 
@@ -478,9 +579,24 @@ on create and on rotate, and deletes through the same admin endpoints.
 Project-scoped event log, cursor-paginated. With `subject_id` events return
 oldest first for that subject; without it they return newest first. `type`
 keeps one event type, or every type under a `prefix.*` filter (for example
-`email.*`), matching the webhook endpoint event filters. The public
+`email.*`), matching the webhook endpoint event filters; an exact type under
+a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`,
+`contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400
+`invalid_filter`. Each row carries its stored `subject_type` (`email`,
+`inbound`, `domain`, `webhook_endpoint`, `contact`, `broadcast`,
+`project_invite` or `user`) alongside `subject_id`. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
-payloads carry the full event fields.
+payloads carry the full event fields, actor included (shape under Webhooks).
+Each row also carries `actor_api_key_id`
+and `actor_api_key_name`, or `actor_user_id` and `actor_user_name`, naming who
+performed the action the event records: the identity is snapshotted onto the
+event when it is written (email acceptance, suppression drops at acceptance
+and scheduled-email cancellation), the names resolve at read time and survive
+key revocation, and system events — worker claims and outcomes, provider
+feedback — carry nulls rather than an identity derived from the subject.
+Webhook payloads carry the same four actor fields in `data`; there the names
+resolve when the delivery is queued, inside the event transaction, so a
+later key or user rename does not rewrite a queued body.
 
 ### `GET /v1/events/stream?type=&subject_id=&after=`
 
@@ -510,8 +626,11 @@ An event id unknown to the project returns `404`.
 The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,
 the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
-(`admin` scope), and the Audit tab pages `GET /v1/events` newest first with
-the `type` filter.
+(`admin` scope), the Rate limits tab reads and replaces the per-project
+overrides with `GET`/`PUT /v1/projects/{slug}/rate-limits` (`admin` scope;
+an empty field is the instance default, `0` disables that bucket, and
+non-admin roles see a note instead of the form), and the Audit tab pages
+`GET /v1/events` newest first with the `type` filter.
 
 ## Instance
 
@@ -547,7 +666,7 @@ count is distinct email subjects with that event in the bucket: `sent` counts
 suppression events on one email therefore count once. `received` counts logical
 `inbound.received` events in the whole range; exact and shifted duplicates do
 not fire a second one. The response also carries the dashboard alert thresholds
-(`bounce_rate: 0.02`, `complaint_rate: 0.001`).
+(the project's `bounce_rate`/`complaint_rate` from `GET /v1/settings/alert-thresholds`; defaults `0.02`/`0.001`).
 
 ## Suppressions
 
@@ -558,7 +677,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
   quotes or newlines are quoted, and a missing notes value is an empty
   field. Any other `format` value is `400 invalid_request`. The CSV needs
   the same `read` scope as the JSON list — it is the same data.
-- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason, case-insensitively, and combines with `type`; over 200 characters is `400 invalid_filter`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
@@ -579,6 +698,160 @@ Automatic complaint and soft-bounce suppression from provider feedback starts
 when feedback ingestion ships in v0.2; v0.1 operators create other entries
 manually, using the `bounce` and `complaint` types for imported or historical
 feedback.
+
+## Inbound addresses (v0.4)
+
+Registered receiving addresses for a project. Three forms are stored
+lowercase:
+
+- a full address (`invoices@example.com`) — matches only itself
+- a plus-addressing base (`invoices@example.com`) — also matches tagged
+  plus forms (`invoices+acme@example.com`)
+- a wildcard (`*@example.com`) — matches any address on the domain
+
+- `POST /v1/inbound-addresses` — `{ "address" }`; the domain must be a
+  receiving domain in the project, or creation answers
+  `400 invalid_request`. Display-name forms, bare domains and values over
+  320 characters are likewise rejected. A duplicate in the project answers
+  `409 inbound_address_exists`
+- `GET /v1/inbound-addresses` — every registered address, newest first
+- `GET /v1/inbound-addresses/:id`
+- `DELETE /v1/inbound-addresses/:id` — `204` on success
+
+Recipient matching resolves exact address first, then plus-addressing base,
+then wildcard. Reads need the `read` scope; creates and deletes need
+`admin`. Routing rules that act on a match arrive in a later v0.4 slice.
+
+## Contacts (v0.3)
+
+- `GET /v1/contacts?cursor=<id>&limit=<n>&q=<substring>` — newest first, cursor-paged;
+  `q` matches the email address case-insensitively. `?format=csv` instead returns every
+  matching contact oldest-first as `text/csv` (`id,email_address,properties,created_at,updated_at`,
+  with `properties` as its compact JSON form) for export
+- `POST /v1/contacts` — `{ "email_address", "properties"? }`; `properties` must be a JSON
+  object (default `{}`). A duplicate address in the project answers `409 contact_exists`
+- `GET /v1/contacts/:id`
+- `PATCH /v1/contacts/:id` — `{ "email_address"?, "properties"? }`; properties merge
+  shallowly and a key set to `null` is removed
+- `DELETE /v1/contacts/:id`
+- `POST /v1/contacts/import` — either `{ "entries": [ { "email_address", "properties"? }, … ] }`
+  (up to 1000, JSON) or a `text/csv` body whose header row contains an `email_address`
+  column (every other non-empty column becomes a string property). Returns
+  `{ "created", "existing", "invalid": [{ "index", "code", "message" }] }`; existing
+  contacts are left unchanged and valid new entries commit regardless, so an import can
+  be retried safely. For CSV uploads the index is the zero-based data-row number
+
+Contacts are project-scoped and the address is normalized to its lowercase mailbox.
+Reads need the `read` scope; writes and imports need `admin`. Every create/update/delete
+writes a `contact.created` / `contact.updated` / `contact.deleted` event (with the
+webhook fan-out that implies) in the same transaction as the change.
+
+- `GET /v1/topics`, `POST /v1/topics`, `GET/PATCH/DELETE /v1/topics/:id` — subscription
+  topics, names unique per project (`409 topic_exists`). Deleting a topic removes its
+  subscription rows; contacts are kept
+- `GET /v1/contacts/:id/subscriptions` — the contact's explicit per-topic states
+  (`subscribed` / `unsubscribed`); a topic with no row is unset, which is neither
+- `PUT /v1/contacts/:id/subscriptions/:topic_id` — `{ "status": "subscribed" | "unsubscribed" }`;
+  idempotent, and an actual change writes `contact.subscribed` / `contact.unsubscribed`
+- `GET /v1/segments`, `POST /v1/segments`, `GET/PATCH/DELETE /v1/segments/:id` — saved
+  contact filters, names unique per project (`409 segment_exists`); reads carry the live
+  `contact_count` the definition currently matches
+- `POST /v1/segments/preview` — `{ "definition", "limit"? }` → `{ "count", "contacts" }`:
+  evaluates an unsaved definition (the live count a filter builder shows)
+- `GET /v1/segments/:id/contacts` — cursor-paged contacts matching the segment now
+
+A segment definition is `{ "email_contains"?, "properties"?, "topic"?, "event"? }` and every
+present condition must hold: `email_contains` is a case-insensitive address substring;
+`properties` maps a key to exactly one of `{ "equals": <value> }` or
+`{ "exists": true|false }`; `topic` is `{ "topic_id", "status" }` and matches only
+contacts with an explicit subscription row in that state (an unsubscribe condition
+never matches contacts that simply have no row); `event` is
+`{ "type", "within_days"? }` and matches contacts with at least one such event —
+directly on the contact (app events) or on an email sent to their address — where
+bot-flagged opens/clicks never count. Unknown keys or operators answer
+`400 invalid_request`. Segment/topic writes need `admin`; reads and previews need `read`.
+
+- `GET /v1/broadcasts`, `POST /v1/broadcasts`, `GET /v1/broadcasts/:id` — a broadcast is
+  `{ "name", "template_id", "from", "segment_id"?, "topic_id"?, "scheduled_at"? }`
+  (at least one audience required). The `from` domain must be a verified, sending-enabled
+  domain in the project, or creation answers `422 domain_not_verified`. When the segment
+  currently matches more than twice the largest previous broadcast audience for that
+  segment, the created broadcast carries a `warning` saying so. Reads carry live
+  stats: recipients reached, suppressed, failed-to-render, queued/sent/delivered/
+  bounced/complained counts from the ledger and email statuses, recipients now holding
+  an unsubscribed row, and human (non-bot) opened/clicked event counts
+- `POST /v1/broadcasts/:id/start|pause|resume|cancel` — `409 broadcast_state_conflict`
+  when the action does not fit the current status. Pausing or canceling stops fan-out
+  between batches; emails already queued still send
+
+Broadcasts fan out in batches through the same send path as `POST /v1/emails`: suppressed
+contacts are recorded without an email, each send renders the template's current version
+with the contact's properties (plus `email`) as variables, and a contact missing a
+variable is recorded as a failed send instead of blocking the batch. Broadcast emails
+carry the tag `broadcast` set to the broadcast id and the `X-Herald-Broadcast-ID` header.
+Fan-out runs in small batches on a one-second loop, so transactional sends are never
+queued behind a whole broadcast. `broadcast.started` fires when fan-out begins (manual
+start or the scheduled time) and `broadcast.completed` when the audience is exhausted.
+
+- `POST /v1/contacts/:id/subscriptions/:topic_id/optin-request` — `{ "template_id", "from" }`;
+  starts double opt-in: the subscription goes `pending` and a confirmation email renders the
+  template with `email`, `topic`, and `confirm_url` variables. Re-requesting while pending
+  re-sends; when already subscribed it answers `409 already_subscribed`
+
+Public contact pages (no API key or session; the signed token in the path is the
+credential, minted over the instance secret and expiring — confirmation 7 days,
+preference links in mail 90 days). All need `HERALD_PUBLIC_URL` set on the instance:
+
+- `GET /optin/confirm/:token` — confirms a double opt-in; sets the subscription to
+  `subscribed` and writes `contact.subscribed`
+- `GET /preferences/:token` / `POST /preferences/:token` — the hosted preference center:
+  one checkbox per topic for that contact; saving writes subscribed/unsubscribed rows
+  per topic (with events on change only)
+- `POST /unsubscribe/:token` — the RFC 8058 one-click endpoint: with a broadcast's
+  topic-scoped token it unsubscribes that topic, with a topic-less token every topic
+- `GET /unsubscribe/:token` — redirects to the preference center for humans following
+  the `List-Unsubscribe` link
+
+Broadcast sends include `List-Unsubscribe` (one-click URL) and
+`List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers when `HERALD_PUBLIC_URL`
+is set, plus an `unsubscribe_url` template variable; without it, no headers are added.
+
+- `POST /v1/events` — `{ "name", "contact_id" | "email_address", "properties"? }` (send
+  scope). Records an app event such as `user.signed_up` on the contact's timeline
+  (identifying by email creates the contact on first sight and merges properties),
+  then evaluates enabled triggers and answers `202 { "id", "contact_id", "triggered" }`.
+  Names are dotted lowercase identifiers; herald's reserved system prefixes
+  (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`, `domain.`) are rejected
+- `GET /v1/triggers`, `POST /v1/triggers`, `GET/PATCH/DELETE /v1/triggers/:id` — rules of
+  `{ "name", "event_name", "filter"?, "template_id", "from", "topic_id"?, "delay_seconds"?,
+  "enabled"? }`; names unique per project. A rule fires when the event name matches and
+  every `filter` entry equals the event property; with `topic_id` set the contact must be
+  explicitly subscribed to that topic. Rendering uses contact properties overlaid by event
+  properties (plus `email`); a render failure skips that send without failing the ingest.
+  `delay_seconds` schedules the send instead of queueing it immediately
+- `GET /v1/triggers/:id/firings` — cursor-paged emails the trigger has sent, newest first
+
+## Tracking (v0.3, off by default)
+
+- `GET /v1/settings/tracking` / `PATCH /v1/settings/tracking` — `{ "tracking_enabled": bool }`
+  for the project (admin). Nothing is tracked until this is on and `HERALD_PUBLIC_URL`
+  is set; the public URL doubles as the custom tracking domain when it points at this
+  instance (CNAME it to the host and terminate TLS at your proxy — no extra config)
+- When enabled, the outbound worker rewrites `http(s)` links in HTML mail through
+  `/t/c/:token` (302 to the original URL) and appends a 1px open pixel (`/t/o/:token.gif`)
+  at handoff time; the stored email keeps the sender's original HTML. A message opts out
+  per-send with the `X-Herald-No-Track: 1` header (stripped before provider handoff)
+- Hits write `email.opened` / `email.clicked` events with `data.bot` set from a
+  user-agent heuristic (empty UA, or bot/crawler/scanner/preview/monitor markers):
+  bot hits are flagged on the event, never silently dropped, and sophisticated
+  prefetch that looks like a real client is counted as human. Tokens are signed
+  and expire after 180 days
+
+- `GET /v1/contacts/:id/timeline?cursor=<cursor>&limit=<n>` — the contact's unified
+  timeline, newest first: contact-scoped events (app events, subscription changes,
+  lifecycle) merged with emails sent to the contact's address (`kind` is `event` or
+  `email`; email items carry sender/subject/current status). Cursor-paged with
+  `next_cursor`; open an email item for its own event-by-event timeline
 
 ## Webhooks (outbound)
 
@@ -608,6 +881,15 @@ Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed
 when it was created, but uses the endpoint URL and signing state visible when
 the delivery is claimed.
+
+Payload: `{ "type", "occurred_at", "data": { "event_id", "subject_type",
+"subject_id", "actor_api_key_id", "actor_api_key_name", "actor_user_id",
+"actor_user_name", "fields" } }`. `fields` is the event's stored data object.
+The actor fields name who performed the action the event records - the API
+key or dashboard user behind the request that wrote it - with the name
+resolved when the delivery was queued; all four are null for system events
+(worker claims and outcomes, provider feedback, `webhook.test` and
+`webhook.endpoint_disabled`).
 
 Webhook URLs must be public HTTP(S) destinations at creation or update time and
 again on every delivery attempt. Private, loopback, link-local, metadata-service
@@ -644,26 +926,20 @@ event.
 - `GET /v1/domains` — verified state per domain
 - `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
 - `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
-- `PATCH /v1/domains/:id` (v0.2, admin) — `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider. Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked
+- `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
 
-Which provider delivers a domain's mail: the domain's selected provider row
-when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
-events for a handoff carry `data.provider` (the type) and, for a selected
-row, `data.provider_id`. A domain with neither selection nor instance
-provider fails its sends permanently with a "no usable outbound provider"
-failure event — configure a selection or the env default.
+Which provider delivers a domain's mail, in order: the domain's selected
+provider row, else the project's default provider row, else this
+instance's `HERALD_OUTBOUND_PROVIDER`. The events for a handoff carry
+`data.provider` (the type) and, for a provider row, `data.provider_id`.
+A domain with no selection, no project default and no instance provider
+fails its sends permanently with a "no usable outbound provider" failure
+event — configure a selection, a project default, or the env default.
 
-Which provider delivers a domain's mail: the domain's selected provider row
-when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
-events for a handoff carry `data.provider` (the type) and, for a selected
-row, `data.provider_id`. A domain with neither selection nor instance
-provider fails its sends permanently with a "no usable outbound provider"
-failure event — configure a selection or the env default.
-
-For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
+For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete. The domain read (`GET /v1/domains`, `POST /v1/domains`, `GET /v1/domains/:id/records`) carries the stored `dkim_selector` and `dkim_public_key` for herald-signed (`smtp`) domains — `herald` and the base64 public key herald publishes at `<selector>._domainkey.<domain>` — and `null` for both on SES/provider-managed domains. The private key is never exposed.
 
 ## Providers (v0.2)
 
@@ -683,11 +959,18 @@ routing fields plus `credentials_set`, never the secrets.
   `username` clears it. The `type` cannot be changed
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects, or that is its project's default, is `409 provider_in_use`
+- `POST /v1/providers/:id/test-connection` (admin) — connects with the
+  stored credentials (dial, greeting, EHLO, TLS per `security`, AUTH when
+  credentials are set; SES uses its SMTP interface) and quits without
+  sending mail. Answers `200 { "ok", "latency_ms", "detail"? }`: a failed
+  dial, TLS handshake or credential check is `ok: false` with the failure
+  in `detail` (never credential material), like domain verification.
+  Unknown ids are `404`
 
 Dashboard: Deliverability → Providers is a plain client of these endpoints —
 it creates and edits provider rows (blank credential fields on edit keep the
-stored ones), shows which domains select each row, and refuses deletes the
-API refuses. A domain's selection itself is changed on its Domains screen,
+stored ones), shows which domains select each row, tests connections from
+each row, and refuses deletes the API refuses. A domain's selection itself is changed on its Domains screen,
 which PATCHes `provider_id` (or `null` for the instance provider).
 
 An `smtp` provider may point at an internal relay (for example a local MTA
@@ -925,4 +1208,6 @@ shown once), rename, open, and delete with the protections below.
 
 ## Retention settings
 
-`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+
+`GET`/`PATCH /v1/settings/alert-thresholds` (`admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them.
