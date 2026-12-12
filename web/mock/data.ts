@@ -71,6 +71,7 @@ export interface ProjectStore {
   invites: S["Invite"][];
   inviteTokens: Map<string, string>;
   rateLimits: S["ProjectRateLimits"];
+  record: S["ProjectRecord"];
 }
 
 export const me: S["Me"] = {
@@ -1214,6 +1215,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     invites: [],
     inviteTokens: new Map(),
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
+    record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
     topics: [],
     segments: [],
@@ -1689,6 +1691,7 @@ function seedAcme(): ProjectStore {
   seedTemplates(s);
   seedApiKeys(s);
   seedAudience(s);
+  s.record.default_provider_id = SES_PROVIDER_ID;
   return s;
 }
 

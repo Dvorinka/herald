@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { KeyRound, Trash2 } from "lucide-react";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useAuditEvents, useCreateInvite, useInvites, useMe, useMembers, useProjectRateLimits, useRemoveMember, useRetentionSettings, useRevokeInvite, useSetProjectRateLimits, useUpdateMemberRole, useUpdateRetentionSettings } from "@/api/queries";
+import { useAuditEvents, useCreateInvite, useInvites, useMe, useMembers, useProjectRateLimits, useProjectRecord, useProviders, useRemoveMember, useRetentionSettings, useRevokeInvite, useSetProjectDefaultProvider, useSetProjectRateLimits, useUpdateMemberRole, useUpdateRetentionSettings } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { actorLabel } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
@@ -98,14 +98,88 @@ function ProjectTab() {
     );
   }
   return (
-    <dl className="kv" data-testid="project-info">
-      <div><dt>Name</dt><dd>{p.name}</dd></div>
-      <div><dt>Slug</dt><dd className="mono">{p.slug}</dd></div>
-      <div><dt>Project ID</dt><dd className="mono">{p.id}</dd></div>
-      <div><dt>Your role</dt><dd>{p.role}</dd></div>
-      <div><dt>Domains</dt><dd>{p.domains}</dd></div>
-    </dl>
+    <>
+      <dl className="kv" data-testid="project-info">
+        <div><dt>Name</dt><dd>{p.name}</dd></div>
+        <div><dt>Slug</dt><dd className="mono">{p.slug}</dd></div>
+        <div><dt>Project ID</dt><dd className="mono">{p.id}</dd></div>
+        <div><dt>Your role</dt><dd>{p.role}</dd></div>
+        <div><dt>Domains</dt><dd>{p.domains}</dd></div>
+      </dl>
+      <DefaultProvider slug={project} />
+    </>
   );
+}
+
+function DefaultProvider({ slug }: { slug: string }) {
+  const record = useProjectRecord(slug);
+  if (record.isError) {
+    // GET /v1/projects/{slug} is admin-only; other roles still see the info above.
+    if (record.error instanceof ApiError && record.error.status === 403) {
+      return (
+        <p className="sub" data-testid="default-provider-admin-only">
+          Only project admins can see or change the default provider.
+        </p>
+      );
+    }
+    return <ErrorState error={record.error} retry={() => void record.refetch()} />;
+  }
+  if (!record.data) return <Loading rows={2} />;
+  // Key remounts the form when the saved value changes, so drafts start from it.
+  return <DefaultProviderForm key={record.data.default_provider_id ?? ""} slug={slug} cur={record.data.default_provider_id ?? null} />;
+}
+
+function DefaultProviderForm({ slug, cur }: { slug: string; cur: string | null }) {
+  const providers = useProviders();
+  const save = useSetProjectDefaultProvider(slug);
+  const rows = providers.data?.data ?? [];
+  const [choice, setChoice] = useState(cur ?? "");
+  const body = defaultProviderBody(cur, choice);
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!body || !("default_provider_id" in body) || save.isPending) return;
+    save.mutate(body.default_provider_id ?? null, {
+      onSuccess: () => toast.success("Default provider updated"),
+      onError: (err) => toast.error("Not saved", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
+  };
+
+  if (providers.isError) return <ErrorState error={providers.error} retry={() => void providers.refetch()} />;
+  if (!providers.data) return <Loading rows={2} />;
+  return (
+    <form onSubmit={onSubmit} data-testid="default-provider-form">
+      <div className="field">
+        <Label htmlFor="default-provider">Default provider</Label>
+        <select
+          id="default-provider"
+          className="h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg"
+          value={choice}
+          onChange={(e) => setChoice(e.target.value)}
+          data-testid="default-provider"
+        >
+          <option value="">Instance provider</option>
+          {cur !== null && !rows.some((p) => p.id === cur) && (
+            <option value={cur}>{cur}</option>
+          )}
+          {rows.map((p) => (
+            <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()})</option>
+          ))}
+        </select>
+        <span className="field-help">Used when a sending domain selects no provider of its own: request → domain → project → instance.</span>
+      </div>
+      <div className="actions">
+        <Button type="submit" data-testid="default-provider-save" disabled={body === null || save.isPending}>
+          {save.isPending ? "Saving…" : "Save default provider"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** The PATCH body for a changed default provider (`""` in the select means the instance provider), or null when unchanged. */
+export function defaultProviderBody(cur: string | null | undefined, choice: string): Schemas["UpdateProjectRequest"] | null {
+  const next = choice === "" ? null : choice;
+  return next === (cur ?? null) ? null : { default_provider_id: next };
 }
 
 function RetentionTab() {
