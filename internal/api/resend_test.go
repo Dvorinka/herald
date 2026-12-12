@@ -686,8 +686,8 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 	for _, field := range []map[string]any{
-		map[string]any{"open_tracking": true},
-		map[string]any{"click_tracking": true},
+		map[string]any{"open_tracking": true, "click_tracking": false},
+		map[string]any{"open_tracking": false, "click_tracking": true},
 		map[string]any{"tls": "enforced"},
 		map[string]any{"custom_return_path": "bounce.example.com"},
 		map[string]any{"tracking_subdomain": "track.example.com"},
@@ -769,6 +769,84 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 	rec = jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{"name": "bad.example.com", "region": "mars-1"}, nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad region: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestResendDomainTracking(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	trackingOf := func(recBody []byte) (bool, bool) {
+		var v struct {
+			OpenTracking  bool `json:"open_tracking"`
+			ClickTracking bool `json:"click_tracking"`
+		}
+		if err := json.Unmarshal(recBody, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v.OpenTracking, v.ClickTracking
+	}
+
+	// Both flags true on create turns the project switch on, and the
+	// create response, a domain read, and the list all report it.
+	rec := jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
+		"name": "track.example.com", "open_tracking": true, "click_tracking": true,
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("tracking domain: %d %s", rec.Code, rec.Body)
+	}
+	if o, c := trackingOf(rec.Body.Bytes()); !o || !c {
+		t.Fatalf("create tracking %v/%v", o, c)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
+	if rec.Code != http.StatusOK || !mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
+		t.Fatalf("project tracking after create: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "GET", "/resend/domains/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get tracking domain: %d %s", rec.Code, rec.Body)
+	}
+	if o, c := trackingOf(rec.Body.Bytes()); !o || !c {
+		t.Fatalf("get tracking %v/%v", o, c)
+	}
+	rec = jsonRequest(t, r, "GET", "/resend/domains", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list domains: %d %s", rec.Code, rec.Body)
+	}
+	var list struct {
+		Data []struct {
+			OpenTracking  bool `json:"open_tracking"`
+			ClickTracking bool `json:"click_tracking"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 1 || !list.Data[0].OpenTracking || !list.Data[0].ClickTracking {
+		t.Fatalf("list tracking %+v", list)
+	}
+
+	// A single true flag also sets the switch (mismatch needs both sent);
+	// explicit false pair turns it back off.
+	rec = jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
+		"name": "off.example.com", "open_tracking": false, "click_tracking": false,
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("tracking-off domain: %d %s", rec.Code, rec.Body)
+	}
+	if o, c := trackingOf(rec.Body.Bytes()); o || c {
+		t.Fatalf("off tracking %v/%v", o, c)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/settings/tracking", key, nil, nil)
+	if mustJSON[trackingSettings](t, rec.Body.Bytes()).TrackingEnabled {
+		t.Fatalf("project tracking should be off: %s", rec.Body)
 	}
 }
 

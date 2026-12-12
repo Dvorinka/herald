@@ -1187,12 +1187,14 @@ Differences an integrator should know:
 - `reply_to` takes one address or a list; herald stores the joined
   RFC 5322 header value (`a@x.com, b@x.com`) and returns the bare
   addresses on Resend reads.
+- Domain `open_tracking`/`click_tracking` set herald's single per-project
+  tracking switch (the same one `PATCH /v1/settings/tracking` toggles):
+  present values must agree or the create is `422 unsupported_option`, and
+  domain reads report that switch in both fields.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: `template`, `topic_id`, multi-value
-  `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
-  `tls: enforced`, `custom_return_path`, `tracking_subdomain`), and
-  `domain_id` on key creation, and `before` on
-  the paginated email list.
+  than silently ignored: domain options (`tls: enforced`,
+  `custom_return_path`, `tracking_subdomain`) and
+  `domain_id` on key creation.
 - `attachments` map onto herald's send attachments: Resend's `content`
   (base64) is herald's `content`, and Resend's `path` (an http/https URL)
   is herald's fetched `url` — fetched once at acceptance, SSRF-guarded and

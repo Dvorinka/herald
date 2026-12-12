@@ -6507,8 +6507,8 @@ components:
           type: array
           items: { $ref: "#/components/schemas/ResendDomainRecord" }
           description: Present on get/create/verify responses.
-        open_tracking: { type: boolean, description: Always false in v0.2 }
-        click_tracking: { type: boolean, description: Always false in v0.2 }
+        open_tracking: { type: boolean, description: The project's tracking switch (herald governs opens and clicks together) }
+        click_tracking: { type: boolean, description: Same single switch as open_tracking }
         tracking_subdomain: { type: [string, "null"] }
 
     ResendListDomainsItem:
@@ -6549,10 +6549,10 @@ components:
           description: Accepted only when absent; any value is `422 unsupported_option`.
         open_tracking:
           type: boolean
-          description: Accepted only as `false`; `true` is `422 unsupported_option`.
+          description: Sets the project's single tracking switch (also toggled by `PATCH /v1/settings/tracking`). When both flags are sent they must agree, else `422 unsupported_option`; omitted leaves the switch unchanged.
         click_tracking:
           type: boolean
-          description: Accepted only as `false`; `true` is `422 unsupported_option`.
+          description: Same single switch as `open_tracking`; see that field.
         tls:
           type: string
           enum: [opportunistic, enforced]
