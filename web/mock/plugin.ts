@@ -859,6 +859,26 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     }
     out.creds = creds;
   }
+  if (kind === "imap") {
+    const mergedUsername = usernameRaw !== undefined ? out.username : (existing?.username ?? null);
+    if (!mergedUsername) {
+      throw new HttpError(400, "invalid_request", "An imap source needs a username (the mailbox address to sign in as).");
+    }
+    if (!partial) {
+      if (!out.creds?.password) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      }
+    } else if (credsRaw !== undefined) {
+      // Merge onto the stored blob like the Go handler: an omitted
+      // password keeps its current value.
+      const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
+      const merged = { ...stored, ...out.creds };
+      if (!merged.password) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      }
+      out.creds = merged;
+    }
+  }
   return out;
 }
 
