@@ -15,9 +15,13 @@ export interface SegmentRows {
   properties: PropertyRow[];
   topicId: string;
   topicStatus: Schemas["SubscriptionStatus"];
+  /** Event type the contact must have (directly, or on an email to them); blank matches any. */
+  eventType: string;
+  /** Optional recency bound in days for the event condition, as typed text. */
+  eventWithinDays: string;
 }
 
-export const emptyRows = (): SegmentRows => ({ emailContains: "", properties: [], topicId: "", topicStatus: "subscribed" });
+export const emptyRows = (): SegmentRows => ({ emailContains: "", properties: [], topicId: "", topicStatus: "subscribed", eventType: "", eventWithinDays: "" });
 
 /** "true"/"false" and numbers become JSON values; anything else stays a string. */
 export function parseEqualsValue(raw: string) {
@@ -49,6 +53,13 @@ export function rowsToDefinition(rows: SegmentRows): SegmentDefinition {
   }
   if (Object.keys(properties).length > 0) def.properties = properties;
   if (rows.topicId !== "") def.topic = { topic_id: rows.topicId, status: rows.topicStatus };
+  if (rows.eventType.trim() !== "") {
+    const days = Number(rows.eventWithinDays.trim());
+    def.event =
+      rows.eventWithinDays.trim() !== "" && Number.isInteger(days)
+        ? { type: rows.eventType.trim(), within_days: days }
+        : { type: rows.eventType.trim() };
+  }
   return def;
 }
 
@@ -63,6 +74,8 @@ export function definitionToRows(def: SegmentDefinition): SegmentRows {
     properties,
     topicId: def.topic?.topic_id ?? "",
     topicStatus: def.topic?.status ?? "subscribed",
+    eventType: def.event?.type ?? "",
+    eventWithinDays: def.event?.within_days !== undefined ? String(def.event.within_days) : "",
   };
 }
 
@@ -75,6 +88,7 @@ export function summarizeDefinition(def: SegmentDefinition, topicName: (id: stri
     else parts.push(cond.exists ? `${key} exists` : `${key} does not exist`);
   }
   if (def.topic) parts.push(`topic ${topicName(def.topic.topic_id)} is ${def.topic.status}`);
+  if (def.event) parts.push(def.event.within_days !== undefined ? `event ${def.event.type} in the last ${def.event.within_days} days` : `event ${def.event.type}`);
   return parts.length > 0 ? parts.join(" · ") : "Every contact";
 }
 

@@ -909,7 +909,7 @@ function segmentDefinition(v: unknown): S["SegmentDefinition"] {
   if (v === undefined || v === null) throw new HttpError(400, "invalid_request", "definition is required.");
   if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "definition must be a JSON object.");
   for (const key of Object.keys(v)) {
-    if (key !== "email_contains" && key !== "properties" && key !== "topic") {
+    if (key !== "email_contains" && key !== "properties" && key !== "topic" && key !== "event") {
       throw new HttpError(400, "invalid_request", `definition has an unknown condition: ${key}.`);
     }
   }
@@ -958,10 +958,29 @@ function segmentDefinition(v: unknown): S["SegmentDefinition"] {
     }
     topic = { topic_id: topicId, status };
   }
+  let event: NonNullable<S["SegmentDefinition"]["event"]> | undefined;
+  const rawEvent = field(v, "event");
+  if (rawEvent !== undefined && rawEvent !== null) {
+    if (!isObj(rawEvent)) throw new HttpError(400, "invalid_request", "definition.event.type is required (at most 100 characters).");
+    const eventType = field(rawEvent, "type");
+    if (typeof eventType !== "string" || eventType.trim() === "" || [...eventType].length > 100) {
+      throw new HttpError(400, "invalid_request", "definition.event.type is required (at most 100 characters).");
+    }
+    const withinDays = field(rawEvent, "within_days");
+    if (withinDays !== undefined && withinDays !== null) {
+      if (typeof withinDays !== "number" || !Number.isInteger(withinDays) || withinDays < 1 || withinDays > 3650) {
+        throw new HttpError(400, "invalid_request", "definition.event.within_days must be between 1 and 3650.");
+      }
+      event = { type: eventType, within_days: withinDays };
+    } else {
+      event = { type: eventType };
+    }
+  }
   return {
     ...(typeof emailContains === "string" && emailContains !== "" ? { email_contains: emailContains } : {}),
     ...(Object.keys(properties).length > 0 ? { properties } : {}),
     ...(topic ? { topic } : {}),
+    ...(event ? { event } : {}),
   };
 }
 
@@ -2034,6 +2053,19 @@ const routes: Route[] = [
       }
       scheduledAt = new Date(rawScheduled).toISOString();
     }
+    // Spike guardrail, mirroring internal/api/broadcasts.go: warn when the
+    // segment now matches more than twice the largest previous audience.
+    let warning: string | null = null;
+    if (typeof segmentId === "string") {
+      const seg = s.segments.find((x) => x.id === segmentId);
+      if (seg) {
+        const prev = Math.max(0, ...s.broadcasts.filter((x) => x.segment_id === segmentId).map((x) => broadcastOut(s, x).recipient_count));
+        const count = segmentMatches(s, seg.definition).length;
+        if (prev > 0 && count > 2 * prev) {
+          warning = `Segment audience grew sharply: ${prev} recipients on the largest previous broadcast, ${count} contacts match now.`;
+        }
+      }
+    }
     const b: S["Broadcast"] = {
       id: newId("bc_"),
       name,
@@ -2042,6 +2074,7 @@ const routes: Route[] = [
       segment_id: typeof segmentId === "string" ? segmentId : null,
       topic_id: typeof topicId === "string" ? topicId : null,
       status: scheduledAt !== null && Date.parse(scheduledAt) > Date.now() ? "scheduled" : "draft",
+      warning,
       scheduled_at: scheduledAt,
       recipient_count: 0,
       suppressed_count: 0,
@@ -2051,6 +2084,9 @@ const routes: Route[] = [
       delivered_count: 0,
       bounced_count: 0,
       complained_count: 0,
+      unsubscribed_count: 0,
+      opened_count: 0,
+      clicked_count: 0,
       created_at: iso(Date.now()),
       updated_at: iso(Date.now()),
     };
@@ -2193,7 +2229,7 @@ const routes: Route[] = [
     const list = s.emails
       .filter((e) => e.tags["trigger"] === id)
       .map((e) => settle(s, e))
-      .map(({ id: eid, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id: eid, status: st, from, to, subject, tags, created_at, last_event_at }));
+      .map(({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
   ["GET", /^\/v1\/projects$/, () => [200, { data: [...stores.values()].map(projectRecord) }]],

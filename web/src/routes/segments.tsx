@@ -240,6 +240,21 @@ function SegmentDialog({ segment, topics, onClose }: { segment: Segment | "new" 
               <p className="field-help">Unsubscribed matches only contacts with an explicit unsubscribe row.</p>
             </div>
           )}
+          <div className="field">
+            <Label htmlFor="segment-event-type">
+              Has event <span className="text-fg-subtle">optional</span>
+            </Label>
+            <Input id="segment-event-type" value={rows.eventType} onChange={(e) => setRows({ ...rows, eventType: e.target.value })} placeholder="email.opened" data-testid="segment-event-type" />
+            <p className="field-help">The contact has this event directly, or on an email sent to them. Bot-flagged opens and clicks do not count.</p>
+          </div>
+          {rows.eventType.trim() !== "" && (
+            <div className="field">
+              <Label htmlFor="segment-event-within-days">
+                Within days <span className="text-fg-subtle">optional</span>
+              </Label>
+              <Input id="segment-event-within-days" inputMode="numeric" value={rows.eventWithinDays} onChange={(e) => setRows({ ...rows, eventWithinDays: e.target.value })} placeholder="30" data-testid="segment-event-within-days" />
+            </div>
+          )}
           <div className="rounded-md border border-border bg-bg-sunken p-3" data-testid="segment-preview" role="status">
             {preview.isFetching && !preview.data ? (
               <p className="text-sm text-fg-muted">Counting matches…</p>

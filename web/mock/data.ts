@@ -1130,7 +1130,6 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
     retention: { inbound_days: 90, outbound_days: 30 },
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
-    contacts: [],
     subscriptions: [],
     topics: [],
     segments: [],
@@ -1210,6 +1209,26 @@ export function matchesSegment(store: ProjectStore, contact: S["Contact"], def: 
     const sub = store.subscriptions.find((s) => s.contact_id === contact.id && s.topic_id === def.topic?.topic_id);
     if (!sub || sub.status !== def.topic.status) return false;
   }
+  if (def.event) {
+    // Mirrors segmentWhere's event EXISTS: directly on the contact, or on an
+    // email sent to this address; bot-flagged opens/clicks never count.
+    const type = def.event.type;
+    const cutoff = def.event.within_days !== undefined ? Date.now() - def.event.within_days * DAY : null;
+    const emailIds = store.emails.filter((e) => e.to.some((t) => t.toLowerCase() === contact.email_address.toLowerCase())).map((e) => e.id);
+    const evs = [...(store.events.get(contact.id) ?? []), ...emailIds.flatMap((id) => store.events.get(id) ?? [])];
+    const isEngagement = type === "email.opened" || type === "email.clicked";
+    const ok = evs.some((ev) => {
+      if (ev.type !== type) return false;
+      if (cutoff !== null && new Date(ev.created_at).getTime() <= cutoff) return false;
+      if (isEngagement) {
+        // SAFETY: mock events may carry a bot flag in data, which the generated Event type does not model.
+        const data = (ev as { data?: { bot?: unknown } }).data;
+        if (data?.bot === true || data?.bot === "true") return false;
+      }
+      return true;
+    });
+    if (!ok) return false;
+  }
   return true;
 }
 
@@ -1230,12 +1249,33 @@ export interface BroadcastStats {
   delivered_count: number;
   bounced_count: number;
   complained_count: number;
+  unsubscribed_count: number;
+  opened_count: number;
+  clicked_count: number;
 }
 
 /** Live stats derived from the broadcast's sends and their emails, as in broadcastStats. */
 export function broadcastStatsOf(store: ProjectStore, broadcastId: string): BroadcastStats {
-  const st: BroadcastStats = { recipient_count: 0, suppressed_count: 0, failed_count: 0, pending_count: 0, sent_count: 0, delivered_count: 0, bounced_count: 0, complained_count: 0 };
-  for (const send of store.broadcastSends.filter((s) => s.broadcast_id === broadcastId)) {
+  const st: BroadcastStats = { recipient_count: 0, suppressed_count: 0, failed_count: 0, pending_count: 0, sent_count: 0, delivered_count: 0, bounced_count: 0, complained_count: 0, unsubscribed_count: 0, opened_count: 0, clicked_count: 0 };
+  const sends = store.broadcastSends.filter((s) => s.broadcast_id === broadcastId);
+  const unsubscribedIds = new Set(
+    sends.map((s) => s.contact_id).filter((cid) => store.subscriptions.some((sub) => sub.contact_id === cid && sub.status === "unsubscribed")),
+  );
+  st.unsubscribed_count = unsubscribedIds.size;
+  for (const send of sends) {
+    if (send.email_id) {
+      for (const ev of store.events.get(send.email_id) ?? []) {
+        const evType: string = ev.type;
+        if (evType !== "email.opened" && evType !== "email.clicked") continue;
+        // SAFETY: mock events may carry a bot flag in data, which the generated Event type does not model.
+        const data = (ev as { data?: { bot?: unknown } }).data;
+        if (data?.bot === true || data?.bot === "true") continue;
+        if (evType === "email.opened") st.opened_count += 1;
+        else st.clicked_count += 1;
+      }
+    }
+  }
+  for (const send of sends) {
     st.recipient_count += 1;
     if (send.status === "suppressed") st.suppressed_count += 1;
     else if (send.status === "failed") st.failed_count += 1;
@@ -1337,13 +1377,23 @@ function seedAudience(store: ProjectStore) {
     ["sky.martin@example.com", { first_name: "Sky", plan: "pro", region: "us" }, 20, { k: "subscribed", l: "subscribed" }],
   ];
   for (const [email, properties, days, subs] of rows) {
+    // seedContacts (contacts screen) already seeded some of these addresses:
+    // merge onto that contact instead of duplicating the email, keeping its
+    // id, timestamps and properties where both sides carry a value.
+    const existing = store.contacts.find((x) => x.email_address === email);
     // SAFETY: the generated Contact.properties type is Record<string, never> for a free-form object; the seed values are scalars.
-    const c: S["Contact"] = { id: newId("con_"), email_address: email, properties: properties as S["Contact"]["properties"], created_at: iso(T0 - days * DAY), updated_at: iso(T0 - days * DAY) };
-    store.contacts.push(c);
+    const merged = { ...properties, ...(existing ? (existing.properties as Record<string, string>) : {}) };
+    // SAFETY: the generated Contact.properties type is Record<string, never> for a free-form object; the seed values are scalars.
+    const c: S["Contact"] = existing ?? { id: newId("con_"), email_address: email, properties: merged as S["Contact"]["properties"], created_at: iso(T0 - days * DAY), updated_at: iso(T0 - days * DAY) };
+    if (existing) {
+      // SAFETY: same generated free-form properties type as above; merged holds the scalar seed values.
+      existing.properties = merged as S["Contact"]["properties"];
+    } else store.contacts.push(c);
     for (const [suffix, status] of Object.entries(subs)) {
       store.subscriptions.push({ contact_id: c.id, topic_id: suffix === "k" ? productNews.id : billingUpdates.id, status, updated_at: c.created_at });
     }
   }
+  store.contacts.sort((a, b) => b.created_at.localeCompare(a.created_at));
 
   const seg = (name: string, definition: S["SegmentDefinition"], days: number): S["Segment"] => ({
     id: newId("sg_"),
@@ -1420,6 +1470,7 @@ function seedAudience(store: ProjectStore) {
     segment_id: null,
     topic_id: productNews.id,
     status: "completed",
+    warning: null,
     scheduled_at: null,
     recipient_count: 0,
     suppressed_count: 0,
@@ -1429,6 +1480,9 @@ function seedAudience(store: ProjectStore) {
     delivered_count: 0,
     bounced_count: 0,
     complained_count: 0,
+    unsubscribed_count: 0,
+    opened_count: 0,
+    clicked_count: 0,
     created_at: iso(T0 - 3 * DAY),
     updated_at: iso(T0 - 3 * DAY),
   };
@@ -1457,6 +1511,7 @@ function seedAudience(store: ProjectStore) {
     segment_id: store.segments.find((s) => s.name === "Pro plan")?.id ?? null,
     topic_id: null,
     status: "draft",
+    warning: null,
     scheduled_at: null,
     recipient_count: 0,
     suppressed_count: 0,
@@ -1466,6 +1521,9 @@ function seedAudience(store: ProjectStore) {
     delivered_count: 0,
     bounced_count: 0,
     complained_count: 0,
+    unsubscribed_count: 0,
+    opened_count: 0,
+    clicked_count: 0,
     created_at: iso(T0 - 1 * DAY),
     updated_at: iso(T0 - 1 * DAY),
   });

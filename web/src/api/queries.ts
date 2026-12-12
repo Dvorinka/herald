@@ -1240,15 +1240,7 @@ export function useReplayDelivery() {
   });
 }
 
-// --- Audience (v0.3): templates picker, topics, segments, broadcasts, triggers ---
-
-export function useTemplates() {
-  const p = useProject();
-  return useQuery({
-    queryKey: [p, "templates"],
-    queryFn: () => unwrap(api.GET("/v1/templates", { params: { header: scoped(p) } })),
-  });
-}
+// --- Audience (v0.3): topics, segments, broadcasts, triggers ---
 
 export function useTopics() {
   const p = useProject();

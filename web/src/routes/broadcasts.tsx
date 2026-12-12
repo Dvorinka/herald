@@ -46,6 +46,9 @@ export function BroadcastStats({ broadcast, testId }: { broadcast: Broadcast; te
               </span>
             ))}
           </div>
+          <p className="mt-2 text-sm text-fg-muted" data-testid="broadcast-engagement">
+            Opened <b>{formatNumber(broadcast.opened_count)}</b> · Clicked <b>{formatNumber(broadcast.clicked_count)}</b> · Unsubscribed <b>{formatNumber(broadcast.unsubscribed_count)}</b>
+          </p>
         </>
       ) : (
         <p className="text-sm text-fg-muted" data-testid="broadcast-no-recipients">No fan-out yet; nobody has been reached.</p>

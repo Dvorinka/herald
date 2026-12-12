@@ -38,6 +38,8 @@ describe("segment rows round trip", () => {
     ],
     topicId: "top_1",
     topicStatus: "unsubscribed",
+    eventType: "email.opened",
+    eventWithinDays: "30",
   };
 
   it("builds a definition with only the filled conditions", () => {
@@ -50,6 +52,7 @@ describe("segment rows round trip", () => {
         seats: { equals: 12 },
       },
       topic: { topic_id: "top_1", status: "unsubscribed" },
+      event: { type: "email.opened", within_days: 30 },
     });
   });
 
@@ -58,6 +61,8 @@ describe("segment rows round trip", () => {
     expect(back.emailContains).toBe("Example.COM");
     expect(back.topicId).toBe("top_1");
     expect(back.topicStatus).toBe("unsubscribed");
+    expect(back.eventType).toBe("email.opened");
+    expect(back.eventWithinDays).toBe("30");
     expect(back.properties).toEqual([
       { key: "plan", op: "equals", value: "pro" },
       { key: "region", op: "exists", value: "" },
@@ -69,6 +74,7 @@ describe("segment rows round trip", () => {
   it("summarizes an empty definition as every contact", () => {
     expect(summarizeDefinition({}, () => "unused")).toBe("Every contact");
     expect(summarizeDefinition(rowsToDefinition(rows), () => "Product news")).toContain("topic Product news is unsubscribed");
+    expect(summarizeDefinition(rowsToDefinition(rows), () => "Product news")).toContain("event email.opened in the last 30 days");
   });
 });
 

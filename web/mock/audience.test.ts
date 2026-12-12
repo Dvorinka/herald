@@ -41,6 +41,16 @@ describe("matchesSegment", () => {
     expect(segmentMatches(acme, subscribed).map((c) => c.email_address)).toContain("sky.martin@example.com");
   });
 
+  it("matches event conditions directly on the contact, bounded by within_days", () => {
+    // The contacts-screen seed records a contact.created event for its six
+    // contacts (jordan's 20 days ago); audience-only contacts have none.
+    expect(matchesSegment(acme, contact("jordan.lee@example.com"), { event: { type: "contact.created" } })).toBe(true);
+    expect(matchesSegment(acme, contact("jordan.lee@example.com"), { event: { type: "contact.created", within_days: 30 } })).toBe(true);
+    expect(matchesSegment(acme, contact("jordan.lee@example.com"), { event: { type: "contact.created", within_days: 1 } })).toBe(false);
+    expect(matchesSegment(acme, contact("sky.martin@example.com"), { event: { type: "contact.created" } })).toBe(false);
+    expect(matchesSegment(acme, contact("jordan.lee@example.com"), { event: { type: "contact.unsubscribed" } })).toBe(false);
+  });
+
   it("counts the seeded Pro plan segment from live contacts", () => {
     const seg = acme.segments.find((s) => s.name === "Pro plan");
     if (!seg) throw new Error("segment missing");
@@ -61,6 +71,11 @@ describe("broadcasts", () => {
     expect(out.bounced_count).toBe(1);
     expect(out.complained_count).toBe(1);
     expect(out.sent_count + out.delivered_count + out.pending_count).toBe(2);
+    // No recipient of the completed broadcast holds an unsubscribed row, and
+    // the mock records no opens or clicks for its sends.
+    expect(out.unsubscribed_count).toBe(0);
+    expect(out.opened_count).toBe(0);
+    expect(out.clicked_count).toBe(0);
   });
 
   it("intersects segment and topic audiences", () => {
@@ -77,6 +92,8 @@ describe("broadcasts", () => {
     fanOut(acme, draft);
     const first = broadcastOut(acme, draft);
     expect(first.recipient_count).toBeGreaterThan(0);
+    // alex.kim is in the Pro audience and holds an explicit unsubscribed row.
+    expect(first.unsubscribed_count).toBe(1);
     fanOut(acme, draft);
     expect(broadcastOut(acme, draft).recipient_count).toBe(first.recipient_count);
   });

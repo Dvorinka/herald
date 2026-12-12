@@ -79,6 +79,10 @@ export default function BroadcastDetail() {
         actions={<CurlButton path={`/v1/broadcasts/${b.id}`} />}
       />
 
+      {b.warning && (
+        <p className="text-sm text-gules-text" role="status" data-testid="broadcast-warning">{b.warning}</p>
+      )}
+
       <section className="section" aria-labelledby="broadcast-stats-heading">
         <div className="section-head">
           <h2 id="broadcast-stats-heading">Results</h2>
