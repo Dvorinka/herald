@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -70,7 +71,7 @@ func validEventFilter(v string) bool {
 	}
 	if parts[0] == "email" {
 		switch parts[1] {
-		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed":
+		case "scheduled", "queued", "attempted", "suppression_checked", "sent", "delayed", "delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test":
 			return true
 		}
 	}
@@ -314,6 +315,91 @@ func (h *handlers) listWebhookDeliveries(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
 }
 
+func (h *handlers) getWebhookDelivery(c *gin.Context) {
+	d, err := h.store.GetWebhookDelivery(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook delivery with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the webhook delivery. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, deliveryJSON(d))
+}
+
+const maxBulkWebhookReplay = 100
+
+var webhookDeliveryStatuses = map[string]bool{"delivered": true, "retrying": true, "failed": true, "pending": true}
+
+type bulkWebhookReplayRequest struct {
+	After  *string `json:"after"`
+	Before *string `json:"before"`
+	Status *string `json:"status"`
+	DryRun bool    `json:"dry_run"`
+}
+
+// replayWebhookEndpointDeliveries resets matching deliveries to pending,
+// oldest first, at most maxBulkWebhookReplay per call. A dry run previews
+// the match count without replaying, for the dashboard's count dialog.
+func (h *handlers) replayWebhookEndpointDeliveries(c *gin.Context) {
+	projectID, endpointID := keyOf(c).ProjectID, c.Param("id")
+	if _, err := h.store.GetWebhookEndpoint(c.Request.Context(), projectID, endpointID); errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
+		return
+	} else if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the webhook endpoint. Try again shortly.")
+		return
+	}
+	var req bulkWebhookReplayRequest
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON.")
+		return
+	}
+	filter := store.BulkReplayFilter{}
+	if req.Status != nil {
+		if !webhookDeliveryStatuses[*req.Status] {
+			fail(c, http.StatusBadRequest, "invalid_filter", "status must be one of delivered, retrying, failed, pending.")
+			return
+		}
+		filter.Status = *req.Status
+	}
+	parse := func(raw *string) (*time.Time, bool) {
+		if raw == nil {
+			return nil, true
+		}
+		t, err := time.Parse(time.RFC3339, *raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_filter", "after and before must be RFC 3339 timestamps.")
+			return nil, false
+		}
+		return &t, true
+	}
+	after, ok := parse(req.After)
+	if !ok {
+		return
+	}
+	before, ok := parse(req.Before)
+	if !ok {
+		return
+	}
+	if after != nil && before != nil && !after.Before(*before) {
+		fail(c, http.StatusBadRequest, "invalid_filter", "after must be before before.")
+		return
+	}
+	filter.After, filter.Before = after, before
+	matched, replayed, err := h.store.ReplayWebhookDeliveries(c.Request.Context(), projectID, endpointID, filter, maxBulkWebhookReplay, req.DryRun)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not replay the webhook deliveries. Try again shortly.")
+		return
+	}
+	code := http.StatusAccepted
+	if req.DryRun {
+		code = http.StatusOK
+	}
+	c.JSON(code, gin.H{"matched": matched, "replayed": replayed, "truncated": matched > maxBulkWebhookReplay})
+}
+
 func (h *handlers) replayWebhookDelivery(c *gin.Context) {
 	d, err := h.store.ReplayWebhookDelivery(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -336,5 +422,7 @@ func (h *handlers) registerWebhookRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/webhook-endpoints/:id/rotate-secret", need(apikey.Admin), h.rotateWebhookEndpointSecret)
 	v1.POST("/webhook-endpoints/:id/test", need(apikey.Admin), h.testWebhookEndpoint)
 	v1.GET("/webhook-endpoints/:id/deliveries", need(apikey.Read), h.listWebhookDeliveries)
+	v1.POST("/webhook-endpoints/:id/replay", need(apikey.Admin), h.replayWebhookEndpointDeliveries)
+	v1.GET("/webhook-deliveries/:id", need(apikey.Read), h.getWebhookDelivery)
 	v1.POST("/webhook-deliveries/:id/replay", need(apikey.Admin), h.replayWebhookDelivery)
 }

@@ -2,10 +2,13 @@ package api
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"net/http"
 	"sort"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/testdb"
@@ -110,6 +113,72 @@ func TestSuppressionValidationNormalizationAndProjectScope(t *testing.T) {
 	}
 }
 
+func TestSuppressionImportSkipsExistingAndReportsInvalid(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"address": "already@example.com", "reason": "existing entry",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("seed suppression: %d %s", rec.Code, rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions/import", key, map[string]any{
+		"entries": []any{
+			map[string]any{"address": "New <One@Example.COM>", "reason": "imported"},
+			map[string]any{"address": "ALREADY@example.com", "reason": "duplicate"},
+			map[string]any{"domain": "bad_domain.example", "reason": "bad"},
+			map[string]any{"type": "bounce", "domain": "Mail.Example.NET", "reason": "remote 550"},
+			map[string]any{"address": "one@example.com", "reason": "same-batch duplicate"},
+		},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: %d %s", rec.Code, rec.Body)
+	}
+	var result struct {
+		Created  int `json:"created"`
+		Existing int `json:"existing"`
+		Invalid  []struct {
+			Index   int    `json:"index"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"invalid"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("import response json: %v", err)
+	}
+	if result.Created != 2 || result.Existing != 2 || len(result.Invalid) != 1 ||
+		result.Invalid[0].Index != 2 || result.Invalid[0].Code != "invalid_request" {
+		t.Fatalf("import result %+v", result)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions", key, nil, nil)
+	var list struct {
+		Data []struct {
+			Address *string `json:"address"`
+			Domain  *string `json:"domain"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Data) != 3 {
+		t.Fatalf("imported suppressions %q", rec.Body)
+	}
+
+	for _, body := range []map[string]any{
+		{"entries": []any{}},
+		{"entries": nil},
+	} {
+		rec = jsonRequest(t, r, "POST", "/v1/suppressions/import", key, body, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("empty import %+v: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+}
+
 func TestSendDropsOnlySuppressedRecipientsAndRecordsThem(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
@@ -195,5 +264,192 @@ func TestSendDropsOnlySuppressedRecipientsAndRecordsThem(t *testing.T) {
 		if suppressed[i] != wantSuppressed[i] {
 			t.Fatalf("suppression events %v, want %v", suppressed, wantSuppressed)
 		}
+	}
+}
+
+func TestSuppressionCSVExport(t *testing.T) {
+	d := deps(testdb.New(t))
+	project, _, key, err := d.Store.CreateProject(context.Background(), "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"address": "blocked@example.com", "reason": `said "no", loudly`,
+		"notes": "first line\nsecond, line",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create address suppression: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "bounce", "domain": "mail.example.net", "reason": "remote 550",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create domain suppression: %d %s", rec.Code, rec.Body)
+	}
+
+	parseCSV := func(recBody string) [][]string {
+		rows, err := csv.NewReader(strings.NewReader(recBody)).ReadAll()
+		if err != nil {
+			t.Fatalf("parse csv %q: %v", recBody, err)
+		}
+		return rows
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?format=csv", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("csv export: %d %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Fatalf("csv export content type %q", ct)
+	}
+	if cd := rec.Header().Get("Content-Disposition"); cd != `attachment; filename="suppressions.csv"` {
+		t.Fatalf("csv export disposition %q", cd)
+	}
+	if !strings.Contains(rec.Body.String(), `"said ""no"", loudly"`) {
+		t.Fatalf("csv export does not quote the reason cell: %q", rec.Body.String())
+	}
+	rows := parseCSV(rec.Body.String())
+	wantHeader := []string{"address", "domain", "type", "reason", "notes", "created_at"}
+	if len(rows) != 3 || strings.Join(rows[0], ",") != strings.Join(wantHeader, ",") {
+		t.Fatalf("csv export rows %q", rows)
+	}
+	byTarget := map[string][]string{}
+	for _, row := range rows[1:] {
+		target := row[0]
+		if target == "" {
+			target = row[1]
+		}
+		byTarget[target] = row
+	}
+	addrRow := byTarget["blocked@example.com"]
+	if addrRow == nil || addrRow[1] != "" || addrRow[2] != "manual" ||
+		addrRow[3] != `said "no", loudly` || addrRow[4] != "first line\nsecond, line" {
+		t.Fatalf("csv address row %q", addrRow)
+	}
+	if _, err := time.Parse(time.RFC3339, addrRow[5]); err != nil {
+		t.Fatalf("csv created_at %q: %v", addrRow[5], err)
+	}
+	domainRow := byTarget["mail.example.net"]
+	if domainRow == nil || domainRow[0] != "" || domainRow[2] != "bounce" || domainRow[3] != "remote 550" || domainRow[4] != "" {
+		t.Fatalf("csv domain row %q", domainRow)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?format=csv&type=bounce", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("csv type filter: %d %s", rec.Code, rec.Body)
+	}
+	if rows := parseCSV(rec.Body.String()); len(rows) != 2 || rows[1][1] != "mail.example.net" {
+		t.Fatalf("csv type=bounce rows %q", rows)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?format=xml", key, nil, nil)
+	var errBody errorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &errBody); err != nil {
+		t.Fatalf("bogus format response json: %v", err)
+	}
+	if rec.Code != http.StatusBadRequest || errBody.Error.Code != "invalid_request" {
+		t.Fatalf("bogus format: %d %s", rec.Code, rec.Body)
+	}
+
+	// The CSV is the same data as the JSON list, so it takes the read
+	// scope the list takes — and no less.
+	_, readKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?format=csv", readKey, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("csv export with read key: %d %s", rec.Code, rec.Body)
+	}
+	_, sendKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "sender", []apikey.Scope{apikey.Send}, apikey.Live)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?format=csv", sendKey, nil, nil)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("csv export with send-only key: %d %s", rec.Code, rec.Body)
+	}
+
+	_, _, otherKey, err := d.Store.CreateProject(context.Background(), "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?format=csv", otherKey, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("other project csv export: %d %s", rec.Code, rec.Body)
+	}
+	if rows := parseCSV(rec.Body.String()); len(rows) != 1 {
+		t.Fatalf("other project csv rows leaked: %q", rows)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions", key, nil, nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "application/json") {
+		t.Fatalf("default list stays JSON: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestSuppressionSearchMatchesAddressAndDomain(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	for _, body := range []map[string]any{
+		{"address": "Jordan.Lee@Example.com", "reason": "hard bounce"},
+		{"type": "bounce", "domain": "Inactive.Example", "reason": "dead domain"},
+		{"type": "complaint", "address": "casey@example.net", "reason": "spam report"},
+	} {
+		rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, body, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("seed suppression %+v: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+
+	cases := []struct {
+		path string
+		want []string
+	}{
+		{"/v1/suppressions?q=jordan", []string{"address:jordan.lee@example.com"}},
+		{"/v1/suppressions?q=INACTIVE", []string{"domain:inactive.example"}},
+		{"/v1/suppressions?q=example.com&type=manual", []string{"address:jordan.lee@example.com"}},
+		{"/v1/suppressions?q=example.com&type=complaint", nil},
+		{"/v1/suppressions?q=nomatch", nil},
+	}
+	for _, tc := range cases {
+		rec := jsonRequest(t, r, "GET", tc.path, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.path, rec.Code, rec.Body)
+		}
+		var list struct {
+			Data []struct {
+				Address *string `json:"address"`
+				Domain  *string `json:"domain"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		var got []string
+		for _, s := range list.Data {
+			if s.Address != nil {
+				got = append(got, "address:"+*s.Address)
+			} else {
+				got = append(got, "domain:"+*s.Domain)
+			}
+		}
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s: got %v, want %v", tc.path, got, tc.want)
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Fatalf("%s: got %v, want %v", tc.path, got, tc.want)
+			}
+		}
+	}
+
+	rec := jsonRequest(t, r, "GET", "/v1/suppressions?q="+strings.Repeat("a", 201), key, nil, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("long q: %d %s, want 400", rec.Code, rec.Body)
 	}
 }

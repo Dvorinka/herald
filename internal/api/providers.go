@@ -351,7 +351,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 func (h *handlers) deleteProvider(c *gin.Context) {
 	err := h.store.DeleteProvider(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if errors.Is(err, store.ErrProviderInUse) {
-		fail(c, http.StatusConflict, "provider_in_use", "A domain still selects this provider; change the domain's provider selection first.")
+		fail(c, http.StatusConflict, "provider_in_use", "A domain still selects this provider or it is a project default; change that selection first.")
 		return
 	}
 	if errors.Is(err, store.ErrNotFound) {
