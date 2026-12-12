@@ -1,11 +1,16 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"net/mail"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -13,7 +18,9 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/provider"
+	"github.com/Dvorinka/herald/internal/render"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
@@ -29,6 +36,172 @@ type sendEmailRequest struct {
 	Headers     map[string]string `json:"headers"`
 	Tags        map[string]string `json:"tags"`
 	ScheduledAt *time.Time        `json:"scheduled_at"`
+	// Template fields carry omitempty so the canonical idempotency hash of a
+	// plain (template-less) send is byte-identical to the v0.1 hash.
+	TemplateID      string            `json:"template_id,omitempty"`
+	TemplateVersion int               `json:"template_version,omitempty"`
+	Variables       map[string]string `json:"variables,omitempty"`
+	Attachments     []sendAttachment  `json:"attachments"`
+}
+
+type sendAttachment struct {
+	Filename    string `json:"filename"`
+	ContentType string `json:"content_type"`
+	Content     string `json:"content"`
+	URL         string `json:"url"`
+}
+
+const (
+	maxAttachments      = 10
+	maxAttachmentBytes  = 5 << 20
+	maxAttachmentsTotal = 10 << 20
+	maxAttachmentURL    = 8192
+	// A caller-supplied URL is fetched synchronously at acceptance, so the
+	// timeout bounds the send request, not a background job.
+	attachmentFetchTimeout = 10 * time.Second
+	maxAttachmentRedirects = 5
+)
+
+// pendingAttachment is one validated attachment before any URL fetch: base64
+// ones already carry Content; URL ones carry URL and, when the caller omitted
+// content_type, an empty ContentType to fill from the origin response.
+type pendingAttachment struct {
+	att store.Attachment
+	url string
+}
+
+// prepareAttachments validates attachment shape and decodes base64 content.
+// URL bytes are fetched later (fetchAttachmentURLs), after the idempotency
+// check, so a replay never refetches.
+func prepareAttachments(in []sendAttachment) ([]pendingAttachment, string, string) {
+	if len(in) > maxAttachments {
+		return nil, "too_many_attachments", "At most 10 attachments per email."
+	}
+	var out []pendingAttachment
+	total := 0
+	for _, a := range in {
+		fn := strings.TrimSpace(a.Filename)
+		if fn == "" || len(fn) > 255 || strings.ContainsAny(fn, "/\\\r\n") || strings.ContainsRune(fn, '\x00') {
+			return nil, "invalid_attachment", "Attachment filename must be a bare name of at most 255 characters."
+		}
+		for _, r := range fn {
+			if r < 32 || r > 126 {
+				return nil, "invalid_attachment", "Attachment filename must be printable ASCII."
+			}
+		}
+		ct := strings.TrimSpace(a.ContentType)
+		if ct != "" {
+			if _, _, err := mime.ParseMediaType(ct); err != nil {
+				return nil, "invalid_attachment", "Attachment content_type must be a valid MIME type."
+			}
+		}
+		content := strings.TrimSpace(a.Content)
+		rawURL := strings.TrimSpace(a.URL)
+		if (content == "") == (rawURL == "") {
+			return nil, "invalid_attachment", "Each attachment must send exactly one of content or url."
+		}
+		if rawURL != "" {
+			if len(rawURL) > maxAttachmentURL {
+				return nil, "invalid_attachment_url", "Attachment url must be at most 8192 characters."
+			}
+			out = append(out, pendingAttachment{att: store.Attachment{Filename: fn, ContentType: ct}, url: rawURL})
+			continue
+		}
+		if ct == "" {
+			ct = "application/octet-stream"
+		}
+		data, err := base64.StdEncoding.DecodeString(content)
+		if err != nil {
+			return nil, "invalid_attachment", "Attachment content must be base64."
+		}
+		if len(data) > maxAttachmentBytes {
+			return nil, "attachment_too_large", "Each attachment may decode to at most 5 MiB."
+		}
+		total += len(data)
+		if total > maxAttachmentsTotal {
+			return nil, "attachment_too_large", "Attachments together may decode to at most 10 MiB."
+		}
+		out = append(out, pendingAttachment{att: store.Attachment{Filename: fn, ContentType: ct, Content: data}})
+	}
+	return out, "", ""
+}
+
+// fetchAttachmentURLs resolves every URL attachment to bytes, enforcing the
+// same per-attachment and total caps as base64 ones. The guard validates the
+// initial URL and every dial (redirects and rebinding included). Any failure
+// returns before the email is created, so the same Idempotency-Key is safe
+// to retry.
+func (h *handlers) fetchAttachmentURLs(ctx context.Context, in []pendingAttachment) ([]store.Attachment, string, string, int) {
+	guard := h.attachmentGuard
+	if guard == nil {
+		guard = netguard.NewDefault()
+	}
+	client := guard.HTTPClient(attachmentFetchTimeout)
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxAttachmentRedirects {
+			return errors.New("too many redirects")
+		}
+		return nil
+	}
+	total := 0
+	for _, p := range in {
+		total += len(p.att.Content)
+	}
+	out := make([]store.Attachment, 0, len(in))
+	for _, p := range in {
+		att := p.att
+		if p.url != "" {
+			u, err := url.Parse(p.url)
+			if err != nil || u.User != nil {
+				return nil, "invalid_attachment_url", "Attachment url must be http or https with a host and no credentials.", http.StatusBadRequest
+			}
+			if err := guard.ValidateURL(ctx, p.url); err != nil {
+				return nil, "invalid_attachment_url", "Attachment url must be http or https and resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.", http.StatusBadRequest
+			}
+			data, contentType, code, msg, status := fetchAttachment(ctx, client, p.url)
+			if code != "" {
+				return nil, code, msg, status
+			}
+			if len(data) > maxAttachmentBytes {
+				return nil, "attachment_too_large", "Each attachment may fetch to at most 5 MiB.", http.StatusBadRequest
+			}
+			total += len(data)
+			if total > maxAttachmentsTotal {
+				return nil, "attachment_too_large", "Attachments together may fetch and decode to at most 10 MiB.", http.StatusBadRequest
+			}
+			att.Content = data
+			if att.ContentType == "" {
+				att.ContentType = contentType
+			}
+		}
+		out = append(out, att)
+	}
+	return out, "", "", http.StatusOK
+}
+
+func fetchAttachment(ctx context.Context, client *http.Client, rawURL string) ([]byte, string, string, string, int) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return nil, "", "invalid_attachment_url", "Attachment url must be http or https with a host and no credentials.", http.StatusBadRequest
+	}
+	req.Header.Set("User-Agent", "herald-attachment-fetch")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, "", "attachment_fetch_failed", "Could not fetch the attachment url. Try again shortly.", http.StatusBadGateway
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, "", "attachment_fetch_failed", "Could not fetch the attachment url. Try again shortly.", http.StatusBadGateway
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxAttachmentBytes+1))
+	if err != nil {
+		return nil, "", "attachment_fetch_failed", "Could not fetch the attachment url. Try again shortly.", http.StatusBadGateway
+	}
+	contentType := "application/octet-stream"
+	if mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type")); err == nil {
+		contentType = mt
+	}
+	return data, contentType, "", "", http.StatusOK
 }
 
 func parseAddressList(values []string) ([]string, error) {
@@ -99,57 +272,109 @@ func emailJSON(e store.Email) gin.H {
 	out["headers"] = headers
 	out["html"] = e.HTML
 	out["text"] = e.Text
+	out["template_id"] = e.TemplateID
+	out["template_version"] = e.TemplateVersion
+	vars := e.Variables
+	if vars == nil {
+		vars = map[string]string{}
+	}
+	out["variables"] = vars
+	atts := []gin.H{}
+	for _, a := range e.Attachments {
+		atts = append(atts, gin.H{"filename": a.Filename, "content_type": a.ContentType, "size_bytes": a.SizeBytes})
+	}
+	out["attachments"] = atts
+	recipients := []gin.H{}
+	for _, r := range e.Recipients {
+		recipients = append(recipients, gin.H{"kind": r.Kind, "address": r.Address, "status": r.Status})
+	}
+	out["recipients"] = recipients
+	out["attempts"] = e.Attempts
+	out["idempotency_key"] = e.IdempotencyKey
+	size := int64(0)
+	if e.HTML != nil {
+		size += int64(len(*e.HTML))
+	}
+	if e.Text != nil {
+		size += int64(len(*e.Text))
+	}
+	for _, a := range e.Attachments {
+		size += a.SizeBytes
+	}
+	out["size_bytes"] = size
+	out["api_key_id"] = e.APIKeyID
+	out["api_key_name"] = e.APIKeyName
 	out["bounce"] = nil
 	return out
 }
 
-func (h *handlers) sendEmail(c *gin.Context) {
-	var req sendEmailRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON for an email.")
-		return
+// requestError is a rejection the caller maps onto its own error shape:
+// /v1 answers {error:{code,message}}, /resend/* answers Resend's envelope.
+type requestError struct {
+	status int
+	code   string
+	msg    string
+}
+
+func badRequest(code, msg string) *requestError {
+	return &requestError{status: http.StatusBadRequest, code: code, msg: msg}
+}
+
+// normalizeEmailRequest validates req and rewrites it into the canonical
+// form the idempotency hash and the store see: trimmed addresses, deduped
+// recipients, empty optional fields dropped.
+func normalizeEmailRequest(req *sendEmailRequest) *requestError {
+	hasTemplate := req.TemplateID != ""
+	if hasTemplate {
+		if (req.HTML != nil && *req.HTML != "") || (req.Text != nil && *req.Text != "") {
+			return badRequest("invalid_request", "template_id provides html and text; omit them.")
+		}
+		if req.TemplateVersion < 0 {
+			return badRequest("invalid_request", "template_version must be a positive version number.")
+		}
+	} else if len(req.Variables) > 0 || req.TemplateVersion != 0 {
+		return badRequest("invalid_request", "variables and template_version require template_id.")
+	}
+	if msg := validateVariables(req.Variables); msg != "" {
+		return badRequest("invalid_variables", msg)
 	}
 	req.From = strings.TrimSpace(req.From)
-	if req.From == "" || len(req.To) == 0 || len(req.To) > 50 || len(req.CC) > 50 || len(req.BCC) > 50 || strings.TrimSpace(req.Subject) == "" || len(req.Subject) > 998 {
-		fail(c, http.StatusBadRequest, "invalid_request", "from, subject and one to fifty recipients are required.")
-		return
+	subjectOK := strings.TrimSpace(req.Subject) != "" || hasTemplate
+	if req.From == "" || len(req.To) == 0 || len(req.To) > 50 || len(req.CC) > 50 || len(req.BCC) > 50 || !subjectOK || len(req.Subject) > 998 {
+		msg := "from, subject and one to fifty recipients are required."
+		if hasTemplate {
+			msg = "from and one to fifty recipients are required."
+		}
+		return badRequest("invalid_request", msg)
 	}
 	if strings.ContainsAny(req.Subject, "\r\n") {
-		fail(c, http.StatusBadRequest, "invalid_subject", "subject must not contain newlines.")
-		return
+		return badRequest("invalid_subject", "subject must not contain newlines.")
 	}
 	if _, err := mail.ParseAddress(req.From); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_sender", "from must be a valid RFC 5322 address.")
-		return
+		return badRequest("invalid_sender", "from must be a valid RFC 5322 address.")
 	}
 	if req.ReplyTo != nil && *req.ReplyTo != "" {
 		if _, err := mail.ParseAddress(*req.ReplyTo); err != nil {
-			fail(c, http.StatusBadRequest, "invalid_reply_to", "reply_to must be a valid RFC 5322 address.")
-			return
+			return badRequest("invalid_reply_to", "reply_to must be a valid RFC 5322 address.")
 		}
 	}
 	for name, value := range req.Headers {
 		if !provider.ValidCustomHeader(name, value) {
-			fail(c, http.StatusBadRequest, "invalid_header", "Custom headers must be valid RFC 5322 fields and must not replace herald-controlled headers.")
-			return
+			return badRequest("invalid_header", "Custom headers must be valid RFC 5322 fields and must not replace herald-controlled headers.")
 		}
 	}
-	if (req.HTML == nil || *req.HTML == "") && (req.Text == nil || *req.Text == "") {
-		fail(c, http.StatusBadRequest, "invalid_request", "Send html, text, or both.")
-		return
+	if !hasTemplate && (req.HTML == nil || *req.HTML == "") && (req.Text == nil || *req.Text == "") {
+		return badRequest("invalid_request", "Send html, text, or both.")
 	}
 	var err error
 	if req.To, err = parseAddressList(req.To); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_recipient", err.Error())
-		return
+		return badRequest("invalid_recipient", err.Error())
 	}
 	if req.CC, err = parseAddressList(req.CC); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_recipient", err.Error())
-		return
+		return badRequest("invalid_recipient", err.Error())
 	}
 	if req.BCC, err = parseAddressList(req.BCC); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_recipient", err.Error())
-		return
+		return badRequest("invalid_recipient", err.Error())
 	}
 	if req.HTML != nil && *req.HTML == "" {
 		req.HTML = nil
@@ -166,55 +391,127 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	if req.Tags == nil {
 		req.Tags = map[string]string{}
 	}
-	hash := sha256.Sum256(canonicalBody(req))
-	key := c.GetHeader("Idempotency-Key")
-	if len(key) > 255 {
-		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
-		return
+	if req.Variables == nil {
+		req.Variables = map[string]string{}
 	}
-	projectID := keyOf(c).ProjectID
-	if key != "" {
-		e, duplicate, err := h.store.FindIdempotentEmail(c.Request.Context(), projectID, key, hash[:])
+	// Validate attachment shape here so batch pre-validation rejects the
+	// whole batch before anything is queued; URL bytes are not fetched
+	// until queueEmail, after the idempotency check.
+	if _, badCode, badMsg := prepareAttachments(req.Attachments); badCode != "" {
+		return badRequest(badCode, badMsg)
+	}
+	return nil
+}
+
+// sendingKeyID is the api_keys row id behind this request, or "" for a
+// dashboard session (whose synthetic key id is not a key row) — session
+// sends store no API-key identity.
+func sendingKeyID(c *gin.Context) string {
+	if sessionOf(c).ID != "" {
+		return ""
+	}
+	return keyOf(c).ID
+}
+
+// actorUserID is the dashboard user behind this request, or "" for an
+// API-key request. Together with sendingKeyID it snapshots the actor
+// onto acceptance and cancel events at insert time.
+func actorUserID(c *gin.Context) string {
+	if sessionOf(c).ID == "" {
+		return ""
+	}
+	return sessionOf(c).UserID
+}
+
+func actorOf(c *gin.Context) store.EventActor {
+	return store.EventActor{APIKeyID: sendingKeyID(c), UserID: actorUserID(c)}
+}
+
+// queueEmail validates, dedupes and suppresses-filter req, then creates the
+// outbound row. It is the single send path for /v1/emails, template
+// test-sends and /resend/emails. With TemplateID set, the template supplies
+// the subject (unless the request overrides it) and the bodies, rendered
+// with Variables; the hash and the idempotency pre-check run on the
+// client's fields before rendering, so a replay never depends on the
+// template still existing.
+func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string, req sendEmailRequest, idemKey string, actor store.EventActor) (store.Email, bool, *requestError) {
+	if rerr := normalizeEmailRequest(&req); rerr != nil {
+		return store.Email{}, false, rerr
+	}
+	if len(idemKey) > 255 {
+		return store.Email{}, false, badRequest("invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
+	}
+	hash := sha256.Sum256(canonicalBody(req))
+	if idemKey != "" {
+		e, duplicate, err := h.store.FindIdempotentEmail(ctx, projectID, idemKey, hash[:])
 		if errors.Is(err, store.ErrIdempotencyConflict) {
-			fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
-			return
+			return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
 		}
 		if err != nil {
-			h.log.ErrorContext(c.Request.Context(), "check idempotency key", "error", err)
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the idempotency key. Try again shortly.")
-			return
+			h.log.ErrorContext(ctx, "check idempotency key", "error", err)
+			return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the idempotency key. Try again shortly."}
 		}
 		if duplicate {
-			c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status, "mode": emailMode(e)})
-			return
+			return e, true, nil
 		}
 	}
 	// A registered domain with sending disabled refuses live sends at
 	// acceptance; already-queued mail is caught again at provider handoff
 	// in the worker. Test-mode sends are exempt (sandbox only, never sent),
 	// and unregistered sender domains keep the v0.1 behaviour.
-	if apikey.Mode(keyOf(c).Mode) != apikey.Test {
+	if apikey.Mode(mode) != apikey.Test {
 		if addr, err := mail.ParseAddress(req.From); err == nil {
 			if _, domain, ok := strings.Cut(addr.Address, "@"); ok && domain != "" {
-				d, err := h.store.DomainByName(c.Request.Context(), projectID, domain)
+				d, err := h.store.DomainByName(ctx, projectID, domain)
 				if err != nil && !errors.Is(err, store.ErrNotFound) {
-					h.log.ErrorContext(c.Request.Context(), "read sender domain", "error", err)
-					fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the sender domain. Try again shortly.")
-					return
+					h.log.ErrorContext(ctx, "read sender domain", "error", err)
+					return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the sender domain. Try again shortly."}
 				}
 				if err == nil && !d.Sending {
-					fail(c, http.StatusUnprocessableEntity, "domain_sending_disabled", "Sending is disabled for the domain "+d.Name+". Re-enable it in the Domains screen to send from it.")
-					return
+					return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + d.Name + ". Re-enable it in the Domains screen to send from it."}
 				}
 			}
 		}
 	}
+	var templateIDPtr *string
+	var templateVersionPtr *int
+	if req.TemplateID != "" {
+		src, rerr := h.templateSourceCtx(ctx, projectID, req.TemplateID, req.TemplateVersion)
+		if rerr != nil {
+			return store.Email{}, false, rerr
+		}
+		subjectSrc := src.Subject
+		if strings.TrimSpace(req.Subject) != "" {
+			subjectSrc = req.Subject
+		}
+		rendered, err := render.Render(render.Input{Subject: subjectSrc, HTML: src.HTML, Text: src.Text}, req.Variables)
+		if rerr := h.renderRequestError(ctx, err); rerr != nil {
+			return store.Email{}, false, rerr
+		}
+		// A variable value can smuggle newlines into the subject line.
+		if strings.ContainsAny(rendered.Subject, "\r\n") || len(rendered.Subject) > 998 {
+			return store.Email{}, false, badRequest("invalid_subject", "The rendered subject must be one line of at most 998 characters.")
+		}
+		req.Subject, req.HTML, req.Text = rendered.Subject, rendered.HTML, rendered.Text
+		version := src.Version
+		templateIDPtr, templateVersionPtr = &req.TemplateID, &version
+	}
+	// URL attachments fetch only now: an idempotent replay above returns the
+	// original without touching the origin, and a fetch failure below still
+	// creates no email, so the caller may retry with the same key.
+	pending, badCode, badMsg := prepareAttachments(req.Attachments)
+	if badCode != "" {
+		return store.Email{}, false, badRequest(badCode, badMsg)
+	}
+	attachments, badCode, badMsg, badStatus := h.fetchAttachmentURLs(ctx, pending)
+	if badCode != "" {
+		return store.Email{}, false, &requestError{status: badStatus, code: badCode, msg: badMsg}
+	}
 	all := append(append(append([]string{}, req.To...), req.CC...), req.BCC...)
-	hits, err := h.store.SuppressedAddresses(c.Request.Context(), projectID, all)
+	hits, err := h.store.SuppressedAddresses(ctx, projectID, all)
 	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "check suppressions", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
-		return
+		h.log.ErrorContext(ctx, "check suppressions", "error", err)
+		return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check suppressions. Try again shortly."}
 	}
 	without := func(values []string) []string {
 		out := []string{}
@@ -227,18 +524,37 @@ func (h *handlers) sendEmail(c *gin.Context) {
 	}
 	dropped := hits
 	req.To, req.CC, req.BCC = without(req.To), without(req.CC), without(req.BCC)
-	e, duplicate, err := h.store.CreateEmail(c.Request.Context(), store.CreateEmailInput{
-		ProjectID: projectID, Mode: keyOf(c).Mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
+	e, duplicate, err := h.store.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Mode: mode, Sender: req.From, Subject: req.Subject, HTML: req.HTML, Text: req.Text,
 		ReplyTo: req.ReplyTo, Headers: req.Headers, Tags: req.Tags, To: req.To, CC: req.CC, BCC: req.BCC,
-		ScheduledAt: req.ScheduledAt, IdempotencyKey: key, BodyHash: hash[:], Dropped: dropped,
+		ScheduledAt: req.ScheduledAt, Attachments: attachments, IdempotencyKey: idemKey, BodyHash: hash[:], Dropped: dropped,
+		TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: req.Variables, APIKeyID: actor.APIKeyID, ActorUserID: actor.UserID,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
-		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
-		return
+		return store.Email{}, false, &requestError{status: http.StatusConflict, code: "idempotency_conflict", msg: "That Idempotency-Key was already used with a different payload."}
 	}
 	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "create email", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the email. Try again shortly.")
+		h.log.ErrorContext(ctx, "create email", "error", err)
+		return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not queue the email. Try again shortly."}
+	}
+	return e, duplicate, nil
+}
+
+func (h *handlers) sendEmail(c *gin.Context) {
+	var req sendEmailRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON for an email.")
+		return
+	}
+	h.queueAndRespond(c, req, c.GetHeader("Idempotency-Key"))
+}
+
+// queueAndRespond runs the shared send path and writes the /v1 response:
+// POST /v1/emails and template test-sends both land here.
+func (h *handlers) queueAndRespond(c *gin.Context, req sendEmailRequest, idemKey string) {
+	e, duplicate, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, req, idemKey, actorOf(c))
+	if rerr != nil {
+		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
 	status := http.StatusAccepted
@@ -246,6 +562,146 @@ func (h *handlers) sendEmail(c *gin.Context) {
 		status = http.StatusOK
 	}
 	c.JSON(status, gin.H{"id": e.ID, "status": e.Status, "mode": emailMode(e)})
+}
+
+func dropSuppressed(values []string, hits map[string]store.Suppression) []string {
+	out := []string{}
+	for _, v := range values {
+		if _, blocked := hits[v]; !blocked {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+const maxBatchEmails = 100
+
+type batchEmailRequest struct {
+	sendEmailRequest
+	IdempotencyKey string `json:"idempotency_key"`
+}
+
+type batchSendRequest struct {
+	Emails []batchEmailRequest `json:"emails"`
+}
+
+func batchError(code, message string) gin.H {
+	return gin.H{"error": gin.H{"code": code, "message": message}}
+}
+
+// sendEmailsBatch queues up to 100 independent emails in one transaction.
+// Each item follows single-send rules (validation, per-item idempotency,
+// suppression before handoff); a rejected item reports its single-send
+// error code in its result slot and never blocks its neighbours.
+func (h *handlers) sendEmailsBatch(c *gin.Context) {
+	var req batchSendRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid JSON for an email batch.")
+		return
+	}
+	if len(req.Emails) == 0 || len(req.Emails) > maxBatchEmails {
+		fail(c, http.StatusBadRequest, "invalid_request", "A batch must contain between 1 and 100 emails.")
+		return
+	}
+	projectID := keyOf(c).ProjectID
+	results := make([]gin.H, len(req.Emails))
+	var inputs []store.CreateEmailInput
+	var pending []int
+	for i := range req.Emails {
+		item := &req.Emails[i]
+		if rerr := normalizeEmailRequest(&item.sendEmailRequest); rerr != nil {
+			results[i] = batchError(rerr.code, rerr.msg)
+			continue
+		}
+		if item.TemplateID != "" {
+			results[i] = batchError("invalid_request", "template_id is not supported in batch sends; use POST /v1/emails.")
+			continue
+		}
+		if len(item.IdempotencyKey) > 255 {
+			results[i] = batchError("invalid_idempotency_key", "idempotency_key may be at most 255 characters.")
+			continue
+		}
+		hash := sha256.Sum256(canonicalBody(item.sendEmailRequest))
+		if item.IdempotencyKey != "" {
+			e, duplicate, err := h.store.FindIdempotentEmail(c.Request.Context(), projectID, item.IdempotencyKey, hash[:])
+			if errors.Is(err, store.ErrIdempotencyConflict) {
+				results[i] = batchError("idempotency_conflict", "That idempotency_key was already used with a different payload.")
+				continue
+			}
+			if err != nil {
+				h.log.ErrorContext(c.Request.Context(), "check idempotency key", "error", err)
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the idempotency key. Try again shortly.")
+				return
+			}
+			if duplicate {
+				results[i] = gin.H{"id": e.ID, "status": e.Status}
+				continue
+			}
+		}
+		pendingAtt, badCode, badMsg := prepareAttachments(item.Attachments)
+		if badCode != "" {
+			results[i] = batchError(badCode, badMsg)
+			continue
+		}
+		attachments, badCode, badMsg, _ := h.fetchAttachmentURLs(c.Request.Context(), pendingAtt)
+		if badCode != "" {
+			results[i] = batchError(badCode, badMsg)
+			continue
+		}
+		pending = append(pending, i)
+		inputs = append(inputs, store.CreateEmailInput{
+			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
+			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
+			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:], APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
+		})
+	}
+	if len(inputs) > 0 {
+		seen := map[string]bool{}
+		var all []string
+		for _, in := range inputs {
+			for _, a := range append(append(append([]string{}, in.To...), in.CC...), in.BCC...) {
+				if !seen[a] {
+					seen[a] = true
+					all = append(all, a)
+				}
+			}
+		}
+		hits, err := h.store.SuppressedAddresses(c.Request.Context(), projectID, all)
+		if err != nil {
+			h.log.ErrorContext(c.Request.Context(), "check suppressions", "error", err)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
+			return
+		}
+		for j := range inputs {
+			item := &req.Emails[pending[j]]
+			in := &inputs[j]
+			dropped := map[string]store.Suppression{}
+			for _, list := range [][]string{item.To, item.CC, item.BCC} {
+				for _, a := range list {
+					if sup, blocked := hits[a]; blocked {
+						dropped[a] = sup
+					}
+				}
+			}
+			in.To, in.CC, in.BCC = dropSuppressed(in.To, hits), dropSuppressed(in.CC, hits), dropSuppressed(in.BCC, hits)
+			in.Dropped = dropped
+		}
+	}
+	created, err := h.store.CreateEmailsBatch(c.Request.Context(), inputs)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "create email batch", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the emails. Try again shortly.")
+		return
+	}
+	for j, cr := range created {
+		i := pending[j]
+		if cr.Err != nil {
+			results[i] = batchError("idempotency_conflict", "That idempotency_key was already used with a different payload.")
+			continue
+		}
+		results[i] = gin.H{"id": cr.Email.ID, "status": cr.Email.Status}
+	}
+	c.JSON(http.StatusAccepted, gin.H{"data": results})
 }
 
 func (h *handlers) getEmail(c *gin.Context) {
@@ -352,8 +808,39 @@ func nullable(s string) any {
 	return s
 }
 
+func (h *handlers) clearSandbox(c *gin.Context) {
+	deleted, err := h.store.ClearTestEmails(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "clear sandbox", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not clear the sandbox. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"deleted": deleted})
+}
+
+func (h *handlers) cancelEmail(c *gin.Context) {
+	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrNotCancellable) {
+		fail(c, http.StatusConflict, "email_not_cancellable", "Only a scheduled email can be canceled.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "cancel email", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not cancel the email. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": e.ID, "status": e.Status})
+}
+
 func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/emails", need(apikey.Send), h.sendEmail)
 	v1.GET("/emails", need(apikey.Read), h.listEmails)
 	v1.GET("/emails/:id", need(apikey.Read), h.getEmail)
+	v1.POST("/emails/clear-sandbox", need(apikey.Admin), needLiveKey(), h.clearSandbox)
+	v1.POST("/emails/:id/cancel", need(apikey.Send), h.cancelEmail)
+	v1.POST("/emails/batch", need(apikey.Send), h.sendEmailsBatch)
 }

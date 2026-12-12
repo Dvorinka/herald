@@ -16,21 +16,23 @@ import (
 
 	"github.com/emersion/go-msgauth/dkim"
 
+	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
 
 type Worker struct {
-	store     *store.Store
-	provider  provider.Provider
-	log       *slog.Logger
-	secretKey secret.Key
-	interval  time.Duration
+	store        *store.Store
+	provider     provider.Provider
+	log          *slog.Logger
+	secretKey    secret.Key
+	bounceDomain string
+	interval     time.Duration
 }
 
-func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key) *Worker {
-	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, interval: time.Second}
+func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string) *Worker {
+	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, interval: time.Second}
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -99,9 +101,9 @@ func envelopeSender(from string) (string, string, error) {
 	return a.Address, strings.ToLower(a.Address[at+1:]), nil
 }
 
-// resolvedProvider is the transport one email will use: the sending
-// domain's selected provider row when it has one, else the instance
-// provider from the environment.
+// resolvedProvider is the transport one email will use, in ROADMAP §4.3
+// order: the sending domain's selected provider row, else the project's
+// default provider row, else the instance provider from the environment.
 type resolvedProvider struct {
 	provider provider.Provider
 	name     string
@@ -133,6 +135,25 @@ func (w *Worker) resolve(ctx context.Context, e store.Email, senderDomain string
 		}
 		if err != nil {
 			return resolvedProvider{}, fmt.Errorf("read domain provider: %w", err)
+		}
+		p, err := w.buildProvider(row)
+		if err != nil {
+			return resolvedProvider{name: row.Type, domain: dom}, err
+		}
+		return resolvedProvider{provider: p, name: row.Type, id: row.ID, domain: dom}, nil
+	}
+	// Step 3: the project's default provider row.
+	defaultID, err := w.store.ProjectDefaultProviderID(ctx, e.ProjectID)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return resolvedProvider{}, fmt.Errorf("read project default provider: %w", err)
+	}
+	if defaultID != nil {
+		row, err := w.store.GetProvider(ctx, e.ProjectID, *defaultID)
+		if errors.Is(err, store.ErrNotFound) {
+			return resolvedProvider{name: label, domain: dom}, fmt.Errorf("%w: the project default provider no longer exists", errProviderUnusable)
+		}
+		if err != nil {
+			return resolvedProvider{}, fmt.Errorf("read project default provider: %w", err)
 		}
 		p, err := w.buildProvider(row)
 		if err != nil {
@@ -273,7 +294,8 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	to := recipientAddrs(e.Recipients, "to")
 	cc := recipientAddrs(e.Recipients, "cc")
 	bcc := recipientAddrs(e.Recipients, "bcc")
-	if len(to)+len(cc)+len(bcc) == 0 {
+	recipientCount := len(to) + len(cc) + len(bcc)
+	if recipientCount == 0 {
 		return w.store.MarkEmailSuppressed(ctx, e.ID, "Every recipient is on the suppression list; the provider was never called")
 	}
 	resolved, err := w.resolve(ctx, e, senderDomain)
@@ -288,6 +310,15 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	// Test-mode rows are never claimed, so they are unaffected.
 	if resolved.domain != nil && !resolved.domain.Sending {
 		return w.store.MarkEmailProviderFailed(ctx, e.ID, resolved.name, "Sending is disabled for the domain "+resolved.domain.Name+".", "domain_sending_disabled")
+	}
+	if w.bounceDomain != "" && recipientCount == 1 {
+		recipient := ""
+		for _, rcpts := range [][]string{to, cc, bcc} {
+			if len(rcpts) == 1 {
+				recipient = rcpts[0]
+			}
+		}
+		envelopeFrom = bounce.Address(w.secretKey, e.ProjectID, e.ID, recipient, w.bounceDomain)
 	}
 	suppressionData := map[string]any{
 		"detail":   fmt.Sprintf("Suppression check passed before provider handoff attempt %d", e.Attempts),

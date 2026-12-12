@@ -107,7 +107,7 @@ func TestDomainSendingGate(t *testing.T) {
 	}
 }
 
-func pushInbound(t *testing.T, r http.Handler, key, subject, rcptTo string) *httptest.ResponseRecorder {
+func pushGateInbound(t *testing.T, r http.Handler, key, subject, rcptTo string) *httptest.ResponseRecorder {
 	t.Helper()
 	raw := []byte("From: Sender <sender@example.com>\r\nTo: " + rcptTo + "\r\nSubject: " + subject + "\r\nMessage-ID: <" + subject + "@example.com>\r\n\r\nbody\r\n")
 	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
@@ -130,7 +130,7 @@ func TestDomainReceivingGate(t *testing.T) {
 	}
 
 	// Every recipient domain receiving-disabled: refused before storage.
-	rec := pushInbound(t, r, key, "gate-off", "rcpt@mail.example.com")
+	rec := pushGateInbound(t, r, key, "gate-off", "rcpt@mail.example.com")
 	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "domain_receiving_disabled") {
 		t.Fatalf("push to disabled domain: %d %s, want 403 domain_receiving_disabled", rec.Code, rec.Body)
 	}
@@ -143,14 +143,14 @@ func TestDomainReceivingGate(t *testing.T) {
 	}
 
 	// One recipient outside a disabled domain stores the whole message.
-	rec = pushInbound(t, r, key, "gate-mixed", "rcpt@mail.example.com, other@example.org")
+	rec = pushGateInbound(t, r, key, "gate-mixed", "rcpt@mail.example.com, other@example.org")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("mixed push: %d %s, want 202", rec.Code, rec.Body)
 	}
 
 	// Re-enabling receiving stores normally again.
 	patchDomain(t, r, key, dom.ID, map[string]any{"receiving": true})
-	rec = pushInbound(t, r, key, "gate-back-on", "rcpt@mail.example.com")
+	rec = pushGateInbound(t, r, key, "gate-back-on", "rcpt@mail.example.com")
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("push after re-enable: %d %s, want 202", rec.Code, rec.Body)
 	}
