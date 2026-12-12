@@ -1292,6 +1292,36 @@ const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
+  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], _req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, s.record];
+  }],
+  ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const name = field(body, "name");
+    const hasDefault = "default_provider_id" in body;
+    if (name === undefined && !hasDefault) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id.");
+    if (name !== undefined && (typeof name !== "string" || name.trim() === "" || [...name].length > 120)) {
+      throw new HttpError(400, "invalid_request", "name must be a non-empty string of at most 120 characters.");
+    }
+    let nextDefault: string | null | undefined;
+    if (hasDefault) {
+      const v = field(body, "default_provider_id");
+      if (v === null) nextDefault = null;
+      else if (typeof v === "string" && v.trim() !== "" && s.providers.some((p) => p.id === v.trim())) nextDefault = v.trim();
+      else throw new HttpError(400, "invalid_provider_id", "default_provider_id does not name a provider in this project.");
+    }
+    if (typeof name === "string") {
+      s.record.name = name.trim();
+      s.project.name = name.trim();
+    }
+    if (nextDefault !== undefined) s.record.default_provider_id = nextDefault;
+    return [200, s.record];
+  }],
   ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
   ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
     const s = storeFor(req);

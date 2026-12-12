@@ -1347,3 +1347,23 @@ test("invite: an unknown token gets the not-an-oracle answer", async ({ page }) 
   await page.getByTestId("invite-submit").click();
   await expect(page.getByTestId("invite-error")).toContainText("not valid or has expired");
 });
+
+test("settings: project default provider saves against the API and sticks", async ({ page }) => {
+  await page.goto(`${P}/settings`);
+  const select = page.getByTestId("default-provider");
+  await expect(select).toBeVisible();
+  await expect(select.locator("option:checked")).toContainText("Amazon SES");
+  const save = page.getByTestId("default-provider-save");
+  await expect(save).toBeDisabled();
+  await select.selectOption({ label: "Local relay (SMTP)" });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("default-provider").locator("option:checked")).toContainText("Local relay");
+  // Restore the seeded default so other tests see the same project.
+  await page.getByTestId("default-provider").selectOption({ label: "Amazon SES (eu-west-1) (SES)" });
+  await page.getByTestId("default-provider-save").click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
+});
+

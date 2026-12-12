@@ -1586,3 +1586,21 @@ export function useAcceptInvite() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
   });
 }
+
+/** The project record by slug (admin scope); Settings reads the current default provider from it. No retries: a 403 for non-admins should show at once. */
+export function useProjectRecord(slug: string) {
+  return useQuery({
+    queryKey: ["project-record", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}", { params: { path: { slug } } })),
+    retry: false,
+  });
+}
+
+export function useSetProjectDefaultProvider(slug: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (defaultProviderId: string | null) =>
+      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug } }, body: { default_provider_id: defaultProviderId } })),
+    onSuccess: (data) => qc.setQueryData(["project-record", slug], data),
+  });
+}
