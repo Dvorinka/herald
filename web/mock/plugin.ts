@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, bulkReprocess, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -854,7 +854,6 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
-const validThreshold = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
 const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
@@ -1145,7 +1144,19 @@ const routes: Route[] = [
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";
-    return [200, stats(storeFor(req), range)];
+    let domain: string | undefined;
+    const rawDomain = url.searchParams.get("domain");
+    if (rawDomain !== null) {
+      const d = rawDomain.trim().toLowerCase().replace(/\.$/, "");
+      if (d === "" || d.length > 253 || /[\s@/\\<>]/.test(d)) throw new HttpError(400, "invalid_filter", "domain must be a plain domain name like mail.example.com.");
+      domain = d;
+    }
+    const rawTag = url.searchParams.get("tag");
+    const sep = rawTag?.indexOf("=") ?? -1;
+    if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
+    const rawGroupBy = url.searchParams.get("group_by");
+    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag") throw new HttpError(400, "invalid_filter", "group_by must be domain or tag.");
+    return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -1417,24 +1428,18 @@ const routes: Route[] = [
   }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
-    const body = await readJson(req);
-    const rawStatus = isObj(body) ? field(body, "status") : undefined;
-    const status = typeof rawStatus === "string" && rawStatus !== "" ? rawStatus : "failed";
-    if (!["received", "parsed", "duplicate", "routed", "failed"].includes(status)) {
-      throw new HttpError(400, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.");
-    }
-    // SAFETY: status was checked against the InboundStatus enum values above.
-    const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
-    const summaries = results.map((m) => ({ id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
-    return [202, { matched, reprocessed: summaries.length, results: summaries }];
     const body = await readJson(req).catch(() => ({}));
     const rawStatus = isObj(body) ? (body as Record<string, unknown>).status : undefined;
     const status = typeof rawStatus === "string" ? rawStatus : undefined;
     const rawLimit = isObj(body) ? (body as Record<string, unknown>).limit : undefined;
     const limit = typeof rawLimit === "number" ? rawLimit : 100;
+    const after = isObj(body) && typeof (body as Record<string, unknown>).after === "string" ? (body as Record<string, unknown>).after as string : undefined;
     if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
-    const eligible = s.inbound.filter((m) => status === undefined || m.status === status).slice(0, limit);
+    if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That cursor is unknown or belongs to another project.");
+    const matching = s.inbound.filter((m) => (status === undefined || m.status === status) && (after === undefined || m.id > after));
+    const eligible = matching.slice(0, limit);
+    const next_after = matching.length > limit ? eligible[eligible.length - 1]?.id ?? null : null;
     const reprocessed: S["InboundSummary"][] = [];
     let skipped_raw_expired = 0;
     for (const m of eligible) {
@@ -1442,7 +1447,7 @@ const routes: Route[] = [
       const out = reprocess(s, m);
       reprocessed.push({ id: out.id, status: out.status, source: out.source, from: out.from, to: out.to, cc: out.cc, recipients: out.recipients, subject: out.subject, date: out.date, size_bytes: out.size_bytes, received_at: out.received_at });
     }
-    return [202, { reprocessed, skipped_raw_expired, failed: 0 } satisfies S["BulkReprocessInboundResponse"]];
+    return [202, { reprocessed, skipped_raw_expired, failed: 0, next_after } satisfies S["BulkReprocessInboundResponse"]];
 
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {

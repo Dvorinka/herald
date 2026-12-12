@@ -161,11 +161,12 @@ export function useHealth() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"]) {
+export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | undefined } = {}) {
   const p = useProject();
   return useQuery({
-    queryKey: [p, "stats", range],
-    queryFn: () => unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range } } })),
+    queryKey: [p, "stats", range, filter],
+    queryFn: () =>
+      unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range, domain: filter.domain || undefined, tag: filter.tag || undefined, group_by: filter.groupBy || undefined } } })),
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });
@@ -394,7 +395,7 @@ export function useBulkReprocessInbound() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (status: Schemas["InboundStatus"]) =>
-      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status } })),
+      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status, limit: 100 } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "inbound"] }),
   });
 }

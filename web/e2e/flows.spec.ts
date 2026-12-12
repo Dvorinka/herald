@@ -233,6 +233,22 @@ test("an empty project shows the setup checklist and sidebar counter, a set-up o
   await expect(page.getByTestId("attn-card").first()).toBeVisible();
 });
 
+test("the sidebar counts domains that are not verified", async ({ page }) => {
+  // Northwind is seeded with one pending sending domain and one verified
+  // receiving-only domain, and no other test mutates it: exactly 1.
+  await page.goto("/p/northwind/overview");
+  await expect(page.getByTestId("nav-domains").getByTestId("domains-counter")).toHaveText("1");
+  await page.goto("/p/northwind/emails");
+  await expect(page.getByTestId("nav-domains").getByTestId("domains-counter")).toHaveText("1");
+  // Acme has a permanently pending domain (news.acme.test); other tests add
+  // domains there in parallel, so only its presence is pinned, not the count.
+  await page.goto(`${P}/overview`);
+  const acmeCounter = page.getByTestId("nav-domains").getByTestId("domains-counter");
+  await expect(acmeCounter).toBeVisible();
+  await expect.poll(async () => Number.parseInt((await acmeCounter.textContent()) ?? "0", 10)).toBeGreaterThanOrEqual(1);
+});
+
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
@@ -240,6 +256,74 @@ test("the palette opens an id", async ({ page }) => {
   await page.keyboard.type("in_5Tg8wQ2nHk3c");
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+});
+
+test("overview stats filter by domain and tag", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  const hero = page.getByTestId("hero-figure");
+  const heroValue = async () => parseInt((await hero.innerText()).replace(/\D/g, "") || "0", 10);
+  // The figure counts up; only a value that stops moving is the answer.
+  const settledHero = async () => {
+    let value = -1;
+    await expect
+      .poll(async () => {
+        const a = await heroValue();
+        await page.waitForTimeout(250);
+        value = await heroValue();
+        return value === a ? value : -1;
+      })
+      .not.toBe(-1);
+    return value;
+  };
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-domain").fill("absent.example");
+  await page.getByTestId("stats-domain").press("Enter");
+  await expect(page.getByText(/absent\.example/)).toBeVisible();
+  expect(await settledHero()).toBe(0);
+
+  await page.getByTestId("stats-tag").fill("kind=receipt");
+  await page.getByTestId("stats-tag").press("Enter");
+  expect(await settledHero()).toBe(0);
+
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-domain").fill("mail.acme.test");
+  await page.getByTestId("stats-domain").press("Enter");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-tag").fill("kind=absent");
+  await page.getByTestId("stats-tag").press("Enter");
+  expect(await settledHero()).toBe(0);
+
+  await page.getByTestId("stats-tag").fill("");
+  await page.getByTestId("stats-tag").press("Enter");
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  const groupSeg = page.getByRole("group", { name: "Group by" });
+  await groupSeg.getByRole("button", { name: "Domain", exact: true }).click();
+  await expect(page.getByTestId("stats-groups")).toBeVisible();
+  const domainRow = page.getByTestId("stats-group-row").filter({ hasText: "mail.acme.test" });
+  await expect(domainRow).toBeVisible();
+  await domainRow.getByRole("button").click();
+  await expect(page.getByTestId("stats-domain")).toHaveValue("mail.acme.test");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  await groupSeg.getByRole("button", { name: "Tag", exact: true }).click();
+  await expect(page.getByTestId("stats-groups")).toBeVisible();
+  const tagRow = page.getByTestId("stats-group-row").filter({ hasText: "kind=receipt" });
+  await expect(tagRow).toBeVisible();
+  await tagRow.getByRole("button").click();
+  await expect(page.getByTestId("stats-tag")).toHaveValue("kind=receipt");
+
+  await groupSeg.getByRole("button", { name: "No grouping" }).click();
+  await expect(page.getByTestId("stats-groups")).toBeHidden();
 });
 
 test("the palette searches emails and suppressions by address", async ({ page }) => {
@@ -1097,6 +1181,83 @@ test("an open inbound detail gains reprocess events live", async ({ page }) => {
   }, P.split("/")[2] ?? "");
   await expect(timeline).toContainText("Reprocessed:", { timeout: 15_000 });
 });
+test("emails keyboard: J/K/Enter, [/] on detail, Esc back to the selected row", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  const table = page.getByTestId("emails-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("k");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/emails\/em_/);
+  const firstUrl = page.url();
+  await page.keyboard.press("]");
+  await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).toHaveURL(/\/emails\/em_/);
+  await page.keyboard.press("[");
+  await expect(page).toHaveURL(firstUrl);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/emails\?sel=em_/);
+  await expect(page.locator('[data-testid="email-row"][aria-selected="true"]')).toBeVisible();
+});
+
+test("inbound keyboard: J/Enter, C then I copies the id, ? opens the shortcuts sheet", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`${P}/inbound`);
+  const table = page.getByTestId("inbound-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/inbound\/in_/);
+  const id = page.url().split("/").at(-1);
+  await page.keyboard.press("c");
+  await page.keyboard.press("i");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+  await page.keyboard.press("?");
+  const sheet = page.getByTestId("shortcuts-sheet");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("Copy the id of the current item");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+});
+
+test("R inserts held inbound arrivals", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await expect(page.getByTestId("inbound-live")).toHaveText("Live");
+  const table = page.getByTestId("inbound-table");
+  await expect(table).toBeVisible();
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/inbound", {
+      method: "POST",
+      headers: { "Content-Type": "message/rfc822", "Herald-Project": project, "X-Herald-Rcpt-To": "billing@in.acme.test" },
+      body: "From: Pat <pat@example.net>\r\nTo: billing@in.acme.test\r\nSubject: keyboard arrivals probe\r\n\r\nhello\r\n",
+    });
+    if (!res.ok) throw new Error(`inbound push: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  const bar = page.getByTestId("show-new-inbound");
+  await expect(bar).toContainText(/new messages?/, { timeout: 15_000 });
+  await expect(table).not.toContainText("keyboard arrivals probe");
+  await page.keyboard.press("r");
+  await expect(table).toContainText("keyboard arrivals probe");
+  await expect(bar).toBeHidden();
+});
+
+test("event log keyboard: J selects a row, Enter inspects it", async ({ page }) => {
+  await page.goto(`${P}/events`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("event-json")).toBeVisible();
+});
 test("settings: members can be re-roled, invited once, and revoked", async ({ page }) => {
   await page.goto(`${P}/settings?tab=members`);
   const table = page.getByTestId("members-table");
@@ -1138,4 +1299,5 @@ test("settings: a developer sees members but not the invite form", async ({ page
   await expect(page.getByTestId("invites-admin-only")).toBeVisible();
   await expect(page.getByTestId("invite-form")).toHaveCount(0);
 });
+
 

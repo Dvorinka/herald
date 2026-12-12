@@ -363,7 +363,6 @@ export default function Domains() {
                 </div>
                 <DnsRecords records={records.data.records} />
               </section>
-              <DomainSwitches d={d} />
               <DeleteDomain d={d} />
             </>
           )}
