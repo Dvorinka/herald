@@ -127,7 +127,7 @@ export interface paths {
         };
         /**
          * Grouped substring search across this project's mail and address book
-         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row; id-prefix jumps (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation because the detail reads already resolve them in one hop.
+         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row. When `q` looks like a herald id or a prefix of one (`em_`, `in_`, `sup_` or `dom_` plus at least one id-body character), rows whose id starts with `q` lead their group (id-prefix detection), ahead of plain substring hits; the body is matched case-insensitively.
          */
         get: operations["searchProject"];
         put?: never;
@@ -462,7 +462,11 @@ export interface paths {
         delete: operations["deleteDomain"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit a domain's sending and receiving switches
+         * @description Sets `sending` and/or `receiving` on the domain; omitted fields keep their stored values. The name, provider, region and DKIM material are not editable. A domain that would end up doing neither is refused with `400 invalid_domain_switches`; a body setting neither field is `400 invalid_request`.
+         */
+        patch: operations["updateDomain"];
         trace?: never;
     };
     "/v1/domains/{id}/records": {
@@ -1586,6 +1590,11 @@ export interface components {
             provider?: "ses" | "smtp";
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
+        };
+        /** @description At least one of `sending` or `receiving` must be set, and the merged result must not switch both off. */
+        UpdateDomainRequest: {
+            sending?: boolean;
+            receiving?: boolean;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -2963,6 +2972,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Domain"];
+                };
             };
             default: components["responses"]["Error"];
         };
