@@ -4,7 +4,9 @@ import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCancelEmail, useEmail, useEmails, useEvents, useLiveDetail, useSendEmail } from "@/api/queries";
+import { useQueryClient } from "@tanstack/react-query";
+
+import { emailAttachmentQuery, useCancelEmail, useEmail, useEmails, useEvents, useLiveDetail, useSendEmail } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Pennant } from "@/components/brand/marks";
@@ -161,6 +163,41 @@ export function Preview({ e }: { e: Email }) {
         <pre className="code whitespace-pre-wrap">{e.text ?? "This email has no plain-text part."}</pre>
       )}
     </div>
+  );
+}
+
+/** Stored outbound attachments with per-file download (mirrors inbound). */
+function AttachmentDownloads({ e }: { e: Email }) {
+  const qc = useQueryClient();
+  const project = useProject();
+  const [busy, setBusy] = useState<number | null>(null);
+  const atts = e.attachments ?? [];
+  if (atts.length === 0) return <span className="tabular">None</span>;
+  const download = async (index: number, filename: string) => {
+    setBusy(index);
+    try {
+      const bytes = await qc.fetchQuery(emailAttachmentQuery(project, e.id, index));
+      const url = URL.createObjectURL(new Blob([bytes]));
+      const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <span className="flex flex-col gap-1">
+      {atts.map((a) => (
+        <span key={a.index} className="flex items-center gap-2">
+          <span className="trunc">{a.filename}</span>
+          <Button variant="secondary" size="sm" disabled={busy !== null} onClick={() => void download(a.index, a.filename)} data-testid={`attachment-download-${a.index}`}>
+            {busy === a.index ? "Downloading" : "Download"}
+          </Button>
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -411,9 +448,7 @@ export default function EmailDetail() {
                 )}
                 <dt>Attachments</dt>
                 <dd className="tabular">
-                  {(e.attachments ?? []).length === 0
-                    ? "None"
-                    : `${(e.attachments ?? []).length} ${(e.attachments ?? []).length === 1 ? "file" : "files"}: ${(e.attachments ?? []).map((a) => a.filename).join(", ")}`}
+                  <AttachmentDownloads e={e} />
                 </dd>
                 {e.bounce && (
                   <>

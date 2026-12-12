@@ -1120,6 +1120,32 @@ paths:
               schema: { $ref: "#/components/schemas/Email" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/emails/{id}/attachments/{index}:
+    get:
+      tags: [emails]
+      operationId: getEmailAttachment
+      summary: One stored attachment of an outbound email, by index
+      description: >-
+        The attachment at the given zero-based `index` (from the detail
+        read's `attachments[].index`), with its stored bytes. Unknown
+        email, another project's email, or an out-of-range index is a 404.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - name: index
+          in: path
+          required: true
+          schema: { type: integer, minimum: 0 }
+          description: Zero-based position in the email's attachment order
+      responses:
+        "200":
+          description: The stored attachment bytes, with the filename in Content-Disposition
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails/clear-sandbox:
     post:
       tags: [emails]
@@ -4550,8 +4576,9 @@ components:
 
     AttachmentInfo:
       type: object
-      required: [filename, content_type, size_bytes]
+      required: [index, filename, content_type, size_bytes]
       properties:
+        index: { type: integer, minimum: 0, description: Zero-based position; the download path segment for this attachment }
         filename: { type: string }
         content_type: { type: string }
         size_bytes: { type: integer, format: int64 }
