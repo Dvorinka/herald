@@ -378,6 +378,26 @@ test("suppression search and type facets filter the list", async ({ page }) => {
   await expect(page.getByTestId("suppression-row")).toHaveCount(1);
 });
 
+test("suppressions keyboard: J/K select, Enter opens remove, / focuses search", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  const table = page.getByTestId("suppressions-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("k");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("/");
+  await expect(page.getByTestId("suppression-search")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.getByTestId("suppressions-table").locator("tbody").click({ position: { x: 10, y: 10 } });
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeHidden();
+});
+
 test("a bounced email notice links to its suppression", async ({ page }) => {
   await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
   await page.getByTestId("view-suppression").click();
@@ -391,6 +411,26 @@ test("check DNS now refreshes the domain", async ({ page }) => {
   await expect(page.getByText(/Checked (just now|\d+ s ago)/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "SPF sender policy is missing" })).toBeVisible();
   await expect(page.getByTestId("provider-instructions")).toContainText("Easy DKIM");
+});
+
+test("edit sending turns a domain's sending off and back on", async ({ page }) => {
+  const name = `gate-${Date.now().toString(36)}.example.com`;
+  await page.goto(`${P}/setup`);
+  await page.getByTestId("domain-input").fill(name);
+  await page.getByTestId("add-domain").click();
+  await expect(page.getByTestId("dns-records")).toBeVisible();
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").filter({ hasText: name }).click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
+  await page.getByTestId("edit-sending").click();
+  await expect(page.getByTestId("domain-edit-dialog")).toBeVisible();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "Off" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending off");
+  await page.getByTestId("edit-sending").click();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "On" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
 });
 
 test("setup: add a domain, watch DNS verify, send the first email", async ({ page }) => {
@@ -785,6 +825,25 @@ test("email detail shows the Sending step, a late-event note, all fields and the
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
   await page.getByTestId("remote-images-toggle").click();
   await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src https:/);
+});
+
+test("detail asides show retention windows, and a swept body says so in the preview", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.locator("aside")).toContainText("Body retention");
+  await expect(page.locator("aside")).toContainText("30 days");
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.locator("aside")).toContainText("Raw retention");
+  await expect(page.locator("aside")).toContainText("90 days");
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3d`);
+  await expect(page.locator("aside")).toContainText("Removed");
+  await page.getByTestId("tab-raw").click();
+  await expect(page.getByText(/removed by the retention sweeper/)).toBeVisible();
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4m`);
+  await expect(page.locator("aside")).toContainText("Removed");
+  await page.getByTestId("tab-preview").click();
+  await expect(page.getByTestId("body-expired-notice")).toContainText("Content removed after 30 days by the retention policy. Metadata and events are kept.");
+  await expect(page.getByTestId("send-again")).toBeDisabled();
+  await expect(page.getByTestId("send-again-swept-note")).toBeVisible();
 });
 
 test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {

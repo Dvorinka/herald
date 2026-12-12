@@ -362,6 +362,18 @@ export function useInboundRaw(id: string, enabled: boolean) {
   return useQuery({ ...inboundRawQuery(p, id), enabled });
 }
 
+/** One attachment part of the stored message, transfer-decoded. */
+export function inboundAttachmentQuery(project: string, id: string, part: string) {
+  return {
+    queryKey: [project, "inbound-attachment", id, part],
+    staleTime: Infinity,
+    queryFn: async (): Promise<ArrayBuffer> =>
+      unwrap(
+        api.GET("/v1/inbound/{id}/attachments/{part}", { params: { header: scoped(project), path: { id, part } }, parseAs: "arrayBuffer" }),
+      ),
+  };
+}
+
 export function useReprocessInbound() {
   const p = useProject();
   const qc = useQueryClient();
@@ -456,6 +468,19 @@ export function useCreateDomain() {
     mutationFn: (name: string) =>
       unwrap(api.POST("/v1/domains", { params: { header: scoped(p) }, body: { name } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "domains"] }),
+  });
+}
+
+export function useUpdateDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; body: Schemas["UpdateDomainRequest"] }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id: args.id } }, body: args.body })),
+    onSuccess: (_data, args) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", args.id] });
+    },
   });
 }
 

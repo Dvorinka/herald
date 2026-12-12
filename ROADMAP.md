@@ -360,7 +360,7 @@ detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
 inbound pusher fact (key and peer IP at accept), email-detail
 completion (recipients, all-fields aside, Sending journey step, late-event
 notes, remote-image preview toggle, sending API key fact, event actor
-snapshot), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+snapshot and its webhook payload fields), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
 its recipient-routing contract is tracked in
 [#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
 below are post-merge verification (docs-only operator run, Resend swap
@@ -463,7 +463,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Inbound addresses: explicit addresses, wildcard / catch-all per domain, plus-addressing (`invoices+acme@`)
 - [ ] Routing rules (ordered, first match): match on recipient, sender, subject, header → action
 - [ ] Actions: webhook (with parsed JSON), forward (re-send via provider with SRS-safe envelope), store-only, drop
-- [ ] Full parse on request: text/html bodies, attachments listed and downloadable individually, inline images
+- [ ] Full parse on request: text/html bodies, inline images (attachments are listed in the detail read's MIME tree and downloadable individually)
 - [ ] `include: ["raw" | "parsed" | "attachments"]` on inbound webhooks
 - [ ] Threading: link replies to the outbound email they answer; conversation view in UI
 - [ ] Reply detection event `email.replied` on the original outbound message
@@ -535,12 +535,12 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
-| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled | v0.2 |
-| **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched | v0.2 → v0.4 |
-| **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
+| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled, body-retention fact and swept-body notice | v0.2 |
+| **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched, raw-retention fact | v0.2 → v0.4 |
+| **Domains** | List, DNS records with copy buttons, verification state, provider per domain, sending/receiving switches, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
-| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
-| **Suppressions** | List by reason, add/remove, bulk import, CSV export | v0.2 |
+| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation, actor fields in event payloads | v0.2 |
+| **Suppressions** | List by reason, add/remove, bulk import, CSV export, J/K selection and Enter remove/R refresh keyboard | v0.2 |
 | **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list with compare, test send, delete | v0.2 |
 | **Providers** | Outbound providers and inbound sources, credentials (write-only, connection test), setup snippets, health, project-default provider | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |

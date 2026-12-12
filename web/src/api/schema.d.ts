@@ -425,7 +425,7 @@ export interface paths {
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). With a live key, a send whose `from` domain is registered in this project with sending disabled (`sending: false`, v0.2) is refused with `422 domain_sending_disabled` and no email is created; senders on unregistered domains are unaffected. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -672,7 +672,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a raw RFC 822 message pushed by an inbound source
-         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail. Requires a live key (v0.2); a test-mode key is refused with `403 test_mode_forbidden`, so sandbox credentials cannot inject mail into the live inbound log.
+         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail. Requires a live key (v0.2); a test-mode key is refused with `403 test_mode_forbidden`, so sandbox credentials cannot inject mail into the live inbound log. When every envelope recipient domain is registered in this project with receiving disabled (`receiving: false`, v0.2) the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher retains the message and can retry it later; a message with at least one recipient outside a receiving-disabled domain is stored normally.
          */
         post: operations["acceptInbound"];
         delete?: never;
@@ -727,6 +727,26 @@ export interface paths {
         };
         /** The stored message, byte for byte */
         get: operations["getInboundRaw"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/{id}/attachments/{part}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One attachment part of the stored message, transfer-decoded
+         * @description The part at the given MIME path (from the detail read's `parts` list), decoded from its Content-Transfer-Encoding. Only parts that carry a filename are downloadable; any other path is a 404.
+         */
+        get: operations["getInboundAttachment"];
         put?: never;
         post?: never;
         delete?: never;
@@ -852,8 +872,8 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Change a domain's outbound provider selection
-         * @description Requires the `admin` scope. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked.
+         * Change a domain's provider selection, sending or receiving
+         * @description Requires the `admin` scope. Partial update: omitted fields keep their values, and at least one of `provider_id`, `sending` or `receiving` must be present. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked. `sending: false` stops this domain sending live mail: a live-key `POST /v1/emails` whose `from` domain is registered with sending disabled is refused with `422 domain_sending_disabled`, and mail already queued or scheduled for that domain fails permanently at provider handoff instead of being sent. Test-mode keys are exempt: their mail is recorded in the sandbox and never handed to a provider. `receiving: false` stops pushed inbound for this domain: when every envelope recipient domain is registered with receiving disabled the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry; a message with at least one recipient outside a receiving-disabled domain is stored normally. The domain `name` cannot be changed (it is the DNS and DKIM identity).
          */
         patch: operations["updateDomain"];
         trace?: never;
@@ -1860,6 +1880,10 @@ export interface components {
             api_key_id?: string | null;
             /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever api_key_id is null. */
             api_key_name?: string | null;
+            /** @description This project's outbound body-retention window in days at read time (see `GET /v1/settings/retention`). `0` means the sweeper may null bodies of any age. */
+            body_retention_days?: number;
+            /** @description False once the retention sweeper has nulled html and text; metadata, recipients and events are kept. */
+            body_present?: boolean;
         };
         EmailRecipient: {
             /** @enum {string} */
@@ -2218,6 +2242,7 @@ export interface components {
             /** @example 1.2 */
             path: string;
             content_type: string;
+            /** @description Transfer-decoded byte count for leaf parts; a multipart's size is the sum of its leaves */
             size_bytes: number;
             depth: number;
             filename?: string | null;
@@ -2253,6 +2278,10 @@ export interface components {
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;
+            /** @description This project's raw inbound retention window in days at read time (see `GET /v1/settings/retention`). `0` means the sweeper may null raw bodies of any age. */
+            raw_retention_days: number;
+            /** @description False once the retention sweeper has nulled the raw MIME; metadata and events are kept, and the raw and reprocess endpoints answer `410 raw_expired`. */
+            raw_present: boolean;
             error?: {
                 code: string;
                 message: string;
@@ -2311,9 +2340,14 @@ export interface components {
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
         };
+        /** @description Partial update: at least one field must be present; omitted fields keep their values. */
         UpdateDomainRequest: {
-            /** @description Provider row to select, or null to fall back to the instance provider. */
-            provider_id: string | null;
+            /** @description Provider row to select, or null to fall back to the instance provider. Omit to keep the current selection. */
+            provider_id?: string | null;
+            /** @description Whether this domain may send live mail. `false` refuses live-key sends from this domain (`422 domain_sending_disabled`) and fails already-queued mail at provider handoff; test-mode sends are exempt. */
+            sending?: boolean;
+            /** @description Whether pushed inbound for this domain is stored. `false` refuses a push whose envelope recipients are all on receiving-disabled domains (`403 domain_receiving_disabled`) before anything is stored. */
+            receiving?: boolean;
         };
         /** @enum {string} */
         ProviderType: "ses" | "smtp";
@@ -4517,6 +4551,43 @@ export interface operations {
                 };
                 content: {
                     "message/rfc822": string;
+                };
+            };
+            /** @description Raw body removed by the retention sweeper (`raw_expired`); metadata is kept */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundAttachment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description MIME part path, e.g. `2` or `1.2` */
+                part: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The decoded attachment bytes, with the part's filename in Content-Disposition */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             /** @description Raw body removed by the retention sweeper (`raw_expired`); metadata is kept */
