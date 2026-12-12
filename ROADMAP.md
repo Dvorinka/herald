@@ -446,7 +446,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 **Exit criteria**
 - [ ] Gmail/Yahoo bulk-sender requirements met by default: SPF+DKIM+DMARC alignment,
       one-click unsubscribe, complaint-rate visibility
-- [ ] A 50k-contact broadcast completes without blocking transactional sends
+- [x] A 50k-contact broadcast completes without blocking transactional sends (executable proof: `scripts/broadcast-load`, measured run in [docs/broadcast-load-proof.md](docs/broadcast-load-proof.md))
 
 ### v0.4 — Inbound power
 

@@ -59,6 +59,48 @@ func TestScheduledClaimWritesQueuedBeforeAttempt(t *testing.T) {
 	}
 }
 
+// A broadcast-tagged row queued first must not head-of-line block a
+// transactional row queued behind it: ClaimEmail takes the transactional
+// row first, then the broadcast row (FIFO within each class).
+func TestClaimEmailPrefersTransactionalOverBroadcast(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	s := store.New(pool)
+	p, _, _, err := s.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "body"
+	bc, _, err := s.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: p.ID, Sender: "news@example.com", Subject: "Campaign", Text: &text,
+		To: []string{"one@example.com"}, Tags: map[string]string{"broadcast": "bc_test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, _, err := s.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: p.ID, Sender: "sender@example.com", Subject: "Transactional", Text: &text,
+		To: []string{"two@example.com"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, ok, err := s.ClaimEmail(ctx, "smtp")
+	if err != nil || !ok {
+		t.Fatalf("first ClaimEmail claimed=%v err=%v", ok, err)
+	}
+	if first.ID != tx.ID {
+		t.Fatalf("first claim = %s, want transactional %s ahead of broadcast %s", first.ID, tx.ID, bc.ID)
+	}
+	second, ok, err := s.ClaimEmail(ctx, "smtp")
+	if err != nil || !ok {
+		t.Fatalf("second ClaimEmail claimed=%v err=%v", ok, err)
+	}
+	if second.ID != bc.ID {
+		t.Fatalf("second claim = %s, want broadcast %s once transactional work is claimed", second.ID, bc.ID)
+	}
+}
+
 func TestSuppressionTransitionEventIsRecordedOnceAndSurvivesSend(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)
