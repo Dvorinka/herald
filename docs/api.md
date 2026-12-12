@@ -797,6 +797,21 @@ Broadcast sends include `List-Unsubscribe` (one-click URL) and
 `List-Unsubscribe-Post: List-Unsubscribe=One-Click` headers when `HERALD_PUBLIC_URL`
 is set, plus an `unsubscribe_url` template variable; without it, no headers are added.
 
+- `POST /v1/events` — `{ "name", "contact_id" | "email_address", "properties"? }` (send
+  scope). Records an app event such as `user.signed_up` on the contact's timeline
+  (identifying by email creates the contact on first sight and merges properties),
+  then evaluates enabled triggers and answers `202 { "id", "contact_id", "triggered" }`.
+  Names are dotted lowercase identifiers; herald's reserved system prefixes
+  (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`, `domain.`) are rejected
+- `GET /v1/triggers`, `POST /v1/triggers`, `GET/PATCH/DELETE /v1/triggers/:id` — rules of
+  `{ "name", "event_name", "filter"?, "template_id", "from", "topic_id"?, "delay_seconds"?,
+  "enabled"? }`; names unique per project. A rule fires when the event name matches and
+  every `filter` entry equals the event property; with `topic_id` set the contact must be
+  explicitly subscribed to that topic. Rendering uses contact properties overlaid by event
+  properties (plus `email`); a render failure skips that send without failing the ingest.
+  `delay_seconds` schedules the send instead of queueing it immediately
+- `GET /v1/triggers/:id/firings` — cursor-paged emails the trigger has sent, newest first
+
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
