@@ -530,6 +530,11 @@ const routes: Route[] = [
     });
     return [200, { created, existing, invalid } satisfies S["SuppressionImportResult"]];
   }],
+  ["GET", /^\/v1\/suppressions\/([\w-]+)$/, ([, id = ""], req) => {
+    const sup = storeFor(req).suppressions.find((x) => x.id === id);
+    if (!sup) throw new HttpError(404, "not_found", "There is no suppression with that id in this project.");
+    return [200, sup];
+  }],
   ["DELETE", /^\/v1\/suppressions\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     find(s.suppressions, id, "suppression");

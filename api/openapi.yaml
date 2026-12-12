@@ -663,6 +663,24 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /v1/suppressions/{id}:
+    get:
+      tags: [suppressions]
+      operationId: getSuppression
+      summary: One suppression by id, for deep links to a row older than the loaded list page
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Suppression" }
+        default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [suppressions]
       operationId: deleteSuppression

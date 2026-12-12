@@ -158,7 +158,8 @@ func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addre
 	return out, nil
 }
 
-func (s *Store) suppressionByID(ctx context.Context, projectID, suppressionID string) (Suppression, error) {
+// GetSuppression reads one suppression by id within a project.
+func (s *Store) GetSuppression(ctx context.Context, projectID, suppressionID string) (Suppression, error) {
 	var sup Suppression
 	err := s.db.QueryRow(ctx, `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at

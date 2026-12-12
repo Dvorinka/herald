@@ -161,6 +161,19 @@ func (h *handlers) importSuppressions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"created": created, "existing": existing + duplicates, "invalid": invalid})
 }
 
+func (h *handlers) getSuppression(c *gin.Context) {
+	sup, err := h.store.GetSuppression(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no suppression with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the suppression. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, suppressionJSON(sup))
+}
+
 func (h *handlers) deleteSuppression(c *gin.Context) {
 	err := h.store.DeleteSuppression(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -178,5 +191,6 @@ func (h *handlers) registerSuppressionRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/suppressions", need(apikey.Read), h.listSuppressions)
 	v1.POST("/suppressions", need(apikey.Admin), h.createSuppression)
 	v1.POST("/suppressions/import", need(apikey.Admin), h.importSuppressions)
+	v1.GET("/suppressions/:id", need(apikey.Read), h.getSuppression)
 	v1.DELETE("/suppressions/:id", need(apikey.Admin), h.deleteSuppression)
 }

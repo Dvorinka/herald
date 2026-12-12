@@ -111,6 +111,50 @@ func TestSuppressionValidationNormalizationAndProjectScope(t *testing.T) {
 	}
 }
 
+func TestGetSuppressionByID(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "bounce", "domain": "dead.example", "reason": "remote 550", "notes": "n1",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("seed: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get suppression: %d %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		ID     string  `json:"id"`
+		Type   string  `json:"type"`
+		Domain *string `json:"domain"`
+		Reason string  `json:"reason"`
+		Notes  *string `json:"notes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.ID != created.ID || got.Type != "bounce" || got.Domain == nil || *got.Domain != "dead.example" || got.Reason != "remote 550" || got.Notes == nil || *got.Notes != "n1" {
+		t.Fatalf("single suppression %q", rec.Body)
+	}
+	rec, body := do(t, r, "GET", "/v1/suppressions/sup_nope", map[string]string{"Authorization": "Bearer " + key})
+	if rec.Code != http.StatusNotFound || body.Error.Code != "not_found" {
+		t.Fatalf("unknown suppression: %d %s", rec.Code, rec.Body)
+	}
+	_, _, otherKey, err := d.Store.CreateProject(context.Background(), "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions/"+created.ID, otherKey, nil, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("foreign suppression: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestSuppressionImportSkipsExistingAndReportsInvalid(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)

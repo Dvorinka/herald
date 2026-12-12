@@ -373,7 +373,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One suppression by id, for deep links to a row older than the loaded list page */
+        get: operations["getSuppression"];
         put?: never;
         post?: never;
         /** Remove a suppression */
@@ -2687,6 +2688,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuppressionImportResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSuppression: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suppression"];
                 };
             };
             default: components["responses"]["Error"];
