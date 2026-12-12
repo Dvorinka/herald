@@ -173,7 +173,7 @@ export function useStats(range: Schemas["StatsRange"], filter: { domain?: string
 }
 
 export function useEmails(filter: {
-  status?: Schemas["EmailStatus"] | undefined;
+  status?: Schemas["EmailStatus"] | "in_flight" | undefined;
   q?: string | undefined;
   tag?: string | undefined;
   to?: string | undefined;

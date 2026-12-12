@@ -439,7 +439,7 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`, `after` and `before` are exact filters; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`, `after` and `before` are exact filters, except `status=in_flight`, which groups `scheduled`, `queued` and `sending`; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
          */
         get: operations["listEmails"];
         put?: never;
@@ -4931,7 +4931,8 @@ export interface operations {
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
-                status?: components["schemas"]["EmailStatus"];
+                /** @description Exact email status, or `in_flight` for the group `scheduled` + `queued` + `sending`. */
+                status?: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test" | "in_flight";
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. */
                 tag?: string;
                 /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */

@@ -347,7 +347,9 @@ never delivered). Every email also carries `mode`: `live` or `test`.
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
-- `status` — exact lifecycle status
+- `status` — exact lifecycle status, or `in_flight` for the group
+  `scheduled` + `queued` + `sending` (accepted but not yet handed off;
+  `delayed` is its own status)
 - `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
 - `to` — exact recipient mailbox in the To list, case-insensitive
 - `from` — exact sender mailbox, case-insensitive; a display name on the
