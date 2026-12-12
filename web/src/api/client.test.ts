@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { ApiError, unwrap } from "./client";
+import { ApiError, csrfToken, unwrap } from "./client";
 
 const res = (status: number, headers: Record<string, string> = {}) => new Response(null, { status, headers });
 
@@ -27,5 +27,24 @@ describe("unwrap", () => {
 
   it("names a network failure", async () => {
     await expect(unwrap(Promise.reject(new TypeError("Failed to fetch")))).rejects.toMatchObject({ status: 0, code: "network_error" });
+  });
+});
+
+// The middleware wiring itself is covered end-to-end: the mock enforces the
+// double-submit check on logout, so sign-out only works if the header is sent.
+describe("csrfToken", () => {
+  afterEach(() => {
+    document.cookie = "herald_csrf=; Max-Age=0; path=/";
+    document.cookie = "other=1; Max-Age=0; path=/";
+  });
+
+  it("reads the herald_csrf cookie among others", () => {
+    document.cookie = "other=1; path=/";
+    document.cookie = "herald_csrf=tok123; path=/";
+    expect(csrfToken()).toBe("tok123");
+  });
+
+  it("is undefined without the cookie", () => {
+    expect(csrfToken()).toBeUndefined();
   });
 });

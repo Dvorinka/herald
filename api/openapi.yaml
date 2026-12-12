@@ -39,6 +39,7 @@ tags:
   - name: events
   - name: inbound
   - name: domains
+  - name: providers
   - name: webhooks
   - name: suppressions
   - name: contacts
@@ -180,12 +181,634 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
 
+  /v1/me/totp:
+    post:
+      tags: [session]
+      operationId: enrollTotp
+      summary: Start authenticator-app enrollment for the signed-in user
+      description: >-
+        Generates a new base32 TOTP secret and stores it sealed as pending.
+        The secret and its otpauth:// URL are returned once; TOTP is not
+        enabled until `POST /v1/me/totp/confirm` proves the user can produce
+        a code from it. Starting enrollment again replaces the pending
+        secret. Returns `409 totp_enabled` when TOTP is already on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200":
+          description: Pending secret created; confirm it to enable TOTP
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpEnrollResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [session]
+      operationId: disableTotp
+      summary: Turn off authenticator-app TOTP for the signed-in user
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Clears the TOTP secret and every recovery code;
+        the user must enroll again to turn TOTP back on.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "204": { description: TOTP disabled }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/confirm:
+    post:
+      tags: [session]
+      operationId: confirmTotp
+      summary: Confirm enrollment and enable authenticator-app TOTP
+      description: >-
+        Verifies a current code from the pending secret, enables TOTP, and
+        returns eight one-time recovery codes shown once. A wrong code is
+        `400 invalid_totp_code` and leaves enrollment pending.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: TOTP enabled; recovery codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: No enrollment is pending (`totp_not_enrolling`), or TOTP is already enabled (`totp_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/totp/recovery-codes:
+    post:
+      tags: [session]
+      operationId: regenerateTotpRecoveryCodes
+      summary: Replace the signed-in user's TOTP recovery codes
+      description: >-
+        Requires a current authenticator code or one unused recovery code in
+        the request body. Invalidates every previous recovery code and
+        returns eight new ones shown once.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TotpCodeRequest" }
+      responses:
+        "200":
+          description: Recovery codes replaced; new codes shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TotpConfirmResponse" }
+        "400":
+          description: The supplied code is not valid (`invalid_totp_code`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: TOTP is not enabled (`totp_not_enabled`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions:
+    get:
+      tags: [session]
+      operationId: listMySessions
+      summary: List the signed-in user's live dashboard sessions
+      description: >-
+        Returns every session for the signed-in user that has not expired or
+        been revoked, newest first. The session making the request is marked
+        `current`, and each row carries the provenance recorded when it
+        signed in (peer IP and user agent; null for sessions created before
+        provenance was recorded). Session tokens are never part of the response.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SessionListResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions/{sessionId}:
+    delete:
+      tags: [session]
+      operationId: revokeMySession
+      summary: Revoke one of the signed-in user's sessions
+      description: >-
+        Revokes the named session when it belongs to the signed-in user;
+        an unknown or other user's session is `404 not_found`. Revoking the
+        current session also clears both cookies, like logout.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+        - name: sessionId
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204": { description: Session revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/me/sessions/revoke-others:
+    post:
+      tags: [session]
+      operationId: revokeOtherSessions
+      summary: Revoke every other session of the signed-in user
+      description: >-
+        Revokes every live session of the signed-in user except the current
+        one, and answers how many were revoked.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "200":
+          description: Other sessions revoked
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RevokeOtherSessionsResponse" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/me/password:
+    put:
+      tags: [session]
+      operationId: changePassword
+      summary: Change the signed-in user's password
+      description: >-
+        Requires the current password (`401 invalid_current_password` when it
+        does not match) and a new password of 12 to 1024 characters. Every
+        other session of the user is revoked, so other devices must sign in
+        again with the new password.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChangeRequest" }
+      responses:
+        "204": { description: Password changed }
+        "400":
+          description: The new password is not 12 to 1024 characters (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          description: The current password does not match (`invalid_current_password`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+
+  /v1/me/preferences:
+    get:
+      tags: [session]
+      operationId: getMyPreferences
+      summary: The signed-in user's personal preferences
+      description: >-
+        Returns the session user's theme, density and time zone preferences,
+        with defaults (`system`, `comfortable`, browser zone) for fields the
+        user has never set. Session cookie only; API keys are not accepted.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "401": { $ref: "#/components/responses/Error" }
+
+    put:
+      tags: [session]
+      operationId: updateMyPreferences
+      summary: Update the signed-in user's personal preferences
+      description: >-
+        Merges the given fields into the user's preferences and returns the
+        full resulting object. Omitted fields keep their current values.
+        `timezone` is an IANA name such as `Europe/Prague`, or empty to mean
+        the browser's zone. Session cookie plus CSRF header only; API keys
+        are not accepted.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreferencesUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preferences" }
+        "400":
+          description: Unknown theme or density, or timezone is not an IANA name
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The CSRF token is absent or does not match this session
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+
+  /v1/members:
+    get:
+      tags: [session]
+      operationId: listMembers
+      summary: List the members of the caller's project
+      description: >-
+        Lists every user with a membership in the project the session is
+        scoped to (the `Herald-Project` header, or the user's only
+        membership), with their role. Any member role may read the list.
+        These are dashboard-session calls: an API key is rejected even with
+        the admin scope, because membership is a property of people, not of
+        machine credentials.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MemberList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not a signed-in member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/members/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: { type: string }
+        description: The member's user id (`usr_...`).
+    patch:
+      tags: [session]
+      operationId: updateMemberRole
+      summary: Change a member's role
+      description: >-
+        Changes the role of a project member. Admins and owners may do this;
+        granting the `owner` role, or changing an owner's role, is reserved
+        to owners. A member cannot change their own role
+        (`400 cannot_change_own_role`), and the last owner cannot be demoted
+        (`409 last_owner`).
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateMemberRoleRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Member" }
+        "400":
+          description: Unknown role (`invalid_request`), or the caller tried to change their own role (`cannot_change_own_role`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller lacks the admin or owner role this change needs (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such member in this project (`member_not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The change would leave the project without an owner (`last_owner`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      tags: [session]
+      operationId: removeMember
+      summary: Remove a member from the project
+      description: >-
+        Removes a member's access to the project; their account and other
+        memberships are untouched. Admins and owners may remove members;
+        removing an owner is reserved to owners. A member cannot remove
+        themselves (`400 cannot_remove_self` here; use another member to
+        remove you), and the last owner cannot be removed
+        (`409 last_owner`).
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "204": { description: Member removed }
+        "400":
+          description: The caller tried to remove themselves (`cannot_remove_self`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller lacks the admin or owner role this removal needs (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No such member in this project (`member_not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The removal would leave the project without an owner (`last_owner`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/invites:
+    get:
+      tags: [session]
+      operationId: listInvites
+      summary: List pending invites for the caller's project
+      description: >-
+        Lists invites that can still be accepted: not accepted, not revoked
+        and not expired. Tokens are never returned here. Admins and owners
+        only.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InviteList" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not an admin or owner member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    post:
+      tags: [session]
+      operationId: createInvite
+      summary: Invite a person to the caller's project by email
+      description: >-
+        Creates a pending invite for the given email and role and returns
+        the invite token once — only its SHA-256 hash is stored, so the
+        token cannot be recovered later; deliver it to the invitee outside
+        this API (a future mail transport will send it). Invites expire
+        after 7 days. Granting the `owner` role is reserved to owners.
+        Re-inviting an email that is already a member is
+        `409 already_member`; a still-valid pending invite for the same
+        email is `409 invite_exists` (revoke it first, or let it expire).
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInviteRequest" }
+      responses:
+        "201":
+          description: Invite created; the `token` field is shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invite" }
+        "400":
+          description: Invalid email or role (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not an admin or owner member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: The email is already a member (`already_member`) or already has a pending invite (`invite_exists`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/invites/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [session]
+      operationId: revokeInvite
+      summary: Revoke a pending invite
+      description: >-
+        Revokes a pending invite so its token no longer accepts. Unknown,
+        already accepted, already revoked or expired invites are all
+        `404 invite_not_found`. Admins and owners only.
+      x-herald-since: v0.2
+      security:
+        - session: []
+      parameters:
+        - $ref: "#/components/parameters/CSRF"
+      responses:
+        "204": { description: Invite revoked }
+        "401": { $ref: "#/components/responses/Error" }
+        "403":
+          description: The caller is not an admin or owner member, or an API key was used (`forbidden`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: No pending invite with this id in this project (`invite_not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+
+  /v1/invites/accept:
+    post:
+      tags: [session]
+      operationId: acceptInvite
+      summary: Accept an invite with its token
+      description: >-
+        Accepts a pending invite. The token is the credential: unknown,
+        accepted, revoked and expired tokens all answer the same
+        `400 invalid_invite`, so the response is not an oracle. When the
+        invite email has no account yet, `name` and `password` create one
+        (password rules match bootstrap) and the caller is signed in with
+        the usual session cookies (`201`). When the invite email already
+        has an account, the caller must instead be signed in as that same
+        user — a valid session plus CSRF joins the existing account to the
+        project (`200`); without that session the answer is
+        `409 email_taken`, telling the invitee to sign in first. A session
+        for a different email is `403 invite_email_mismatch`.
+      x-herald-since: v0.2
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptInviteRequest" }
+      responses:
+        "200":
+          description: Existing account joined the project; the `Me` shape
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "201":
+          description: Account created, membership granted and session started; the `Me` shape
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Me" }
+        "400":
+          description: The token is not a pending, unexpired invite (`invalid_invite`), or the new-account fields are missing or invalid (`invalid_request`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: The signed-in user is not the invitee (`invite_email_mismatch`), or the CSRF token does not match this session (`invalid_csrf`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: An account with the invite email already exists; sign in as that account and accept again (`email_taken`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: Too many invite-accept attempts from this client; wait and retry
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+
   /v1/instance/health:
     get:
       tags: [session]
       operationId: getInstanceHealth
       summary: Workers, queue depth and version of this herald instance
-      x-herald-since: proposed
+      description: |
+        `workers` and `version` describe this process: how many of the
+        background loops it started (outbox drain, webhook dispatcher) are
+        running out of how many, and the binary version. `queue_depth` and
+        `oldest_job_seconds` are scoped to the caller's project and count
+        only due work — queued or due-scheduled emails plus pending or
+        retrying webhook deliveries whose attempt time has arrived;
+        `oldest_job_seconds` is the age of the oldest due job, or 0 when
+        nothing is due. `status` follows the workers: `healthy` when all
+        are running, `degraded` when some are, `down` when none are.
+      x-herald-since: v0.2
       responses:
         "200":
           description: OK
@@ -218,7 +841,13 @@ paths:
       tags: [emails]
       operationId: listEmails
       summary: Sent and scheduled emails, newest first
-      description: Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+      description: >-
+        Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`,
+        `after` and `before` are exact filters; `q` remains a simple substring search. `mode`
+        (v0.2) selects live or test-mode email; omitted means live email only,
+        `mode=test` is the sandbox inbox, and `mode=live` is the same as
+        omitted. Test-mode email is accepted and evented but never handed to
+        a provider.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -235,6 +864,14 @@ paths:
           in: query
           description: Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match.
           schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: from
+          in: query
+          description: Exact sender mailbox, case-insensitive. A display name on the stored From is ignored, so `billing@mail.acme.test` matches `Acme Billing <billing@mail.acme.test>`.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: domain
+          in: query
+          description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive.
+          schema: { type: string, minLength: 1, maxLength: 253 }
         - name: after
           in: query
           description: Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
@@ -255,8 +892,15 @@ paths:
                 format: date
         - name: q
           in: query
-          description: Matches recipient, sender, subject or tag value.
+          description: Matches recipient, sender, subject, tag value, herald id or provider message id.
           schema: { type: string, maxLength: 200 }
+        - name: mode
+          in: query
+          description: >-
+            `live` (the default when omitted) lists only email sent with live
+            keys. `test` lists the sandbox: email accepted with a test-mode
+            key (`hk_test_...`), recorded and evented but never delivered.
+          schema: { $ref: "#/components/schemas/Mode" }
       responses:
         "200":
           description: OK
@@ -277,6 +921,22 @@ paths:
         supplement but never replace herald-controlled fields (`From`, `To`,
         `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`,
         `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`,
+        `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the
+        email is still validated, suppression-checked, persisted and evented
+        (`email.test`), but it is never handed to a provider: the response
+        status is `test` and the email appears only in the sandbox
+        (`GET /v1/emails?mode=test`). With a live key, a send whose `from`
+        domain is registered in this project with sending disabled
+        (`sending: false`, v0.2) is refused with
+        `422 domain_sending_disabled` and no email is created; senders on
+        unregistered domains are unaffected. An attachment sent by `url` is fetched
+        once at acceptance (10 second timeout, at most 5 redirects,
+        http/https only, SSRF-guarded like webhook URLs); the fetched bytes
+        are stored with the email, so later sends and idempotent replays
+        never refetch. A blocked or invalid `url` fails with
+        `400 invalid_attachment_url`; an origin error, timeout or non-2xx
+        response fails with `502 attachment_fetch_failed` and creates no
+        email.
         `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated
         list of `<absolute-uri>` values) and `List-Unsubscribe-Post`
         (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to
@@ -383,6 +1043,33 @@ paths:
               schema: { $ref: "#/components/schemas/Email" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/emails/clear-sandbox:
+    post:
+      tags: [emails]
+      operationId: clearSandbox
+      summary: Delete every test-mode email in the project (clear the sandbox)
+      description: >-
+        Hard-deletes the emails accepted with test-mode keys (`mode=test`,
+        including fully suppressed test sends) and their recipients and
+        idempotency records in this project; live email is untouched. Rows in
+        the event log (such as `email.test`) are deliberately kept: events are
+        the immutable audit log, and webhook deliveries already fanned out
+        from them stay as delivered. Because an email's idempotency record
+        goes with it, the same `Idempotency-Key` can be reused after a clear
+        and creates a fresh sandbox email. Clearing an empty sandbox deletes
+        nothing and answers `deleted: 0`. Requires the `admin` scope of a live
+        key; a test-mode key answers `403 test_mode_forbidden`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClearSandboxResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails/{id}/cancel:
     post:
       tags: [emails]
@@ -424,6 +1111,10 @@ paths:
         - name: subject_id
           in: query
           schema: { type: string }
+        - name: type
+          in: query
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`)
+          schema: { type: string }
       responses:
         "200":
           description: OK, oldest first when `subject_id` is set, newest first otherwise
@@ -462,6 +1153,195 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
 
+  /v1/events/stream:
+    get:
+      tags: [events]
+      operationId: streamEvents
+      summary: Live stream of project events over Server-Sent Events
+      description: >-
+        Streams events created after the connection opens (or after `after`,
+        on reconnect) as SSE frames, oldest first. Each frame carries the
+        event id, the event type as its SSE event name, and one `data:` line
+        holding the same JSON row `GET /v1/events` returns. `: heartbeat`
+        comments keep idle connections visible. The stream closes when the
+        client disconnects; resume with `after` set to the last frame's id.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: type
+          in: query
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like `GET /v1/events`
+          schema: { type: string }
+        - name: subject_id
+          in: query
+          schema: { type: string }
+        - name: after
+          in: query
+          description: Resume after this event id (exclusive, oldest first). Omit to stream only events created after connecting. An id unknown to this project answers `400 invalid_cursor` before the stream starts.
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK, a never-ending `text/event-stream` of event frames
+          content:
+            text/event-stream:
+              schema: { type: string }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources:
+    get:
+      tags: [inbound sources]
+      operationId: listInboundSources
+      summary: Inbound sources in this project, without their secrets
+      description: Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inbound sources]
+      operationId: createInboundSource
+      summary: Create an inbound source
+      description: Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInboundSourceRequest" }
+      responses:
+        "201":
+          description: Created; a push source's `token` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateInboundSourceResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/events/{id}/deliveries:
+    get:
+      tags: [events]
+      operationId: listEventDeliveries
+      summary: Webhook deliveries one event caused, newest first
+      description: >-
+        Every webhook delivery fanned out for this event, across all
+        endpoints in the project. An event id unknown to this project
+        answers `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}:
+    get:
+      tags: [inbound sources]
+      operationId: getInboundSource
+      summary: One inbound source, without its secrets
+      description: Requires the `read` scope. Unknown and foreign-project ids are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSource" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [inbound sources]
+      operationId: updateInboundSource
+      summary: Update an inbound source
+      description: Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets; sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateInboundSourceRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSource" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inbound sources]
+      operationId: deleteInboundSource
+      summary: Delete an inbound source
+      description: Requires the `admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/rotate-token:
+    post:
+      tags: [inbound sources]
+      operationId: rotateInboundSourceToken
+      summary: Replace a push source's token
+      description: Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundSourceTokenResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-sources/{id}/push:
+    post:
+      tags: [inbound sources]
+      operationId: pushToInboundSource
+      summary: Push a raw message through one push source
+      description: Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
+      x-herald-since: v0.2
+      security:
+        - inboundSourceToken: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          message/rfc822:
+            schema: { type: string }
+          application/json:
+            schema: { $ref: "#/components/schemas/AcceptInboundRequest" }
+      responses:
+        "202":
+          description: Stored
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound:
     get:
       tags: [inbound]
@@ -476,6 +1356,18 @@ paths:
           in: query
           description: Proposed filter.
           schema: { $ref: "#/components/schemas/InboundStatus" }
+        - name: q
+          in: query
+          description: Matches sender, any To or Cc address, envelope recipient, subject, herald id or the RFC 5322 Message-ID.
+          schema: { type: string, maxLength: 200 }
+        - name: from
+          in: query
+          description: Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: to
+          in: query
+          description: Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient.
+          schema: { type: string, minLength: 3, maxLength: 320 }
       responses:
         "200":
           description: OK
@@ -488,7 +1380,22 @@ paths:
       tags: [inbound]
       operationId: acceptInbound
       summary: Accept a raw RFC 822 message pushed by an inbound source
-      description: Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
+      description: >-
+        Raw bytes are committed before herald answers 202. `message/rfc822`
+        takes the raw body and comma-separated envelope recipients in
+        `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry
+        is deduplicated by SHA-256. A transport-shifted copy is stored as a
+        duplicate only when its Message-ID and its end-to-end content
+        fingerprint both match; distinct content under the same Message-ID is
+        accepted as new mail. Requires a live key (v0.2); a test-mode key is
+        refused with `403 test_mode_forbidden`, so sandbox credentials cannot
+        inject mail into the live inbound log. When every envelope recipient
+        domain is registered in this project with receiving disabled
+        (`receiving: false`, v0.2) the push is refused with
+        `403 domain_receiving_disabled` before anything is stored, so the
+        pusher retains the message and can retry it later; a message with at
+        least one recipient outside a receiving-disabled domain is stored
+        normally.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -509,6 +1416,28 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound/reprocess:
+    post:
+      tags: [inbound]
+      operationId: bulkReprocessInbound
+      summary: Reprocess every message matching a status filter, oldest first, up to 100 per call
+      description: The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkReprocessInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/inbound/{id}:
@@ -598,20 +1527,104 @@ paths:
               schema: { $ref: "#/components/schemas/InboundSummary" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound-addresses:
+    get:
+      tags: [inbound]
+      operationId: listInboundAddresses
+      summary: List inbound addresses, newest first
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddressList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inbound]
+      operationId: createInboundAddress
+      summary: Register an inbound address
+      description: >-
+        Registers one of three address forms on a receiving domain of this
+        project: a full email address (`invoices@example.com`), a plus-addressing
+        base (`invoices@example.com`, which also matches
+        `invoices+tag@example.com`), or a wildcard (`*@example.com`). The
+        address is normalized to lowercase. A domain that is not a receiving
+        domain in this project answers `400 invalid_request`; a duplicate
+        in the project answers `409 inbound_address_exists`.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInboundAddressRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddress" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-addresses/{id}:
+    get:
+      tags: [inbound]
+      operationId: getInboundAddress
+      summary: One inbound address
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddress" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inbound]
+      operationId: deleteInboundAddress
+      summary: Remove an inbound address
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/suppressions:
     get:
       tags: [suppressions]
       operationId: listSuppressions
       summary: Suppression list entries
+      description: >-
+        Without `format`, returns the project's suppressions as JSON,
+        newest first. With `format=csv`, returns the same entries (the
+        `type` filter still applies) as a `text/csv` download named
+        `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`;
+        the empty side of address/domain, a missing notes value and
+        `created_at` (RFC 3339) are written as-is, and fields containing
+        commas, quotes or newlines are quoted. The CSV carries the same
+        data as the JSON list, so it needs the same `read` scope.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
         - name: type
           in: query
           schema: { $ref: "#/components/schemas/SuppressionType" }
+        - name: format
+          in: query
+          description: "`csv` returns the list as a CSV download; omit it for JSON."
+          schema: { type: string, enum: [csv] }
         - name: q
           in: query
-          description: Case-insensitive substring match over the address or domain.
+          description: Matches the suppressed address, domain or reason.
           schema: { type: string, maxLength: 200 }
       responses:
         "200":
@@ -619,6 +1632,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/SuppressionList" }
+            text/csv:
+              schema: { type: string }
         default: { $ref: "#/components/responses/Error" }
     post:
       tags: [suppressions]
@@ -1418,9 +2433,12 @@ paths:
       operationId: createDomain
       summary: Add a sending domain
       description: >-
-        `provider` and `region` describe the instance's single v0.1 outbound
-        provider. A request naming another provider is a 422
-        `provider_mismatch`; per-domain providers arrive in v0.2. SES domains
+        `provider_id` selects a provider row in this project (v0.2); its type
+        becomes the domain's provider and its credentials deliver the domain's
+        mail, whatever the instance default is. Without it, a `provider` naming
+        anything but the instance's configured outbound provider is a 422
+        `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no
+        provider in this project is a 400 `invalid_provider_id`. SES domains
         use provider-managed DKIM, so herald stores no DKIM key for them.
       x-herald-since: v0.1
       parameters:
@@ -1439,6 +2457,48 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}:
+    patch:
+      tags: [domains]
+      operationId: updateDomain
+      summary: Change a domain's provider selection, sending or receiving
+      description: >-
+        Requires the `admin` scope. Partial update: omitted fields keep their
+        values, and at least one of `provider_id`, `sending` or `receiving`
+        must be present. `provider_id` selects a provider row in this
+        project; `null` clears the selection so the domain falls back to the
+        instance provider. Selecting an `smtp` provider for a domain that
+        has no herald DKIM key generates one; switching away from a verified
+        provider resets the domain to `pending` until DNS is re-checked.
+        `sending: false` stops this domain sending live mail: a live-key
+        `POST /v1/emails` whose `from` domain is registered with sending
+        disabled is refused with `422 domain_sending_disabled`, and mail
+        already queued or scheduled for that domain fails permanently at
+        provider handoff instead of being sent. Test-mode keys are exempt:
+        their mail is recorded in the sandbox and never handed to a provider.
+        `receiving: false` stops pushed inbound for this domain: when every
+        envelope recipient domain is registered with receiving disabled the
+        push is refused with `403 domain_receiving_disabled` before anything
+        is stored, so the pusher keeps the message and can retry; a message
+        with at least one recipient outside a receiving-disabled domain is
+        stored normally. The domain `name` cannot be changed (it is the
+        DNS and DKIM identity).
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateDomainRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Domain" }
+        default: { $ref: "#/components/responses/Error" }
+
     delete:
       tags: [domains]
       operationId: deleteDomain
@@ -1456,6 +2516,131 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers:
+    get:
+      tags: [providers]
+      operationId: listProviders
+      summary: Outbound providers configured in this project, without credentials
+      description: Requires the `read` scope. Credentials are write-only and never returned.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [providers]
+      operationId: createProvider
+      summary: Configure an outbound provider with encrypted credentials
+      description: >-
+        Requires the `admin` scope. For `ses`, `region`, `access_key_id` and
+        `secret_access_key` are required. For `smtp`, `host` is required and
+        `port` (default 587), `username`, `password`, `security` (default
+        `starttls`) and `helo` are optional. Secret fields are encrypted at
+        rest with the instance key and are never returned afterwards.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProviderRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers/{id}:
+    get:
+      tags: [providers]
+      operationId: getProvider
+      summary: One provider, without credentials
+      description: Requires the `read` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [providers]
+      operationId: updateProvider
+      summary: Update a provider's name, routing fields or credentials
+      description: >-
+        Requires the `admin` scope. Partial update: omitted fields keep their
+        values. Credential fields are write-only; an explicitly empty
+        `password` clears it. The provider `type` cannot be changed.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateProviderRequest" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Provider" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [providers]
+      operationId: deleteProvider
+      summary: Delete a provider no domain selects
+      description: >-
+        Requires the `admin` scope. A provider still selected by a domain
+        cannot be deleted (`409 provider_in_use`).
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers/{id}/test-connection:
+    post:
+      tags: [providers]
+      operationId: testProviderConnection
+      summary: Test a provider's connection and credentials without sending mail
+      description: >-
+        Requires the `admin` scope. Connects to the provider the same way a
+        send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the
+        provider's security setting, and AUTH PLAIN when credentials are
+        stored; SES providers use the SES SMTP interface with the
+        SigV4-derived password), then quits without MAIL, RCPT or DATA.
+        The probe outcome is a normal result, like domain verification:
+        `200` with `ok: false` and a `detail` naming the failure (dial,
+        TLS, greeting or credentials) instead of an error envelope.
+        Unknown and foreign-project ids are still `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Connection test result (see `ok` and `detail`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderTestResult" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}/records:
@@ -1639,6 +2824,63 @@ paths:
               schema: { $ref: "#/components/schemas/WebhookDeliveryList" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/webhook-endpoints/{id}/replay:
+    post:
+      tags: [webhooks]
+      operationId: replayWebhookEndpointDeliveries
+      summary: Replay matching deliveries to one endpoint, in bulk
+      description: >-
+        Resets every delivery to this endpoint that matches the filter to
+        `pending` due now, oldest first, at most 100 per call, so a broken
+        stretch can be re-sent after the endpoint is fixed. `after` is
+        inclusive and `before` exclusive, both on the delivery's
+        `created_at`. With `dry_run` set, nothing is replayed and the
+        response only previews how many deliveries match. Requires the
+        `admin` scope. An endpoint id unknown to this project answers
+        `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkWebhookReplayRequest" }
+      responses:
+        "200":
+          description: Dry-run preview; nothing was replayed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkWebhookReplayResult" }
+        "202":
+          description: Accepted; the matched deliveries are pending again
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkWebhookReplayResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/webhook-deliveries/{id}:
+    get:
+      tags: [webhooks]
+      operationId: getWebhookDelivery
+      summary: One webhook delivery by id
+      description: >-
+        The delivery with this id in the caller's project, with its attempt
+        ladder, request body and last response. An id unknown to this
+        project answers `404 not_found`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/WebhookDelivery" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-deliveries/{id}/replay:
     post:
       tags: [webhooks]
@@ -1676,7 +2918,14 @@ paths:
       tags: [api keys]
       operationId: createApiKey
       summary: Create an API key
-      description: Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+      description: >-
+        Requires the `admin` scope of a live key. The plaintext key is
+        returned only in this response; herald stores only its SHA-256 hash.
+        `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends
+        with it are accepted, evented and kept in the sandbox
+        (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage
+        API keys or push inbound mail (`403 test_mode_forbidden`). Omitting
+        `mode` mints a live key.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1705,47 +2954,6 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Revoked }
-        default: { $ref: "#/components/responses/Error" }
-
-  /v1/settings/retention:
-    get:
-      tags: [settings]
-      operationId: getRetentionSettings
-      summary: This project's retention windows
-      description: >-
-        Requires the `admin` scope. Defaults are 90 days for raw inbound and
-        30 days for outbound bodies; a nightly sweeper nulls bodies older
-        than these windows and keeps metadata and events. `0` expires bodies
-        on the next sweep.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
-        default: { $ref: "#/components/responses/Error" }
-    patch:
-      tags: [settings]
-      operationId: updateRetentionSettings
-      summary: Change this project's retention windows
-      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
   /feedback/ses:
@@ -1796,9 +3004,12 @@ paths:
         key; dashboard sessions are not accepted on `/resend/*`. At least one
         of `html` or `text` must be non-empty. `Idempotency-Key` follows
         herald's semantics (canonical payload compare, 24 h). Fields herald
-        cannot honor — `template`, `attachments`, `topic_id`, and a
-        `reply_to` list of more than one address — are rejected with
-        `422 unsupported_option` rather than silently dropped.
+        cannot honor — `template`, `topic_id`, and a `reply_to` list of more
+        than one address — are rejected with `422 unsupported_option`
+        rather than silently dropped. `attachments` map onto herald's
+        send attachments: Resend's `content` is herald's base64 `content`
+        and Resend's `path` is herald's fetched `url`, under herald's
+        per-email limits.
       x-herald-since: proposed
       security:
         - apiKey: []
@@ -2267,13 +3478,190 @@ paths:
               schema: { $ref: "#/components/schemas/SendEmailResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/projects/{slug}/rate-limits:
+    get:
+      tags: [projects]
+      operationId: getProjectRateLimits
+      summary: One project's rate-limit overrides
+      description: >-
+        Requires the `admin` scope. Returns the project's stored overrides:
+        `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE`
+        or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that
+        bucket for the project; a positive value replaces the instance default.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Slug"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRateLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
+    put:
+      tags: [projects]
+      operationId: setProjectRateLimits
+      summary: Replace a project's rate-limit overrides
+      description: >-
+        Requires the `admin` scope. Full replace: an absent or `null` field
+        clears that override back to the instance default, `0` disables that
+        bucket for the project, and a positive value sets it. Takes effect on
+        the next request; tokens already spent stay spent.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Slug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ProjectRateLimitsUpdate" }
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRateLimits" }
+        default: { $ref: "#/components/responses/Error" }
+
+
+  /v1/projects:
+    get:
+      tags: [projects]
+      operationId: listProjects
+      summary: Every project on this instance
+      description: Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+      x-herald-since: v0.2
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [projects]
+      operationId: createProject
+      summary: Create a project with its first API key
+      description: Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+      x-herald-since: v0.2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateProjectRequest" }
+      responses:
+        "201":
+          description: Created; `api_key.key` is shown only in this response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CreateProjectResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/projects/{slug}:
+    get:
+      tags: [projects]
+      operationId: getProject
+      summary: One project by slug
+      description: Requires the `admin` scope.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/ProjectSlug"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRecord" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [projects]
+      operationId: updateProject
+      summary: Update a project
+      description: >-
+        Requires the `admin` scope. Renames the project and/or sets its
+        default provider: `default_provider_id` names a provider row in
+        this project (resolution step 3 in ROADMAP §4.3, after the sending
+        domain's own selection and before the instance env provider), and
+        explicit `null` clears it back to the instance provider. An id
+        that names no provider in this project is `400 invalid_provider_id`.
+        At least one of `name` or `default_provider_id` must be present.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/ProjectSlug"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateProjectRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProjectRecord" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [projects]
+      operationId: deleteProject
+      summary: Delete a project and everything in it
+      description: Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/ProjectSlug"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/retention:
+    get:
+      tags: [settings]
+      operationId: getRetentionSettings
+      summary: This project's retention windows
+      description: >-
+        Requires the `admin` scope. Defaults are 90 days for raw inbound and
+        30 days for outbound bodies; a nightly sweeper nulls bodies older
+        than these windows and keeps metadata and events. `0` expires bodies
+        on the next sweep.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateRetentionSettings
+      summary: Change this project's retention windows
+      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
 
 components:
   securitySchemes:
     apiKey:
       type: http
       scheme: bearer
-      description: An API key, `hk_...`, scoped with `send`, `read`, `inbound` or `admin`.
+      description: An API key, `hk_live_...` or a test-mode `hk_test_...` (v0.2), scoped with `send`, `read`, `inbound` or `admin`.
     session:
       type: apiKey
       in: cookie
@@ -2299,11 +3687,21 @@ components:
       required: true
       description: Value of the `herald_csrf` cookie, required on mutating session-authenticated calls.
       schema: { type: string, minLength: 1, maxLength: 256 }
+    ProjectSlug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
     Id:
       name: id
       in: path
       required: true
       schema: { type: string }
+    Slug:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, pattern: "^[a-z0-9-]{1,63}$" }
     Limit:
       name: limit
       in: query
@@ -2420,8 +3818,10 @@ components:
         totp_code:
           type: string
           writeOnly: true
-          pattern: "^[0-9]{6}$"
-          description: Current six-digit authenticator code, required when the account has TOTP enabled.
+          maxLength: 64
+          description: >-
+            Current six-digit authenticator code, or one unused recovery code,
+            required when the account has TOTP enabled.
 
     Me:
       type: object
@@ -2434,9 +3834,104 @@ components:
             id: { type: string }
             name: { type: string }
             email: { type: string, format: email }
+            totp_enabled: { type: boolean, description: Whether authenticator-app TOTP is enabled for this user }
         projects:
           type: array
           items: { $ref: "#/components/schemas/Project" }
+
+    Preferences:
+      type: object
+      required: [theme, density, timezone]
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        density: { type: string, enum: [comfortable, compact] }
+        timezone:
+          type: string
+          maxLength: 64
+          description: IANA time zone name, or empty for the browser's zone
+
+    PreferencesUpdate:
+      type: object
+      properties:
+        theme: { type: string, enum: [system, light, dark] }
+        density: { type: string, enum: [comfortable, compact] }
+        timezone:
+          type: string
+          maxLength: 64
+          description: IANA time zone name, or empty for the browser's zone
+
+    TotpEnrollResponse:
+      type: object
+      required: [secret, otpauth_url]
+      properties:
+        secret:
+          type: string
+          writeOnly: true
+          description: Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand.
+        otpauth_url:
+          type: string
+          description: otpauth:// URL carrying the same secret for QR-code enrollment.
+
+    TotpCodeRequest:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          writeOnly: true
+          maxLength: 64
+          description: Current six-digit authenticator code, or one unused recovery code.
+
+    TotpConfirmResponse:
+      type: object
+      required: [recovery_codes]
+      properties:
+        recovery_codes:
+          type: array
+          items: { type: string }
+          description: One-time recovery codes, shown once when TOTP is enabled or regenerated; herald stores only their hashes.
+
+    SessionInfo:
+      type: object
+      required: [id, created_at, expires_at, current]
+      properties:
+        id: { type: string, description: Session id (`ses_...`); never a session token }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, "null"], format: date-time, description: Last authenticated request, once known }
+        expires_at: { type: string, format: date-time }
+        current: { type: boolean, description: True for the session making the request }
+        ip_address: { type: [string, "null"], description: "TCP peer IP the session signed in from (a proxy's address when herald sits behind one); null for sessions created before provenance was recorded or with an unparseable peer address" }
+        user_agent: { type: [string, "null"], maxLength: 512, description: User-Agent header recorded at sign-in, truncated to 512 characters; null when the sign-in sent none or predates provenance }
+
+    SessionListResponse:
+      type: object
+      required: [sessions]
+      properties:
+        sessions:
+          type: array
+          items: { $ref: "#/components/schemas/SessionInfo" }
+
+    RevokeOtherSessionsResponse:
+      type: object
+      required: [revoked]
+      properties:
+        revoked: { type: integer, minimum: 0, description: How many sessions were revoked }
+
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password:
+          type: string
+          writeOnly: true
+          maxLength: 1024
+        new_password:
+          type: string
+          writeOnly: true
+          minLength: 12
+          maxLength: 1024
+
+
 
     Project:
       type: object
@@ -2447,6 +3942,72 @@ components:
         name: { type: string }
         role: { type: string, enum: [owner, admin, developer, viewer] }
         domains: { type: integer, minimum: 0 }
+
+    Member:
+      type: object
+      required: [id, name, email, role, created_at]
+      properties:
+        id: { type: string, description: "User id (`usr_...`)" }
+        name: { type: string }
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+        created_at: { type: string, format: date-time }
+
+    MemberList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Member" } }
+
+    Invite:
+      type: object
+      required: [id, email, role, expires_at, created_at]
+      properties:
+        id: { type: string, description: "Invite id (`inv_...`)" }
+        email: { type: string, format: email }
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+        expires_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        token:
+          type: string
+          writeOnly: true
+          description: The invite token. Returned only by invite creation, shown once; only its SHA-256 hash is stored.
+
+    InviteList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Invite" } }
+
+    CreateInviteRequest:
+      type: object
+      required: [email, role]
+      properties:
+        email: { type: string, format: email, maxLength: 320 }
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+
+    UpdateMemberRoleRequest:
+      type: object
+      required: [role]
+      properties:
+        role: { type: string, enum: [owner, admin, developer, viewer] }
+
+    AcceptInviteRequest:
+      type: object
+      required: [token]
+      properties:
+        token: { type: string, minLength: 1, maxLength: 256, writeOnly: true }
+        name:
+          type: string
+          maxLength: 120
+          description: Required when the invite email has no account yet; ignored when accepting as a signed-in user.
+        password:
+          type: string
+          format: password
+          minLength: 12
+          maxLength: 1024
+          writeOnly: true
+          description: Required when the invite email has no account yet; ignored when accepting as a signed-in user.
 
     InstanceHealth:
       type: object
@@ -2504,16 +4065,25 @@ components:
                 properties:
                   start: { type: string, format: date-time }
 
+    Mode:
+      type: string
+      enum: [live, test]
+      description: >-
+        `live` is real mail. `test` (v0.2) is accepted and evented but never
+        delivered; sends keep it in the sandbox, keys carry it as the
+        `hk_test_` prefix.
+
     EmailStatus:
       type: string
-      enum: [scheduled, queued, sending, sent, delayed, delivered, bounced, complained, failed, suppressed, canceled]
+      enum: [scheduled, queued, sending, sent, delayed, delivered, bounced, complained, failed, suppressed, canceled, test]
 
     EmailSummary:
       type: object
-      required: [id, status, from, to, subject, tags, created_at]
+      required: [id, status, mode, from, to, subject, tags, created_at]
       properties:
         id: { type: string, examples: [em_01JE6X2M8Q] }
         status: { $ref: "#/components/schemas/EmailStatus" }
+        mode: { $ref: "#/components/schemas/Mode" }
         from: { type: string }
         to: { type: array, items: { type: string } }
         subject: { type: string }
@@ -2545,6 +4115,11 @@ components:
               description: Attachment metadata (content is never returned).
               items: { $ref: "#/components/schemas/AttachmentInfo" }
             bounce:
+              description: >-
+                The most recent bounce fact for this email, derived at read
+                time from the latest `email.bounced` event. Null when the
+                email never bounced (or the event class and SMTP status say
+                neither hard nor soft).
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
                 - type: "null"
@@ -2651,16 +4226,48 @@ components:
         cc: { type: array, maxItems: 50, items: { type: string } }
         bcc: { type: array, maxItems: 50, items: { type: string } }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          maxItems: 10
+          description: >-
+            Attachments, each either base64 `content` or a fetched `url`.
+            Each resolves to at most 5 MiB and all together to at most
+            10 MiB.
+          items: { $ref: "#/components/schemas/SendAttachment" }
         template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
         template_version: { type: integer, minimum: 1, description: Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
 
+    SendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type: { type: string, maxLength: 255, description: "MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream" }
+        content: { type: string, format: byte, description: Base64-encoded file bytes. Exactly one of `content` or `url` must be sent }
+        url: { type: string, maxLength: 8192, description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent" }
+
+    AttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
+
     SendEmailResponse:
       type: object
-      required: [id, status]
+      required: [id, status, mode]
       properties:
         id: { type: string }
         status: { $ref: "#/components/schemas/EmailStatus" }
+        mode: { $ref: "#/components/schemas/Mode" }
+
+    ClearSandboxResponse:
+      type: object
+      required: [deleted]
+      properties:
+        deleted: { type: integer, description: Test-mode emails deleted from this project }
 
     BatchEmailItem:
       allOf:
@@ -2738,75 +4345,6 @@ components:
         duplicate_of:
           type: string
           description: The canonical inbound message id, present when this response describes a stored shifted duplicate copy
-
-    SuppressionType:
-      type: string
-      enum: [bounce, complaint, manual]
-
-    Suppression:
-      type: object
-      required: [id, type, reason, created_at]
-      properties:
-        id: { type: string }
-        type: { $ref: "#/components/schemas/SuppressionType" }
-        address: { type: [string, "null"], format: email }
-        domain: { type: [string, "null"] }
-        reason: { type: string }
-        notes: { type: [string, "null"] }
-        created_at: { type: string, format: date-time }
-
-    SuppressionList:
-      type: object
-      required: [data]
-      properties:
-        data: { type: array, items: { $ref: "#/components/schemas/Suppression" } }
-
-    CreateSuppressionRequest:
-      type: object
-      required: [reason]
-      properties:
-        type:
-          $ref: "#/components/schemas/SuppressionType"
-          description: Optional. Omitted entries are created as manual suppressions.
-        address:
-          type: string
-          maxLength: 320
-          description: Email address to suppress. Display-name forms are accepted and normalized to the lowercase mailbox.
-        domain:
-          type: string
-          maxLength: 253
-          pattern: "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
-          description: Exact recipient domain to suppress. Subdomains are separate domains.
-        reason: { type: string, minLength: 1 }
-        notes: { type: string }
-
-    ImportSuppressionsRequest:
-      type: object
-      required: [entries]
-      properties:
-        entries:
-          type: array
-          minItems: 1
-          maxItems: 1000
-          items: { $ref: "#/components/schemas/CreateSuppressionRequest" }
-
-    SuppressionImportResult:
-      type: object
-      required: [created, existing, invalid]
-      properties:
-        created: { type: integer, minimum: 0, description: Entries newly suppressed. }
-        existing: { type: integer, minimum: 0, description: Entries already suppressed for this project; unchanged. }
-        invalid:
-          type: array
-          items: { $ref: "#/components/schemas/SuppressionImportError" }
-
-    SuppressionImportError:
-      type: object
-      required: [index, code, message]
-      properties:
-        index: { type: integer, minimum: 0, description: Position of the entry in the request. }
-        code: { type: string, description: Stable validation error code. }
-        message: { type: string }
 
     Contact:
       type: object
@@ -3147,6 +4685,151 @@ components:
         topic_id: { type: ["string", "null"], description: Set to null to send regardless of topic. }
         delay_seconds: { type: integer, minimum: 0, maximum: 2592000 }
         enabled: { type: boolean }
+    SuppressionType:
+      type: string
+      enum: [bounce, complaint, manual]
+
+    InboundSourceType:
+      type: string
+      enum: [push, smtp, provider, imap]
+
+    InboundSourceCredentials:
+      type: object
+      description: Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned.
+      properties:
+        password: { type: string, maxLength: 512 }
+        api_key: { type: string, maxLength: 512 }
+        signing_secret: { type: string, maxLength: 512 }
+
+    InboundSource:
+      type: object
+      required: [id, name, type, enabled, credentials_set, cursor, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: ["string", "null"] }
+        enabled: { type: boolean }
+        host: { type: ["string", "null"] }
+        port: { type: ["integer", "null"] }
+        username: { type: ["string", "null"] }
+        credentials_set: { type: boolean }
+        token_prefix: { type: ["string", "null"], description: Display prefix of a push source's token; the token itself is never returned after creation or rotation }
+        cursor: { type: string, description: The transport's resume position, owned by the transport }
+        last_used_at: { type: ["string", "null"], format: date-time }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    InboundSourceList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundSource" } }
+
+    CreateInboundSourceRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: string }
+        enabled: { type: boolean }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512 }
+        credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    CreateInboundSourceResponse:
+      allOf:
+        - $ref: "#/components/schemas/InboundSource"
+        - type: object
+          required: [token]
+          properties:
+            token: { type: ["string", "null"], description: A push source's token, shown once; null for other source types }
+
+    UpdateInboundSourceRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/InboundSourceType" }
+        domain_id: { type: string, description: Empty string unbinds the source from its domain }
+        enabled: { type: boolean }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512 }
+        credentials: { $ref: "#/components/schemas/InboundSourceCredentials" }
+
+    InboundSourceTokenResponse:
+      type: object
+      required: [token, token_prefix]
+      properties:
+        token: { type: string, description: Shown once }
+        token_prefix: { type: string }
+
+    Suppression:
+      type: object
+      required: [id, type, reason, created_at]
+      properties:
+        id: { type: string }
+        type: { $ref: "#/components/schemas/SuppressionType" }
+        address: { type: [string, "null"], format: email }
+        domain: { type: [string, "null"] }
+        reason: { type: string }
+        notes: { type: [string, "null"] }
+        created_at: { type: string, format: date-time }
+
+    SuppressionList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Suppression" } }
+
+    CreateSuppressionRequest:
+      type: object
+      required: [reason]
+      properties:
+        type:
+          $ref: "#/components/schemas/SuppressionType"
+          description: Optional. Omitted entries are created as manual suppressions.
+        address:
+          type: string
+          maxLength: 320
+          description: Email address to suppress. Display-name forms are accepted and normalized to the lowercase mailbox.
+        domain:
+          type: string
+          maxLength: 253
+          pattern: "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+          description: Exact recipient domain to suppress. Subdomains are separate domains.
+        reason: { type: string, minLength: 1 }
+        notes: { type: string }
+
+    ImportSuppressionsRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/CreateSuppressionRequest" }
+
+    SuppressionImportResult:
+      type: object
+      required: [created, existing, invalid]
+      properties:
+        created: { type: integer, minimum: 0, description: Entries newly suppressed. }
+        existing: { type: integer, minimum: 0, description: Entries already suppressed for this project; unchanged. }
+        invalid:
+          type: array
+          items: { $ref: "#/components/schemas/SuppressionImportError" }
+
+    SuppressionImportError:
+      type: object
+      required: [index, code, message]
+      properties:
+        index: { type: integer, minimum: 0, description: Position of the entry in the request. }
+        code: { type: string, description: Stable validation error code. }
+        message: { type: string }
 
     CreateWebhookEndpointRequest:
       type: object
@@ -3183,11 +4866,12 @@ components:
 
     ApiKey:
       type: object
-      required: [id, name, prefix, scopes, created_at]
+      required: [id, name, prefix, scopes, mode, created_at]
       properties:
         id: { type: string }
         name: { type: string }
         prefix: { type: string }
+        mode: { $ref: "#/components/schemas/Mode" }
         scopes: { type: array, items: { type: string, enum: [send, read, inbound, admin] } }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
@@ -3205,6 +4889,13 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
         scopes: { type: array, minItems: 1, items: { type: string, enum: [send, read, inbound, admin] } }
+        mode:
+          allOf:
+            - $ref: "#/components/schemas/Mode"
+          default: live
+          description: >-
+            `test` mints a test-mode key (`hk_test_...`); omitted or `live`
+            mints a live key.
 
     CreateApiKeyResponse:
       allOf:
@@ -3213,6 +4904,48 @@ components:
           required: [key]
           properties:
             key: { type: string, description: Shown once }
+
+    ProjectRecord:
+      type: object
+      required: [id, slug, name, created_at]
+      properties:
+        id: { type: string }
+        slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
+        name: { type: string }
+        default_provider_id: { type: [string, "null"], description: The project's default provider row, or null when sends fall back to the instance provider }
+        created_at: { type: string, format: date-time }
+
+    ProjectList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/ProjectRecord" } }
+
+    CreateProjectRequest:
+      type: object
+      required: [slug, name]
+      properties:
+        slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        scopes:
+          type: array
+          description: Scopes for the first key. Defaults to `[admin]`.
+          items: { type: string, enum: [send, read, inbound, admin] }
+
+    CreateProjectResponse:
+      type: object
+      required: [project, api_key]
+      properties:
+        project: { $ref: "#/components/schemas/ProjectRecord" }
+        api_key: { $ref: "#/components/schemas/CreateApiKeyResponse" }
+
+    UpdateProjectRequest:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        default_provider_id:
+          type: [string, "null"]
+          description: Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged.
 
     EventType:
       type: string
@@ -3228,6 +4961,7 @@ components:
         - email.complained
         - email.failed
         - email.suppressed
+        - email.test
         - email.canceled
         - inbound.received
         - inbound.stored
@@ -3324,9 +5058,10 @@ components:
       properties:
         path: { type: string, examples: ["1.2"] }
         content_type: { type: string }
-        size_bytes: { type: integer }
+        size_bytes: { type: integer, description: Transfer-decoded byte count for leaf parts; a multipart's size is the sum of its leaves }
         depth: { type: integer, minimum: 0 }
         filename: { type: [string, "null"] }
+        charset: { type: [string, "null"], description: The charset parameter of the part's Content-Type, when present }
         error: { type: [string, "null"], description: Why this part failed to parse }
 
     Inbound:
@@ -3341,6 +5076,28 @@ components:
               type: [string, "null"]
               description: The canonical inbound message when this row is a stored shifted duplicate copy
             sha256: { type: string, description: Of the stored raw message }
+            source: { type: string, description: "The inbound source that accepted the message (push for the HTTPS push transport)", examples: [push] }
+            pusher_api_key_id:
+              type: [string, "null"]
+              description: >-
+                Id of the API key that pushed this message, or null when the
+                push carried no API-key identity (a dashboard session, a
+                transport without a key, or a row stored before this field
+                existed). A byte-identical retry returns the existing row, so
+                the first pusher stands.
+            pusher_api_key_name:
+              type: [string, "null"]
+              description: >-
+                Display name of that API key, resolved at read time. Keys
+                are revoked, never deleted, so the name stays available
+                after revocation. Null whenever pusher_api_key_id is null.
+            pusher_ip:
+              type: [string, "null"]
+              description: >-
+                IP address of the TCP peer that pushed this message, as seen
+                by herald. Null for non-HTTP transports and rows stored
+                before this field existed. Behind a proxy this is the
+                proxy's address, not the original client's.
             auth:
               type: object
               description: >-
@@ -3387,7 +5144,12 @@ components:
               properties:
                 code: { type: string }
                 message: { type: string }
-                part: { type: [string, "null"] }
+                part:
+                  type: [string, "null"]
+                  description: >-
+                    The MIME part path (from `parts`) of the first part that
+                    failed to decode, derived at read time; null when no part
+                    carries an error or the raw MIME is gone.
 
     InboundList:
       type: object
@@ -3395,6 +5157,52 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+
+    BulkReprocessInboundRequest:
+      type: object
+      properties:
+        status:
+          $ref: "#/components/schemas/InboundStatus"
+          description: Only messages with this status are reprocessed. Defaults to `failed`.
+
+    BulkReprocessInboundResponse:
+      type: object
+      required: [matched, reprocessed, results]
+      properties:
+        matched: { type: integer, description: Messages in this project matching the filter when the call started }
+        reprocessed: { type: integer, description: Messages reparsed by this call (at most 100, oldest first) }
+        results: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
+
+    InboundAddress:
+      type: object
+      required: [id, address, created_at]
+      properties:
+        id: { type: string, examples: [in_a_01JE6Y0B2K] }
+        address:
+          type: string
+          maxLength: 320
+          description: >-
+            Lowercase registered form: a full address, a plus-addressing
+            base, or a wildcard (`*@domain`).
+        created_at: { type: string, format: date-time }
+
+    InboundAddressList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundAddress" } }
+
+    CreateInboundAddressRequest:
+      type: object
+      required: [address]
+      properties:
+        address:
+          type: string
+          maxLength: 320
+          description: >-
+            Full email address, plus-addressing base, or wildcard
+            (`*@domain`). Display-name forms and bare domains are rejected.
+            The domain must be a receiving domain in this project.
 
     DomainStatus:
       type: string
@@ -3410,6 +5218,7 @@ components:
         sending: { type: boolean }
         receiving: { type: boolean }
         provider: { type: [string, "null"], examples: [ses] }
+        provider_id: { type: [string, "null"], description: The selected provider row, or null when the domain uses the instance provider }
         region: { type: [string, "null"], examples: [eu-west-1] }
         records_required: { type: integer }
         records_found: { type: integer }
@@ -3433,11 +5242,136 @@ components:
         provider:
           type: string
           enum: [ses, smtp]
-          description: Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+          description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
+        provider_id:
+          type: string
+          description: A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider.
         region:
           type: string
           maxLength: 64
           description: The provider region, when the provider has one (for SES, the AWS region).
+
+    UpdateDomainRequest:
+      type: object
+      description: >-
+        Partial update: at least one field must be present; omitted fields
+        keep their values.
+      properties:
+        provider_id:
+          type: [string, "null"]
+          description: Provider row to select, or null to fall back to the instance provider. Omit to keep the current selection.
+        sending:
+          type: boolean
+          description: >-
+            Whether this domain may send live mail. `false` refuses live-key
+            sends from this domain (`422 domain_sending_disabled`) and fails
+            already-queued mail at provider handoff; test-mode sends are
+            exempt.
+        receiving:
+          type: boolean
+          description: >-
+            Whether pushed inbound for this domain is stored. `false`
+            refuses a push whose envelope recipients are all on
+            receiving-disabled domains (`403 domain_receiving_disabled`)
+            before anything is stored.
+
+    ProviderType:
+      type: string
+      enum: [ses, smtp]
+
+    Provider:
+      type: object
+      required: [id, name, type, credentials_set, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [pv_01JE6Z] }
+        name: { type: string }
+        type: { $ref: "#/components/schemas/ProviderType" }
+        region: { type: [string, "null"], examples: [eu-west-1], description: SES region, when the provider has one }
+        host: { type: [string, "null"], description: SMTP relay host }
+        port: { type: [integer, "null"], minimum: 1, maximum: 65535 }
+        security: { type: [string, "null"], enum: [starttls, tls, none, null], description: SMTP transport security }
+        helo: { type: [string, "null"] }
+        credentials_set:
+          type: boolean
+          description: Whether secret credentials are stored. The credentials themselves are write-only and never returned.
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ProviderTestResult:
+      type: object
+      required: [ok, latency_ms]
+      properties:
+        ok: { type: boolean, description: Whether the connection (and credential check, when credentials are stored) succeeded }
+        latency_ms: { type: integer, minimum: 0, description: Round-trip time of the connection test in milliseconds }
+        detail: { type: string, description: Failure detail when `ok` is false (for example the SMTP reply or dial error); never contains credentials }
+
+    ProviderList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Provider" } }
+
+    CreateProviderRequest:
+      type: object
+      required: [name, type]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/ProviderType" }
+        region:
+          type: string
+          maxLength: 64
+          description: Required for `ses` (the AWS region). Ignored for `smtp`.
+        access_key_id:
+          type: string
+          maxLength: 512
+          description: Required for `ses`. Write-only; stored encrypted, never returned.
+        secret_access_key:
+          type: string
+          maxLength: 512
+          description: Required for `ses`. Write-only; stored encrypted, never returned.
+        host:
+          type: string
+          maxLength: 253
+          description: Required for `smtp` (the relay host). Ignored for `ses`.
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          default: 587
+          description: SMTP only.
+        username:
+          type: string
+          maxLength: 512
+          description: SMTP only. Write-only; stored encrypted, never returned.
+        password:
+          type: string
+          maxLength: 512
+          description: SMTP only. Write-only; stored encrypted, never returned.
+        security:
+          type: string
+          enum: [starttls, tls, none]
+          default: starttls
+          description: SMTP only.
+        helo:
+          type: string
+          maxLength: 255
+          description: SMTP only.
+
+    UpdateProviderRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
+        type: { $ref: "#/components/schemas/ProviderType", description: Must equal the existing type; a provider's type cannot be changed }
+        region: { type: string, maxLength: 64 }
+        access_key_id: { type: string, maxLength: 512, description: Write-only replacement }
+        secret_access_key: { type: string, maxLength: 512, description: Write-only replacement }
+        host: { type: string, maxLength: 253 }
+        port: { type: integer, minimum: 1, maximum: 65535 }
+        username: { type: string, maxLength: 512, description: Write-only replacement; an empty value clears it }
+        password: { type: string, maxLength: 512, description: Write-only replacement; an empty value clears it }
+        security: { type: string, enum: [starttls, tls, none] }
+        helo: { type: string, maxLength: 255 }
 
     DnsRecord:
       type: object
@@ -3524,6 +5458,22 @@ components:
         data: { type: array, items: { $ref: "#/components/schemas/WebhookDelivery" } }
         next_cursor: { type: [string, "null"] }
 
+    BulkWebhookReplayRequest:
+      type: object
+      properties:
+        after: { type: string, format: date-time, description: Only deliveries created at or after this instant }
+        before: { type: string, format: date-time, description: Only deliveries created before this instant }
+        status: { type: string, enum: [delivered, retrying, failed, pending], description: Only deliveries in this status; omit to match every status }
+        dry_run: { type: boolean, default: false, description: Preview the match count without replaying anything }
+
+    BulkWebhookReplayResult:
+      type: object
+      required: [matched, replayed, truncated]
+      properties:
+        matched: { type: integer, description: Deliveries matching the filter, before the per-call cap }
+        replayed: { type: integer, description: Deliveries reset to pending by this call (0 for a dry run) }
+        truncated: { type: boolean, description: More deliveries matched than one call replays; repeat the call to drain the rest }
+
     ResendError:
       type: object
       required: [statusCode, name, message]
@@ -3580,8 +5530,14 @@ components:
           description: ISO 8601 instant; maps to herald's `scheduled_at`.
         attachments:
           type: array
-          description: Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice.
-          items: { type: object }
+          description: >-
+            Resend attachment shapes. Each item sends exactly one of
+            `content` (base64 bytes, stored as-is) or `path` (an http/https
+            URL herald fetches once at acceptance and then stores; the
+            origin is SSRF-guarded exactly like herald's own `url`
+            attachments). At most 10 attachments, 5 MiB each and 10 MiB
+            combined after decoding or fetching.
+          items: { $ref: "#/components/schemas/ResendAttachment" }
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -3589,6 +5545,32 @@ components:
         topic_id:
           type: string
           description: Resend topics have no herald equivalent; rejected with `422 unsupported_option`.
+
+    ResendAttachment:
+      type: object
+      required: [filename]
+      properties:
+        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
+        content_type:
+          type: string
+          maxLength: 255
+          description: "MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream"
+        content:
+          type: string
+          format: byte
+          description: Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+        path:
+          type: string
+          maxLength: 8192
+          description: "http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them."
+
+    ResendAttachmentInfo:
+      type: object
+      required: [filename, content_type, size_bytes]
+      properties:
+        filename: { type: string }
+        content_type: { type: string }
+        size_bytes: { type: integer, format: int64 }
 
     ResendSendEmailResponse:
       type: object
@@ -3636,6 +5618,10 @@ components:
         reply_to: { type: [array, "null"], items: { type: string } }
         last_event: { $ref: "#/components/schemas/ResendLastEvent" }
         scheduled_at: { type: [string, "null"], format: date-time }
+        attachments:
+          type: array
+          items: { $ref: "#/components/schemas/ResendAttachmentInfo" }
+          description: Attachment metadata only; bytes are never returned here.
         tags:
           type: array
           items: { $ref: "#/components/schemas/ResendTag" }
@@ -3833,21 +5819,6 @@ components:
         object: { type: string, enum: [api_key] }
         id: { type: string }
         deleted: { type: boolean, enum: [true] }
-    SendAttachment:
-      type: object
-      required: [filename, content]
-      properties:
-        filename: { type: string, maxLength: 255, description: Display name only; path separators are rejected }
-        content_type: { type: string, maxLength: 255, description: MIME type, defaults to application/octet-stream }
-        content: { type: string, format: byte, description: Base64-encoded file bytes }
-    AttachmentInfo:
-      type: object
-      required: [filename, content_type, size_bytes]
-      properties:
-        filename: { type: string }
-        content_type: { type: string }
-        size_bytes: { type: integer, format: int64 }
-
     TemplateVariables:
       type: object
       description: >-
@@ -3972,3 +5943,25 @@ components:
           items: { $ref: "#/components/schemas/SendAttachment" }
         version: { type: integer, minimum: 1 }
 
+    ProjectRateLimits:
+      type: object
+      required: [slug, key_per_minute, project_per_minute]
+      properties:
+        slug: { type: string }
+        key_per_minute:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Stored per-key override in requests per minute: null = instance default, 0 = bucket disabled for this project."
+        project_per_minute:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Stored per-project override in requests per minute: null = instance default, 0 = bucket disabled for this project."
+
+    ProjectRateLimitsUpdate:
+      type: object
+      description: >-
+        Full replace of a project's overrides. An absent or null field clears
+        that override back to the instance default.
+      properties:
+        key_per_minute: { type: [integer, "null"], minimum: 0 }
+        project_per_minute: { type: [integer, "null"], minimum: 0 }
