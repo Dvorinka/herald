@@ -47,7 +47,7 @@ func (h *handlers) searchProject(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Search failed. Try again shortly.")
 		return
 	}
-	inbound, _, err := h.store.ListInbound(ctx, projectID, "", q, "", "", "", "", searchGroupLimit)
+	inbound, _, err := h.store.ListInbound(ctx, projectID, store.InboundFilter{Q: q, Limit: searchGroupLimit})
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Search failed. Try again shortly.")
 		return
