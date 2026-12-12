@@ -1,6 +1,6 @@
 import { Terminal } from "lucide-react";
 import { motion } from "motion/react";
-import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 
 import type { EventStreamState } from "@/api/queries";
@@ -166,4 +166,31 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
       <Terminal />
     </Button>
   );
+}
+
+/** `message (code)` for an ApiError, plain words otherwise. */
+export function errorText(err: unknown): string {
+  return err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.";
+}
+
+/** J/K/Enter// for a list screen (ui.md section 1.5); returns the selected row index. */
+export function useListKeys(count: number, onEnter: (index: number) => void, searchRef?: RefObject<HTMLInputElement | null>) {
+  const [sel, setSel] = useState(0);
+  useEffect(() => {
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.closest("input, textarea, select, [role='dialog'], [role='listbox'], [role='menu']"))) return;
+      if (e.key === "/" && searchRef) {
+        e.preventDefault();
+        searchRef.current?.focus();
+      } else if (e.key === "j") setSel((i) => Math.min(Math.max(0, count - 1), i + 1));
+      else if (e.key === "k") setSel((i) => Math.max(0, i - 1));
+      else if (e.key === "Enter" && count > 0 && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) {
+        onEnter(Math.min(sel, count - 1));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [count, sel, onEnter, searchRef]);
+  return [sel, setSel] as const;
 }

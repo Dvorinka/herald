@@ -117,3 +117,11 @@ func TestDedupeHashNormalizesContinuationWhitespace(t *testing.T) {
 		t.Fatal("continuation whitespace changed the end-to-end fingerprint")
 	}
 }
+
+func TestBodiesDecodesParts(t *testing.T) {
+	raw := []byte("From: a@example.com\r\nTo: b@example.com\r\nMIME-Version: 1.0\r\nContent-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\nContent-Transfer-Encoding: base64\r\n\r\naGVsbG8=\r\n--b\r\nContent-Type: text/html\r\n\r\n<p>hi</p>\r\n--b--\r\n")
+	text, html := Bodies(raw)
+	if text != "hello" || html != "<p>hi</p>" {
+		t.Fatalf("bodies: %q %q", text, html)
+	}
+}

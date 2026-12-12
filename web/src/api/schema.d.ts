@@ -521,7 +521,11 @@ export interface paths {
         /** Events, optionally for one email, inbound message or delivery */
         get: operations["listEvents"];
         put?: never;
-        post?: never;
+        /**
+         * Report an application event for a contact
+         * @description Records an app event (`user.signed_up`, `invoice.overdue`, …) on a contact's timeline and evaluates enabled triggers. Identify the contact by `contact_id` or by `email_address` (created on first sight, with `properties` merged in). Matching triggers queue their template send immediately, or after `delay_seconds` when set, and are counted in `triggered`. Event names are dotted lowercase identifiers and may not use herald's reserved system prefixes (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`, `domain.`).
+         */
+        post: operations["ingestEvent"];
         delete?: never;
         options?: never;
         head?: never;
@@ -772,6 +776,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List inbound addresses, newest first */
+        get: operations["listInboundAddresses"];
+        put?: never;
+        /**
+         * Register an inbound address
+         * @description Registers one of three address forms on a receiving domain of this project: a full email address (`invoices@example.com`), a plus-addressing base (`invoices@example.com`, which also matches `invoices+tag@example.com`), or a wildcard (`*@example.com`). The address is normalized to lowercase. A domain that is not a receiving domain in this project answers `400 invalid_request`; a duplicate in the project answers `409 inbound_address_exists`.
+         */
+        post: operations["createInboundAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-addresses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One inbound address */
+        get: operations["getInboundAddress"];
+        put?: never;
+        post?: never;
+        /** Remove an inbound address */
+        delete: operations["deleteInboundAddress"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/suppressions": {
         parameters: {
             query?: never;
@@ -831,6 +874,468 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List contacts, newest first
+         * @description Cursor-paged contacts for the project. `q` is a case-insensitive substring match over the email address. `format=csv` returns every matching contact as `text/csv` (header row plus one row per contact; `properties` is its compact JSON form) instead of the JSON page, for export; JSON paging parameters are ignored in that mode.
+         */
+        get: operations["listContacts"];
+        put?: never;
+        /**
+         * Add a contact
+         * @description Creates a contact with the given free-form `properties` object (default `{}`). The address is normalized to its lowercase mailbox, and a second contact with the same address in this project answers `409 contact_exists`.
+         */
+        post: operations["createContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-import contacts
+         * @description Creates up to 1000 contacts in one call. Two body shapes are accepted: the JSON form (`entries` of `CreateContactRequest`) and a `text/csv` upload whose first row is a header containing an `email_address` column; every other column becomes a string entry in that row's `properties`. Entries already in the project are counted as `existing` and left unchanged; invalid entries are reported in `invalid` by their zero-based index (JSON position, or CSV data-row number). Valid new entries are committed even when others are invalid or already exist, so an import can be retried.
+         */
+        post: operations["importContacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One contact */
+        get: operations["getContact"];
+        put?: never;
+        post?: never;
+        /** Delete a contact */
+        delete: operations["deleteContact"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a contact
+         * @description Merges `properties` shallowly: supplied keys overwrite, and a key whose value is `null` is removed. `email_address` may be changed to an address the project does not already have (`409 contact_exists` otherwise).
+         */
+        patch: operations["updateContact"];
+        trace?: never;
+    };
+    "/v1/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List subscription topics */
+        get: operations["listTopics"];
+        put?: never;
+        /**
+         * Create a subscription topic
+         * @description Topic names are unique per project; a duplicate answers `409 topic_exists`.
+         */
+        post: operations["createTopic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/topics/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One subscription topic */
+        get: operations["getTopic"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a subscription topic
+         * @description Deleting a topic removes its subscription rows; contacts themselves are kept.
+         */
+        delete: operations["deleteTopic"];
+        options?: never;
+        head?: never;
+        /** Rename a subscription topic */
+        patch: operations["updateTopic"];
+        trace?: never;
+    };
+    "/v1/contacts/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A contact's unified timeline
+         * @description Newest-first merged feed of the contact's own events (app events, subscription changes, contact lifecycle) and the emails sent to this contact's address. Email rows stand for their whole send story; open the email for its event-by-event timeline.
+         */
+        get: operations["getContactTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A contact's topic subscriptions
+         * @description One row per topic the contact has an explicit state for; topics with no row are unset.
+         */
+        get: operations["listContactSubscriptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/subscriptions/{topic_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a contact's state for one topic
+         * @description Sets the contact's subscription state for the topic. Idempotent: setting the state the contact already has changes nothing and emits no event; an actual change writes a `contact.subscribed` or `contact.unsubscribed` event in the same transaction.
+         */
+        put: operations["setContactSubscription"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/subscriptions/{topic_id}/optin-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start double opt-in for one contact and topic
+         * @description Marks the subscription `pending` and sends the contact a confirmation email rendered from the given template (variables: `email`, `topic`, `confirm_url`). Following the emailed link sets the subscription to `subscribed`. Requires `HERALD_PUBLIC_URL` on the instance to build the confirmation link (`422 public_url_not_configured` when unset). Re-requesting while pending re-sends; requesting when already subscribed answers `409 already_subscribed`. Public pages (confirmation, preference center, one-click unsubscribe) live outside `/v1` — see docs/api.md.
+         */
+        post: operations["requestContactOptIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/segments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List segments */
+        get: operations["listSegments"];
+        put?: never;
+        /**
+         * Create a segment
+         * @description Segment names are unique per project; a duplicate answers `409 segment_exists`. The definition is validated exactly like a preview.
+         */
+        post: operations["createSegment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/segments/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a segment definition
+         * @description Evaluates an unsaved definition against the project's contacts and returns the match count plus the first page (newest first). This is the live count a filter builder shows while editing.
+         */
+        post: operations["previewSegment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/segments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One segment, with its current match count */
+        get: operations["getSegment"];
+        put?: never;
+        post?: never;
+        /** Delete a segment */
+        delete: operations["deleteSegment"];
+        options?: never;
+        head?: never;
+        /** Update a segment's name and/or definition */
+        patch: operations["updateSegment"];
+        trace?: never;
+    };
+    "/v1/segments/{id}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Contacts matching a segment
+         * @description Cursor-paged (same shape as `GET /v1/contacts`) over the contacts the segment currently matches.
+         */
+        get: operations["listSegmentContacts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List broadcasts with live stats */
+        get: operations["listBroadcasts"];
+        put?: never;
+        /**
+         * Create a broadcast (draft or scheduled)
+         * @description A broadcast is a template plus an audience (a segment and/or a topic whose subscribed contacts receive it) plus an optional schedule. The `from` domain must be a verified sending domain in this project (`422 domain_not_verified` otherwise — verification means its SPF/DKIM/DMARC records were found, the bulk-sender alignment guardrail). With a future `scheduled_at` the broadcast starts on its own when due; without one it stays a draft until started. Starting, pausing, resuming, and canceling are the `/v1/broadcasts/{id}/<action>` calls.
+         */
+        post: operations["createBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One broadcast with live stats */
+        get: operations["getBroadcast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a draft or scheduled broadcast now */
+        post: operations["startBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a sending broadcast
+         * @description Fan-out stops between batches; already-queued emails still send.
+         */
+        post: operations["pauseBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a paused broadcast */
+        post: operations["resumeBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a broadcast before completion
+         * @description Fan-out stops; emails already queued still send.
+         */
+        post: operations["cancelBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List event triggers */
+        get: operations["listTriggers"];
+        put?: never;
+        /**
+         * Create an event trigger
+         * @description When an ingested event's name matches and every `filter` entry equals the event's property, the template is sent to that contact (after `delay_seconds`). With `topic_id` set, only contacts explicitly subscribed to the topic receive it. Trigger names are unique per project (`409 trigger_exists`).
+         */
+        post: operations["createTrigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/triggers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One trigger */
+        get: operations["getTrigger"];
+        put?: never;
+        post?: never;
+        /** Delete a trigger */
+        delete: operations["deleteTrigger"];
+        options?: never;
+        head?: never;
+        /** Update a trigger */
+        patch: operations["updateTrigger"];
+        trace?: never;
+    };
+    "/v1/triggers/{id}/firings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Emails a trigger has sent
+         * @description Newest first, cursor-paged like the email list.
+         */
+        get: operations["listTriggerFirings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tracking settings for this project
+         * @description Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+         */
+        get: operations["getTrackingSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Enable or disable tracking for this project */
+        patch: operations["patchTrackingSettings"];
         trace?: never;
     };
     "/v1/domains": {
@@ -1599,6 +2104,30 @@ export interface paths {
         patch: operations["updateRetentionSettings"];
         trace?: never;
     };
+    "/v1/settings/alert-thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's stats alert thresholds
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         */
+        get: operations["getAlertThresholds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's stats alert thresholds
+         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         */
+        patch: operations["updateAlertThresholds"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1612,6 +2141,17 @@ export interface components {
         RetentionSettingsUpdate: {
             inbound_days?: number;
             outbound_days?: number;
+        };
+        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%). */
+        AlertThresholds: {
+            /** @description Bounce-rate alert level; default 0.02 */
+            bounce_rate: number;
+            /** @description Complaint-rate alert level; default 0.001 */
+            complaint_rate: number;
+        };
+        AlertThresholdsUpdate: {
+            bounce_rate?: number;
+            complaint_rate?: number;
         };
         Error: {
             error: {
@@ -1812,7 +2352,7 @@ export interface components {
             totals: components["schemas"]["StatsCounts"];
             /** @description Inbound messages in the range */
             received: number;
-            /** @description Alert levels, as fractions (0.02 = 2%). */
+            /** @description This project's alert levels, as fractions (0.02 = 2%); see `GET /v1/settings/alert-thresholds`. */
             thresholds: {
                 bounce_rate: number;
                 complaint_rate: number;
@@ -1853,6 +2393,18 @@ export interface components {
             /** @example ses */
             provider?: string | null;
             provider_message_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When this email row last changed (status, attempts, provider handoff, or event bookkeeping); the stored updated_at.
+             */
+            updated_at?: string;
+            /**
+             * Format: date-time
+             * @description When the worker next attempts (or last scheduled) this email's provider handoff; the stored outbox due time, refreshed on each retryable failure.
+             */
+            next_attempt_at?: string;
+            /** @description The stored provider handoff error: set when the most recent attempt failed (retryable or terminal), cleared on a successful handoff. Null until the worker first claims the email, and after a successful send. */
+            last_error?: string | null;
             /** @description Headers as sent, in order. */
             headers?: components["schemas"]["Header"][];
             html?: string | null;
@@ -1864,6 +2416,7 @@ export interface components {
             variables?: components["schemas"]["TemplateVariables"];
             /** @description Attachment metadata (content is never returned). */
             attachments?: components["schemas"]["AttachmentInfo"][];
+            /** @description The most recent bounce fact for this email, derived at read time from the latest `email.bounced` event. Null when the email never bounced (or the event class and SMTP status say neither hard nor soft). */
             bounce?: components["schemas"]["Bounce"] | null;
             /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
             recipients?: components["schemas"]["EmailRecipient"][];
@@ -2001,6 +2554,284 @@ export interface components {
             duplicate: boolean;
             /** @description The canonical inbound message id, present when this response describes a stored shifted duplicate copy */
             duplicate_of?: string;
+        };
+        Contact: {
+            id: string;
+            /** Format: email */
+            email_address: string;
+            /** @description Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH. */
+            properties: Record<string, never>;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ContactList: {
+            data: components["schemas"]["Contact"][];
+            next_cursor?: string | null;
+        };
+        CreateContactRequest: {
+            /** @description Contact email address. Display-name forms are accepted and normalized to the lowercase mailbox. */
+            email_address: string;
+            /** @description Optional free-form properties object; omitted means `{}`. */
+            properties?: Record<string, never>;
+        };
+        UpdateContactRequest: {
+            /** @description Replacement address, normalized like on create. */
+            email_address?: string;
+            /** @description Keys to set; a key with value null is removed. */
+            properties?: Record<string, never>;
+        };
+        ImportContactsRequest: {
+            entries: components["schemas"]["CreateContactRequest"][];
+        };
+        ContactImportResult: {
+            /** @description Entries newly created. */
+            created: number;
+            /** @description Entries already contacts in this project; unchanged. */
+            existing: number;
+            invalid: components["schemas"]["ContactImportError"][];
+        };
+        ContactImportError: {
+            /** @description Position of the entry in the request (JSON position */
+            index: number;
+            /** @description Stable validation error code. */
+            code: string;
+            message: string;
+        };
+        Topic: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        TopicList: {
+            data: components["schemas"]["Topic"][];
+        };
+        CreateTopicRequest: {
+            name: string;
+        };
+        UpdateTopicRequest: {
+            name: string;
+        };
+        /** @enum {string} */
+        SubscriptionStatus: "subscribed" | "unsubscribed";
+        Subscription: {
+            contact_id: string;
+            topic_id: string;
+            status: components["schemas"]["SubscriptionStatus"];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SubscriptionList: {
+            data: components["schemas"]["Subscription"][];
+        };
+        TimelineItem: {
+            /** @enum {string} */
+            kind: "event" | "email";
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description Event type */
+            type?: string;
+            /** @description Event payload, for kind=event. */
+            data?: Record<string, never>;
+            /**
+             * Format: email
+             * @description For kind=email.
+             */
+            sender?: string;
+            /** @description For kind=email. */
+            subject?: string;
+            /** @description Current email status */
+            status?: string;
+        };
+        TimelinePage: {
+            data: components["schemas"]["TimelineItem"][];
+            next_cursor?: string | null;
+        };
+        SetSubscriptionRequest: {
+            status: components["schemas"]["SubscriptionStatus"];
+        };
+        OptInRequest: {
+            template_id: string;
+            /** Format: email */
+            from: string;
+        };
+        /** @description How a segment matches contacts. All present conditions must hold. `email_contains` is a case-insensitive substring of the address. `properties` maps a property key to either `{"equals": <value>}` (the stored value equals it) or `{"exists": true|false}`. `topic` requires a subscription row for that topic with the given status (`unsubscribed` matches only contacts with an explicit unsubscribe row, never contacts that simply have no row). */
+        SegmentDefinition: {
+            email_contains?: string;
+            properties?: {
+                [key: string]: {
+                    equals?: unknown;
+                    exists?: boolean;
+                };
+            };
+            topic?: {
+                topic_id: string;
+                status: components["schemas"]["SubscriptionStatus"];
+            };
+            /** @description The contact has at least one event of this type: directly on the contact (app events), or on an email sent to this address (for example `email.opened`). Bot-flagged opens and clicks do not count. `within_days` bounds recency when given. */
+            event?: {
+                type: string;
+                within_days?: number;
+            };
+        };
+        Segment: {
+            id: string;
+            name: string;
+            definition: components["schemas"]["SegmentDefinition"];
+            /** @description Contacts currently matching the definition. */
+            contact_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SegmentList: {
+            data: components["schemas"]["Segment"][];
+        };
+        CreateSegmentRequest: {
+            name: string;
+            definition: components["schemas"]["SegmentDefinition"];
+        };
+        UpdateSegmentRequest: {
+            name?: string;
+            definition?: components["schemas"]["SegmentDefinition"];
+        };
+        SegmentPreviewRequest: {
+            definition: components["schemas"]["SegmentDefinition"];
+            /** @default 50 */
+            limit: number;
+        };
+        SegmentPreview: {
+            count: number;
+            contacts: components["schemas"]["Contact"][];
+        };
+        /** @enum {string} */
+        BroadcastStatus: "draft" | "scheduled" | "sending" | "paused" | "completed" | "canceled";
+        Broadcast: {
+            id: string;
+            name: string;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            segment_id?: string | null;
+            topic_id?: string | null;
+            status: components["schemas"]["BroadcastStatus"];
+            /** @description Creation-time guardrail note, currently set when the segment's current match count is more than twice the largest previous broadcast audience for the same segment. Null when nothing fired. */
+            warning?: string | null;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            /** @description Contacts reached by fan-out so far (queued */
+            recipient_count: number;
+            suppressed_count: number;
+            /** @description Contacts whose send could not be prepared (for example a missing template variable). */
+            failed_count: number;
+            /** @description Queued emails not yet at a terminal provider state. */
+            pending_count: number;
+            sent_count: number;
+            delivered_count: number;
+            bounced_count: number;
+            complained_count: number;
+            /** @description Recipients who now hold an explicit unsubscribed row for any topic. */
+            unsubscribed_count: number;
+            /** @description Human (non-bot) email.opened events across this broadcast's sends. */
+            opened_count: number;
+            /** @description Human (non-bot) email.clicked events across this broadcast's sends. */
+            clicked_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BroadcastList: {
+            data: components["schemas"]["Broadcast"][];
+        };
+        CreateBroadcastRequest: {
+            name: string;
+            template_id: string;
+            /** @description Sender address; its domain must be verified and sending-enabled in this project. */
+            from: string;
+            /** @description Optional segment filter. At least one of segment_id/topic_id is required. */
+            segment_id?: string;
+            /** @description Optional topic; only contacts explicitly subscribed to it receive the broadcast. */
+            topic_id?: string;
+            /**
+             * Format: date-time
+             * @description Optional future start. Omit for a draft that waits for the start call.
+             */
+            scheduled_at?: string;
+        };
+        TrackingSettings: {
+            tracking_enabled: boolean;
+        };
+        IngestEventRequest: {
+            /** @description Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected. */
+            name: string;
+            /** @description Known contact. Give exactly one of contact_id/email_address. */
+            contact_id?: string;
+            /**
+             * Format: email
+             * @description Contact address; the contact is created on first sight.
+             */
+            email_address?: string;
+            /** @description Event properties; merged into the contact when identifying by email_address, and matched against trigger filters. } */
+            properties?: Record<string, never>;
+        };
+        IngestEventResult: {
+            /** @description The stored event id. */
+            id: string;
+            contact_id: string;
+            /** @description Trigger sends queued by this event. */
+            triggered: number;
+        };
+        Trigger: {
+            id: string;
+            name: string;
+            event_name: string;
+            /** @description Event properties that must all equal these values for the trigger to fire (empty object matches every such event). } */
+            filter?: Record<string, never>;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            /** @description When set */
+            topic_id?: string | null;
+            delay_seconds: number;
+            enabled: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TriggerList: {
+            data: components["schemas"]["Trigger"][];
+        };
+        CreateTriggerRequest: {
+            name: string;
+            event_name: string;
+            /** @description Optional event-property equality filter; omitted or empty matches all. */
+            filter?: Record<string, never>;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            topic_id?: string;
+            /** @default 0 */
+            delay_seconds: number;
+            /** @default true */
+            enabled: boolean;
+        };
+        UpdateTriggerRequest: {
+            name?: string;
+            event_name?: string;
+            filter?: Record<string, never>;
+            template_id?: string;
+            /** Format: email */
+            from?: string;
+            /** @description Set to null to send regardless of topic. */
+            topic_id?: string | null;
+            delay_seconds?: number;
+            enabled?: boolean;
         };
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
@@ -2192,6 +3023,8 @@ export interface components {
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
+            /** @enum {string} */
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -2254,6 +3087,11 @@ export interface components {
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
             in_reply_to: string;
+            /**
+             * Format: date-time
+             * @description When the parser finished structuring this message (header and MIME extraction). Null until processed; duplicates are never processed.
+             */
+            processed_at?: string | null;
             /** @description The canonical inbound message when this row is a stored shifted duplicate copy */
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
@@ -2269,12 +3107,17 @@ export interface components {
             pusher_api_key_name?: string | null;
             /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
             pusher_ip?: string | null;
+            /** @description SPF/DKIM/DMARC verdicts derived at read time from the stored message's `Authentication-Results` header(s) (first verdict per method). `none` when a method is absent, its verdict is outside `pass|fail|softfail`, or the raw body was swept. */
             auth: {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
                 dmarc: components["schemas"]["AuthResult"];
             };
             parts: components["schemas"]["MimePart"][];
+            /** @description First text/plain leaf body, transfer-decoded, derived from the stored raw message at read time. Empty when the message has no such part, the part is over 2 MiB, or the sweeper has nulled the raw body (`raw_present` false). */
+            text: string;
+            /** @description First text/html leaf body, transfer-decoded, derived from the stored raw message at read time. Empty under the same conditions as `text`. */
+            html: string;
             headers: components["schemas"]["Header"][];
             /** @description The route that took the message */
             route?: string | null;
@@ -2285,6 +3128,7 @@ export interface components {
             error?: {
                 code: string;
                 message: string;
+                /** @description The MIME part path (from `parts`) of the first part that failed to decode, derived at read time; null when no part carries an error or the raw MIME is gone. */
                 part?: string | null;
             } | null;
         };
@@ -2303,6 +3147,21 @@ export interface components {
             reprocessed: number;
             results: components["schemas"]["InboundSummary"][];
         };
+        InboundAddress: {
+            /** @example in_a_01JE6Y0B2K */
+            id: string;
+            /** @description Lowercase registered form: a full address, a plus-addressing base, or a wildcard (`*@domain`). */
+            address: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        InboundAddressList: {
+            data: components["schemas"]["InboundAddress"][];
+        };
+        CreateInboundAddressRequest: {
+            /** @description Full email address, plus-addressing base, or wildcard (`*@domain`). Display-name forms and bare domains are rejected. The domain must be a receiving domain in this project. */
+            address: string;
+        };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";
         Domain: {
@@ -2320,6 +3179,10 @@ export interface components {
             region?: string | null;
             records_required: number;
             records_found: number;
+            /** @description Stored DKIM selector for domains herald signs itself (for example `herald`); null for provider-managed signing such as SES. */
+            dkim_selector?: string | null;
+            /** @description Stored base64 PKIX public key matching `dkim_selector` when herald holds the private key; null for SES/provider-managed signing and for rows created before a key was generated. The private key is never exposed. */
+            dkim_public_key?: string | null;
             /** Format: date-time */
             checked_at?: string | null;
             /** Format: date-time */
@@ -2508,6 +3371,11 @@ export interface components {
             next_attempt_at?: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: date-time
+             * @description When this delivery row last changed (attempt recorded, retry scheduled, or replay); the stored updated_at.
+             */
+            updated_at: string;
             /** @description The JSON body as signed and sent */
             request_body: string;
             /** @description The last response */
@@ -4144,7 +5012,7 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
-                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`) */
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`. */
                 type?: string;
             };
             header?: {
@@ -4163,6 +5031,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EventList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    ingestEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Event recorded */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestEventResult"];
                 };
             };
             default: components["responses"]["Error"];
@@ -4632,6 +5528,108 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listInboundAddresses: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddressList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSuppressions: {
         parameters: {
             query?: {
@@ -4739,6 +5737,1009 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listContacts: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Case-insensitive substring match over the email address. */
+                q?: string;
+                format?: "json" | "csv";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactList"];
+                    "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importContacts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportContactsRequest"];
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description Import processed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactImportResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTopics: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTopicRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTopicRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getContactTimeline: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelinePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listContactSubscriptions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setContactSubscription: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestContactOptIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptInRequest"];
+            };
+        };
+        responses: {
+            /** @description Confirmation email queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSegments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSegmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSegmentRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSegmentContacts: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBroadcasts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BroadcastList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resumeBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTriggers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTriggerFirings: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -6222,6 +8223,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertThresholdsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
                 };
             };
             default: components["responses"]["Error"];

@@ -51,6 +51,12 @@ func (h *handlers) getStats(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
 		return
 	}
+	thresholds, err := h.store.GetAlertThresholds(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read alert thresholds", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read sending stats. Try again shortly.")
+		return
+	}
 	buckets := make([]gin.H, 0, len(stats.Buckets))
 	for _, bucket := range stats.Buckets {
 		item := statsCountsJSON(bucket.StatsCounts)
@@ -61,7 +67,7 @@ func (h *handlers) getStats(c *gin.Context) {
 		"range":      stats.Range,
 		"totals":     statsCountsJSON(stats.Totals),
 		"received":   stats.Received,
-		"thresholds": gin.H{"bounce_rate": 0.02, "complaint_rate": 0.001},
+		"thresholds": gin.H{"bounce_rate": thresholds.BounceRate, "complaint_rate": thresholds.ComplaintRate},
 		"buckets":    buckets,
 	})
 }
