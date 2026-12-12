@@ -747,11 +747,18 @@ routing fields plus `credentials_set`, never the secrets.
   `username` clears it. The `type` cannot be changed
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects, or that is its project's default, is `409 provider_in_use`
+- `POST /v1/providers/:id/test-connection` (admin) — connects with the
+  stored credentials (dial, greeting, EHLO, TLS per `security`, AUTH when
+  credentials are set; SES uses its SMTP interface) and quits without
+  sending mail. Answers `200 { "ok", "latency_ms", "detail"? }`: a failed
+  dial, TLS handshake or credential check is `ok: false` with the failure
+  in `detail` (never credential material), like domain verification.
+  Unknown ids are `404`
 
 Dashboard: Deliverability → Providers is a plain client of these endpoints —
 it creates and edits provider rows (blank credential fields on edit keep the
-stored ones), shows which domains select each row, and refuses deletes the
-API refuses. A domain's selection itself is changed on its Domains screen,
+stored ones), shows which domains select each row, tests connections from
+each row, and refuses deletes the API refuses. A domain's selection itself is changed on its Domains screen,
 which PATCHes `provider_id` (or `null` for the instance provider).
 
 An `smtp` provider may point at an internal relay (for example a local MTA
