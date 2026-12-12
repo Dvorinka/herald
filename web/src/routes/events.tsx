@@ -3,7 +3,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
+import { useEvent, useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { actorLabel } from "@/components/timeline";
@@ -202,7 +202,7 @@ export default function EventLog() {
               {events.map((e, i) => {
                 const route = routeForId(e.subject_id);
                 return (
-                  <tr key={e.id} aria-selected={i === sel} onMouseEnter={() => setSel(i)}>
+                  <tr key={e.id} aria-selected={i === rowSel} onMouseEnter={() => setRowSel(i)}>
                     <td data-label="When" className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
                     <td data-label="Event" className="mono break-all">{e.type}</td>
                     <td data-label="Subject" className="mono break-all">
