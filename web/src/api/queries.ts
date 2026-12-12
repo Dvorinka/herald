@@ -161,11 +161,12 @@ export function useHealth() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"]) {
+export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | undefined } = {}) {
   const p = useProject();
   return useQuery({
-    queryKey: [p, "stats", range],
-    queryFn: () => unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range } } })),
+    queryKey: [p, "stats", range, filter],
+    queryFn: () =>
+      unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range, domain: filter.domain || undefined, tag: filter.tag || undefined, group_by: filter.groupBy || undefined } } })),
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });
@@ -1477,3 +1478,90 @@ export function useDeleteTrigger() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "triggers"] }),
   });
 }
+
+/** The herald_csrf cookie, echoed on session mutations (the members ops declare it as a required header). */
+function csrf(): string {
+  if (typeof document === "undefined") return "";
+  for (const part of document.cookie.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === "herald_csrf") return decodeURIComponent(rest.join("="));
+  }
+  return "";
+}
+// Members and invites are session calls: their spec declares no
+// Herald-Project parameter, so the project scope rides the request
+// headers and the CSRF cookie echoes in the typed header parameter.
+export function useMembers() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "members"],
+    queryFn: () => unwrap(api.GET("/v1/members", { headers: scoped(p) })),
+  });
+}
+
+export function useInvites() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "invites"],
+    queryFn: () => unwrap(api.GET("/v1/invites", { headers: scoped(p) })),
+  });
+}
+
+export function useCreateInvite() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateInviteRequest"]) =>
+      unwrap(api.POST("/v1/invites", { params: { header: { "X-Herald-CSRF": csrf() } }, headers: scoped(p), body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "invites"] }),
+  });
+}
+
+export function useUpdateMemberRole() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (arg: { id: string; role: Schemas["Member"]["role"] }) =>
+      unwrap(api.PATCH("/v1/members/{userId}", { params: { header: { "X-Herald-CSRF": csrf() }, path: { userId: arg.id } }, headers: scoped(p), body: { role: arg.role } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [p, "members"] });
+      void qc.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+export function useRemoveMember() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/members/{userId}", { params: { header: { "X-Herald-CSRF": csrf() }, path: { userId: id } }, headers: scoped(p) });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: [p, "members"] });
+      void qc.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+export function useRevokeInvite() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/invites/{id}", { params: { header: { "X-Herald-CSRF": csrf() }, path: { id } }, headers: scoped(p) });
+      if (res.error !== undefined || !res.response.ok) {
+        // SAFETY: a failed DELETE returns the spec's Error body or no body; both shapes are handled below.
+        const e = res.error as Schemas["Error"] | undefined;
+        throw new ApiError(res.response.status, e?.error?.code ?? `http_${res.response.status}`, e?.error?.message ?? "The request failed.");
+      }
+    },
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "invites"] }),
+  });
+}
+

@@ -92,6 +92,9 @@ function storeFor(req: IncomingMessage): ProjectStore {
   return s;
 }
 
+const MEMBER_ROLES: readonly string[] = ["owner", "admin", "developer", "viewer"];
+const isAdminRole = (role: string): boolean => role === "admin" || role === "owner";
+
 function find<T extends { id: string }>(items: T[], id: string, what: string): T {
   const x = items.find((i) => i.id === id);
   if (!x) throw new HttpError(404, "not_found", `No ${what} with id ${id}.`);
@@ -1141,7 +1144,19 @@ const routes: Route[] = [
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";
-    return [200, stats(storeFor(req), range)];
+    let domain: string | undefined;
+    const rawDomain = url.searchParams.get("domain");
+    if (rawDomain !== null) {
+      const d = rawDomain.trim().toLowerCase().replace(/\.$/, "");
+      if (d === "" || d.length > 253 || /[\s@/\\<>]/.test(d)) throw new HttpError(400, "invalid_filter", "domain must be a plain domain name like mail.example.com.");
+      domain = d;
+    }
+    const rawTag = url.searchParams.get("tag");
+    const sep = rawTag?.indexOf("=") ?? -1;
+    if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
+    const rawGroupBy = url.searchParams.get("group_by");
+    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag") throw new HttpError(400, "invalid_filter", "group_by must be domain or tag.");
+    return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -1302,6 +1317,65 @@ const routes: Route[] = [
     };
     s.rateLimits = { slug: s.project.slug, key_per_minute: override("key_per_minute"), project_per_minute: override("project_per_minute") };
     return [200, s.rateLimits];
+  }],
+  ["GET", /^\/v1\/members$/, (_m, req) => [200, { data: storeFor(req).members }]],
+  ["PATCH", /^\/v1\/members\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const role = isObj(body) ? field(body, "role") : undefined;
+    if (typeof role !== "string" || !MEMBER_ROLES.includes(role)) throw new HttpError(400, "invalid_request", "role must be one of owner, admin, developer, viewer.");
+    const m = s.members.find((x) => x.id === id);
+    if (!m) throw new HttpError(404, "member_not_found", `No member with id ${id} in this project.`);
+    if (id === me.user.id) throw new HttpError(400, "cannot_change_own_role", "You cannot change your own role.");
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can change roles.");
+    if ((m.role === "owner" || role === "owner") && s.project.role !== "owner") throw new HttpError(403, "forbidden", "Only owners can grant or change the owner role.");
+    if (m.role === "owner" && role !== "owner" && s.members.filter((x) => x.role === "owner").length === 1) throw new HttpError(409, "last_owner", "The last owner cannot be demoted.");
+    // SAFETY: the includes check above proves role is one of the four Member roles.
+    m.role = role as S["Member"]["role"];
+    return [200, m];
+  }],
+  ["DELETE", /^\/v1\/members\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const m = s.members.find((x) => x.id === id);
+    if (!m) throw new HttpError(404, "member_not_found", `No member with id ${id} in this project.`);
+    if (id === me.user.id) throw new HttpError(400, "cannot_remove_self", "You cannot remove yourself; ask another member to remove you.");
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can remove members.");
+    if (m.role === "owner" && s.project.role !== "owner") throw new HttpError(403, "forbidden", "Only owners can remove owners.");
+    if (m.role === "owner" && s.members.filter((x) => x.role === "owner").length === 1) throw new HttpError(409, "last_owner", "The last owner cannot be removed.");
+    s.members = s.members.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/invites$/, (_m, req) => {
+    const s = storeFor(req);
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can list invites.");
+    const now = Date.now();
+    return [200, { data: s.invites.filter((i) => Date.parse(i.expires_at) > now) }];
+  }],
+  ["POST", /^\/v1\/invites$/, async (_m, req) => {
+    const s = storeFor(req);
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can invite people.");
+    const body = await readJson(req);
+    const email = isObj(body) && typeof field(body, "email") === "string" ? String(field(body, "email")).trim().toLowerCase() : "";
+    const role = isObj(body) ? field(body, "role") : undefined;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || typeof role !== "string" || !MEMBER_ROLES.includes(role)) {
+      throw new HttpError(400, "invalid_request", "A valid email and a role (owner, admin, developer, viewer) are required.");
+    }
+    if (role === "owner" && s.project.role !== "owner") throw new HttpError(403, "forbidden", "Only owners can invite owners.");
+    if (s.members.some((m) => m.email.toLowerCase() === email)) throw new HttpError(409, "already_member", `${email} is already a member of this project.`);
+    const now = Date.now();
+    if (s.invites.some((i) => i.email.toLowerCase() === email && Date.parse(i.expires_at) > now)) throw new HttpError(409, "invite_exists", `${email} already has a pending invite. Revoke it first, or let it expire.`);
+    // SAFETY: the includes check above proves role is one of the four Member roles.
+    const inv: S["Invite"] = { id: newId("inv_"), email, role: role as S["Member"]["role"], expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(), created_at: new Date(now).toISOString() };
+    s.invites = [...s.invites.filter((i) => i.email.toLowerCase() !== email), inv];
+    return [201, { ...inv, token: randomBytes(32).toString("base64url") }];
+  }],
+  ["DELETE", /^\/v1\/invites\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can revoke invites.");
+    const inv = s.invites.find((i) => i.id === id && Date.parse(i.expires_at) > Date.now());
+    if (!inv) throw new HttpError(404, "invite_not_found", `No pending invite with id ${id} in this project.`);
+    s.invites = s.invites.filter((i) => i.id !== id);
+    return [204, "", "text/plain"];
   }],
   ["POST", /^\/v1\/inbound$/, async (_m, req) => {
     const s = storeFor(req);

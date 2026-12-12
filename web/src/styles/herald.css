@@ -206,6 +206,7 @@ svg.mark { color: var(--hue, var(--argent)); }
 .table tbody tr[aria-selected="true"] td { background: var(--bg-hover); }
 .table tbody tr[aria-selected="true"] td:first-child { box-shadow: inset 3px 0 0 var(--fg); }
 .table td.num, .table th.num { text-align: right; }
+.table .gl-l { display: none; }
 .table .two { display: flex; flex-direction: column; justify-content: center; line-height: 20px; min-width: 0; }
 .table .two > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .table .two .s { color: var(--fg-subtle); font-size: var(--text-sm); }
@@ -372,6 +373,7 @@ canvas.dither { display: block; color: var(--fg); }
   .table-stack td { height: auto; padding: 0; border: 0; }
   .table-stack td[data-sm="hide"] { display: none; }
   .table-stack td[data-sm="end"] { text-align: right; color: var(--fg-subtle); font-size: var(--text-sm); }
+  .table-stack .gl-l { display: inline; color: var(--fg-subtle); font-size: var(--text-sm); margin-right: var(--space-2); }
   .table-stack td.provider-actions { grid-column: 1 / -1; }
   .table-stack tbody tr[aria-selected="true"] td:first-child { box-shadow: none; }
   .event-log td[data-label="Summary"], .event-log td[data-label="Actor"] { grid-column: 1 / -1; }
@@ -379,6 +381,8 @@ canvas.dither { display: block; color: var(--fg); }
   .audit-log td[data-label="Detail"], .audit-log td[data-label="Actor"] { grid-column: 1 / -1; }
   .audit-log td[data-label="Event"], .audit-log td[data-label="Subject"], .audit-log td[data-label="Detail"] { white-space: normal; overflow: visible; }
   .ev { grid-template-columns: 24px minmax(0, 1fr); }
+  .table-stack tr.member-row, .table-stack tr.invite-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .table-stack tr.member-row td[data-label=""], .table-stack tr.invite-row td[data-label=""] { grid-column: 1 / -1; }
   .ev .when { grid-column: 2; text-align: left; order: -1; }
   .filterbar .search { flex-basis: 100%; max-width: none; }
   .facets { flex-wrap: nowrap; overflow-x: auto; margin-right: calc(-1 * var(--gutter)); padding-right: var(--gutter); scrollbar-width: none; }
