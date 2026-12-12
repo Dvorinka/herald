@@ -365,7 +365,9 @@ func resendRecordStatus(r gin.H) string {
 			return "verified"
 		case "mismatch":
 			return "failed"
-		case "missing":
+		case "missing", "error":
+			// error = herald could not look the record up; not yet
+			// verified, but not known-wrong either.
 			return "pending"
 		}
 	}
@@ -503,7 +505,7 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 }
 
 func (h *handlers) resendGetDomain(c *gin.Context) {
-	d, records, _, rerr := h.domainWithRecords(c.Request.Context(), keyOf(c).ProjectID, c.Param("domain_id"))
+	d, records, _, _, rerr := h.domainWithRecords(c.Request.Context(), keyOf(c).ProjectID, c.Param("domain_id"))
 	if rerr != nil {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return

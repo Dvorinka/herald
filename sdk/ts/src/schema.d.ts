@@ -3387,8 +3387,11 @@ export interface components {
             host: string;
             value: string;
             required: boolean;
-            /** @enum {string} */
-            state: "found" | "missing" | "mismatch";
+            /**
+             * @description `error` means the lookup itself failed (resolver down, timeout, SERVFAIL) — an instance problem, not a missing record. Verify persists no status change while a required record is `error`.
+             * @enum {string}
+             */
+            state: "found" | "missing" | "mismatch" | "error";
             /** @description The value herald found at the host, when it differs or the record is optional. */
             found?: string | null;
         };

@@ -5691,7 +5691,10 @@ components:
         host: { type: string }
         value: { type: string }
         required: { type: boolean }
-        state: { type: string, enum: [found, missing, mismatch] }
+        state:
+          type: string
+          enum: [found, missing, mismatch, error]
+          description: "`error` means the lookup itself failed (resolver down, timeout, SERVFAIL) — an instance problem, not a missing record. Verify persists no status change while a required record is `error`."
         found:
           type: [string, "null"]
           description: The value herald found at the host, when it differs or the record is optional.

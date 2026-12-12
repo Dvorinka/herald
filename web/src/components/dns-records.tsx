@@ -13,8 +13,8 @@ import { useNow } from "@/lib/now";
 
 type Rec = Schemas["DnsRecord"];
 
-const markFor = (r: Rec) => (r.state === "found" ? "found" : r.state === "missing" ? "missing" : r.required ? "mismatch" : "warn");
-const labelFor = (r: Rec) => (r.state === "found" ? "Found" : r.state === "missing" ? "Not found" : "Differs");
+const markFor = (r: Rec) => (r.state === "found" ? "found" : r.state === "missing" ? "missing" : r.state === "error" ? "warn" : r.required ? "mismatch" : "warn");
+const labelFor = (r: Rec) => (r.state === "found" ? "Found" : r.state === "missing" ? "Not found" : r.state === "error" ? "Lookup failed" : "Differs");
 
 export function DnsRecords({ records }: { records: Rec[] }) {
   // Point at the stragglers only once something resolves; a fresh domain is all missing.
@@ -34,6 +34,7 @@ export function DnsRecords({ records }: { records: Rec[] }) {
           <div className="min-w-0">
             <div className="val"><code>{r.value}</code><CopyButton value={r.value} label={`Copy ${r.purpose} value`} /></div>
             {r.state === "missing" && <div className="note">Nothing at this name yet.</div>}
+            {r.state === "error" && <div className="note">Herald could not look this name up — a resolver problem on this instance, not a missing record. Check DNS again shortly.</div>}
             {r.state === "mismatch" && r.found && (
               <>
                 <dl className="diff">

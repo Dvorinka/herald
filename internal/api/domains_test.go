@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ import (
 )
 
 func missingTXT(context.Context, string) ([]string, error) {
-	return nil, errors.New("no such host")
+	return nil, &net.DNSError{IsNotFound: true}
 }
 
 type domainResponse struct {
