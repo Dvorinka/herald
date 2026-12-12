@@ -812,7 +812,7 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
 		) OR EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
-		))`, n, n, n, n, n, n)
+		))`, n, n, n, n, n, n, n)
 	}
 	if filter.Cursor != "" {
 		var exists bool
