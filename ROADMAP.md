@@ -463,7 +463,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Inbound addresses: explicit addresses, wildcard / catch-all per domain, plus-addressing (`invoices+acme@`)
 - [ ] Routing rules (ordered, first match): match on recipient, sender, subject, header → action
 - [ ] Actions: webhook (with parsed JSON), forward (re-send via provider with SRS-safe envelope), store-only, drop
-- [ ] Full parse on request: text/html bodies, attachments listed and downloadable individually, inline images
+- [ ] Full parse on request: text/html bodies, inline images (attachments are listed in the detail read's MIME tree and downloadable individually)
 - [ ] `include: ["raw" | "parsed" | "attachments"]` on inbound webhooks
 - [ ] Threading: link replies to the outbound email they answer; conversation view in UI
 - [ ] Reply detection event `email.replied` on the original outbound message

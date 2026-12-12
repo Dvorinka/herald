@@ -185,12 +185,16 @@ function SendAgain({ e }: { e: Email }) {
       toast.error("Not sent", { description: err instanceof ApiError ? err.message : "The request failed." });
     }
   };
+  // A swept email has no stored bodies left to copy, and a send with neither
+  // html nor text is rejected, so the action is disabled rather than failing.
+  const swept = e.body_present === false || (!e.html && !e.text);
   return (
     <>
-      <Button variant="secondary" onClick={() => setOpen(true)} title="Creates a new email with the same content">
+      <Button variant="secondary" onClick={() => setOpen(true)} disabled={swept} data-testid="send-again" title={swept ? "Body removed by the retention policy; nothing to resend" : "Creates a new email with the same content"}>
         <RotateCw />
         Send again
       </Button>
+      {swept && <span className="text-xs text-fg-subtle" data-testid="send-again-swept-note">Body removed by retention; nothing to resend.</span>}
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
           <DialogHeader>

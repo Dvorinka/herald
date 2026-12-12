@@ -5,7 +5,7 @@ import { useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { inboundAttachmentQuery, inboundRawQuery, useEvents, useInbound, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
@@ -191,6 +191,7 @@ export default function InboundMessage() {
   const raw = useInboundRaw(id, tab === "raw");
   const reprocess = useReprocessInbound();
   const [downloading, setDownloading] = useState(false);
+  const [downloadingFile, setDownloadingFile] = useState<string | null>(null);
   const [allFields, setAllFields] = useState(false);
 
   if (msg.isError) return <ErrorState error={msg.error} retry={() => void msg.refetch()} />;
@@ -212,6 +213,21 @@ export default function InboundMessage() {
       toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
     } finally {
       setDownloading(false);
+    }
+  };
+
+  const downloadFile = async (part: string, filename: string) => {
+    setDownloadingFile(part);
+    try {
+      const bytes = await qc.fetchQuery(inboundAttachmentQuery(project, id, part));
+      const url = URL.createObjectURL(new Blob([bytes]));
+      const a = Object.assign(document.createElement("a"), { href: url, download: filename });
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    } finally {
+      setDownloadingFile(null);
     }
   };
 
@@ -295,20 +311,24 @@ export default function InboundMessage() {
                 <p className="subtle py-6">This message has no attachments.</p>
               ) : (
                 <>
-                  <table className="table table-plain" aria-label="Attachments">
-                    <colgroup><col /><col style={{ width: 180 }} /><col style={{ width: 100 }} /></colgroup>
-                    <thead><tr><th>File</th><th>Type</th><th className="num">Size</th></tr></thead>
+                  <table className="table table-plain table-stack" aria-label="Attachments">
+                    <thead><tr><th>File</th><th>Type</th><th className="num">Size</th><th><span className="sr-only">Download</span></th></tr></thead>
                     <tbody>
                       {files.map((f) => (
                         <tr key={f.path}>
-                          <td>{f.filename}</td>
-                          <td className="mono subtle">{f.content_type}</td>
-                          <td className="num">{formatBytes(f.size_bytes)}</td>
+                          <td className="break-all">{f.filename}</td>
+                          <td className="mono subtle whitespace-nowrap" data-sm="hide">{f.content_type}</td>
+                          <td className="num whitespace-nowrap" data-sm="hide">{formatBytes(f.size_bytes)}</td>
+                          <td className="num whitespace-nowrap">
+                            <Button variant="ghost" size="sm" disabled={!m.raw_present || downloadingFile !== null} onClick={() => void downloadFile(f.path, f.filename ?? f.path)}>
+                              <Download />{downloadingFile === f.path ? "Saving" : "Download"}
+                            </Button>
+                          </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                  <p className="subtle mt-3 text-sm">Attachments are inside the stored message. Download the .eml to open them.</p>
+                  {!m.raw_present && <p className="subtle mt-3 text-sm">The stored message was removed by the retention sweeper, so its attachments can no longer be downloaded.</p>}
                 </>
               ))}
             {tab === "events" && (events.isError ? <ErrorState error={events.error} retry={() => void events.refetch()} /> : events.data ? <Timeline events={evs} /> : <Loading />)}

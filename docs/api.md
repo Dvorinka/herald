@@ -449,6 +449,17 @@ not change the message's own status.
 
 Returns the stored RFC822 verbatim (`message/rfc822`).
 
+### `GET /v1/inbound/:id/attachments/:part`
+
+Returns one attachment part of the stored message, transfer-decoded, with
+the part's content type and a `Content-Disposition` naming the file. The
+part is addressed by its MIME-tree path from the detail read's `parts`
+list (e.g. `2`, `1.2`), and only a part carrying a filename is
+downloadable: any other path is a `404`. Leaf `size_bytes` in the tree
+counts transfer-decoded bytes, so an attachment's listed size is the size
+of what this endpoint returns. A raw body the retention sweeper has
+removed answers `410 raw_expired`, as on the raw read.
+
 ### Body storage (operator setting, no API change)
 
 Raw inbound bodies and outbound attachment bytes live either in Postgres

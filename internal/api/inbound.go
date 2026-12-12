@@ -290,6 +290,33 @@ func (h *handlers) getInboundRaw(c *gin.Context) {
 	c.Data(http.StatusOK, "message/rfc822", raw)
 }
 
+// getInboundAttachment serves one attachment part of the stored message,
+// transfer-decoded. Only parts carrying a filename are downloadable.
+func (h *handlers) getInboundAttachment(c *gin.Context) {
+	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no inbound message with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrRawExpired) {
+		fail(c, http.StatusGone, "raw_expired", "The raw message was removed by the retention sweeper.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "get inbound attachment", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
+		return
+	}
+	part, ok := inbound.PartBody(raw, c.Param("part"))
+	if !ok {
+		fail(c, http.StatusNotFound, "not_found", "There is no attachment at that part path in this message.")
+		return
+	}
+	name := strings.NewReplacer("\r", "", "\n", "", `"`, "").Replace(*part.Filename)
+	c.Header("Content-Disposition", `attachment; filename="`+name+`"`)
+	c.Data(http.StatusOK, part.ContentType, part.Body)
+}
+
 // reprocessMessage reparses one stored message from its raw bytes and
 // returns its updated row plus the raw bytes (for DSN replay). Shared by
 // the single and bulk endpoints.
@@ -404,6 +431,7 @@ func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/inbound", need(apikey.Read), h.listInbound)
 	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
 	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)
+	v1.GET("/inbound/:id/attachments/:part", need(apikey.Read), h.getInboundAttachment)
 	v1.POST("/inbound/reprocess", need(apikey.Admin), h.bulkReprocessInbound)
 	v1.POST("/inbound/:id/reprocess", need(apikey.Admin), h.reprocessInbound)
 }

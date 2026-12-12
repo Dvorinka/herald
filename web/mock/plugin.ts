@@ -1091,6 +1091,14 @@ const routes: Route[] = [
     if (m.raw_present === false) throw new HttpError(410, "raw_expired", "The raw message was removed by the retention sweeper.");
     return [200, s.raw.get(id) ?? "", "message/rfc822"];
   }],
+  ["GET", /^\/v1\/inbound\/([\w-]+)\/attachments\/([\d.]+)$/, ([, id = "", part = ""], req) => {
+    const s = storeFor(req);
+    const m = find(s.inbound, id, "inbound message");
+    if (m.raw_present === false) throw new HttpError(410, "raw_expired", "The raw message was removed by the retention sweeper.");
+    const p = m.parts.find((x) => x.path === part && x.filename);
+    if (!p?.filename) throw new HttpError(404, "not_found", "There is no attachment at that part path in this message.");
+    return [200, `%PDF-mock-attachment-${p.filename}\n`, p.content_type];
+  }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
     const body = await readJson(req);
