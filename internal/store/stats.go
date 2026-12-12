@@ -48,14 +48,6 @@ type StatsFilter struct {
 	GroupBy  string
 }
 
-// StatsFilter narrows the aggregation. Domain is the exact sender domain
-// (already lowercased by the handler); TagKey/TagValue is one exact tag pair.
-type StatsFilter struct {
-	Domain   string
-	TagKey   string
-	TagValue string
-}
-
 func statsWindow(name string, now time.Time) (start, end time.Time, bucketSeconds int64, bucketCount int, ok bool) {
 	now = now.UTC()
 	switch name {
