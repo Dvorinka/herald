@@ -1097,6 +1097,83 @@ test("an open inbound detail gains reprocess events live", async ({ page }) => {
   }, P.split("/")[2] ?? "");
   await expect(timeline).toContainText("Reprocessed:", { timeout: 15_000 });
 });
+test("emails keyboard: J/K/Enter, [/] on detail, Esc back to the selected row", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  const table = page.getByTestId("emails-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("k");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/emails\/em_/);
+  const firstUrl = page.url();
+  await page.keyboard.press("]");
+  await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).toHaveURL(/\/emails\/em_/);
+  await page.keyboard.press("[");
+  await expect(page).toHaveURL(firstUrl);
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/emails\?sel=em_/);
+  await expect(page.locator('[data-testid="email-row"][aria-selected="true"]')).toBeVisible();
+});
+
+test("inbound keyboard: J/Enter, C then I copies the id, ? opens the shortcuts sheet", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(`${P}/inbound`);
+  const table = page.getByTestId("inbound-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/inbound\/in_/);
+  const id = page.url().split("/").at(-1);
+  await page.keyboard.press("c");
+  await page.keyboard.press("i");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(id);
+  await page.keyboard.press("?");
+  const sheet = page.getByTestId("shortcuts-sheet");
+  await expect(sheet).toBeVisible();
+  await expect(sheet).toContainText("Copy the id of the current item");
+  await page.keyboard.press("Escape");
+  await expect(sheet).toBeHidden();
+});
+
+test("R inserts held inbound arrivals", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await expect(page.getByTestId("inbound-live")).toHaveText("Live");
+  const table = page.getByTestId("inbound-table");
+  await expect(table).toBeVisible();
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/inbound", {
+      method: "POST",
+      headers: { "Content-Type": "message/rfc822", "Herald-Project": project, "X-Herald-Rcpt-To": "billing@in.acme.test" },
+      body: "From: Pat <pat@example.net>\r\nTo: billing@in.acme.test\r\nSubject: keyboard arrivals probe\r\n\r\nhello\r\n",
+    });
+    if (!res.ok) throw new Error(`inbound push: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  const bar = page.getByTestId("show-new-inbound");
+  await expect(bar).toContainText(/new messages?/, { timeout: 15_000 });
+  await expect(table).not.toContainText("keyboard arrivals probe");
+  await page.keyboard.press("r");
+  await expect(table).toContainText("keyboard arrivals probe");
+  await expect(bar).toBeHidden();
+});
+
+test("event log keyboard: J selects a row, Enter inspects it", async ({ page }) => {
+  await page.goto(`${P}/events`);
+  const table = page.getByTestId("event-table");
+  await expect(table).toBeVisible();
+  const rows = table.locator("tbody tr");
+  await page.keyboard.press("j");
+  await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("event-json")).toBeVisible();
+});
 test("settings: members can be re-roled, invited once, and revoked", async ({ page }) => {
   await page.goto(`${P}/settings?tab=members`);
   const table = page.getByTestId("members-table");
@@ -1138,4 +1215,5 @@ test("settings: a developer sees members but not the invite form", async ({ page
   await expect(page.getByTestId("invites-admin-only")).toBeVisible();
   await expect(page.getByTestId("invite-form")).toHaveCount(0);
 });
+
 
