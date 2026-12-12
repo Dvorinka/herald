@@ -1169,6 +1169,7 @@ test("segments: builder previews a live count, saving shows members", async ({ p
 
 test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
   test.setTimeout(180_000);
+  test.setTimeout(180_000);
   const name = `Flow broadcast ${Date.now().toString(36)}`;
   await page.goto(`${P}/broadcasts/new`);
   await page.getByTestId("broadcast-name").fill(name);
