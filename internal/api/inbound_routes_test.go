@@ -59,6 +59,14 @@ func TestInboundRouteCRUDAndValidation(t *testing.T) {
 
 	bad := []map[string]any{
 		{"name": "x", "action": "forward"},
+		{"name": "x", "action": "forward", "action_config": map[string]any{"forward_to": "not-an-address"}},
+		{"name": "x", "action": "forward", "action_config": map[string]any{"forward_to": "Bob <bob@example.com>"}},
+		{"name": "x", "action": "forward", "action_config": map[string]any{"endpoint_id": ep.ID}},
+		{"name": "x", "action": "forward", "action_config": map[string]any{"forward_to": "dest@example.com", "endpoint_id": ep.ID}},
+		{"name": "x", "action": "forward", "action_config": map[string]any{"forward_to": "dest@example.com", "bogus": "x"}},
+		{"name": "x", "action": "store", "action_config": map[string]any{"forward_to": "dest@example.com"}},
+		{"name": "x", "action": "drop", "action_config": map[string]any{"forward_to": "dest@example.com"}},
+		{"name": "x", "action": "webhook", "action_config": map[string]any{"endpoint_id": ep.ID, "forward_to": "dest@example.com"}},
 		{"name": "x", "action": "store", "conditions": map[string]any{"bogus": "y"}},
 		{"name": "x", "action": "store", "conditions": map[string]any{"recipient": "not-an-address"}},
 		{"name": "x", "action": "store", "conditions": map[string]any{"sender_domain": "bad domain!"}},
@@ -119,6 +127,24 @@ func TestInboundRouteCRUDAndValidation(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &patched) != nil ||
 		patched.Action != "store" || patched.Enabled || patched.Pos != 1 {
 		t.Fatalf("patch route: %d %s", rec.Code, rec.Body)
+	}
+	// Switching to forward needs a forward_to (its config was cleared
+	// above); a mixed-case mailbox normalizes to lowercase.
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-routes/"+second.ID, key, map[string]any{"action": "forward"}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch to forward without forward_to: %d %s, want 400", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-routes/"+second.ID, key,
+		map[string]any{"action": "forward", "action_config": map[string]any{"forward_to": "Dest@Example.COM"}}, nil)
+	var fwd struct {
+		Action       string `json:"action"`
+		ActionConfig struct {
+			ForwardTo string `json:"forward_to"`
+		} `json:"action_config"`
+	}
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &fwd) != nil ||
+		fwd.Action != "forward" || fwd.ActionConfig.ForwardTo != "dest@example.com" {
+		t.Fatalf("patch route to forward: %d %s", rec.Code, rec.Body)
 	}
 	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-routes/"+second.ID, key, map[string]any{}, nil)
 	if rec.Code != http.StatusBadRequest {

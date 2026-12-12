@@ -180,13 +180,15 @@ func inboundBlobKey(projectID, inboundID string) string {
 }
 
 // routeFanout narrows an event's webhook fan-out for a matched rule:
-// store/drop suppress it, webhook restricts it to the rule's endpoint.
+// store/drop/forward suppress it, webhook restricts it to the rule's
+// endpoint. Forward suppresses like store: the message is stored and
+// re-sent as outbound mail instead of being webhooked.
 func routeFanout(route *InboundRoute) (onlyEndpoint string, suppress bool) {
 	if route == nil {
 		return "", false
 	}
 	switch route.Action {
-	case "store", "drop":
+	case "store", "drop", "forward":
 		return "", true
 	case "webhook":
 		return route.ActionConfig.EndpointID, false

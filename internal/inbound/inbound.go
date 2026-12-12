@@ -7,8 +7,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"mime"
+	"mime/quotedprintable"
 	"net/mail"
 	"strings"
 	"time"
@@ -219,7 +224,113 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		m.RouteRuleID = &route.ID
 	}
 	applyParsed()
+	// A forward match queues its outbound copy here, after the parse
+	// commit and only on the non-duplicate path above: a byte-identical
+	// retry or a shifted duplicate returns earlier and never forwards
+	// twice. Best-effort by contract — the raw message is already
+	// stored and acknowledged on success, so a queue failure logs and
+	// records inbound.route_failed instead of failing ingest.
+	if route != nil && route.Action == "forward" {
+		queueForward(ctx, st, projectID, m, route, parsed, raw)
+	}
 	return m, false, nil
+}
+
+// queueForward queues the stored raw message as an ordinary outbound
+// email to the rule's forward_to. The copy keeps the original bytes
+// (original DKIM signature intact) plus one prepended trace header;
+// the envelope recipient is forward_to and the envelope sender is
+// rewritten by the outbox worker like every single-recipient send
+// (see internal/outbox). It never returns an error to ingest: the
+// caller has already committed the raw message.
+func queueForward(ctx context.Context, st *store.Store, projectID string, m store.InboundMessage, route *store.InboundRoute, parsed store.InboundParsed, raw []byte) {
+	fail := func(err error) {
+		slog.Default().ErrorContext(ctx, "queue forwarded copy", "inbound_id", m.ID, "route_rule_id", route.ID, "error", err)
+		if rerr := st.RecordRouteFailed(ctx, projectID, m.ID, route.ID, err.Error()); rerr != nil {
+			slog.Default().ErrorContext(ctx, "record route failure", "inbound_id", m.ID, "error", rerr)
+		}
+	}
+	if parsed.From == nil || strings.TrimSpace(*parsed.From) == "" {
+		fail(fmt.Errorf("message has no From header to forward"))
+		return
+	}
+	forwardTo := route.ActionConfig.ForwardTo
+	subject := ""
+	if parsed.Subject != nil {
+		subject = *parsed.Subject
+	}
+	// Mirror the API send path: a suppressed target drops at queue
+	// time (the row lands suppressed with the reason on its events);
+	// the worker re-checks before every handoff regardless.
+	hits, err := st.SuppressedAddresses(ctx, projectID, []string{forwardTo})
+	if err != nil {
+		fail(fmt.Errorf("check forward suppression: %w", err))
+		return
+	}
+	to := []string{forwardTo}
+	if len(hits) > 0 {
+		to = []string{}
+	}
+	var textPtr, replyTo *string
+	if text := plainTextBody(raw); text != "" {
+		textPtr = &text
+	}
+	for _, h := range parsed.Headers {
+		if strings.EqualFold(h["name"], "Reply-To") && strings.TrimSpace(h["value"]) != "" {
+			v := strings.TrimSpace(h["value"])
+			replyTo = &v
+			break
+		}
+	}
+	forwarded := append([]byte("X-Herald-Forwarded-From: "+m.ID+"\r\n"), raw...)
+	e, _, err := st.CreateEmail(ctx, store.CreateEmailInput{
+		ProjectID: projectID, Sender: *parsed.From, Subject: subject, Text: textPtr,
+		ReplyTo: replyTo, Headers: map[string]string{"X-Herald-Forwarded-From": m.ID},
+		To: to, Dropped: hits, RawMIME: forwarded,
+	})
+	if err != nil {
+		fail(fmt.Errorf("queue forwarded copy: %w", err))
+		return
+	}
+	if err := st.RecordRouteForwarded(ctx, projectID, m.ID, route.ID, forwardTo, e.ID); err != nil {
+		slog.Default().ErrorContext(ctx, "record route forward", "inbound_id", m.ID, "email_id", e.ID, "error", err)
+	}
+}
+
+// plainTextBody extracts a single-part text/plain body for the
+// forwarded row's preview fields. Anything else (multipart, HTML-only)
+// leaves the preview empty; the raw bytes still forward untouched.
+func plainTextBody(raw []byte) string {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return ""
+	}
+	if ct := msg.Header.Get("Content-Type"); ct != "" {
+		mt, _, err := mime.ParseMediaType(ct)
+		if err != nil || mt != "text/plain" {
+			return ""
+		}
+	}
+	body, err := io.ReadAll(msg.Body)
+	if err != nil {
+		return ""
+	}
+	switch strings.ToLower(strings.TrimSpace(msg.Header.Get("Content-Transfer-Encoding"))) {
+	case "base64":
+		decoded := make([]byte, base64.StdEncoding.DecodedLen(len(body)))
+		n, err := base64.StdEncoding.Decode(decoded, body)
+		if err != nil {
+			return ""
+		}
+		body = decoded[:n]
+	case "quoted-printable":
+		decoded, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
+		if err != nil {
+			return ""
+		}
+		body = decoded
+	}
+	return string(body)
 }
 
 func routedStatus(parsed store.InboundParsed, route *store.InboundRoute) string {

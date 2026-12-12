@@ -96,8 +96,8 @@ func (s *Store) SweepRetentionOnce(ctx context.Context) (SweepResult, error) {
 		_ = s.blobs.Delete(context.WithoutCancel(ctx), key)
 	}
 	tag, err = s.db.Exec(ctx, `
-		UPDATE emails e SET html = NULL, text = NULL, updated_at = now() FROM projects p
-		WHERE p.id = e.project_id AND (e.html IS NOT NULL OR e.text IS NOT NULL)
+		UPDATE emails e SET html = NULL, text = NULL, raw_mime = NULL, updated_at = now() FROM projects p
+		WHERE p.id = e.project_id AND (e.html IS NOT NULL OR e.text IS NOT NULL OR e.raw_mime IS NOT NULL)
 		  AND e.status NOT IN ('scheduled', 'queued', 'sending')
 		  AND e.created_at < now() - make_interval(days => p.retention_outbound_days)`)
 	if err != nil {

@@ -652,6 +652,17 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
     m.route_rule_id = matched.id;
     m.route = matched.id;
     if (matched.action === "drop") m.status = "dropped";
+    // Forward mirror: a matching forward rule queues an outbound copy
+    // to forward_to through the same addEmail path as a real send.
+    if (matched.action === "forward" && matched.action_config.forward_to) {
+      addEmail(store, {
+        from: m.from,
+        to: [matched.action_config.forward_to],
+        subject: m.subject,
+        text: m.text,
+        headers: { "X-Herald-Forwarded-From": id },
+      });
+    }
   }
   store.inbound.push(m);
   store.raw.set(id, raw);

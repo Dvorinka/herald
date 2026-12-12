@@ -30,10 +30,12 @@ type InboundRouteConditions struct {
 	Header          *InboundRouteHeaderCondition `json:"header,omitempty"`
 }
 
-// InboundRouteActionConfig carries the action's configuration. Only the
-// webhook action uses it (endpoint_id); store/drop carry none.
+// InboundRouteActionConfig carries the action's configuration. Each
+// action uses at most one field: webhook uses endpoint_id, forward
+// uses forward_to; store/drop carry none.
 type InboundRouteActionConfig struct {
 	EndpointID string `json:"endpoint_id,omitempty"`
+	ForwardTo  string `json:"forward_to,omitempty"`
 }
 
 // InboundRoute is one ordered routing rule: the first enabled matching
@@ -45,7 +47,7 @@ type InboundRoute struct {
 	Enabled      bool
 	Name         string
 	Conditions   InboundRouteConditions
-	Action       string // webhook | store | drop
+	Action       string // webhook | store | drop | forward
 	ActionConfig InboundRouteActionConfig
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
@@ -279,6 +281,45 @@ func (s *Store) MatchInboundRoute(ctx context.Context, projectID string, envelop
 		}
 	}
 	return nil, nil
+}
+
+// recordInboundRouteEvent writes one routing fact on the inbound
+// message's timeline. Fan-out is always suppressed: a forward is
+// handled by re-sending, not by webhooking (see routeFanout).
+func (s *Store) recordInboundRouteEvent(ctx context.Context, projectID, inboundID, typ string, data map[string]any) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := insertEventRoutedTx(ctx, tx, projectID, typ, "inbound", inboundID, data, EventActor{}, "", true); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+// RecordRouteForwarded records that a forward rule queued its outbound
+// copy (emailID) for the inbound message.
+func (s *Store) RecordRouteForwarded(ctx context.Context, projectID, inboundID, routeID, forwardTo, emailID string) error {
+	return s.recordInboundRouteEvent(ctx, projectID, inboundID, "inbound.routed", map[string]any{
+		"detail":        "Forward rule queued an outbound copy to " + forwardTo,
+		"route_rule_id": routeID,
+		"action":        "forward",
+		"forward_to":    forwardTo,
+		"email_id":      emailID,
+	})
+}
+
+// RecordRouteFailed records that a matched forward rule could not queue
+// its outbound copy. Ingest still succeeded; the failure is visible
+// here (and in the transport log) instead of failing the push.
+func (s *Store) RecordRouteFailed(ctx context.Context, projectID, inboundID, routeID, failure string) error {
+	return s.recordInboundRouteEvent(ctx, projectID, inboundID, "inbound.route_failed", map[string]any{
+		"detail":        "Forward rule could not queue its outbound copy",
+		"route_rule_id": routeID,
+		"action":        "forward",
+		"response":      failure,
+	})
 }
 
 // matchInboundRouteTx is MatchInboundRoute inside a transaction, for the

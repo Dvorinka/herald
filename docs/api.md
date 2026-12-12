@@ -841,14 +841,33 @@ project; the message is still stored, `inbound.received` is still emitted,
 and the detail read carries `route_rule_id`); `store` stores the message,
 emits `inbound.received` and queues no webhook delivery; `drop` stores
 the raw message with status `dropped` and emits no `inbound.received`
-event or webhook (the raw bytes stay until the retention sweep). With no
-matching rule the default fan-out applies. Forwarding is a later slice.
+event or webhook (the raw bytes stay until the retention sweep);
+`forward` stores the message like `store` (no inbound webhook fan-out)
+and re-sends the stored raw message as a normal outbound email to the
+single mailbox in `action_config.forward_to`. The forwarded copy keeps
+the original headers and body byte for byte (so the original DKIM
+signature still verifies) plus an `X-Herald-Forwarded-From` header naming
+the inbound message; its envelope recipient is `forward_to` and its
+envelope sender is rewritten to herald's recipient-bound return path on
+the configured bounce domain when one is set, falling back to the
+original sender otherwise. It goes through the ordinary outbox
+(suppression check, provider handoff, events), is visible in the
+outbound log, and never re-enters inbound routing from herald itself —
+though a target that relays back to herald's MX can still loop through
+the outside world. A successful queue records `inbound.routed` on the
+inbound message naming the outbound email id; a queue failure records
+`inbound.route_failed` and logs, without failing ingest (the raw
+message is already stored). Duplicate copies never forward twice, and
+reprocessing does not re-forward. With no matching rule the default
+fan-out applies.
 
 - `GET /v1/inbound-routes` — every rule in evaluation order (`position`,
   then `created_at`, then `id`); needs `admin`
 - `POST /v1/inbound-routes` — `{ "name", "position"?, "enabled"?, "conditions"?, "action", "action_config"? }`;
   `position` defaults to one past the project maximum, `enabled` to
-  `true`; `webhook` requires `action_config.endpoint_id` in this project
+  `true`; `webhook` requires `action_config.endpoint_id` in this project,
+  `forward` requires a valid single-mailbox `action_config.forward_to`;
+  config fields belonging to another action are rejected
 - `GET /v1/inbound-routes/:id`
 - `PATCH /v1/inbound-routes/:id` — partial update; the merged rule is
   re-validated
