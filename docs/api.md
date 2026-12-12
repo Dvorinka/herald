@@ -75,6 +75,8 @@ no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
 ordinary `401 unauthorized`, so the first-run UI knows to offer account
 creation instead of login.
 
+`GET /v1/me` carries the stored `created_at` on the user and on each project, plus each membership's stored `joined_at` (`project_memberships.created_at`).
+
 Successful bootstrap and login responses return the `GET /v1/me` shape and set
 two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
 (`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
@@ -432,6 +434,8 @@ is stored normally.
 
 ### `GET /v1/inbound/:id`
 
+Inbound list (`GET /v1/inbound`) and detail (`GET /v1/inbound/:id`) carry the stored `source` transport (`push` for `POST /v1/inbound`).
+
 Detail: the summary fields plus `message_id`, `in_reply_to`, `processed_at`
 (when the parser finished structuring the message; null until processed,
 and duplicates are never processed), `duplicate_of`
@@ -497,6 +501,12 @@ move over with `herald storage-migrate` (add `dry-run` to only count); each
 row is verified, copied, then pointed at its object, so the tool is safe to
 rerun and both storage modes can read a half-migrated database. A process
 without object storage configured answers `503` for object-backed bodies.
+Best-effort object deletes (create rollback, sandbox clear, retention
+sweep) can fail silently and leave an object no row references;
+`herald storage-gc` lists the bucket, reads the referenced keys from
+Postgres, and deletes unreferenced objects older than `--grace` (default
+`24h`, covering a create that stored its object before committing its row).
+Add `dry-run` to only count candidates; the tool is safe to rerun.
 
 To go back, `herald storage-migrate reverse` (again `dry-run` only counts)
 fetches each object, verifies it the same way, writes the bytes back to the
@@ -509,13 +519,14 @@ until it reports none left, then `herald migrate down` works as before.
 Both directions are rerun-safe and leave a half-migrated database readable
 by either storage mode.
 
-### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&to=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&domain=&to=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 Filters combine with AND: `status` — exact lifecycle status; `from` — exact
 sender mailbox from the parsed From header, case-insensitive (a display name
-is ignored); `to` — exact recipient mailbox, case-insensitive, matching the
+is ignored); `domain` — exact sender domain (the part after `@` in the
+sender mailbox), case-insensitive; `to` — exact recipient mailbox, case-insensitive, matching the
 parsed To header or an envelope recipient. Malformed filters return `400`
 with code `invalid_filter`. `q` is a simple substring match over sender, any
 To or Cc address, envelope recipient, subject, herald id or the RFC 5322
@@ -594,6 +605,12 @@ event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+
+### `GET /v1/events/{id}`
+
+One event by id (`read` scope, v0.2), same row shape as the list - for deep
+links to an event older than the loaded list page. Unknown or foreign-project
+ids are a 404 `not_found`.
 Webhook payloads carry the same four actor fields in `data`; there the names
 resolve when the delivery is queued, inside the event transaction, so a
 later key or user rename does not rewrite a queued body.
@@ -713,20 +730,29 @@ in the totals but in no group. Any other `group_by` value is
 
 ## Suppressions
 
-- `GET /v1/suppressions?type=bounce|complaint|manual` — JSON list, newest
-  first. `&format=csv` returns the same entries (the `type` filter still
-  applies) as a `text/csv` download (`suppressions.csv`) with columns
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=<substring>` — `q` matches the
+  suppressed address, domain or reason, case-insensitively, and combines with
+  `type`; over 200 characters is `400 invalid_filter`. Newest first, paginated
+  like the other lists (`limit`/`cursor`, `next_cursor` in the response,
+  unknown or foreign cursor is a 400 `invalid_cursor`); the JSON response also
+  carries `type_counts` — per-type totals for the project matching `q`,
+  ignoring the `type` filter and pagination, so facet chips stay complete
+  while paging. `&format=csv` returns
+  the full filtered list (`type` and `q` still apply; `limit`/`cursor` are
+  ignored) as a `text/csv` download (`suppressions.csv`) with columns
   `address,domain,type,reason,notes,created_at`; fields containing commas,
   quotes or newlines are quoted, and a missing notes value is an empty
   field. Any other `format` value is `400 invalid_request`. The CSV needs
   the same `read` scope as the JSON list — it is the same data.
-- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason, case-insensitively, and combines with `type`; over 200 characters is `400 invalid_filter`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
   up to 1000 entries; returns `{ "created", "existing", "invalid": [{ "index", "code", "message" }] }`.
   Entries already suppressed are counted as `existing` and left unchanged, invalid entries are
   reported by index, and valid new entries are committed regardless, so an import can be retried safely
+- `GET /v1/suppressions/:id` — one suppression by id (`read` scope, v0.2), same
+  row shape as the list, for deep links to a suppression older than the loaded
+  list page; unknown or foreign-project ids are a 404 `not_found`
 - `DELETE /v1/suppressions/:id`
 
 Entries are project-scoped. Addresses are normalized to their lowercase mailbox.
@@ -1162,8 +1188,9 @@ mail.
   fields inherit the current version, an empty `html`/`text` clears that
   part. Every update appends a new version; earlier versions are never
   rewritten. Requires `admin`.
-- `GET /v1/templates/:id/versions` — every version, newest first, with
-  content.
+- `GET /v1/templates/:id/versions` — versions newest first, with content,
+  cursor-paginated (`limit`/`cursor`, cursor = last version number seen,
+  `next_cursor` in the response; unknown cursor → `400 invalid_cursor`).
 - `DELETE /v1/templates/:id` — deletes the template and its versions.
   Already-sent emails keep their rendered content and `template_id` /
   `template_version` snapshot. Requires `admin`.

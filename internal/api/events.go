@@ -92,6 +92,19 @@ func (h *handlers) listEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
 }
 
+func (h *handlers) getEvent(c *gin.Context) {
+	e, err := h.store.GetEvent(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no event with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the event. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, eventJSON(e))
+}
+
 // streamEvents tails the project event log over Server-Sent Events. Each
 // frame is `id:` + the event type as the SSE event name + one `data:` line
 // holding the same JSON row listEvents returns, so a client filters frames

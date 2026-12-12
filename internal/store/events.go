@@ -206,16 +206,17 @@ func scanEvent(row pgx.Row) (Event, error) {
 	return e, nil
 }
 
-// GetEvent returns one event by id within the project, for deep links
-// past the newest page of the log.
+// GetEvent reads one event by id within a project.
 func (s *Store) GetEvent(ctx context.Context, projectID, eventID string) (Event, error) {
-	e, err := scanEvent(s.db.QueryRow(ctx, `SELECT id, type, subject_type, subject_id, data, created_at
-		FROM events WHERE project_id = $1 AND id = $2`, projectID, eventID))
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Event{}, ErrNotFound
-	}
+	row := s.db.QueryRow(ctx, `
+		SELECT `+eventColumns+`
+		`+eventJoins+` WHERE e.project_id = $1 AND e.id = $2`, projectID, eventID)
+	e, err := scanEvent(row)
 	if err != nil {
-		return Event{}, fmt.Errorf("read event: %w", err)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Event{}, ErrNotFound
+		}
+		return Event{}, fmt.Errorf("get event: %w", err)
 	}
 	return e, nil
 }

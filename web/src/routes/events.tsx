@@ -90,7 +90,7 @@ export default function EventLog() {
   }
   const [live, setLive] = useState(false);
   const [selected, setSelected] = useState<EventRow | null>(null);
-  const [sel, setSel] = useState(0);
+  const [rowSel, setRowSel] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const { query: q, streamState } = useEventLog(type, subject, live);
   const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
@@ -99,20 +99,20 @@ export default function EventLog() {
   const [filterSeen, setFilterSeen] = useState(filterKey);
   if (filterSeen !== filterKey) {
     setFilterSeen(filterKey);
-    setSel(0);
+    setRowSel(0);
   }
 
   useListKeys({
-    sel,
+    sel: rowSel,
     count: events.length,
-    onSel: setSel,
+    onSel: setRowSel,
     onOpen: () => {
-      const row = events[sel];
+      const row = events[rowSel];
       if (row) setSelected(row);
     },
     onRefresh: () => void q.refetch(),
     searchRef: search,
-    copyId: events[sel]?.id,
+    copyId: events[rowSel]?.id,
   });
 
   const setFilter = (k: string, v: string) => {
