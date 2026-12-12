@@ -1,15 +1,156 @@
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useProject } from "@/lib/project";
 
-import { ApiError, api, scoped, unwrap, type Schemas } from "./client";
+import { api, ApiError, csrfToken, scoped, unwrap, type Schemas } from "./client";
 
-// Lists refresh on their own; there is no SSE stream yet (ui.md section 7).
-// ponytail: polling at 15 s, upgrade to GET /v1/events/stream when it exists.
+
+// Lists poll at 15 s as a fallback; the Emails and Inbound lists also tail
+// GET /v1/events/stream (see useLiveArrivals) so new rows surface at once,
+// held behind the arrivals bar instead of moving the list.
+// The Event log screen tails the same stream instead of polling (see useEventLog).
 const LIVE = 15_000;
 
 export function useMe() {
-  return useQuery({ queryKey: ["me"], queryFn: () => unwrap(api.GET("/v1/me")), staleTime: 60_000 });
+  // No retries: a 401 here gates the whole app to login/bootstrap, and the
+  // router must learn that now, not after the retry backoff.
+  return useQuery({ queryKey: ["me"], queryFn: () => unwrap(api.GET("/v1/me")), staleTime: 60_000, retry: false });
+}
+
+export function useLogin() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["LoginRequest"]) => unwrap(api.POST("/v1/auth/login", { body })),
+    onSuccess: (data) => qc.setQueryData(["me"], data),
+  });
+}
+
+export function useBootstrap() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ name, email, password, adminKey }: { name: string; email: string; password: string; adminKey?: string }) =>
+      unwrap(
+        api.POST("/v1/auth/bootstrap", {
+          body: { name, email, password },
+          // The contract carries the upgrade-guard admin key as a Bearer header.
+          ...(adminKey ? { headers: { Authorization: `Bearer ${adminKey}` } } : {}),
+        }),
+      ),
+    onSuccess: (data) => qc.setQueryData(["me"], data),
+  });
+}
+
+export function useLogout() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const { error, response } = await api.POST("/v1/auth/logout", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Sign out failed. Try again.");
+      }
+      qc.removeQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+export function useTotpEnroll() {
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/me/totp", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } } })),
+  });
+}
+
+export function useTotpConfirm() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (code: string) =>
+      unwrap(api.POST("/v1/me/totp/confirm", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } }, body: { code } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
+
+export function useTotpRecoveryCodes() {
+  return useMutation({
+    mutationFn: (code: string) =>
+      unwrap(api.POST("/v1/me/totp/recovery-codes", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } }, body: { code } })),
+  });
+}
+
+export function useTotpDisable() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (code: string) => {
+      const { error, response } = await api.DELETE("/v1/me/totp", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+        body: { code },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not turn off authenticator sign-in.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+}
+
+export function useMySessions() {
+  return useQuery({
+    queryKey: ["me-sessions"],
+    queryFn: () => unwrap(api.GET("/v1/me/sessions")),
+    staleTime: 60_000,
+    retry: false,
+  });
+}
+
+export function useRevokeSession() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (sessionId: string) => {
+      const { error, response } = await api.DELETE("/v1/me/sessions/{sessionId}", {
+        params: { path: { sessionId }, header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not revoke that session.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me-sessions"] });
+    },
+  });
+}
+
+export function useRevokeOtherSessions() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/me/sessions/revoke-others", { params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me-sessions"] }),
+  });
+}
+
+export function useChangePassword() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (body: Schemas["PasswordChangeRequest"]) => {
+      const { error, response } = await api.PUT("/v1/me/password", {
+        params: { header: { "X-Herald-CSRF": csrfToken() ?? "" } },
+        body,
+      });
+      if (!response.ok) {
+        const e = isAuthError(error);
+        throw new ApiError(response.status, e?.code ?? `http_${response.status}`, e?.message ?? "Could not change your password.");
+      }
+      await qc.invalidateQueries({ queryKey: ["me-sessions"] });
+    },
+  });
+}
+
+function isAuthError(v: unknown): { code: string; message: string } | undefined {
+  if (typeof v !== "object" || v === null || !("error" in v)) return undefined;
+  const e = v.error;
+  if (typeof e !== "object" || e === null || !("code" in e) || !("message" in e)) return undefined;
+  return typeof e.code === "string" && typeof e.message === "string" ? { code: e.code, message: e.message } : undefined;
 }
 
 export function useHealth() {
@@ -30,7 +171,13 @@ export function useStats(range: Schemas["StatsRange"]) {
   });
 }
 
-export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined }) {
+export function useEmails(filter: {
+  status?: Schemas["EmailStatus"] | undefined;
+  q?: string | undefined;
+  from?: string | undefined;
+  domain?: string | undefined;
+  mode?: Schemas["Mode"] | undefined;
+}) {
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "emails", filter],
@@ -39,7 +186,15 @@ export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined;
         api.GET("/v1/emails", {
           params: {
             header: scoped(p),
-            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined },
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              status: filter.status,
+              q: filter.q || undefined,
+              from: filter.from || undefined,
+              domain: filter.domain || undefined,
+              mode: filter.mode,
+            },
           },
         }),
       ),
@@ -68,7 +223,7 @@ export function useEmail(id: string, follow = false) {
     queryKey: [p, "email", id],
     enabled: id !== "",
     queryFn: () => unwrap(api.GET("/v1/emails/{id}", { params: { header: scoped(p), path: { id } } })),
-    refetchInterval: (q) => (follow && !["delivered", "bounced", "complained", "failed", "suppressed", "canceled"].includes(q.state.data?.status ?? "") ? 1500 : false),
+    refetchInterval: (q) => (follow && !["delivered", "bounced", "complained", "failed", "suppressed", "canceled", "test"].includes(q.state.data?.status ?? "") ? 1500 : false),
   });
 }
 
@@ -76,8 +231,25 @@ export function useEvents(subjectId: string) {
   const p = useProject();
   return useQuery({
     queryKey: [p, "events", subjectId],
+    enabled: subjectId !== "",
     queryFn: () =>
       unwrap(api.GET("/v1/events", { params: { header: scoped(p), query: { subject_id: subjectId, limit: 100 } } })),
+  });
+}
+
+/** The webhook deliveries one event caused, across endpoints (event inspector). */
+export function useEventDeliveries(eventId: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "event-deliveries", eventId],
+    enabled: eventId !== "",
+    queryFn: () =>
+      unwrap(
+        api.GET("/v1/events/{id}/deliveries", {
+          params: { header: scoped(p), path: { id: eventId }, query: { limit: 200 } },
+        }),
+      ),
+    refetchInterval: LIVE,
   });
 }
 
@@ -110,13 +282,42 @@ export function useCancelEmail() {
   });
 }
 
-export function useInboundList(status?: Schemas["InboundStatus"]) {
+/** Clear the sandbox: hard-delete this project's test-mode emails. */
+export function useClearSandbox() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () => unwrap(api.POST("/v1/emails/clear-sandbox", { params: { header: scoped(p) } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
+  });
+}
+
+export function useInboundList(
+  filter: {
+    status?: Schemas["InboundStatus"] | undefined;
+    q?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  } = {},
+) {
   const p = useProject();
   return useInfiniteQuery({
-    queryKey: [p, "inbound", status ?? "all"],
+    queryKey: [p, "inbound", filter],
     queryFn: ({ pageParam }) =>
       unwrap(
-        api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 50, cursor: pageParam, status } } }),
+        api.GET("/v1/inbound", {
+          params: {
+            header: scoped(p),
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              status: filter.status,
+              q: filter.q || undefined,
+              from: filter.from || undefined,
+              to: filter.to || undefined,
+            },
+          },
+        }),
       ),
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
     initialPageParam: undefined as string | undefined,
@@ -188,6 +389,51 @@ export function useReprocessInbound() {
   });
 }
 
+export function useBulkReprocessInbound() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (status: Schemas["InboundStatus"]) =>
+      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status } })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "inbound"] }),
+  });
+}
+
+
+/** Palette live search: five newest matches for a free-text term, one page each. */
+export function useEmailMatches(q: string, mode?: Schemas["Mode"]) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "emails", "matches", q, mode],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/emails", { params: { header: scoped(p), query: { limit: 5, q, mode } } })),
+  });
+}
+
+export function useInboundMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound", "matches", q],
+    enabled: q.length >= 2,
+    queryFn: () => unwrap(api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 5, q } } })),
+  });
+}
+
+export function useSuppressionMatches(q: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "suppressions", "matches", q],
+    enabled: q.length >= 2,
+    // SAFETY: this call never sends format=csv, so the wire response is
+    // always the JSON list shape; the generated union includes the CSV
+    // string variant only because the endpoint can return it.
+    queryFn: () =>
+      unwrap(api.GET("/v1/suppressions", { params: { header: scoped(p), query: { q } } })) as Promise<{
+        data: Schemas["Suppression"][];
+      }>,
+  });
+}
+
 /** Admin scope only; callers must handle the 403 (the setup checklist does). */
 export function useApiKeys() {
   const p = useProject();
@@ -226,6 +472,19 @@ export function useCreateDomain() {
   });
 }
 
+export function useUpdateDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; body: Schemas["UpdateDomainRequest"] }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id: args.id } }, body: args.body })),
+    onSuccess: (_data, args) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", args.id] });
+    },
+  });
+}
+
 export function useVerifyDomain() {
   const p = useProject();
   const qc = useQueryClient();
@@ -236,6 +495,215 @@ export function useVerifyDomain() {
       qc.setQueryData([p, "domain-records", id], data);
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
     },
+  });
+}
+
+export function useProviders() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "providers"],
+    queryFn: () => unwrap(api.GET("/v1/providers", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateProviderRequest"]) =>
+      unwrap(api.POST("/v1/providers", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useUpdateProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateProviderRequest"] }) =>
+      unwrap(api.PATCH("/v1/providers/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useDeleteProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/providers/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "providers"] }),
+  });
+}
+
+export function useInboundSources() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "inbound-sources"],
+    queryFn: () => unwrap(api.GET("/v1/inbound-sources", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useCreateInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateInboundSourceRequest"]) =>
+      unwrap(api.POST("/v1/inbound-sources", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useUpdateInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: Schemas["UpdateInboundSourceRequest"] }) =>
+      unwrap(api.PATCH("/v1/inbound-sources/{id}", { params: { header: scoped(p), path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useDeleteInboundSource() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/inbound-sources/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useRotateInboundSourceToken() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/inbound-sources/{id}/rotate-token", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useTestProviderConnection() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/providers/{id}/test-connection", { params: { header: scoped(p), path: { id } } })),
+  });
+}
+
+export function useUpdateDomainProvider() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, providerId }: { id: string; providerId: string | null }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id } }, body: { provider_id: providerId } })),
+    onSuccess: (_d, { id }) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", id] });
+      void qc.invalidateQueries({ queryKey: [p, "providers"] });
+    },
+  });
+}
+
+export function useTemplates() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "templates"],
+    queryFn: () => unwrap(api.GET("/v1/templates", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useTemplate(id: string | undefined) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "template", id],
+    enabled: id !== undefined,
+    queryFn: () => unwrap(api.GET("/v1/templates/{id}", { params: { header: scoped(p), path: { id: id ?? "" } } })),
+  });
+}
+
+export function useTemplateVersions(id: string | undefined) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "template-versions", id],
+    enabled: id !== undefined,
+    queryFn: () => unwrap(api.GET("/v1/templates/{id}/versions", { params: { header: scoped(p), path: { id: id ?? "" } } })),
+  });
+}
+
+export function useCreateTemplate() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateTemplateRequest"]) =>
+      unwrap(api.POST("/v1/templates", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "templates"] }),
+  });
+}
+
+export function useUpdateTemplate() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (arg: { id: string; body: Schemas["UpdateTemplateRequest"] }) =>
+      unwrap(api.PATCH("/v1/templates/{id}", { params: { header: scoped(p), path: { id: arg.id } }, body: arg.body })),
+    onSuccess: (_d, arg) => {
+      void qc.invalidateQueries({ queryKey: [p, "templates"] });
+      void qc.invalidateQueries({ queryKey: [p, "template", arg.id] });
+      void qc.invalidateQueries({ queryKey: [p, "template-versions", arg.id] });
+    },
+  });
+}
+
+export function useDeleteTemplate() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    // A 204 has no body for unwrap to return; only errors go through it.
+    mutationFn: async (id: string) => {
+      const res = await api.DELETE("/v1/templates/{id}", { params: { header: scoped(p), path: { id } } });
+      if (!res.response.ok) return unwrap(Promise.resolve(res));
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "templates"] }),
+  });
+}
+
+export function usePreviewTemplate() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (arg: { id: string; body: Schemas["PreviewTemplateRequest"] }) =>
+      unwrap(api.POST("/v1/templates/{id}/preview", { params: { header: scoped(p), path: { id: arg.id } }, body: arg.body })),
+  });
+}
+
+export function useTestSendTemplate() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (arg: { id: string; body: Schemas["TestSendTemplateRequest"] }) =>
+      unwrap(api.POST("/v1/templates/{id}/test-send", { params: { header: scoped(p), path: { id: arg.id } }, body: arg.body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
+  });
+}
+
+export function useCreateApiKey() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateApiKeyRequest"]) =>
+      unwrap(api.POST("/v1/api-keys", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "api-keys"] }),
+  });
+}
+
+export function useRevokeApiKey() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/api-keys/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "api-keys"] }),
   });
 }
 
@@ -263,6 +731,7 @@ export function useSuppressions(filter: { type?: Schemas["SuppressionType"] | un
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "suppressions", filter.type ?? "", filter.q?.trim() ?? ""],
+    // SAFETY: never sends format=csv, so the response is always the JSON list shape.
     queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/v1/suppressions", {
@@ -310,6 +779,91 @@ export function useImportSuppressions() {
   });
 }
 
+export function useContacts(q: string) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "contacts", q],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/contacts", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, q: q || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    // SAFETY: the JSON page shape; the csv shape is only requested by useExportContacts.
+    getNextPageParam: (last) => (last as Schemas["ContactList"]).next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
+export function useCreateContact() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateContactRequest"]) =>
+      unwrap(api.POST("/v1/contacts", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "contacts"] }),
+  });
+}
+
+export function useUpdateContact() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (arg: { id: string; body: Schemas["UpdateContactRequest"] }) =>
+      unwrap(api.PATCH("/v1/contacts/{id}", { params: { header: scoped(p), path: { id: arg.id } }, body: arg.body })),
+    onSuccess: (_data, arg) => {
+      void qc.invalidateQueries({ queryKey: [p, "contacts"] });
+      void qc.invalidateQueries({ queryKey: [p, "events", arg.id] });
+    },
+  });
+}
+
+export function useDeleteContact() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/contacts/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "contacts"] }),
+  });
+}
+
+/** Import by posting the CSV text itself; the server counts created, existing and invalid rows. */
+export function useImportContactsCsv() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (csv: string) =>
+      unwrap(
+        api.POST("/v1/contacts/import", {
+          params: { header: scoped(p) },
+          body: csv,
+          headers: { "Content-Type": "text/csv" },
+          // The default serializer JSON-stringifies every body; the CSV text goes as-is.
+          bodySerializer: (body) => body,
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "contacts"] }),
+  });
+}
+
+/** Every contact matching `q` as CSV text, for the Export download. */
+export function useExportContacts() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (q: string) =>
+      unwrap(
+        api.GET("/v1/contacts", {
+          params: { header: scoped(p), query: { format: "csv", q: q || undefined } },
+          parseAs: "text",
+        }),
+      ),
+  });
+}
+
 export function useWebhookEndpoints() {
   const p = useProject();
   return useQuery({
@@ -341,6 +895,265 @@ export function useTestWebhook() {
     mutationFn: (id: string) =>
       unwrap(api.POST("/v1/webhook-endpoints/{id}/test", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (_d, id) => qc.invalidateQueries({ queryKey: [p, "deliveries", id] }),
+  });
+}
+
+export function useRetentionSettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "retention"],
+    queryFn: () => unwrap(api.GET("/v1/settings/retention", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useUpdateRetentionSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["RetentionSettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/retention", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "retention"], data),
+  });
+}
+
+/** The project's stored rate-limit overrides (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
+export function useProjectRateLimits(slug: string) {
+  return useQuery({
+    queryKey: ["project-rate-limits", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}/rate-limits", { params: { path: { slug } } })),
+    retry: false,
+  });
+}
+
+export function useSetProjectRateLimits(slug: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["ProjectRateLimitsUpdate"]) =>
+      unwrap(api.PUT("/v1/projects/{slug}/rate-limits", { params: { path: { slug } }, body })),
+    onSuccess: (data) => qc.setQueryData(["project-rate-limits", slug], data),
+  });
+}
+
+/** The project-wide audit stream (Settings), newest first; `type` is an exact type or a `prefix.*` filter. */
+export function useAuditEvents(type: string) {
+  const p = useProject();
+  return useInfiniteQuery({
+    queryKey: [p, "audit-events", type],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export type EventStreamState = "connecting" | "live" | "reconnecting" | "off";
+
+/** Subscribe to GET /v1/events/stream: fetch (not EventSource, which cannot send the Herald-Project header) reads SSE frames, each valid frame goes to `onEvent`, and a dropped stream reconnects with `after` set to the last frame id. The callback is read through a ref, so callers need not memoize it. */
+export function useEventStream(type: string, subjectId: string, enabled: boolean, onEvent: (ev: Schemas["Event"]) => void): EventStreamState {
+  const p = useProject();
+  const [streamState, setStreamState] = useState<EventStreamState>("off");
+  const onEventRef = useRef(onEvent);
+  useEffect(() => {
+    onEventRef.current = onEvent;
+  }, [onEvent]);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let current: AbortController | null = null;
+    let lastId = "";
+    let attempt = 0;
+    const run = async () => {
+      for (;;) {
+        if (cancelled) return;
+        const ctrl = new AbortController();
+        current = ctrl;
+        try {
+          setStreamState(attempt === 0 ? "connecting" : "reconnecting");
+          const qs = new URLSearchParams({
+            ...(type ? { type } : {}),
+            ...(subjectId ? { subject_id: subjectId } : {}),
+            ...(lastId ? { after: lastId } : {}),
+          });
+          const res = await fetch(`/v1/events/stream?${qs.toString()}`, { headers: scoped(p), credentials: "include", signal: ctrl.signal });
+          if (!res.ok || !res.body) throw new Error(`event stream: ${res.status}`);
+          attempt = 0;
+          setStreamState("live");
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = "";
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            let cut = buf.indexOf("\n\n");
+            while (cut >= 0) {
+              const frame = buf.slice(0, cut);
+              buf = buf.slice(cut + 2);
+              for (const line of frame.split("\n")) {
+                if (!line.startsWith("data:")) continue;
+                try {
+                  // SAFETY: the stream contract puts the event row JSON on the data line; the id is checked to be a string before the row is trusted as a resume cursor.
+                  const ev = JSON.parse(line.slice(5).trim()) as Schemas["Event"];
+                  if (typeof ev.id === "string") {
+                    lastId = ev.id;
+                    onEventRef.current(ev);
+                  }
+                } catch {
+                  // A malformed frame must not kill the tail.
+                  continue;
+                }
+              }
+              cut = buf.indexOf("\n\n");
+            }
+          }
+          throw new Error("event stream ended");
+        } catch {
+          if (cancelled) return;
+          setStreamState("reconnecting");
+          const wait = Math.min(1000 * 2 ** attempt, 15_000);
+          attempt += 1;
+          await new Promise((r) => setTimeout(r, wait));
+        }
+      }
+    };
+    void run();
+    return () => {
+      cancelled = true;
+      current?.abort();
+    };
+  }, [p, type, subjectId, enabled]);
+  return enabled ? streamState : "off";
+}
+
+/** The Event log screen: the same event list, optionally one subject (oldest first). While `live` is on it tails the stream instead of polling: each frame invalidates the list so the server applies the same filters. */
+export function useEventLog(type: string, subjectId: string, live: boolean) {
+  const p = useProject();
+  const qc = useQueryClient();
+  const streamState = useEventStream(
+    type,
+    subjectId,
+    live,
+    useCallback(
+      () => {
+        void qc.invalidateQueries({ queryKey: [p, "event-log", type, subjectId] });
+      },
+      [p, qc, type, subjectId],
+    ),
+  );
+  const query = useInfiniteQuery({
+    queryKey: [p, "event-log", type, subjectId],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/v1/events", {
+          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined, subject_id: subjectId || undefined } },
+        }),
+      ),
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    placeholderData: keepPreviousData,
+  });
+  return { query, streamState };
+}
+
+/** Live arrivals for a list screen: tails the stream for the list's event
+ *  family and invalidates its queries per frame. The list's own arrivals
+ *  logic holds the new rows behind its bar, and its 15 s poll stays as the
+ *  fallback while the stream reconnects (ui.md section 2.10). */
+export function useLiveArrivals(kind: "emails" | "inbound"): EventStreamState {
+  const p = useProject();
+  const qc = useQueryClient();
+  const type = kind === "emails" ? "email.*" : "inbound.*";
+  return useEventStream(
+    type,
+    "",
+    true,
+    useCallback(
+      () => {
+        void qc.invalidateQueries({ queryKey: [p, kind] });
+      },
+      [p, qc, kind],
+    ),
+  );
+}
+
+/** Live detail timeline (ui.md section 2.10): tails the stream for one
+ *  subject — the server filters by subject_id, the callback rechecks — and
+ *  invalidates that subject's detail and timeline queries per frame, so the
+ *  journey, notice and timeline move while the page stays open. */
+export function useLiveDetail(subjectId: string, kind: "email" | "inbound"): EventStreamState {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useEventStream(
+    "",
+    subjectId,
+    subjectId !== "",
+    useCallback(
+      (ev: Schemas["Event"]) => {
+        if (ev.subject_id !== subjectId) return;
+        void qc.invalidateQueries({ queryKey: [p, kind === "email" ? "email" : "inbound-item", subjectId] });
+        void qc.invalidateQueries({ queryKey: [p, "events", subjectId] });
+      },
+      [p, qc, kind, subjectId],
+    ),
+  );
+}
+
+export function useProjects() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "projects"],
+    queryFn: () => unwrap(api.GET("/v1/projects")),
+  });
+}
+
+export function useCreateProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateProjectRequest"]) => unwrap(api.POST("/v1/projects", { body })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
+    },
+  });
+}
+
+export function useRenameProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ slug, name }: { slug: string; name: string }) =>
+      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug } }, body: { name } })),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
+    },
+  });
+}
+
+export function useDeleteProject() {
+  const qc = useQueryClient();
+  return useMutation({
+    // 204 has no body, so unwrap (which expects data) does not fit here.
+    mutationFn: async (slug: string) => {
+      const { error, response } = await api.DELETE("/v1/projects/{slug}", { params: { path: { slug } } });
+      if (error !== undefined || !response.ok) {
+        // SAFETY: error is the spec's default Error body when present; absent on a bare non-2xx.
+        const e = error as Schemas["Error"] | undefined;
+        throw e
+          ? new ApiError(response.status, e.error.code, e.error.message, e.error.request_id)
+          : new ApiError(response.status, `http_${response.status}`, response.statusText || "Request failed");
+      }
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["me"] });
+      void qc.invalidateQueries({ predicate: (q) => q.queryKey[1] === "projects" });
+    },
   });
 }
 
@@ -390,6 +1203,34 @@ export function useRotateWebhookSecret() {
   });
 }
 
+/** One delivery by id, for deep links (`?d=`) that fall outside the loaded list. No retry: an unknown id is a dead link, not a transient failure. */
+export function useWebhookDelivery(id: string, enabled: boolean) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "delivery", id],
+    enabled: enabled && id !== "",
+    retry: false,
+    queryFn: () =>
+      unwrap(api.GET("/v1/webhook-deliveries/{id}", { params: { header: scoped(p), path: { id } } })),
+    refetchInterval: LIVE,
+  });
+}
+
+/** Bulk replay by filter ({after, before, status}); `dry_run` previews the match count only. */
+export function useBulkReplayDeliveries() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (v: { id: string; body: Schemas["BulkWebhookReplayRequest"] }) =>
+      unwrap(api.POST("/v1/webhook-endpoints/{id}/replay", { params: { header: scoped(p), path: { id: v.id } }, body: v.body })),
+    onSuccess: (_r, v) => {
+      if (v.body.dry_run) return;
+      void qc.invalidateQueries({ queryKey: [p, "deliveries", v.id] });
+      void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
+    },
+  });
+}
+
 export function useReplayDelivery() {
   const p = useProject();
   const qc = useQueryClient();
@@ -398,6 +1239,7 @@ export function useReplayDelivery() {
       unwrap(api.POST("/v1/webhook-deliveries/{id}/replay", { params: { header: scoped(p), path: { id } } })),
     onSuccess: (d) => {
       void qc.invalidateQueries({ queryKey: [p, "deliveries", d.endpoint_id] });
+      void qc.invalidateQueries({ queryKey: [p, "delivery", d.id] });
       void qc.invalidateQueries({ queryKey: [p, "webhooks"] });
     },
   });

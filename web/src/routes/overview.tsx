@@ -70,7 +70,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
 function Attention() {
   const project = useProject();
   const hooks = useWebhookEndpoints();
-  const failed = useInboundList("failed");
+  const failed = useInboundList({ status: "failed" });
   const inbound = useInboundList();
   const domains = useDomains();
   const apiKeys = useApiKeys();
