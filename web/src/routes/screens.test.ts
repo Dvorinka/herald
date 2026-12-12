@@ -23,7 +23,7 @@ import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
 import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
-import { actionSummary, conditionsFromForm, conditionsSummary, createRouteBody, emptyRouteForm, formFromRoute, swapAssignments, updateRouteBody } from "./routes";
+import { actionSummary, conditionsFromForm, conditionsSummary, createRouteBody, emptyRouteForm, emptyRouteTestForm, formFromRoute, swapAssignments, testSampleBody, updateRouteBody } from "./routes";
 import { contactTimelineRow } from "./contacts";
 import { dmarcAlignedRate, rateOf, rateSeries, ratesOf, thresholdState } from "./analytics";
 
@@ -470,6 +470,19 @@ describe("inboundRoutes", () => {
       { id: "inr_a", position: 4 },
       { id: "inr_b", position: 2 },
     ]);
+  });
+
+  it("builds a test sample: recipient required, blanks omitted, one header pair", () => {
+    expect(testSampleBody(emptyRouteTestForm)).toEqual({ recipients: [] });
+    expect(testSampleBody({ ...emptyRouteTestForm, recipient: " a@b.example ", subject: " invoice " })).toEqual({
+      recipients: ["a@b.example"], subject: "invoice",
+    });
+    expect(testSampleBody({ ...emptyRouteTestForm, recipient: "a@b.example", from: " c@d.example ", headerName: " X-Route ", headerValue: " ops " })).toEqual({
+      recipients: ["a@b.example"], from: "c@d.example", headers: [{ name: "X-Route", value: "ops" }],
+    });
+    expect(testSampleBody({ ...emptyRouteTestForm, recipient: "a@b.example", headerName: " ", headerValue: "ops" })).toEqual({
+      recipients: ["a@b.example"],
+    });
   });
 
   it("summarizes conditions and actions in one line", () => {

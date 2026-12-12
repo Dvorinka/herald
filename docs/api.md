@@ -877,6 +877,11 @@ fan-out applies.
   re-validated
 - `DELETE /v1/inbound-routes/:id` — `204` on success; messages already
   routed keep their recorded `route_rule_id` value cleared to null
+- `POST /v1/inbound-routes/test` — `{ "recipients", "to"?, "from"?, "subject"?, "headers"? }`;
+  evaluates the enabled rules against the sample with the same matcher
+  ingest uses and answers `{ "matched_rule_id", "action", "evaluated" }`
+  (matched rule and action null when none matches; `evaluated` lists every
+  enabled rule's verdict in evaluation order). Nothing is persisted
 
 ## Contacts (v0.3)
 

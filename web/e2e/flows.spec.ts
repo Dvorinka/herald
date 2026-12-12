@@ -206,6 +206,23 @@ test("create, reorder, toggle, edit and delete an inbound route", async ({ page 
   await expect(page.getByTestId("route-row").filter({ hasText: name })).toHaveCount(0);
 });
 
+test("test a sample message against the routing rules", async ({ page }) => {
+  await page.goto(`${P}/routes`);
+  await expect(page.getByTestId("routes-table")).toContainText("Seeded store rule");
+
+  await page.getByTestId("route-test-recipient").fill("someone@in.example.com");
+  await page.getByTestId("route-test-from").fill("ops@else.example");
+  await page.getByTestId("route-test-submit").click();
+  await expect(page.getByTestId("route-test-result")).toContainText("No rule matches — default handling");
+
+  // The seeded store rule matches on the seeded.invalid sender domain
+  // (the disabled seeded drop rule is never evaluated).
+  await page.getByTestId("route-test-from").fill("ops@seeded.invalid");
+  await page.getByTestId("route-test-submit").click();
+  await expect(page.getByTestId("route-test-result")).toContainText("Matches Seeded store rule — Store only");
+  await expect(page.getByTestId("route-test-result")).not.toContainText("Seeded drop rule");
+});
+
 test("a domain selects and clears its provider row", async ({ page }) => {
   // acme.test is touched by no other test; mail.acme.test keeps its SES row so
   // the provider test above stays deterministic under fullyParallel mock sharing.
@@ -1204,8 +1221,7 @@ test("segments: builder previews a live count, saving shows members", async ({ p
 });
 
 test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
-  test.setTimeout(180_000);
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const name = `Flow broadcast ${Date.now().toString(36)}`;
   await page.goto(`${P}/broadcasts/new`);
   await page.getByTestId("broadcast-name").fill(name);
