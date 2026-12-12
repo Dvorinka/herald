@@ -1482,11 +1482,13 @@ paths:
       operationId: bulkReprocessInbound
       summary: Reprocess every message matching a status filter, oldest first, up to 100 per call
       description: The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
       requestBody:
-        required: true
+        required: false
+
         content:
           application/json:
             schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
@@ -3799,88 +3801,6 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
-  /v1/settings/retention:
-    get:
-      tags: [settings]
-      operationId: getRetentionSettings
-      summary: This project's retention windows
-      description: >-
-        Requires the `admin` scope. Defaults are 90 days for raw inbound and
-        30 days for outbound bodies; a nightly sweeper nulls bodies older
-        than these windows and keeps metadata and events. `0` expires bodies
-        on the next sweep.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
-        default: { $ref: "#/components/responses/Error" }
-    patch:
-      tags: [settings]
-      operationId: updateRetentionSettings
-      summary: Change this project's retention windows
-      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
-        default: { $ref: "#/components/responses/Error" }
-
-  /v1/settings/alert-thresholds:
-    get:
-      tags: [settings]
-      operationId: getAlertThresholds
-      summary: This project's stats alert thresholds
-      description: >-
-        Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
-        levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
-        `thresholds` and the dashboard overview gauges compare against.
-        Defaults are 0.02 and 0.001.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AlertThresholds" }
-        default: { $ref: "#/components/responses/Error" }
-    patch:
-      tags: [settings]
-      operationId: updateAlertThresholds
-      summary: Change this project's stats alert thresholds
-      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/AlertThresholdsUpdate" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AlertThresholds" }
-        default: { $ref: "#/components/responses/Error" }
-
 components:
   securitySchemes:
     apiKey:
@@ -5469,6 +5389,27 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+
+    SearchResults:
+      type: object
+      required: [emails, inbound, suppressions, domains]
+      properties:
+        emails:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/EmailSummary" }
+        inbound:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/InboundSummary" }
+        suppressions:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Suppression" }
+        domains:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Domain" }
 
     BulkReprocessInboundRequest:
       type: object

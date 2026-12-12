@@ -393,11 +393,6 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 	c.JSON(http.StatusAccepted, inboundSummary(updated))
 }
 
-// processDSN applies delivery-status reports found in inbound raw through
-// any source. It is best-effort: the raw message is already committed, so a
-// failure is logged and never surfaced to the source — the stored raw stays
-// replayable through POST /v1/inbound/:id/reprocess.
-
 func (h *handlers) processDSN(ctx context.Context, projectID string, recipients []string, raw []byte) {
 	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
 	if err := svc.ProcessDSN(ctx, projectID, recipients, raw); err != nil {
