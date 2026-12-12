@@ -20,8 +20,9 @@ func broadcastJSON(b store.Broadcast, st store.BroadcastStats) gin.H {
 		"recipient_count": st.Recipients, "suppressed_count": st.Suppressed,
 		"failed_count": st.Failed, "pending_count": st.Pending, "sent_count": st.Sent,
 		"delivered_count": st.Delivered, "bounced_count": st.Bounced,
-		"complained_count": st.Complained,
-		"created_at":       b.CreatedAt, "updated_at": b.UpdatedAt,
+		"complained_count": st.Complained, "unsubscribed_count": st.Unsubscribed,
+		"opened_count": st.Opened, "clicked_count": st.Clicked,
+		"created_at": b.CreatedAt, "updated_at": b.UpdatedAt,
 	}
 	return out
 }

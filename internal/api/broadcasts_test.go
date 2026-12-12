@@ -175,3 +175,92 @@ func TestBroadcastLifecycle(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestBroadcastEngagementStats(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	pub := "public-key"
+	dom, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, []byte("sealed"), &pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Store.MarkDomainChecked(ctx, dom.ID, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	tpl, err := d.Store.CreateTemplate(ctx, proj.ID, "news", "News", nil, strPtr("Hi {{name}}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	topic, err := d.Store.CreateTopic(ctx, proj.ID, "Newsletter")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ada, err := d.Store.CreateContact(ctx, proj.ID, "ada@example.com", []byte(`{"name":"Ada"}`), store.EventActor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bea, err := d.Store.CreateContact(ctx, proj.ID, "bea@example.com", []byte(`{"name":"Bea"}`), store.EventActor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ct := range []store.Contact{ada, bea} {
+		if _, err := d.Store.SetSubscription(ctx, proj.ID, ct.ID, topic.ID, "subscribed", store.EventActor{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := jsonRequest(t, r, "POST", "/v1/broadcasts", key, map[string]any{
+		"name": "Launch", "template_id": tpl.ID, "from": "news@example.com", "topic_id": topic.ID,
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create broadcast: %d %s", rec.Code, rec.Body)
+	}
+	bcID := mustJSON[struct {
+		ID string `json:"id"`
+	}](t, rec.Body.Bytes()).ID
+	rec = jsonRequest(t, r, "POST", "/v1/broadcasts/"+bcID+"/start", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	for i := 0; i < 3; i++ {
+		progress, err := d.Store.FanOutBroadcastOnce(ctx, store.FanOutOptions{})
+		if err != nil || !progress {
+			break
+		}
+	}
+	emailFor := func(contactID string) string {
+		t.Helper()
+		var emailID string
+		if err := d.DB.QueryRow(ctx, `SELECT email_id FROM broadcast_sends WHERE broadcast_id = $1 AND contact_id = $2`, bcID, contactID).Scan(&emailID); err != nil {
+			t.Fatalf("send for %s: %v", contactID, err)
+		}
+		return emailID
+	}
+	// Human open + bot open on ada's email; human click on bea's.
+	if _, err := d.Store.RecordEvent(ctx, proj.ID, "email.opened", "email", emailFor(ada.ID), map[string]any{"bot": false}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.RecordEvent(ctx, proj.ID, "email.opened", "email", emailFor(ada.ID), map[string]any{"bot": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.RecordEvent(ctx, proj.ID, "email.clicked", "email", emailFor(bea.ID), map[string]any{"bot": false, "url": "https://example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Store.SetSubscription(ctx, proj.ID, ada.ID, topic.ID, "unsubscribed", store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/broadcasts/"+bcID, key, nil, nil)
+	got := mustJSON[struct {
+		UnsubscribedCount int `json:"unsubscribed_count"`
+		OpenedCount       int `json:"opened_count"`
+		ClickedCount      int `json:"clicked_count"`
+	}](t, rec.Body.Bytes())
+	if got.UnsubscribedCount != 1 || got.OpenedCount != 1 || got.ClickedCount != 1 {
+		t.Fatalf("engagement stats %+v", got)
+	}
+}

@@ -762,8 +762,9 @@ bot-flagged opens/clicks never count. Unknown keys or operators answer
   `{ "name", "template_id", "from", "segment_id"?, "topic_id"?, "scheduled_at"? }`
   (at least one audience required). The `from` domain must be a verified, sending-enabled
   domain in the project, or creation answers `422 domain_not_verified`. Reads carry live
-  stats: recipients reached, suppressed, failed-to-render, and queued/sent/delivered/
-  bounced/complained counts derived from the fan-out ledger and email statuses
+  stats: recipients reached, suppressed, failed-to-render, queued/sent/delivered/
+  bounced/complained counts from the ledger and email statuses, recipients now holding
+  an unsubscribed row, and human (non-bot) opened/clicked event counts
 - `POST /v1/broadcasts/:id/start|pause|resume|cancel` — `409 broadcast_state_conflict`
   when the action does not fit the current status. Pausing or canceling stops fan-out
   between batches; emails already queued still send
@@ -830,6 +831,12 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
   bot hits are flagged on the event, never silently dropped, and sophisticated
   prefetch that looks like a real client is counted as human. Tokens are signed
   and expire after 180 days
+
+- `GET /v1/contacts/:id/timeline?cursor=<cursor>&limit=<n>` — the contact's unified
+  timeline, newest first: contact-scoped events (app events, subscription changes,
+  lifecycle) merged with emails sent to the contact's address (`kind` is `event` or
+  `email`; email items carry sender/subject/current status). Cursor-paged with
+  `next_cursor`; open an email item for its own event-by-event timeline
 
 ## Webhooks (outbound)
 

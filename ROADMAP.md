@@ -438,13 +438,13 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 **Broadcasts**
 - [x] Broadcast = template + segment + topic + schedule
 - [x] Throttled fan-out (per-provider send rate), pause / resume / cancel
-- [ ] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked — sent/delivered/bounced/complained/suppressed shipped; unsubscribed and tracking counts land with the preference center/tracking
+- [x] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked
 - [ ] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes — verified-domain block shipped; spike warning pending
 
 **Triggered sends** (simple, not a workflow engine)
 - [x] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…
 - [x] Trigger rule = event name + optional filter + delay + template → one email
-- [ ] Contact timeline in UI: events received, emails sent, subscription changes — contact-events timeline shipped with the Contacts screen; sent emails join it pending
+- [ ] Contact timeline in UI: events received, emails sent, subscription changes — unified timeline API shipped; Contacts screen still shows contact events only, wiring pending
 
 **Tracking (off by default)**
 - [x] Open pixel and click redirect, per project opt-in, per message opt-out
