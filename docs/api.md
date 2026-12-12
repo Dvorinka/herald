@@ -1192,8 +1192,8 @@ Differences an integrator should know:
   RFC 5322 header value (`a@x.com, b@x.com`) and returns the bare
   addresses on Resend reads.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: `template`, `topic_id`, multi-value
-  `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
+  than silently ignored: a `template` given by alias only,
+  domain tracking options (`open_tracking`, `click_tracking`,
   `tls: enforced`, `custom_return_path`, `tracking_subdomain`), and
   `domain_id` on key creation, and `before` on
   the paginated email list.
@@ -1322,6 +1322,17 @@ Sending with a template — `POST /v1/emails` gains three optional fields:
 
 The email stores the rendered subject/body plus `template_id`, the resolved
 `template_version` and the `variables`, visible on `GET /v1/emails/:id`.
+
+Sending to topic subscribers — `POST /v1/emails` gains an optional
+`topic_id` (a subscription topic in this project): recipients whose contact
+holds an explicit `unsubscribed` row for the topic are dropped at
+acceptance, like suppressions; non-contacts and contacts with no row or a
+`subscribed` row still receive. Dropping is acceptance-time only. If every
+recipient is dropped the email lands in the terminal `suppressed` status.
+An unknown topic is a `400 invalid_request`. `topic_id` is not supported in
+batch sends (per-item `400 invalid_request`); the Resend layer's `topic_id`
+maps onto the same field. The email stores `topic_id`, visible on
+`GET /v1/emails/:id`.
 Unknown template or version is a `404`; a variable value that puts a newline
 in the rendered subject is a `400 invalid_subject`. Idempotency hashes the
 client fields (`template_id`, `template_version`, `variables`) before
