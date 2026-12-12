@@ -326,7 +326,7 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int) ([]InboundMessage, string, error) {
+func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int, from, domain string) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -335,6 +335,14 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor strin
 	if status != "" {
 		args = append(args, status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if from != "" {
+		args = append(args, from)
+		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(mail_from from '<([^>]+)>'), ''), mail_from)) = lower($%d::text)", len(args))
+	}
+	if domain != "" {
+		args = append(args, domain)
+		where += fmt.Sprintf(" AND lower(substring(mail_from from '@([^>\\s]+)')) = lower($%d::text)", len(args))
 	}
 	if cursor != "" {
 		var exists bool

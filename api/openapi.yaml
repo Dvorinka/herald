@@ -217,7 +217,7 @@ paths:
       tags: [emails]
       operationId: listEmails
       summary: Sent and scheduled emails, newest first
-      description: Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+      description: Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `from` is an exact sender address and `domain` its exact domain part (both case-insensitive); `q` remains a simple substring search.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -234,6 +234,14 @@ paths:
           in: query
           description: Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match.
           schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: from
+          in: query
+          description: Exact sender mailbox, case-insensitive.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: domain
+          in: query
+          description: Exact domain part of the sender address, case-insensitive.
+          schema: { type: string, minLength: 3, maxLength: 253 }
         - name: after
           in: query
           description: Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight.
@@ -469,6 +477,14 @@ paths:
           in: query
           description: Proposed filter.
           schema: { $ref: "#/components/schemas/InboundStatus" }
+        - name: from
+          in: query
+          description: Exact sender mailbox (the parsed From address), case-insensitive.
+          schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: domain
+          in: query
+          description: Exact domain part of the sender address, case-insensitive.
+          schema: { type: string, minLength: 3, maxLength: 253 }
       responses:
         "200":
           description: OK

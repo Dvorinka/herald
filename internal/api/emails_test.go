@@ -101,6 +101,51 @@ func TestListEmailFilters(t *testing.T) {
 	}
 }
 
+func TestListEmailFromDomainFilters(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	match := sendListedEmail(t, r, key, "jordan.lee@example.com", "From-domain match", nil)
+	sendListedEmail(t, r, key, "ops@example.com", "From-domain other", nil)
+
+	ids := func(path string) []string {
+		rec := jsonRequest(t, r, "GET", path, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+		}
+		var list struct {
+			Data []struct {
+				ID string `json:"id"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatal(err)
+		}
+		out := []string{}
+		for _, e := range list.Data {
+			out = append(out, e.ID)
+		}
+		return out
+	}
+	// sendListedEmail stores the sender as "Billing <billing@example.com>".
+	if got := ids("/v1/emails?from=BILLING@EXAMPLE.COM"); len(got) != 2 {
+		t.Fatalf("from filter: %v, want both rows", got)
+	}
+	if got := ids("/v1/emails?from=other@example.com"); len(got) != 0 {
+		t.Fatalf("from miss filter: %v, want none", got)
+	}
+	if got := ids("/v1/emails?domain=EXAMPLE.COM"); len(got) != 2 {
+		t.Fatalf("domain filter: %v, want both rows", got)
+	}
+	if got := ids("/v1/emails?domain=other.example.com"); len(got) != 0 {
+		t.Fatalf("domain miss filter: %v, want none", got)
+	}
+	if got := ids("/v1/emails?from=billing@example.com&domain=example.com"); len(got) != 2 {
+		t.Fatalf("from+domain filter: %v, want the match row among both (same sender)", got)
+	}
+	_ = match
+}
+
 func TestListEmailFilterValidation(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
@@ -111,6 +156,11 @@ func TestListEmailFilterValidation(t *testing.T) {
 		"/v1/emails?tag=%3DINV-1",
 		"/v1/emails?tag=invoice%3D",
 		"/v1/emails?to=not-an-address",
+		"/v1/emails?from=not-an-address",
+		"/v1/emails?domain=not_a_domain",
+		"/v1/emails?domain=-bad.com",
+		"/v1/inbound?from=not-an-address",
+		"/v1/inbound?domain=bad_domain.example",
 		"/v1/emails?after=tomorrow",
 		"/v1/emails?before=2026-02-30",
 	} {

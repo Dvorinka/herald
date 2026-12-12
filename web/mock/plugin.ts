@@ -327,6 +327,10 @@ const routes: Route[] = [
     const tag: readonly [string, string] | null = rawTag === null ? null : [rawTag.slice(0, sep), rawTag.slice(sep + 1)];
     const toFilter = url.searchParams.get("to");
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
+    const fromFilter = url.searchParams.get("from");
+    if (fromFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fromFilter)) throw new HttpError(400, "invalid_filter", "from must be one valid email address.");
+    const domainFilter = url.searchParams.get("domain");
+    if (domainFilter !== null && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(domainFilter)) throw new HttpError(400, "invalid_filter", "domain must be a valid domain name.");
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
     const list = s.emails
@@ -334,6 +338,8 @@ const routes: Route[] = [
       .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
+      .filter((e) => !fromFilter || (e.from.match(/<([^>]+)>/)?.[1] ?? e.from).toLowerCase() === fromFilter.toLowerCase())
+      .filter((e) => !domainFilter || senderDomain(e.from) === domainFilter.toLowerCase())
       .filter((e) => {
         const created = new Date(e.created_at).getTime();
         return (after === null || created >= after) && (before === null || created < before);
@@ -403,8 +409,14 @@ const routes: Route[] = [
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
+    const fromFilter = url.searchParams.get("from");
+    if (fromFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fromFilter)) throw new HttpError(400, "invalid_filter", "from must be one valid email address.");
+    const domainFilter = url.searchParams.get("domain");
+    if (domainFilter !== null && !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(domainFilter)) throw new HttpError(400, "invalid_filter", "domain must be a valid domain name.");
     const list = s.inbound
       .filter((m) => !status || m.status === status)
+      .filter((m) => !fromFilter || (m.from ?? "").toLowerCase() === fromFilter.toLowerCase())
+      .filter((m) => !domainFilter || senderDomain(m.from ?? "") === domainFilter.toLowerCase())
       .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],

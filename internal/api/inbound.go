@@ -182,7 +182,25 @@ func (h *handlers) acceptInbound(c *gin.Context) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("cursor"), pageLimit(c))
+	from := ""
+	if raw, present := c.GetQuery("from"); present {
+		addresses, err := parseAddressList([]string{raw})
+		if err != nil || len(addresses) != 1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "from must be one valid email address.")
+			return
+		}
+		from = addresses[0]
+	}
+	domain := ""
+	if raw, present := c.GetQuery("domain"); present {
+		d, ok := validListDomain(raw)
+		if !ok {
+			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a valid domain name.")
+			return
+		}
+		domain = d
+	}
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("cursor"), pageLimit(c), from, domain)
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

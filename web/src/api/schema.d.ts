@@ -127,7 +127,7 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `from` is an exact sender address and `domain` its exact domain part (both case-insensitive); `q` remains a simple substring search.
          */
         get: operations["listEmails"];
         put?: never;
@@ -2202,6 +2202,10 @@ export interface operations {
                 tag?: string;
                 /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */
                 to?: string;
+                /** @description Exact sender mailbox, case-insensitive. */
+                from?: string;
+                /** @description Exact domain part of the sender address, case-insensitive. */
+                domain?: string;
                 /** @description Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
                 after?: string;
                 /** @description Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
@@ -2441,6 +2445,10 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Proposed filter. */
                 status?: components["schemas"]["InboundStatus"];
+                /** @description Exact sender mailbox (the parsed From address), case-insensitive. */
+                from?: string;
+                /** @description Exact domain part of the sender address, case-insensitive. */
+                domain?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

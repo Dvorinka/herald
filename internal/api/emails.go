@@ -565,6 +565,24 @@ func parseCreatedBound(raw string) (time.Time, error) {
 	return time.Parse(time.RFC3339, raw)
 }
 
+func validListDomain(raw string) (string, bool) {
+	d := strings.ToLower(strings.TrimSpace(raw))
+	if d == "" || len(d) > 253 || !strings.Contains(d, ".") {
+		return "", false
+	}
+	for _, label := range strings.Split(d, ".") {
+		if label == "" || len(label) > 63 || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return "", false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return "", false
+			}
+		}
+	}
+	return d, true
+}
+
 func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 	filter := store.EmailFilter{
 		Status: c.Query("status"), Q: c.Query("q"), Cursor: c.Query("cursor"), Limit: pageLimit(c),
@@ -576,6 +594,22 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 			return filter, false
 		}
 		filter.TagKey, filter.TagValue = key, value
+	}
+	if raw, present := c.GetQuery("from"); present {
+		addresses, err := parseAddressList([]string{raw})
+		if err != nil || len(addresses) != 1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "from must be one valid email address.")
+			return filter, false
+		}
+		filter.From = addresses[0]
+	}
+	if raw, present := c.GetQuery("domain"); present {
+		domain, ok := validListDomain(raw)
+		if !ok {
+			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a valid domain name.")
+			return filter, false
+		}
+		filter.Domain = domain
 	}
 	if raw, present := c.GetQuery("to"); present {
 		addresses, err := parseAddressList([]string{raw})
