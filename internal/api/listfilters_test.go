@@ -92,7 +92,7 @@ func TestListEmailsFromAndDomainFilters(t *testing.T) {
 	}
 }
 
-func pushInbound(t *testing.T, h http.Handler, key, rcpt string, raw []byte) string {
+func pushInboundForFilter(t *testing.T, h http.Handler, key, rcpt string, raw []byte) string {
 	t.Helper()
 	req := httptest.NewRequest("POST", "/v1/inbound", bytes.NewReader(raw))
 	req.Header.Set("Authorization", "Bearer "+key)
@@ -117,9 +117,9 @@ func TestListInboundFromAndToFilters(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 
-	morgan := pushInbound(t, r, key, "billing@in.acme.test",
+	morgan := pushInboundForFilter(t, r, key, "billing@in.acme.test",
 		[]byte("From: Morgan Diaz <morgan.diaz@example.net>\r\nTo: billing@in.acme.test\r\nSubject: Filter bait one\r\nDate: Tue, 09 Dec 2026 10:00:00 +0000\r\nMessage-ID: <filter-one@example.net>\r\n\r\none\r\n"))
-	ops := pushInbound(t, r, key, "envelope-only@example.org",
+	ops := pushInboundForFilter(t, r, key, "envelope-only@example.org",
 		[]byte("From: ops@other.example\r\nTo: someone@in.acme.test\r\nSubject: Filter bait two\r\nDate: Tue, 09 Dec 2026 11:00:00 +0000\r\nMessage-ID: <filter-two@example.net>\r\n\r\ntwo\r\n"))
 
 	cases := []struct {
