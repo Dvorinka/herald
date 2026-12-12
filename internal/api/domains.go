@@ -311,8 +311,8 @@ func (h *handlers) createDomain(c *gin.Context) {
 	}
 	if req.Provider != nil {
 		requested := strings.ToLower(strings.TrimSpace(*req.Provider))
-		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" {
-			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, smtp, postmark or mailgun.")
+		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "direct" {
+			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, smtp, postmark, mailgun or direct.")
 			return
 		}
 		if selected != nil {

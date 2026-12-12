@@ -133,8 +133,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark or mailgun are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "direct") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun or direct are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -182,6 +182,20 @@ func (h *handlers) createProvider(c *gin.Context) {
 		creds = store.ProviderCredentials{
 			APIKey: *key, SigningKey: strPtrValue(signing), Domain: strPtrValue(domain),
 		}
+	} else if typ == "direct" {
+		// Direct delivery needs no credentials or host: herald
+		// resolves each recipient domain's MX itself. The optional
+		// helo row field is its EHLO name (the instance fallback is
+		// HERALD_DIRECT_HELO).
+		helo, okHelo := trimmedPtr(req.HELO, 255)
+		if !okHelo || (helo != nil && strings.ContainsAny(*helo, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A direct provider takes no credentials; helo is an optional EHLO hostname without spaces.")
+			return
+		}
+		if helo != nil && *helo != "" {
+			p.HELO = helo
+		}
+		creds = store.ProviderCredentials{}
 	} else {
 		host, okHost := trimmedPtr(req.Host, 253)
 		username, okUser := rawPtr(req.Username, 512)
@@ -414,6 +428,19 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
+	} else if p.Type == "direct" {
+		if req.HELO != nil {
+			helo, ok := trimmedPtr(req.HELO, 255)
+			if !ok || strings.ContainsAny(*helo, " \t\r\n") {
+				invalid("helo must be a hostname without spaces and at most 255 characters.")
+				return
+			}
+			if *helo == "" {
+				p.HELO = nil
+			} else {
+				p.HELO = helo
+			}
+		}
 	} else {
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
@@ -553,6 +580,12 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		return provider.NewMailgun(provider.MailgunConfig{
 			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: postmarkBaseURL(p),
 		})
+	case "direct":
+		helo := "localhost"
+		if p.HELO != nil && *p.HELO != "" {
+			helo = *p.HELO
+		}
+		return provider.NewDirect(provider.DirectConfig{HELO: helo})
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", p.Type)
 	}
