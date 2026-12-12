@@ -171,7 +171,13 @@ export function useStats(range: Schemas["StatsRange"]) {
   });
 }
 
-export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined; q?: string | undefined; mode?: Schemas["Mode"] | undefined }) {
+export function useEmails(filter: {
+  status?: Schemas["EmailStatus"] | undefined;
+  q?: string | undefined;
+  from?: string | undefined;
+  domain?: string | undefined;
+  mode?: Schemas["Mode"] | undefined;
+}) {
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "emails", filter],
@@ -180,7 +186,15 @@ export function useEmails(filter: { status?: Schemas["EmailStatus"] | undefined;
         api.GET("/v1/emails", {
           params: {
             header: scoped(p),
-            query: { limit: 50, cursor: pageParam, status: filter.status, q: filter.q || undefined, mode: filter.mode },
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              status: filter.status,
+              q: filter.q || undefined,
+              from: filter.from || undefined,
+              domain: filter.domain || undefined,
+              mode: filter.mode,
+            },
           },
         }),
       ),
@@ -277,13 +291,32 @@ export function useClearSandbox() {
   });
 }
 
-export function useInboundList(status?: Schemas["InboundStatus"], q?: string) {
+export function useInboundList(
+  filter: {
+    status?: Schemas["InboundStatus"] | undefined;
+    q?: string | undefined;
+    from?: string | undefined;
+    to?: string | undefined;
+  } = {},
+) {
   const p = useProject();
   return useInfiniteQuery({
-    queryKey: [p, "inbound", status ?? "all", q ?? ""],
+    queryKey: [p, "inbound", filter],
     queryFn: ({ pageParam }) =>
       unwrap(
-        api.GET("/v1/inbound", { params: { header: scoped(p), query: { limit: 50, cursor: pageParam, status, q: q || undefined } } }),
+        api.GET("/v1/inbound", {
+          params: {
+            header: scoped(p),
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              status: filter.status,
+              q: filter.q || undefined,
+              from: filter.from || undefined,
+              to: filter.to || undefined,
+            },
+          },
+        }),
       ),
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
     initialPageParam: undefined as string | undefined,
