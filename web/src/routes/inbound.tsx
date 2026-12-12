@@ -1,14 +1,16 @@
-import { RotateCw, Search } from "lucide-react";
+import { ArrowUp, RotateCw, Search } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useBulkReprocessInbound, useInboundList } from "@/api/queries";
+import { useBulkReprocessInbound, useInboundList, useLiveArrivals } from "@/api/queries";
 import { Kbd, Mark } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { splitArrivals } from "@/lib/arrivals";
+import { useListKeys } from "@/lib/keyboard";
 import { formatBytes, formatHour, formatRelative } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -39,7 +41,12 @@ export default function Inbound() {
     setSeenQ(q);
     setDraft(q);
   }
-  const list = useInboundList(status, q || undefined);
+  const from = params.get("from") ?? "";
+  const to = params.get("to") ?? "";
+  const [fromDraft, setFromDraft] = useState(from);
+  const [toDraft, setToDraft] = useState(to);
+  const list = useInboundList({ status, q: q || undefined, from: from || undefined, to: to || undefined });
+  const streamState = useLiveArrivals("inbound");
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
@@ -63,14 +70,108 @@ export default function Inbound() {
     }
   };
 
+  // New arrivals wait behind a button so rows never move under the cursor,
+  // mirroring the Emails list. Both reset when the filter changes (adjusted
+  // during render, not in an effect).
+  const filterKey = `${status ?? ""}\0${q}\0${from}\0${to}`;
+  const [seen, setSeen] = useState(filterKey);
+  const [since, setSince] = useState<string | null>(null);
+  const [sel, setSel] = useState(0);
+  if (seen !== filterKey) {
+    setSeen(filterKey);
+    setSince(null);
+    setSel(0);
+  }
+  if (since === null && rows[0] && !list.isPlaceholderData) setSince(rows[0].received_at);
+  const { fresh, shown } = splitArrivals(rows, (m) => m.received_at, since);
+
+  const setFilter = (k: string, v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    setParams(next, { replace: true });
+  };
+  const query = new URLSearchParams({
+    limit: "50",
+    ...(status ? { status } : {}),
+    ...(q ? { q } : {}),
+    ...(from ? { from } : {}),
+    ...(to ? { to } : {}),
+  });
+
+  // Esc from a detail lands back here with its row selected (?sel=, ui.md 1.5).
+  // This list has no filter field, so `/` has no target here.
+  const focusId = params.get("sel");
+  const [focusSeen, setFocusSeen] = useState<string | null>(null);
+  if (focusId && focusId !== focusSeen && shown.length > 0) {
+    const i = shown.findIndex((r) => r.id === focusId);
+    if (i >= 0 || !list.isPlaceholderData) {
+      if (i >= 0) setSel(i);
+      setFocusSeen(focusId);
+    }
+  }
+
+  useListKeys({
+    sel,
+    count: shown.length,
+    onSel: setSel,
+    onOpen: () => {
+      const row = shown[sel];
+      if (row) open(row.id);
+    },
+    onRefresh: () => {
+      if (fresh.length > 0) setSince(rows[0]?.received_at ?? null);
+      else void list.refetch();
+    },
+    copyId: shown[sel]?.id,
+  });
+
   return (
     <>
       <PageHead
         title="Inbound"
         sub="Every message pushed to herald. Each is stored byte for byte before the sender gets its 202."
-        actions={<CurlButton path={`/v1/inbound?limit=50${status ? `&status=${status}` : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`} />}
+        actions={<CurlButton path={`/v1/inbound?${query.toString()}`} />}
       />
       <div className="filterbar">
+        <form
+          className="input"
+          style={{ width: 260 }}
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter("from", fromDraft.trim());
+          }}
+        >
+          <input
+            value={fromDraft}
+            onChange={(e) => setFromDraft(e.target.value)}
+            onBlur={() => fromDraft.trim() !== from && setFilter("from", fromDraft.trim())}
+            placeholder="From morgan.diaz@example.net"
+            aria-label="From address"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="inbound-from"
+          />
+        </form>
+        <form
+          className="input"
+          style={{ width: 240 }}
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter("to", toDraft.trim());
+          }}
+        >
+          <input
+            value={toDraft}
+            onChange={(e) => setToDraft(e.target.value)}
+            onBlur={() => toDraft.trim() !== to && setFilter("to", toDraft.trim())}
+            placeholder="To billing@in.acme.test"
+            aria-label="To address"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="inbound-to"
+          />
+        </form>
         <form
           className="input search"
           role="search"
@@ -107,12 +208,7 @@ export default function Inbound() {
               type="button"
               className="chip"
               aria-pressed={(status ?? "") === f.value}
-              onClick={() => {
-                const next = new URLSearchParams(params);
-                if (f.value) next.set("status", f.value);
-                else next.delete("status");
-                setParams(next, { replace: true });
-              }}
+              onClick={() => setFilter("status", f.value)}
               data-testid={`facet-${f.value || "all"}`}
             >
               {f.value && <Mark status={f.value} label="" />}
@@ -120,6 +216,7 @@ export default function Inbound() {
             </button>
           ))}
         </div>
+        <LiveIndicator state={streamState} testId="inbound-live" />
         {status && rows.length > 0 && (
           <Button variant="secondary" className="ms-auto" onClick={() => setConfirm(true)} data-testid="reprocess-all">
             <RotateCw />
@@ -127,6 +224,15 @@ export default function Inbound() {
           </Button>
         )}
       </div>
+
+      {fresh.length > 0 && (
+        <div className="newbar">
+          <Button variant="secondary" size="sm" onClick={() => setSince(rows[0]?.received_at ?? null)} data-testid="show-new-inbound">
+            <ArrowUp />
+            {fresh.length} new {fresh.length === 1 ? "message" : "messages"}
+          </Button>
+        </div>
+      )}
 
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
@@ -148,9 +254,11 @@ export default function Inbound() {
       ) : !list.data ? (
         <Loading rows={6} />
       ) : rows.length === 0 ? (
-        status || q ? (
-          <Empty title={q ? "No inbound matches" : status === "failed" ? "Nothing failed" : `No ${status} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
-            {q ? `Nothing matching “${q}”. herald keeps every message it received, so widen the filter to see more.` : status === "failed" ? "Every message herald received was parsed and routed." : "Widen the filter to see every message herald received."}
+        status || q || from || to ? (
+          <Empty title={status === "failed" && !q && !from && !to ? "Nothing failed" : q && !status && !from && !to ? "No inbound matches" : `No ${status ?? "matching"} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
+            {status === "failed" && !q && !from && !to
+              ? "Every message herald received was parsed and routed."
+              : `Nothing ${status ? `with status ${status}` : ""} ${q ? `matching “${q}”` : ""} ${from ? `from “${from}”` : ""} ${to ? `to “${to}”` : ""}. herald keeps every message it received, so widen the filter to see more.`}
           </Empty>
         ) : (
           <Empty title="No inbound mail yet">
@@ -177,8 +285,8 @@ export default function Inbound() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((m) => (
-                <tr key={m.id} onClick={() => open(m.id)} data-testid="inbound-row">
+              {shown.map((m, i) => (
+                <tr key={m.id} aria-selected={i === sel} onClick={() => open(m.id)} onMouseEnter={() => setSel(i)} data-testid="inbound-row">
                   <td><Mark status={m.status} /></td>
                   <td>
                     <a className="two" href={`/p/${project}/inbound/${m.id}`} onClick={(e) => { e.preventDefault(); e.stopPropagation(); open(m.id); }}>
@@ -197,7 +305,7 @@ export default function Inbound() {
           </table>
           <div className="list-foot">
             <span>
-              {rows.length} shown
+              {shown.length} shown
               {list.hasNextPage && (
                 <>
                   {" - "}
@@ -206,6 +314,12 @@ export default function Inbound() {
                   </button>
                 </>
               )}
+            </span>
+            <span className="keys hide-sm">
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
+              <span><Kbd>Enter</Kbd> Open</span>
+              <span><Kbd>R</Kbd> Refresh</span>
+              <span><Kbd>?</Kbd> Shortcuts</span>
             </span>
           </div>
         </div>

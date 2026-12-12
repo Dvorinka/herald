@@ -144,6 +144,48 @@ func TestAttachmentsInObjectStorage(t *testing.T) {
 	}
 }
 
+func TestClearSandboxDeletesAttachmentObjects(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	blobs := newMemBlobs()
+	s := store.New(pool, store.WithBlobStore(blobs))
+	projectID := blobProject(t, s)
+
+	text := "see attached"
+	mk := func(mode string) store.Email {
+		t.Helper()
+		e, _, err := s.CreateEmail(ctx, store.CreateEmailInput{
+			ProjectID: projectID, Mode: mode, Sender: "billing@example.com", Subject: "invoice",
+			Text: &text, To: []string{"customer@example.com"},
+			Attachments: []store.Attachment{{Filename: "invoice.pdf", ContentType: "application/pdf", Content: []byte("pdf-" + mode)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	sandbox := mk("test")
+	live := mk("live")
+	if len(blobs.objects) != 2 {
+		t.Fatalf("objects = %d, want 2", len(blobs.objects))
+	}
+
+	deleted, err := s.ClearTestEmails(ctx, projectID)
+	if err != nil || deleted != 1 {
+		t.Fatalf("clear: deleted=%d err=%v, want 1", deleted, err)
+	}
+	if _, err := s.GetEmail(ctx, projectID, sandbox.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("sandbox email after clear err = %v, want ErrNotFound", err)
+	}
+	if len(blobs.objects) != 1 {
+		t.Fatalf("objects after clear = %d, want 1 (live attachment kept)", len(blobs.objects))
+	}
+	got, err := s.GetEmail(ctx, projectID, live.ID)
+	if err != nil || len(got.Attachments) != 1 || string(got.Attachments[0].Content) != "pdf-live" {
+		t.Fatalf("live email after clear: %+v, %v", got.Attachments, err)
+	}
+}
+
 func TestMigrateBlobsFromBytea(t *testing.T) {
 	ctx := context.Background()
 	pool := testdb.New(t)

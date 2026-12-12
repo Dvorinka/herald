@@ -15,7 +15,8 @@ import (
 // Part is one node of a message's MIME tree, derived from the stored raw
 // bytes at read time. Paths follow the usual numbering: the root is "",
 // its children are "1", "2", and a nested alternative's children are
-// "1.1", "1.2". SizeBytes is the length of the part's body bytes.
+// "1.1", "1.2". Leaf SizeBytes counts transfer-decoded bytes; a
+// multipart's size is the sum of its leaves.
 type Part struct {
 	Path        string
 	ContentType string
@@ -24,6 +25,9 @@ type Part struct {
 	SizeBytes   int
 	Depth       int
 	Error       *string
+	// Body holds the transfer-decoded leaf bytes when PartBody collected
+	// this part; listings leave it nil.
+	Body []byte
 }
 
 const maxPartDepth = 20
@@ -41,11 +45,108 @@ func Parts(raw []byte) []Part {
 		return nil
 	}
 	var out []Part
-	walkPart(textproto.MIMEHeader(msg.Header), body, "", 0, &out)
+	walkPart(textproto.MIMEHeader(msg.Header), body, "", 0, "", &out)
 	return out
 }
 
-func walkPart(header textproto.MIMEHeader, body []byte, path string, depth int, out *[]Part) {
+// maxBodyBytes bounds one parsed body carried on the detail read; a part
+// larger than this is omitted (the raw message stays downloadable).
+const maxBodyBytes = 2 << 20
+
+// Bodies returns the first text/plain and first text/html leaf bodies,
+// transfer-decoded. Empty when the message has no such part (or it is over
+// maxBodyBytes). A part over the cap is skipped, never truncated.
+func Bodies(raw []byte) (text, html string) {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return "", ""
+	}
+	body, err := io.ReadAll(msg.Body)
+	if err != nil {
+		return "", ""
+	}
+	var out []Part
+	walkPart(textproto.MIMEHeader(msg.Header), body, "", 0, "*", &out)
+	for _, p := range out {
+		if p.Body == nil || len(p.Body) > maxBodyBytes {
+			continue
+		}
+		switch p.ContentType {
+		case "text/plain":
+			if text == "" {
+				text = string(p.Body)
+			}
+		case "text/html":
+			if html == "" {
+				html = string(p.Body)
+			}
+		}
+	}
+	return text, html
+}
+
+// AuthResults reads the SPF/DKIM/DMARC verdicts from the message's
+// Authentication-Results header(s), first verdict per method wins. Methods
+// absent from the header, or with a verdict outside the AuthResult enum
+// (neutral, policy, temperror, …), read "none".
+func AuthResults(raw []byte) (spf, dkim, dmarc string) {
+	spf, dkim, dmarc = "none", "none", "none"
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, v := range msg.Header["Authentication-Results"] {
+		for _, tok := range strings.FieldsFunc(v, func(r rune) bool { return r == ';' || r == ' ' || r == '\t' }) {
+			k, val, ok := strings.Cut(tok, "=")
+			if !ok {
+				continue
+			}
+			k = strings.ToLower(k)
+			if seen[k] || (k != "spf" && k != "dkim" && k != "dmarc") {
+				continue
+			}
+			seen[k] = true
+			val = strings.ToLower(val)
+			if val != "pass" && val != "fail" && val != "softfail" {
+				val = "none"
+			}
+			switch k {
+			case "spf":
+				spf = val
+			case "dkim":
+				dkim = val
+			case "dmarc":
+				dmarc = val
+			}
+		}
+	}
+	return
+}
+
+// PartBody returns the part at path with its transfer-decoded bytes in
+// Body. ok is false when no part carries that path or the part has no
+// filename — only attachments are downloadable.
+func PartBody(raw []byte, path string) (Part, bool) {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return Part{}, false
+	}
+	body, err := io.ReadAll(msg.Body)
+	if err != nil {
+		return Part{}, false
+	}
+	var out []Part
+	walkPart(textproto.MIMEHeader(msg.Header), body, "", 0, path, &out)
+	for _, p := range out {
+		if p.Path == path && p.Filename != nil {
+			return p, true
+		}
+	}
+	return Part{}, false
+}
+
+func walkPart(header textproto.MIMEHeader, body []byte, path string, depth int, collect string, out *[]Part) {
 	mediaType, params, ctErr := contentTypeOf(header)
 	part := Part{Path: path, ContentType: mediaType, SizeBytes: len(body), Depth: depth}
 	if cs := params["charset"]; cs != "" {
@@ -82,32 +183,58 @@ func walkPart(header textproto.MIMEHeader, body []byte, path string, depth int, 
 				break
 			}
 			b, _ := io.ReadAll(p)
-			child := strings.TrimPrefix(path+".", ".") + itoa(i)
-			if path == "" {
-				child = itoa(i)
+			child := itoa(i)
+			if path != "" {
+				child = path + "." + child
 			}
-			walkPart(p.Header, b, child, depth+1, out)
+			walkPart(p.Header, b, child, depth+1, collect, out)
 		}
+		var total int
+		for i := self + 1; i < len(*out); i++ {
+			if (*out)[i].Depth <= depth {
+				break
+			}
+			if !strings.HasPrefix((*out)[i].ContentType, "multipart/") {
+				total += (*out)[i].SizeBytes
+			}
+		}
+		(*out)[self].SizeBytes = total
 		return
 	}
 
+	decoded, decErr := decodeBody(header, body)
+	part.SizeBytes = len(decoded)
+	if collect != "" && path == collect {
+		part.Body = decoded
+	}
+	if collect == "*" && part.Filename == nil && (mediaType == "text/plain" || mediaType == "text/html") {
+		part.Body = decoded
+	}
+	if decErr != "" {
+		setErr(decErr)
+	}
+	(*out)[self] = part
+}
+
+// decodeBody transfer-decodes a leaf body. The returned string is the
+// part error when decoding failed, "" otherwise; bytes decoded up to the
+// failure still count toward the size.
+func decodeBody(header textproto.MIMEHeader, body []byte) ([]byte, string) {
 	switch strings.ToLower(strings.TrimSpace(header.Get("Content-Transfer-Encoding"))) {
 	case "base64":
-		compact := strings.Map(func(r rune) rune {
-			if r == ' ' || r == '\t' || r == '\r' || r == '\n' {
-				return -1
-			}
-			return r
-		}, string(body))
-		if _, err := base64.StdEncoding.DecodeString(compact); err != nil {
-			setErr("Invalid base64")
-			(*out)[self] = part
+		data, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, bytes.NewReader(body)))
+		if err != nil {
+			return data, "Invalid base64"
 		}
+		return data, ""
 	case "quoted-printable":
-		if _, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body))); err != nil {
-			setErr("Invalid quoted-printable")
-			(*out)[self] = part
+		data, err := io.ReadAll(quotedprintable.NewReader(bytes.NewReader(body)))
+		if err != nil {
+			return data, "Invalid quoted-printable"
 		}
+		return data, ""
+	default:
+		return body, ""
 	}
 }
 

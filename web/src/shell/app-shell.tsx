@@ -1,11 +1,17 @@
 import { Menu, Moon, Rows3, Search, Sun } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router";
+import { Link, Navigate, Outlet, useLocation, useNavigate, useParams, useSearchParams } from "react-router";
 
+import { Kbd } from "@/components/brand/marks";
+import { useMe } from "@/api/queries";
+import { Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
+import { authGate } from "@/lib/auth";
 import { setDisplayTimeZone } from "@/lib/format";
+import { modeSuffix, useMode, type Mode } from "@/lib/mode";
 import { ProjectContext } from "@/lib/project";
 import { hydratePreferences, useDensity, useTheme } from "@/lib/theme";
 
@@ -40,13 +46,59 @@ function Crumbs() {
   );
 }
 
+/** Live/Test switch (ui.md section 1.3): traffic selection lives in the URL. */
+function ModeSwitch() {
+  const mode = useMode();
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { project = "" } = useParams();
+  const setMode = (next: Mode) => {
+    const search = new URLSearchParams(params);
+    if (next === "test") search.set("mode", "test");
+    else search.delete("mode");
+    const qs = search.toString();
+    // The sandbox exists only in Test; leaving it for Live lands on Emails.
+    if (next === "live" && location.pathname.endsWith("/sandbox")) {
+      void navigate(`/p/${project}/emails${qs ? `?${qs}` : ""}`, { replace: true });
+      return;
+    }
+    void navigate(`${location.pathname}${qs ? `?${qs}` : ""}`, { replace: true });
+  };
+  return (
+    <Seg
+      label="Traffic mode"
+      value={mode}
+      onChange={setMode}
+      options={[
+        { value: "live", label: "Live" },
+        { value: "test", label: "Test" },
+      ]}
+    />
+  );
+}
+
 function isTyping(t: EventTarget | null) {
   return t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName));
 }
 
+const SHORTCUTS: { keys: string[]; action: string }[] = [
+  { keys: ["Ctrl", "K"], action: "Command palette (Ctrl K / Cmd K)" },
+  { keys: ["/"], action: "Focus the list filter field, where the list has one" },
+  { keys: ["J", "K"], action: "Next / previous row in a list" },
+  { keys: ["Enter"], action: "Open the selected row" },
+  { keys: ["R"], action: "Refresh a list; on Emails and Inbound it inserts held arrivals" },
+  { keys: ["[", "]"], action: "Previous / next item on a detail page" },
+  { keys: ["Esc"], action: "Back to the list from a detail page, row still selected" },
+  { keys: ["C", "I"], action: "Copy the id of the current item" },
+  { keys: ["?"], action: "This sheet" },
+];
+
 export function AppShell() {
+  const me = useMe();
   const { project = "" } = useParams();
   const [palette, setPalette] = useState(false);
+  const [shortcuts, setShortcuts] = useState(false);
   const [sendTest, setSendTest] = useState(false);
   const [menu, setMenu] = useState(false);
   const { toggle, resolved } = useTheme();
@@ -58,6 +110,7 @@ export function AppShell() {
   }, []);
   const navigate = useNavigate();
   const location = useLocation();
+  const mode = useMode();
 
   // Ctrl/Cmd K opens the palette; G then a letter jumps to a screen.
   useEffect(() => {
@@ -69,19 +122,25 @@ export function AppShell() {
         return;
       }
       if (e.ctrlKey || e.metaKey || e.altKey || isTyping(e.target)) return;
+      if (e.target instanceof HTMLElement && e.target.closest("[role='dialog']")) return;
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcuts((o) => !o);
+        return;
+      }
       if (e.key === "g") {
         g = Date.now();
         return;
       }
       if (Date.now() - g < 1200) {
-        const n = ALL_NAV.find((x) => x.hotkey === e.key.toLowerCase());
-        if (n) void navigate(`/p/${project}/${n.path}`);
+        const n = ALL_NAV.find((x) => x.hotkey !== "" && x.hotkey === e.key.toLowerCase());
+        if (n) void navigate(`/p/${project}/${n.path}${modeSuffix(mode)}`);
         g = 0;
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [navigate, project]);
+  }, [navigate, project, mode]);
 
   useEffect(() => {
     const t = window.setTimeout(() => void Promise.all([loadPalette(), loadSendTest()]), 1200);
@@ -103,6 +162,13 @@ export function AppShell() {
 
   const actions = useMemo(() => ({ openPalette: () => setPalette(true), openSendTest: () => setSendTest(true) }), []);
 
+  // Signed out (or no users yet): the auth pages, back to this path afterwards.
+  const gate = authGate(me.error);
+  if (gate) {
+    const dest = gate === "bootstrap" ? "/bootstrap" : "/login";
+    return <Navigate to={`${dest}?next=${encodeURIComponent(location.pathname + location.search)}`} replace />;
+  }
+
   return (
     <ProjectContext.Provider value={project}>
       <ShellContext.Provider value={actions}>
@@ -115,6 +181,7 @@ export function AppShell() {
               </Button>
               <Crumbs />
               <div className="topbar-actions">
+                <ModeSwitch />
                 <Button variant="ghost" size="icon" aria-label="Search or jump to" onClick={() => setPalette(true)}>
                   <Search />
                 </Button>
@@ -126,6 +193,7 @@ export function AppShell() {
                 </Button>
               </div>
             </header>
+            {mode === "test" && <div className="test-band" data-testid="test-band" />}
             <main className="main" id="main">
               <div className="main-inner">
                 <Suspense fallback={<Skeleton className="h-40 w-full rounded-[20px]" />}>
@@ -143,6 +211,31 @@ export function AppShell() {
             </div>
           </SheetContent>
         </Sheet>
+        <Dialog open={shortcuts} onOpenChange={setShortcuts}>
+          <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
+            <div data-testid="shortcuts-sheet">
+              <DialogHeader>
+                <DialogTitle className="text-lg font-semibold">Keyboard shortcuts</DialogTitle>
+                <DialogDescription>Single-letter shortcuts are off while typing in a field.</DialogDescription>
+              </DialogHeader>
+              <dl className="mt-4 grid gap-2.5 text-sm">
+                {SHORTCUTS.map((s) => (
+                  <div key={s.action} className="flex items-baseline justify-between gap-4">
+                    <dt className="min-w-0">{s.action}</dt>
+                    <dd className="flex shrink-0 gap-1">
+                      {s.keys.map((k) => <Kbd key={k}>{k}</Kbd>)}
+                    </dd>
+                  </div>
+                ))}
+                <div className="flex items-baseline justify-between gap-4">
+                  <dt className="min-w-0">Go to a screen: {ALL_NAV.map((n) => `${n.hotkey.toUpperCase()} ${n.label}`).join(" · ")}</dt>
+                  <dd className="flex shrink-0 gap-1"><Kbd>G</Kbd><Kbd>then a letter</Kbd></dd>
+                </div>
+              </dl>
+              <DialogFooter showCloseButton className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0" />
+            </div>
+          </DialogContent>
+        </Dialog>
         <Suspense fallback={null}>
           {mounted.palette && <Palette open={palette} onOpenChange={setPalette} onSendTest={() => setSendTest(true)} />}
           {mounted.sendTest && <SendTestDialog open={sendTest} onOpenChange={setSendTest} />}

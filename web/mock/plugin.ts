@@ -10,7 +10,9 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
+
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, bulkReprocess, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -24,19 +26,44 @@ class HttpError extends Error {
   }
 }
 
-function send(res: ServerResponse, status: number, body: unknown, type = "application/json") {
+function send(res: ServerResponse, status: number, body: unknown, type = "application/json", headers?: Record<string, string | string[]>) {
   res.statusCode = status;
   res.setHeader("content-type", type);
   res.setHeader("x-request-id", `req_mock_${Math.random().toString(36).slice(2, 10)}`);
+  for (const [name, value] of Object.entries(headers ?? {})) res.setHeader(name, value);
   res.end(type === "application/json" ? JSON.stringify(body) : String(body));
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+function cookieValue(req: IncomingMessage, name: string): string | undefined {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const [k, ...rest] = part.trim().split("=");
+    if (k === name) return rest.join("=");
+  }
+  return undefined;
+}
+
+/** Session cookies the real server sets on bootstrap/login, minus Secure (the mock is http). */
+function sessionHeaders() {
+  return {
+    "set-cookie": [
+      "herald_session=mock-session; Path=/; HttpOnly; SameSite=Lax",
+      "herald_csrf=mock-csrf; Path=/; SameSite=Strict",
+      "herald_mock_state=; Path=/; Max-Age=0",
+    ],
+  };
+}
+
+async function readText(req: IncomingMessage): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const c of req) chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(String(c)));
-  if (chunks.length === 0) return {};
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const text = await readText(req);
+  if (text.length === 0) return {};
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return JSON.parse(text);
   } catch {
     throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
   }
@@ -65,10 +92,38 @@ function storeFor(req: IncomingMessage): ProjectStore {
   return s;
 }
 
+const MEMBER_ROLES: readonly string[] = ["owner", "admin", "developer", "viewer"];
+const isAdminRole = (role: string): boolean => role === "admin" || role === "owner";
+
 function find<T extends { id: string }>(items: T[], id: string, what: string): T {
   const x = items.find((i) => i.id === id);
   if (!x) throw new HttpError(404, "not_found", `No ${what} with id ${id}.`);
   return x;
+}
+
+/** The mailbox inside a stored From value: "Acme <billing@mail.acme.test>" -> "billing@mail.acme.test". */
+const mailboxOf = (from: string): string => /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim().toLowerCase() ?? from.trim().toLowerCase();
+
+const domainOf = (from: string): string => {
+  const m = mailboxOf(from);
+  return m.slice(m.lastIndexOf("@") + 1);
+};
+
+const MAILBOX_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+
+function mailboxFilter(url: URL, name: "from" | "to"): string | null {
+  const raw = url.searchParams.get(name);
+  if (raw === null) return null;
+  if (!MAILBOX_RE.test(raw)) throw new HttpError(400, "invalid_filter", `${name} must be one valid email address.`);
+  return raw.toLowerCase();
+}
+
+function domainFilter(url: URL): string | null {
+  const raw = url.searchParams.get("domain");
+  if (raw === null) return null;
+  const domain = raw.trim().toLowerCase().replace(/\.$/, "");
+  if (domain === "" || domain.length > 253 || /[\s@/\\<>]/.test(domain)) throw new HttpError(400, "invalid_filter", "domain must be a plain domain name like mail.example.com.");
+  return domain;
 }
 
 /** The domain part of a stored sender, display name and all. */
@@ -236,7 +291,8 @@ function applyTemplate(s: ProjectStore, body: S["SendEmailRequest"]) {
 }
 
 const webhookSecret = () => `whsec_${randomBytes(32).toString("base64")}`;
-const apiKeySecret = () => `hk_live_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
+const apiKeySecret = (mode: S["Mode"] = "live") =>
+  `hk_${mode}_${Array.from(randomBytes(32), (b) => "abcdefghijklmnopqrstuvwxyz234567"[b % 32]).join("")}`;
 
 function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid API key JSON.");
@@ -247,9 +303,189 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
     throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of send, read, inbound and admin.");
   }
+  const mode = field(v, "mode");
+  if (mode !== undefined && mode !== "live" && mode !== "test") throw new HttpError(400, "invalid_request", "mode must be live or test.");
   // SAFETY: the Array.isArray and valid.includes checks above narrow every element to a declared scope.
-  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"] };
+  return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode: (mode as S["Mode"] | undefined) ?? "live" };
 }
+
+/** Validate one suppression entry the way the Go handler does; throws HttpError. */
+function suppressionFields(v: unknown): S["CreateSuppressionRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  const rawType = field(v, "type");
+  if (rawType !== undefined && rawType !== null && typeof rawType !== "string") {
+    throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  }
+  const type = typeof rawType === "string" && rawType !== "" ? rawType : "manual";
+  if (type !== "bounce" && type !== "complaint" && type !== "manual") {
+    throw new HttpError(400, "invalid_request", "type must be bounce, complaint or manual.");
+  }
+  const rawAddress = field(v, "address");
+  const rawDomain = field(v, "domain");
+  const rawReason = field(v, "reason");
+  const rawNotes = field(v, "notes");
+  if ((rawAddress == null) === (rawDomain == null) || typeof rawReason !== "string" || rawReason.trim() === "") {
+    throw new HttpError(400, "invalid_request", "Give exactly one of address or domain, plus a reason.");
+  }
+  if (rawNotes !== undefined && rawNotes !== null && typeof rawNotes !== "string") {
+    throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  }
+  const out: S["CreateSuppressionRequest"] = {
+    type,
+    reason: rawReason.trim(),
+    ...(typeof rawNotes === "string" ? { notes: rawNotes } : {}),
+  };
+  if (rawAddress != null) {
+    if (typeof rawAddress !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+    const input = rawAddress.trim().toLowerCase();
+    if (input.length > 320) throw new HttpError(400, "invalid_request", "address must be at most 320 characters.");
+    const box = input.replace(/^.*<([^<>]+)>$/, "$1").trim();
+    if (!/^[^@\s]+@[^@\s]+$/.test(box)) throw new HttpError(400, "invalid_request", "address must be a valid email address.");
+    out.address = box;
+  } else {
+    if (typeof rawDomain !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+    const domain = rawDomain.trim().toLowerCase();
+    if (domain.length > 253 || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(domain)) {
+      throw new HttpError(400, "invalid_request", "domain must be a domain name, not an address or URL.");
+    }
+    out.domain = domain;
+  }
+  return out;
+}
+
+function addSuppression(store: ProjectStore, body: S["CreateSuppressionRequest"]): S["Suppression"] {
+  const sup: S["Suppression"] = {
+    id: newId("sup_"),
+    type: body.type ?? "manual",
+    address: body.address ?? null,
+    domain: body.domain ?? null,
+    reason: body.reason,
+    notes: body.notes ?? null,
+    created_at: iso(Date.now()),
+  };
+  store.suppressions.unshift(sup);
+  return sup;
+}
+
+/** Split CSV text into records, honouring quoted fields, "" escapes and CRLF. */
+function csvRecords(text: string): string[][] {
+  const records: string[][] = [];
+  let record: string[] = [];
+  let cell = "";
+  let quoted = false;
+  let touched = false;
+  const endField = () => {
+    record.push(cell);
+    cell = "";
+  };
+  const endRecord = () => {
+    endField();
+    records.push(record);
+    record = [];
+    touched = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += ch;
+      touched = true;
+    } else if (ch === '"' && cell === "") {
+      quoted = true;
+      touched = true;
+    } else if (ch === ",") {
+      endField();
+      touched = true;
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      endRecord();
+    } else {
+      cell += ch;
+      touched = true;
+    }
+  }
+  if (touched || record.length > 0 || cell !== "") endRecord();
+  return records;
+}
+
+const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+
+/** Normalize one contact address the way the Go handler does; null when invalid. */
+function contactMailbox(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "" || [...v].length > 320) return null;
+  const box = v.replace(/^.*<([^<>]+)>$/, "$1").trim();
+  return /^[^@\s]+@[^@\s]+$/.test(box) ? box : null;
+}
+
+function contactProperties(v: unknown): ContactProperties {
+  if (v === undefined || v === null) return {};
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "properties must be a JSON object.");
+  return asJsonObject(v);
+}
+
+/** Validate one contact entry the way the Go handler does; throws HttpError. */
+function contactFields(v: unknown) {
+  if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+  const email = contactMailbox(field(v, "email_address"));
+  if (!email) throw new HttpError(400, "invalid_request", "email_address must be a valid email address.");
+  return { email_address: email, properties: contactProperties(field(v, "properties")) };
+}
+
+// SAFETY: the generated schema types free-form properties as Record<string, never>; at runtime p is that JSON object.
+const asProps = (p: ContactProperties): S["Contact"]["properties"] => p as S["Contact"]["properties"];
+
+function addContact(store: ProjectStore, email: string, properties: ContactProperties): S["Contact"] {
+  const now = iso(Date.now());
+  const c: S["Contact"] = { id: newId("ct_"), email_address: email, properties: asProps(properties), created_at: now, updated_at: now };
+  store.contacts.unshift(c);
+  const evs = store.events.get(c.id) ?? [];
+  evs.push({
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: "contact.created" as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: now,
+    detail: "Contact created",
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  });
+  store.events.set(c.id, evs);
+  return c;
+}
+
+function contactEvent(store: ProjectStore, c: S["Contact"], type: string, detail: string) {
+  const evs = store.events.get(c.id) ?? [];
+  evs.push({
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: type as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: iso(Date.now()),
+    detail,
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  });
+  store.events.set(c.id, evs);
+}
+
+const suppressionTarget = (s: { address?: string | null; domain?: string | null }) =>
+  s.address ? `a:${s.address}` : `d:${s.domain ?? ""}`;
+
+const suppressionCsvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
 
 function validEventFilter(v: string) {
   if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
@@ -318,6 +554,197 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events or description is required.");
   if (!partial && (out.url === undefined || out.events === undefined)) throw new HttpError(400, "invalid_request", "url must be http or https and events must not be empty.");
   return out;
+}
+
+type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string };
+
+function providerOut(s: ProjectStore, p: S["Provider"]): S["Provider"] {
+  const c = s.providerCreds.get(p.id);
+  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password) };
+}
+
+function strField(v: object, k: string): string | undefined {
+  const raw = field(v, k);
+  if (raw === undefined) return undefined;
+  if (typeof raw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid provider JSON.");
+  return raw;
+}
+
+interface ParsedProvider {
+  name?: string; type?: S["ProviderType"]; region?: string; host?: string; port?: number;
+  security?: "starttls" | "tls" | "none"; helo?: string; creds: ProviderCreds;
+}
+
+/** Validates a create (existing undefined) or partial update the way the Go handler does. */
+function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedProvider {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid provider JSON.");
+  const partial = existing !== undefined;
+  const nameRaw = strField(v, "name");
+  const typeRaw = strField(v, "type");
+  const name = nameRaw === undefined ? undefined : nameRaw.trim();
+  const type = typeRaw === undefined ? undefined : typeRaw.trim().toLowerCase();
+  if (type !== undefined && type !== "ses" && type !== "smtp") throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
+  if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
+    throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
+  }
+  if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
+    throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  }
+  const kind = existing?.type ?? type;
+  const out: ParsedProvider = { creds: {} };
+  if (name !== undefined) out.name = name;
+  if (type === "ses" || type === "smtp") out.type = type;
+  const opt = (k: string, max: number, msg: string): string | undefined => {
+    const raw = strField(v, k);
+    if (raw === undefined) return undefined;
+    if ([...raw].length > max) throw new HttpError(400, "invalid_request", msg);
+    return raw;
+  };
+  if (kind === "ses") {
+    const region = strField(v, "region");
+    if (region !== undefined) {
+      if ([...region.trim()].length > 64) throw new HttpError(400, "invalid_request", "region must be at most 64 characters.");
+      out.region = region.trim();
+    }
+    const access = opt("access_key_id", 512, "access_key_id must be at most 512 characters.");
+    const secret = opt("secret_access_key", 512, "secret_access_key must be at most 512 characters.");
+    if (access !== undefined) out.creds.access_key_id = access;
+    if (secret !== undefined) out.creds.secret_access_key = secret;
+    if (!partial && ((out.region ?? "") === "" || (access ?? "").trim() === "" || (secret ?? "").trim() === "")) {
+      throw new HttpError(400, "invalid_request", "An ses provider needs region, access_key_id and secret_access_key.");
+    }
+  } else if (kind === "smtp") {
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a hostname or IP without spaces.");
+      out.host = trimmed;
+    }
+    const port = field(v, "port");
+    if (port !== undefined) {
+      if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
+        throw new HttpError(400, "invalid_request", partial ? "port must be between 1 and 65535." : "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.");
+      }
+      out.port = port;
+    }
+    const security = strField(v, "security");
+    if (security !== undefined) {
+      const sec = security.trim().toLowerCase();
+      if (sec !== "starttls" && sec !== "tls" && sec !== "none") {
+        throw new HttpError(400, "invalid_request", partial ? "security must be starttls, tls or none." : "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.");
+      }
+      out.security = sec;
+    }
+    const helo = strField(v, "helo");
+    if (helo !== undefined) {
+      if ([...helo.trim()].length > 255) throw new HttpError(400, "invalid_request", "helo must be at most 255 characters.");
+      out.helo = helo.trim();
+    }
+    const username = opt("username", 512, "username must be at most 512 characters.");
+    const password = opt("password", 512, "password must be at most 512 characters.");
+    if (username !== undefined) out.creds.username = username;
+    if (password !== undefined) out.creds.password = password;
+    if (!partial && (out.host ?? "") === "") {
+      throw new HttpError(400, "invalid_request", "An smtp provider needs a host; port must be 1-65535 and security one of starttls, tls or none.");
+    }
+  }
+  return out;
+}
+
+type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string };
+
+function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
+  const c = s.inboundSourceCreds.get(src.id);
+  const push = src.type === "push";
+  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret) };
+}
+
+interface ParsedInboundSource {
+  name?: string; type?: S["InboundSourceType"]; domainId?: string | null; enabled?: boolean;
+  host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
+}
+
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap"];
+
+/** Validates a create (existing undefined) or partial update the way the Go handler does. */
+function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+  const partial = existing !== undefined;
+  const nameRaw = field(v, "name");
+  if (nameRaw !== undefined && typeof nameRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+  const name = typeof nameRaw === "string" ? nameRaw.trim() : undefined;
+  const typeRaw = field(v, "type");
+  if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+  const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+  if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+  }
+  if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
+    throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
+  }
+  const checkedType: S["InboundSourceType"] | undefined =
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" ? type : undefined;
+  const kind = existing?.type ?? checkedType;
+  const out: ParsedInboundSource = { creds: null };
+  if (name !== undefined) out.name = name;
+  if (checkedType !== undefined) out.type = checkedType;
+  // Domain: absent keeps, "" unbinds, anything else must name a domain in this project.
+  const domainRaw = field(v, "domain_id");
+  if (domainRaw !== undefined) {
+    if (typeof domainRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const domainId = domainRaw.trim();
+    if (domainId !== "" && !s.domains.some((d) => d.id === domainId)) throw new HttpError(400, "invalid_request", "domain_id must name a domain in this project.");
+    out.domainId = domainId === "" ? null : domainId;
+  }
+  const enabled = field(v, "enabled");
+  if (enabled !== undefined) {
+    if (typeof enabled !== "boolean") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    out.enabled = enabled;
+  }
+  const hostRaw = field(v, "host");
+  if (hostRaw !== undefined) {
+    if (typeof hostRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const host = hostRaw.trim();
+    if ([...host].length > 253) throw new HttpError(400, "invalid_request", partial ? "host must be a hostname or IP without spaces." : "host and username are too long.");
+    if (/[ \t\r\n]/.test(host)) throw new HttpError(400, "invalid_request", "host must be a hostname or IP without spaces.");
+    out.host = host === "" ? null : host;
+  }
+  const mergedHost = hostRaw !== undefined ? out.host : (existing?.host ?? null);
+  if (kind === "imap" && !mergedHost) {
+    throw new HttpError(400, "invalid_request", "An imap source needs a host.");
+  }
+  const port = field(v, "port");
+  if (port !== undefined) {
+    if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) throw new HttpError(400, "invalid_request", "port must be between 1 and 65535.");
+    out.port = port;
+  }
+  const usernameRaw = field(v, "username");
+  if (usernameRaw !== undefined) {
+    if (typeof usernameRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const username = usernameRaw.trim();
+    if ([...username].length > 512) throw new HttpError(400, "invalid_request", partial ? "username must be at most 512 characters." : "host and username are too long.");
+    out.username = username === "" ? null : username;
+  }
+  const credsRaw = field(v, "credentials");
+  if (credsRaw !== undefined) {
+    if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
+    if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
+    const creds: InboundSourceCreds = {};
+    for (const k of ["password", "api_key", "signing_secret"] as const) {
+      const raw = field(credsRaw, k);
+      if (raw === undefined) continue;
+      if (typeof raw !== "string" || [...raw].length > 512) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
+      creds[k] = raw;
+    }
+    out.creds = creds;
+  }
+  return out;
+}
+
+function newSourceToken() {
+  const token = `ins_${randomBytes(24).toString("base64url")}`;
+  return { token, prefix: token.slice(0, 8) };
 }
 
 const runes = (s: string) => [...s].length;
@@ -425,10 +852,292 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
   return myPreferences;
 }
 
-type Route = [method: string, pattern: RegExp, handler: (m: string[], req: IncomingMessage, url: URL) => Promise<[number, unknown, string?]> | [number, unknown, string?]];
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
+/** The signed-in user the auth endpoints return, with the fixture projects attached. */
+const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
+
+type Route = [
+  method: string,
+  pattern: RegExp,
+  handler: (
+    m: string[],
+    req: IncomingMessage,
+    url: URL,
+  ) => Promise<[number, unknown, string?, Record<string, string | string[]>?]> | [number, unknown, string?, Record<string, string | string[]>?],
+];
+
+/** Mock TOTP fixtures: the confirm code and recovery codes the dialog flow expects. */
+const MOCK_TOTP_SECRET = "JBSWY3DPEHPK3PXQ";
+const MOCK_TOTP_CODE = "123456";
+const MOCK_RECOVERY_CODES = ["K7P2Q-9X4MR", "M3T8W-5K6JN", "P9X4M-R7K2Q", "W5K6J-N3T8M", "X4MRK-7P2Q9", "5K6JNM-3T8W", "7P2Q9K-4MRX4", "3T8WM5-K6JN9"];
+const mockTotpEnabled = (req: IncomingMessage) => cookieValue(req, "herald_mock_state") === "totp";
+// totpout is the pre-login twin of totp: the account has TOTP on but no session yet.
+const mockTotpAccount = (req: IncomingMessage) => mockTotpEnabled(req) || cookieValue(req, "herald_mock_state") === "totpout";
+const mockTotpCodeOK = (code: string) => code === MOCK_TOTP_CODE || MOCK_RECOVERY_CODES.includes(code.trim().toUpperCase());
+// The signed-in fixture carries no CSRF cookie; only enforce the echo once one exists.
+const mockCsrfOK = (req: IncomingMessage) => {
+  const cookie = cookieValue(req, "herald_csrf");
+  return !cookie || req.headers["x-herald-csrf"] === cookie;
+};
+const mockTotpStateHeaders = (enabled: boolean) => ({
+  "set-cookie": [
+    "herald_session=mock-session; Path=/; HttpOnly; SameSite=Lax",
+    "herald_csrf=mock-csrf; Path=/; SameSite=Strict",
+    enabled ? "herald_mock_state=totp; Path=/; SameSite=Lax" : "herald_mock_state=; Path=/; Max-Age=0",
+  ],
+});
+/** Mock sessions for the Security dialog; revoking mutates this list like the other stores. */
+const MOCK_CURRENT_SESSION = "ses_mockCurrent1";
+let mockSessions: S["SessionInfo"][] = [
+  { id: MOCK_CURRENT_SESSION, created_at: iso(Date.now() - 2 * 60 * 60_000), last_seen_at: iso(Date.now() - 5 * 60_000), expires_at: iso(Date.now() + 29 * 24 * 60 * 60_000), current: true, ip_address: "203.0.113.7", user_agent: "Mock browser" },
+  { id: "ses_mockOther12", created_at: iso(Date.now() - 2 * 24 * 60 * 60_000), last_seen_at: iso(Date.now() - 26 * 60 * 60_000), expires_at: iso(Date.now() + 27 * 24 * 60 * 60_000), current: false, ip_address: null, user_agent: null },
+];
+const mockRequireSignedIn = (req: IncomingMessage) => {
+  const state = cookieValue(req, "herald_mock_state");
+  if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
+  if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+};
+
+/** validTopicName in internal/api/audience.go, messages included. */
+function namedField(v: unknown, key: string): string {
+  const raw = isObj(v) ? field(v, key) : undefined;
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if ([...name].length === 0 || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be between 1 and 120 characters.");
+  return name;
+}
+
+/** parseSegmentDefinition in internal/api/audience.go. */
+function segmentDefinition(v: unknown): S["SegmentDefinition"] {
+  if (v === undefined || v === null) throw new HttpError(400, "invalid_request", "definition is required.");
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "definition must be a JSON object.");
+  for (const key of Object.keys(v)) {
+    if (key !== "email_contains" && key !== "properties" && key !== "topic" && key !== "event") {
+      throw new HttpError(400, "invalid_request", `definition has an unknown condition: ${key}.`);
+    }
+  }
+  const emailContains = field(v, "email_contains");
+  if (emailContains !== undefined && emailContains !== null && typeof emailContains !== "string") {
+    throw new HttpError(400, "invalid_request", "definition is not valid.");
+  }
+  if (typeof emailContains === "string" && [...emailContains].length > 200) {
+    throw new HttpError(400, "invalid_request", "definition.email_contains must be at most 200 characters.");
+  }
+  const properties: S["SegmentDefinition"]["properties"] = {};
+  const rawProps = field(v, "properties");
+  if (rawProps !== undefined && rawProps !== null) {
+    if (!isObj(rawProps) || Array.isArray(rawProps)) throw new HttpError(400, "invalid_request", "definition.properties must be an object of conditions.");
+    for (const [key, cond] of Object.entries(rawProps)) {
+      if (!isObj(cond) || Array.isArray(cond)) throw new HttpError(400, "invalid_request", `definition.properties.${key} needs exactly one of equals or exists.`);
+      let hasEquals = false;
+      let hasExists = false;
+      const out: NonNullable<NonNullable<S["SegmentDefinition"]["properties"]>[string]> = {};
+      for (const [op, val] of Object.entries(cond)) {
+        if (op === "equals") {
+          hasEquals = true;
+          if (val === null) throw new HttpError(400, "invalid_request", `definition.properties.${key}.equals must not be null.`);
+          out.equals = val;
+        } else if (op === "exists") {
+          hasExists = true;
+          if (typeof val !== "boolean") throw new HttpError(400, "invalid_request", `definition.properties.${key}.exists must be true or false.`);
+          out.exists = val;
+        } else {
+          throw new HttpError(400, "invalid_request", `definition.properties.${key} has an unknown operator: ${op}.`);
+        }
+      }
+      if (hasEquals === hasExists) throw new HttpError(400, "invalid_request", `definition.properties.${key} needs exactly one of equals or exists.`);
+      properties[key] = out;
+    }
+  }
+  let topic: S["SegmentDefinition"]["topic"];
+  const rawTopic = field(v, "topic");
+  if (rawTopic !== undefined && rawTopic !== null) {
+    if (!isObj(rawTopic)) throw new HttpError(400, "invalid_request", "definition.topic.topic_id is required.");
+    const topicId = field(rawTopic, "topic_id");
+    if (typeof topicId !== "string" || topicId.trim() === "") throw new HttpError(400, "invalid_request", "definition.topic.topic_id is required.");
+    const status = field(rawTopic, "status");
+    if (status !== "subscribed" && status !== "unsubscribed") {
+      throw new HttpError(400, "invalid_request", "definition.topic.status must be subscribed or unsubscribed.");
+    }
+    topic = { topic_id: topicId, status };
+  }
+  let event: NonNullable<S["SegmentDefinition"]["event"]> | undefined;
+  const rawEvent = field(v, "event");
+  if (rawEvent !== undefined && rawEvent !== null) {
+    if (!isObj(rawEvent)) throw new HttpError(400, "invalid_request", "definition.event.type is required (at most 100 characters).");
+    const eventType = field(rawEvent, "type");
+    if (typeof eventType !== "string" || eventType.trim() === "" || [...eventType].length > 100) {
+      throw new HttpError(400, "invalid_request", "definition.event.type is required (at most 100 characters).");
+    }
+    const withinDays = field(rawEvent, "within_days");
+    if (withinDays !== undefined && withinDays !== null) {
+      if (typeof withinDays !== "number" || !Number.isInteger(withinDays) || withinDays < 1 || withinDays > 3650) {
+        throw new HttpError(400, "invalid_request", "definition.event.within_days must be between 1 and 3650.");
+      }
+      event = { type: eventType, within_days: withinDays };
+    } else {
+      event = { type: eventType };
+    }
+  }
+  return {
+    ...(typeof emailContains === "string" && emailContains !== "" ? { email_contains: emailContains } : {}),
+    ...(Object.keys(properties).length > 0 ? { properties } : {}),
+    ...(topic ? { topic } : {}),
+    ...(event ? { event } : {}),
+  };
+}
+
+const appEventName = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/;
+function validAppEventName(name: string): boolean {
+  if ([...name].length < 3 || [...name].length > 100 || !appEventName.test(name)) return false;
+  return !["email.", "inbound.", "contact.", "broadcast.", "webhook.", "domain."].some((p) => name.startsWith(p));
+}
+
+function mailbox(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const box = v.trim().toLowerCase();
+  if (box === "" || [...box].length > 320) return null;
+  const inner = box.replace(/^.*<([^<>]+)>$/, "$1").trim();
+  return /^[^@\s]+@[^@\s]+$/.test(inner) ? inner : null;
+}
+
+function triggerFilter(v: unknown) {
+  if (v === undefined || v === null) return {};
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "filter must be a JSON object.");
+  return v;
+}
+
 
 const routes: Route[] = [
-  ["GET", /^\/v1\/me$/, () => [200, me]],
+  // Dev-mock auth state rides in a cookie so parallel e2e workers stay isolated:
+  // herald_mock_state=bootstrap|out gates /v1/me; absent means signed in (the
+  // fixture default every pre-auth screen test relies on).
+  ["GET", /^\/v1\/me$/, (_m, req) => {
+    const state = cookieValue(req, "herald_mock_state");
+    if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
+    if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
+    if (state === "totp") return [200, { ...me, user: { ...me.user, totp_enabled: true } }];
+    return [200, me];
+  }],
+  ["POST", /^\/v1\/auth\/bootstrap$/, async (_m, req) => {
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawName = field(v, "name");
+    const rawEmail = field(v, "email");
+    const rawPassword = field(v, "password");
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (name === "" || [...name].length > 120 || !EMAIL_RE.test(email) || [...password].length < 12 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "name, a valid email and a password of 12 to 1024 characters are required.");
+    }
+    // The upgrade-guard admin key (Authorization header) is not checked by the mock.
+    return [201, authMe({ id: "usr_7Hq2", name, email, totp_enabled: false }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/auth\/login$/, async (_m, req) => {
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawEmail = field(v, "email");
+    const rawPassword = field(v, "password");
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (!EMAIL_RE.test(email) || password.length < 1 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "A valid email and password are required.");
+    }
+    // Mock fixture: this password always fails, so screens can show the error.
+    if (password === "wrong-password") throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
+    // With herald_mock_state=totpout the fixture account has TOTP on: login then
+    // needs the mock code or a mock recovery code, like the real server.
+    if (mockTotpAccount(req)) {
+      const code = field(v, "totp_code");
+      if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(401, "invalid_credentials", "That email or password is not right.");
+      return [200, authMe({ ...me.user, email, totp_enabled: true }), undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    }
+    return [200, authMe({ ...me.user, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/auth\/logout$/, (_m, req) => {
+    // Mirrors the server's double-submit check: the header must echo the cookie.
+    if (!req.headers["x-herald-csrf"] || req.headers["x-herald-csrf"] !== cookieValue(req, "herald_csrf")) {
+      throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    }
+    return [204, null, undefined, {
+      "set-cookie": [
+        "herald_session=; Path=/; Max-Age=0; HttpOnly",
+        "herald_csrf=; Path=/; Max-Age=0",
+        "herald_mock_state=out; Path=/; SameSite=Lax",
+      ],
+    }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/me\/totp$/, (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (mockTotpEnabled(req)) throw new HttpError(409, "totp_enabled", "Authenticator sign-in is already on for this account.");
+    return [200, { secret: MOCK_TOTP_SECRET, otpauth_url: `otpauth://totp/herald:${me.user.email}?secret=${MOCK_TOTP_SECRET}&issuer=herald&digits=6&period=30` }];
+  }],
+  ["POST", /^\/v1\/me\/totp\/confirm$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (mockTotpEnabled(req)) throw new HttpError(409, "totp_enabled", "Authenticator sign-in is already on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (code !== MOCK_TOTP_CODE) throw new HttpError(400, "invalid_totp_code", "That code is not right. Check the time on your authenticator app and try again.");
+    return [200, { recovery_codes: [...MOCK_RECOVERY_CODES] }, undefined, mockTotpStateHeaders(true)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["POST", /^\/v1\/me\/totp\/recovery-codes$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (!mockTotpEnabled(req)) throw new HttpError(409, "totp_not_enabled", "Authenticator sign-in is not on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(400, "invalid_totp_code", "That code is not right.");
+    return [200, { recovery_codes: [...MOCK_RECOVERY_CODES] }];
+  }],
+  ["DELETE", /^\/v1\/me\/totp$/, async (_m, req) => {
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    if (!mockTotpEnabled(req)) throw new HttpError(409, "totp_not_enabled", "Authenticator sign-in is not on for this account.");
+    const v = await readJson(req);
+    const code = isObj(v) ? field(v, "code") : undefined;
+    if (typeof code !== "string" || !mockTotpCodeOK(code)) throw new HttpError(400, "invalid_totp_code", "That code is not right.");
+    return [204, null, undefined, mockTotpStateHeaders(false)] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["GET", /^\/v1\/me\/sessions$/, (_m, req) => {
+    mockRequireSignedIn(req);
+    return [200, { sessions: [...mockSessions] } satisfies S["SessionListResponse"]];
+  }],
+  ["DELETE", /^\/v1\/me\/sessions\/([^/]+)$/, (m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const id = m[1];
+    if (!mockSessions.some((s) => s.id === id)) throw new HttpError(404, "not_found", "There is no session with that id for this account.");
+    mockSessions = mockSessions.filter((s) => s.id !== id);
+    if (id === MOCK_CURRENT_SESSION) {
+      return [204, null, undefined, {
+        "set-cookie": [
+          "herald_session=; Path=/; Max-Age=0; HttpOnly",
+          "herald_csrf=; Path=/; Max-Age=0",
+          "herald_mock_state=out; Path=/; SameSite=Lax",
+        ],
+      }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    }
+    return [204, null];
+  }],
+  ["POST", /^\/v1\/me\/sessions\/revoke-others$/, (_m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const revoked = mockSessions.filter((s) => !s.current).length;
+    mockSessions = mockSessions.filter((s) => s.current);
+    return [200, { revoked } satisfies S["RevokeOtherSessionsResponse"]];
+  }],
+  ["PUT", /^\/v1\/me\/password$/, async (_m, req) => {
+    mockRequireSignedIn(req);
+    if (!mockCsrfOK(req)) throw new HttpError(403, "invalid_csrf", "Send the herald_csrf cookie's value in the X-Herald-CSRF header.");
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const current = field(v, "current_password");
+    const next = field(v, "new_password");
+    if (current !== "correct horse battery") throw new HttpError(401, "invalid_current_password", "That current password is not right.");
+    if (typeof next !== "string" || [...next].length < 12 || [...next].length > 1024) throw new HttpError(400, "invalid_request", "The new password must be 12 to 1024 characters.");
+    // Like the server, a password change revokes every other session.
+    mockSessions = mockSessions.filter((s) => s.current);
+    return [204, null];
+  }],
   ["GET", /^\/v1\/me\/preferences$/, () => [200, myPreferences]],
   ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req))]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
@@ -447,13 +1156,21 @@ const routes: Route[] = [
     const tag: readonly [string, string] | null = rawTag === null ? null : [rawTag.slice(0, sep), rawTag.slice(sep + 1)];
     const toFilter = url.searchParams.get("to");
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
+    const fromFilter = mailboxFilter(url, "from");
+    const domain = domainFilter(url);
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
+    const modeParam = url.searchParams.get("mode");
+    if (modeParam !== null && modeParam !== "live" && modeParam !== "test") throw new HttpError(400, "invalid_filter", "mode must be live or test.");
+    const mode = modeParam ?? "live";
     const list = s.emails
       .map((e) => settle(s, e))
+      .filter((e) => e.mode === mode)
       .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
+      .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
+      .filter((e) => !domain || domainOf(e.from) === domain)
       .filter((e) => {
         const created = new Date(e.created_at).getTime();
         return (after === null || created >= after) && (before === null || created < before);
@@ -463,7 +1180,7 @@ const routes: Route[] = [
         const extra = s.extraRecipients.get(e.id);
         return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
-      .map(({ id, status: st, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, from, to, subject, tags, created_at, last_event_at }));
+      .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
     return [200, page(list, url)];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
@@ -472,19 +1189,35 @@ const routes: Route[] = [
     const fingerprint = canonicalSend(body);
     const key = req.headers["idempotency-key"];
     if (typeof key === "string" && key.length > 255) throw new HttpError(400, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.");
+    const auth = req.headers["authorization"];
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
     const prior = typeof key === "string" && key !== "" ? s.idempotency.get(key) : undefined;
     if (prior && prior.expiresAt > Date.now()) {
       if (prior.body !== fingerprint) throw new HttpError(409, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.");
       const email = s.emails.find((e) => e.id === prior.response.id);
       const status = email ? settle(s, email).status : prior.response.status;
-      return [200, { id: prior.response.id, status } satisfies S["SendEmailResponse"]];
+      return [200, { id: prior.response.id, status, mode: email?.mode ?? prior.response.mode } satisfies S["SendEmailResponse"]];
     }
     if (prior && typeof key === "string") s.idempotency.delete(key);
     if (body.template_id) applyTemplate(s, body);
-    const e = addEmail(s, body);
-    const out: S["SendEmailResponse"] = { id: e.id, status: e.status };
+    const e = addEmail(s, body, mode);
+    const out: S["SendEmailResponse"] = { id: e.id, status: e.status, mode: e.mode };
     if (typeof key === "string" && key !== "") s.idempotency.set(key, { body: fingerprint, response: out, expiresAt: Date.now() + 24 * 60 * 60 * 1000 });
     return [202, out];
+  }],
+  ["POST", /^\/v1\/emails\/clear-sandbox$/, (_m, req) => {
+    const s = storeFor(req);
+    const cleared = new Set(s.emails.filter((e) => e.mode === "test").map((e) => e.id));
+    s.emails = s.emails.filter((e) => e.mode !== "test");
+    for (const id of cleared) {
+      s.extraRecipients.delete(id);
+      s.outcomes.delete(id);
+    }
+    for (const [key, prior] of s.idempotency) {
+      if (cleared.has(prior.response.id)) s.idempotency.delete(key);
+    }
+    // Event rows stay: the audit log is kept, like the real store.
+    return [200, { deleted: cleared.size }];
   }],
   ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -493,10 +1226,10 @@ const routes: Route[] = [
     e.status = "canceled";
     const now = new Date().toISOString();
     const evs = s.events.get(e.id) ?? [];
-    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_type: "email", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
-    return [200, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+    return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
   }],
   ["GET", /^\/v1\/emails\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -506,6 +1239,10 @@ const routes: Route[] = [
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
     const type = url.searchParams.get("type") ?? "";
+    const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+    const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+    const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+    if (!validType) throw new HttpError(400, "invalid_filter", "That event type is not in the catalog.");
     const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
     if (subject) {
       const email = s.emails.find((e) => e.id === subject);
@@ -538,30 +1275,134 @@ const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
+  ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
+  ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const bounce = isObj(body) ? field(body, "bounce_rate") : undefined;
+    const complaint = isObj(body) ? field(body, "complaint_rate") : undefined;
+    if (bounce === undefined && complaint === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
+    if (!validRate(bounce) || !validRate(complaint)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    if (typeof bounce === "number") s.thresholds.bounce_rate = bounce;
+    if (typeof complaint === "number") s.thresholds.complaint_rate = complaint;
+    return [200, s.thresholds];
+  }],
+  ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, s.rateLimits];
+  }],
+  ["PUT", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid rate-limit JSON.");
+    const override = (k: string): number | null => {
+      const v = field(body, k);
+      if (v === undefined || v === null) return null;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new HttpError(400, "invalid_request", "key_per_minute and project_per_minute must be null or greater than or equal to 0.");
+      return v;
+    };
+    s.rateLimits = { slug: s.project.slug, key_per_minute: override("key_per_minute"), project_per_minute: override("project_per_minute") };
+    return [200, s.rateLimits];
+  }],
+  ["GET", /^\/v1\/members$/, (_m, req) => [200, { data: storeFor(req).members }]],
+  ["PATCH", /^\/v1\/members\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const role = isObj(body) ? field(body, "role") : undefined;
+    if (typeof role !== "string" || !MEMBER_ROLES.includes(role)) throw new HttpError(400, "invalid_request", "role must be one of owner, admin, developer, viewer.");
+    const m = s.members.find((x) => x.id === id);
+    if (!m) throw new HttpError(404, "member_not_found", `No member with id ${id} in this project.`);
+    if (id === me.user.id) throw new HttpError(400, "cannot_change_own_role", "You cannot change your own role.");
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can change roles.");
+    if ((m.role === "owner" || role === "owner") && s.project.role !== "owner") throw new HttpError(403, "forbidden", "Only owners can grant or change the owner role.");
+    if (m.role === "owner" && role !== "owner" && s.members.filter((x) => x.role === "owner").length === 1) throw new HttpError(409, "last_owner", "The last owner cannot be demoted.");
+    // SAFETY: the includes check above proves role is one of the four Member roles.
+    m.role = role as S["Member"]["role"];
+    return [200, m];
+  }],
+  ["DELETE", /^\/v1\/members\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const m = s.members.find((x) => x.id === id);
+    if (!m) throw new HttpError(404, "member_not_found", `No member with id ${id} in this project.`);
+    if (id === me.user.id) throw new HttpError(400, "cannot_remove_self", "You cannot remove yourself; ask another member to remove you.");
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can remove members.");
+    if (m.role === "owner" && s.project.role !== "owner") throw new HttpError(403, "forbidden", "Only owners can remove owners.");
+    if (m.role === "owner" && s.members.filter((x) => x.role === "owner").length === 1) throw new HttpError(409, "last_owner", "The last owner cannot be removed.");
+    s.members = s.members.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/invites$/, (_m, req) => {
+    const s = storeFor(req);
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can list invites.");
+    const now = Date.now();
+    return [200, { data: s.invites.filter((i) => Date.parse(i.expires_at) > now) }];
+  }],
+  ["POST", /^\/v1\/invites$/, async (_m, req) => {
+    const s = storeFor(req);
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can invite people.");
+    const body = await readJson(req);
+    const email = isObj(body) && typeof field(body, "email") === "string" ? String(field(body, "email")).trim().toLowerCase() : "";
+    const role = isObj(body) ? field(body, "role") : undefined;
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || typeof role !== "string" || !MEMBER_ROLES.includes(role)) {
+      throw new HttpError(400, "invalid_request", "A valid email and a role (owner, admin, developer, viewer) are required.");
+    }
+    if (role === "owner" && s.project.role !== "owner") throw new HttpError(403, "forbidden", "Only owners can invite owners.");
+    if (s.members.some((m) => m.email.toLowerCase() === email)) throw new HttpError(409, "already_member", `${email} is already a member of this project.`);
+    const now = Date.now();
+    if (s.invites.some((i) => i.email.toLowerCase() === email && Date.parse(i.expires_at) > now)) throw new HttpError(409, "invite_exists", `${email} already has a pending invite. Revoke it first, or let it expire.`);
+    // SAFETY: the includes check above proves role is one of the four Member roles.
+    const inv: S["Invite"] = { id: newId("inv_"), email, role: role as S["Member"]["role"], expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(), created_at: new Date(now).toISOString() };
+    s.invites = [...s.invites.filter((i) => i.email.toLowerCase() !== email), inv];
+    return [201, { ...inv, token: randomBytes(32).toString("base64url") }];
+  }],
+  ["DELETE", /^\/v1\/invites\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    if (!isAdminRole(s.project.role)) throw new HttpError(403, "forbidden", "Only project admins and owners can revoke invites.");
+    const inv = s.invites.find((i) => i.id === id && Date.parse(i.expires_at) > Date.now());
+    if (!inv) throw new HttpError(404, "invite_not_found", `No pending invite with id ${id} in this project.`);
+    s.invites = s.invites.filter((i) => i.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/inbound$/, async (_m, req) => {
+    const s = storeFor(req);
+    const rcpt = req.headers["x-herald-rcpt-to"];
+    const raw = await readText(req);
+    if (typeof rcpt !== "string" || rcpt.trim() === "" || raw.length === 0) {
+      throw new HttpError(400, "invalid_request", "A raw message and at least one recipient (X-Herald-Rcpt-To) are required.");
+    }
+    const m = acceptInbound(s, raw, rcpt);
+    return [202, { id: m.id, status: m.status, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
+  }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const fromFilter = mailboxFilter(url, "from");
+    const toFilter = mailboxFilter(url, "to");
     const list = s.inbound
       .filter((m) => !status || m.status === status)
       .filter((m) => !q || [m.id, m.from, m.subject, m.message_id, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(q)))
+      .filter((m) => !fromFilter || mailboxOf(m.from) === fromFilter)
+      .filter((m) => !toFilter || [...m.to, ...m.recipients].some((address) => address.toLowerCase() === toFilter))
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
-  }],
-  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
-    const s = storeFor(req);
-    const type = url.searchParams.get("type");
-    const q = (url.searchParams.get("q") ?? "").toLowerCase();
-    const data = s.suppressions
-      .filter((x) => !type || x.type === type)
-      .filter((x) => !q || [x.address ?? "", x.domain ?? "", x.reason].some((v) => v.toLowerCase().includes(q)));
-    return [200, { data }];
   }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    find(s.inbound, id, "inbound message");
+    const m = find(s.inbound, id, "inbound message");
+    if (m.raw_present === false) throw new HttpError(410, "raw_expired", "The raw message was removed by the retention sweeper.");
     return [200, s.raw.get(id) ?? "", "message/rfc822"];
+  }],
+  ["GET", /^\/v1\/inbound\/([\w-]+)\/attachments\/([\d.]+)$/, ([, id = "", part = ""], req) => {
+    const s = storeFor(req);
+    const m = find(s.inbound, id, "inbound message");
+    if (m.raw_present === false) throw new HttpError(410, "raw_expired", "The raw message was removed by the retention sweeper.");
+    const p = m.parts.find((x) => x.path === part && x.filename);
+    if (!p?.filename) throw new HttpError(404, "not_found", "There is no attachment at that part path in this message.");
+    return [200, `%PDF-mock-attachment-${p.filename}\n`, p.content_type];
   }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
@@ -604,8 +1445,22 @@ const routes: Route[] = [
     const rawRegion = isObj(body) ? field(body, "region") : undefined;
     const region = typeof rawRegion === "string" ? rawRegion.trim().toLowerCase() : "";
     if (rawRegion !== undefined && (region === "" || region.length > 64)) throw new HttpError(400, "invalid_region", "region must be a non-empty value of at most 64 characters.");
+    const rawProviderId = isObj(body) ? field(body, "provider_id") : undefined;
+    let selected: S["Provider"] | undefined;
+    if (rawProviderId !== undefined) {
+      if (typeof rawProviderId !== "string" || rawProviderId.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
+      selected = s.providers.find((p) => p.id === rawProviderId.trim());
+      if (!selected) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
+      if (requestedProvider !== undefined && requestedProvider !== selected.type) throw new HttpError(422, "provider_mismatch", `provider does not match the selected provider's type ${selected.type}.`);
+    }
     if (s.domains.some((d) => d.name === name)) throw new HttpError(409, "domain_exists", `${name} is already in this project.`);
-    return [201, addDomain(s, name, region || undefined)];
+    const created = addDomain(s, name, region || undefined);
+    if (selected) {
+      created.provider_id = selected.id;
+      created.provider = selected.type;
+      if (selected.type === "ses") created.region = selected.region ?? created.region;
+    }
+    return [201, created];
   }],
   ["GET", /^\/v1\/domains\/([\w-]+)\/records$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -615,6 +1470,179 @@ const routes: Route[] = [
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
+  }],
+  ["PATCH", /^\/v1\/domains\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const hasProvider = "provider_id" in body;
+    const sending = field(body, "sending");
+    const receiving = field(body, "receiving");
+    if (!hasProvider && sending === undefined && receiving === undefined) {
+      throw new HttpError(400, "invalid_request", "Send at least one of provider_id, sending or receiving.");
+    }
+    for (const [name, v] of [["sending", sending], ["receiving", receiving]] as const) {
+      if (v !== undefined && typeof v !== "boolean") throw new HttpError(400, "invalid_request", `${name} must be a boolean.`);
+    }
+    if (hasProvider) {
+      const raw = field(body, "provider_id");
+      if (raw === null) {
+        d.provider_id = null;
+        d.provider = "ses";
+      } else {
+        if (typeof raw !== "string" || raw.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
+        const p = s.providers.find((x) => x.id === raw.trim());
+        if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
+        d.provider_id = p.id;
+        d.provider = p.type;
+        if (p.type === "ses") d.region = p.region ?? d.region;
+      }
+      // Mirror the server: a provider switch returns the domain to pending.
+      d.status = "pending";
+      d.checked_at = iso(Date.now());
+    }
+    if (typeof sending === "boolean") d.sending = sending;
+    if (typeof receiving === "boolean") d.receiving = receiving;
+    return [200, d];
+  }],
+  ["GET", /^\/v1\/providers$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.providers.map((p) => providerOut(s, p)) }];
+  }],
+  ["POST", /^\/v1\/providers$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parsed = parseProvider(await readJson(req), undefined);
+    if (s.providers.some((p) => p.name === parsed.name)) throw new HttpError(409, "provider_exists", "A provider with that name already exists in this project.");
+    const now = iso(Date.now());
+    const p: S["Provider"] = {
+      id: newId("pv_"),
+      name: parsed.name ?? "",
+      type: parsed.type ?? "smtp",
+      region: parsed.type === "ses" ? parsed.region ?? null : null,
+      host: parsed.type === "smtp" ? parsed.host ?? null : null,
+      port: parsed.type === "smtp" ? parsed.port ?? 587 : null,
+      security: parsed.type === "smtp" ? parsed.security ?? "starttls" : null,
+      helo: parsed.type === "smtp" ? parsed.helo ?? null : null,
+      credentials_set: false,
+      created_at: now,
+      updated_at: now,
+    };
+    s.providers.push(p);
+    s.providerCreds.set(p.id, parsed.creds);
+    return [201, providerOut(s, p)];
+  }],
+  ["POST", /^\/v1\/providers\/([\w-]+)\/test-connection$/, ([, id = ""], req) => {
+    // The mock cannot dial: ordinary hosts report a successful probe and a
+    // host named "unreachable" reports the ok:false dial-failure shape.
+    const s = storeFor(req);
+    const p = find(s.providers, id, "provider");
+    if (p.type === "smtp" && (p.host ?? "").includes("unreachable")) {
+      return [200, { provider_id: p.id, ok: false, latency_ms: 250, detail: `connect smtp: dial tcp ${p.host}:${p.port ?? 587}: connection refused` }];
+    }
+    return [200, { provider_id: p.id, ok: true, latency_ms: 25 }];
+  }],
+  ["GET", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, providerOut(s, find(s.providers, id, "provider"))];
+  }],
+  ["PATCH", /^\/v1\/providers\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const p = find(s.providers, id, "provider");
+    const parsed = parseProvider(await readJson(req), p);
+    if (parsed.type !== undefined && parsed.type !== p.type) throw new HttpError(400, "invalid_request", "A provider's type cannot be changed; create a new provider instead.");
+    if (parsed.name !== undefined && s.providers.some((x) => x.id !== p.id && x.name === parsed.name)) throw new HttpError(409, "provider_exists", "A provider with that name already exists in this project.");
+    const creds = { ...s.providerCreds.get(p.id), ...parsed.creds };
+    if (p.type === "ses") {
+      if ((parsed.region ?? p.region ?? "") === "") throw new HttpError(400, "invalid_request", "An ses provider needs a region.");
+      if (!creds.access_key_id || !creds.secret_access_key) throw new HttpError(400, "invalid_request", "An ses provider needs access_key_id and secret_access_key.");
+    } else if ((parsed.host ?? p.host ?? "") === "") {
+      throw new HttpError(400, "invalid_request", "An smtp provider needs a host.");
+    }
+    if (parsed.name !== undefined) p.name = parsed.name;
+    if (parsed.region !== undefined) p.region = parsed.region;
+    if (parsed.host !== undefined) p.host = parsed.host;
+    if (parsed.port !== undefined) p.port = parsed.port;
+    if (parsed.security !== undefined) p.security = parsed.security;
+    if (parsed.helo !== undefined) p.helo = parsed.helo;
+    s.providerCreds.set(p.id, creds);
+    p.updated_at = iso(Date.now());
+    return [200, providerOut(s, p)];
+  }],
+  ["DELETE", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.providers, id, "provider");
+    if (s.domains.some((d) => d.provider_id === id)) throw new HttpError(409, "provider_in_use", "A domain still selects this provider; change the domain's provider selection first.");
+    s.providers = s.providers.filter((p) => p.id !== id);
+    s.providerCreds.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/inbound-sources$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.inboundSources.map((src) => inboundSourceOut(s, src)) }];
+  }],
+  ["POST", /^\/v1\/inbound-sources$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parsed = parseInboundSource(s, await readJson(req), undefined);
+    if (s.inboundSources.some((x) => x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
+    const now = iso(Date.now());
+    const isPush = parsed.type === "push";
+    const { token, prefix } = isPush ? newSourceToken() : { token: null, prefix: null };
+    const src: S["InboundSource"] = {
+      id: newId("src_"),
+      name: parsed.name ?? "",
+      type: parsed.type ?? "push",
+      domain_id: parsed.domainId ?? null,
+      enabled: parsed.enabled ?? true,
+      host: parsed.host ?? null,
+      port: parsed.port ?? null,
+      username: parsed.username ?? null,
+      credentials_set: false,
+      token_prefix: prefix,
+      cursor: "",
+      last_used_at: null,
+      created_at: now,
+      updated_at: now,
+    };
+    s.inboundSources.push(src);
+    if (!isPush) s.inboundSourceCreds.set(src.id, parsed.creds ?? {});
+    return [201, { ...inboundSourceOut(s, src), token }];
+  }],
+  ["GET", /^\/v1\/inbound-sources\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, inboundSourceOut(s, find(s.inboundSources, id, "inbound source"))];
+  }],
+  ["PATCH", /^\/v1\/inbound-sources\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const src = find(s.inboundSources, id, "inbound source");
+    const parsed = parseInboundSource(s, await readJson(req), src);
+    if (parsed.type !== undefined && parsed.type !== src.type) throw new HttpError(400, "invalid_request", "An inbound source's type cannot be changed; create a new source instead.");
+    if (parsed.name !== undefined && s.inboundSources.some((x) => x.id !== src.id && x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
+    if (parsed.name !== undefined) src.name = parsed.name;
+    if (parsed.domainId !== undefined) src.domain_id = parsed.domainId;
+    if (parsed.enabled !== undefined) src.enabled = parsed.enabled;
+    if (parsed.host !== undefined) src.host = parsed.host;
+    if (parsed.port !== undefined) src.port = parsed.port;
+    if (parsed.username !== undefined) src.username = parsed.username;
+    if (parsed.creds !== null) s.inboundSourceCreds.set(src.id, parsed.creds);
+    src.updated_at = iso(Date.now());
+    return [200, inboundSourceOut(s, src)];
+  }],
+  ["DELETE", /^\/v1\/inbound-sources\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.inboundSources, id, "inbound source");
+    s.inboundSources = s.inboundSources.filter((x) => x.id !== id);
+    s.inboundSourceCreds.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const src = find(s.inboundSources, id, "inbound source");
+    if (src.type !== "push") throw new HttpError(400, "invalid_request", "Only a push source has a token to rotate.");
+    const { token, prefix } = newSourceToken();
+    src.token_prefix = prefix;
+    src.updated_at = iso(Date.now());
+    return [200, { token, token_prefix: prefix }];
   }],
   ["GET", /^\/v1\/templates$/, (_m, req) => [200, { data: storeFor(req).templates.map(templateSummary) }]],
   ["POST", /^\/v1\/templates$/, async (_m, req) => {
@@ -668,17 +1696,20 @@ const routes: Route[] = [
     };
     const parsed = parseSend(candidate);
     applyTemplate(s, parsed);
-    const e = addEmail(s, parsed);
-    return [202, { id: e.id, status: e.status } satisfies S["SendEmailResponse"]];
+    const auth = req.headers["authorization"];
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const e = addEmail(s, parsed, mode);
+    return [202, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
   }],
   ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
     const s = storeFor(req);
     const body = apiKeyFields(await readJson(req));
-    const secret = apiKeySecret();
+    const secret = apiKeySecret(body.mode);
     const key: S["ApiKey"] = {
       id: newId("key_"),
       name: body.name,
       prefix: secret.slice(0, 12),
+      mode: body.mode,
       scopes: body.scopes,
       created_at: iso(Date.now()),
       last_used_at: null,
@@ -706,6 +1737,187 @@ const routes: Route[] = [
     s.domains = s.domains.filter((x) => x.id !== id);
     s.records.delete(id);
     s.dnsClock.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
+    const type = url.searchParams.get("type");
+    if (type !== null && type !== "bounce" && type !== "complaint" && type !== "manual") {
+      throw new HttpError(400, "invalid_request", "type must be bounce, complaint or manual.");
+    }
+    const format = url.searchParams.get("format");
+    if (format !== null && format !== "csv") {
+      throw new HttpError(400, "invalid_request", "format must be csv when given.");
+    }
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    if ([...q].length > 200) throw new HttpError(400, "invalid_filter", "q must be at most 200 characters.");
+    const list = storeFor(req).suppressions.filter(
+      (s) =>
+        (type === null || s.type === type) &&
+        (q === "" || [s.address ?? "", s.domain ?? "", s.reason].some((v) => v.toLowerCase().includes(q))),
+    );
+    if (format === "csv") {
+      const lines = ["address,domain,type,reason,notes,created_at"];
+      for (const s of list) {
+        lines.push([s.address ?? "", s.domain ?? "", s.type, s.reason, s.notes ?? "", s.created_at].map(suppressionCsvCell).join(","));
+      }
+      return [200, `${lines.join("\n")}\n`, "text/csv; charset=utf-8"];
+    }
+    return [200, { data: list }];
+  }],
+  ["POST", /^\/v1\/suppressions$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = suppressionFields(await readJson(req));
+    if (s.suppressions.some((x) => suppressionTarget(x) === suppressionTarget(body))) {
+      throw new HttpError(409, "suppression_exists", "That address or domain is already suppressed.");
+    }
+    return [201, addSuppression(s, body)];
+  }],
+  ["POST", /^\/v1\/suppressions\/import$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const entries = isObj(body) ? field(body, "entries") : undefined;
+    if (!Array.isArray(entries) || entries.length === 0 || entries.length > 1000) {
+      throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 suppressions.");
+    }
+    let created = 0;
+    let existing = 0;
+    const seen = new Set<string>();
+    const invalid: S["SuppressionImportError"][] = [];
+    entries.forEach((raw, index) => {
+      let parsed: S["CreateSuppressionRequest"];
+      try {
+        parsed = suppressionFields(raw);
+      } catch (e) {
+        if (e instanceof HttpError) invalid.push({ index, code: e.code, message: e.message });
+        else throw e;
+        return;
+      }
+      const target = suppressionTarget(parsed);
+      if (seen.has(target) || s.suppressions.some((x) => suppressionTarget(x) === target)) {
+        existing++;
+        return;
+      }
+      seen.add(target);
+      addSuppression(s, parsed);
+      created++;
+    });
+    return [200, { created, existing, invalid } satisfies S["SuppressionImportResult"]];
+  }],
+  ["DELETE", /^\/v1\/suppressions\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.suppressions, id, "suppression");
+    s.suppressions = s.suppressions.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/contacts$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const format = url.searchParams.get("format") ?? "json";
+    if (format !== "json" && format !== "csv") throw new HttpError(400, "invalid_request", "format must be json or csv.");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    if ([...q].length > 200) throw new HttpError(400, "invalid_filter", "q must be at most 200 characters.");
+    const matching = s.contacts.filter((c) => q === "" || c.email_address.toLowerCase().includes(q));
+    if (format === "csv") {
+      const lines = ["id,email_address,properties,created_at,updated_at"];
+      for (const c of matching.toReversed()) {
+        lines.push([c.id, c.email_address, JSON.stringify(c.properties), c.created_at, c.updated_at].map(csvCell).join(","));
+      }
+      return [200, `${lines.join("\n")}\n`, "text/csv"];
+    }
+    return [200, page(matching, url)];
+  }],
+  ["POST", /^\/v1\/contacts$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = contactFields(await readJson(req));
+    if (s.contacts.some((c) => c.email_address === body.email_address)) {
+      throw new HttpError(409, "contact_exists", "That email address is already a contact in this project.");
+    }
+    return [201, addContact(s, body.email_address, body.properties)];
+  }],
+  ["POST", /^\/v1\/contacts\/import$/, async (_m, req) => {
+    const s = storeFor(req);
+    let raws: unknown[];
+    if ((req.headers["content-type"] ?? "").includes("text/csv")) {
+      const records = csvRecords(await readText(req)).filter((r) => r.some((c) => c.trim() !== ""));
+      if (records.length < 2) throw new HttpError(400, "invalid_request", "The CSV must have a header row and at least one data row.");
+      const header = records[0] ?? [];
+      const emailCol = header.findIndex((h) => h.trim().toLowerCase() === "email_address");
+      if (emailCol < 0) throw new HttpError(400, "invalid_request", "The CSV header must contain an email_address column.");
+      raws = (records.slice(1) ?? []).map((rec) => {
+        const properties: ContactProperties = {};
+        header.forEach((name, i) => {
+          const key = name.trim();
+          if (i === emailCol || key === "" || rec[i] === "" || rec[i] === undefined) return;
+          properties[key] = rec[i];
+        });
+        return { email_address: rec[emailCol] ?? "", properties };
+      });
+    } else {
+      const body = await readJson(req);
+      const entries = isObj(body) ? field(body, "entries") : undefined;
+      if (!Array.isArray(entries)) throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 contacts.");
+      raws = entries;
+    }
+    if (raws.length === 0 || raws.length > 1000) {
+      throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 contacts.");
+    }
+    let created = 0;
+    let existing = 0;
+    const seen = new Set<string>();
+    const invalid: S["ContactImportError"][] = [];
+    raws.forEach((raw, index) => {
+      try {
+        const parsed = contactFields(raw);
+        if (seen.has(parsed.email_address) || s.contacts.some((c) => c.email_address === parsed.email_address)) {
+          existing++;
+          return;
+        }
+        seen.add(parsed.email_address);
+        addContact(s, parsed.email_address, parsed.properties);
+        created++;
+      } catch (e) {
+        if (e instanceof HttpError) invalid.push({ index, code: e.code, message: e.message });
+        else throw e;
+      }
+    });
+    return [200, { created, existing, invalid } satisfies S["ContactImportResult"]];
+  }],
+  ["GET", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).contacts, id, "contact")]],
+  ["PATCH", /^\/v1\/contacts\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const c = find(s.contacts, id, "contact");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawEmail = field(body, "email_address");
+    const rawProps = field(body, "properties");
+    if (rawEmail === undefined && rawProps === undefined) {
+      throw new HttpError(400, "invalid_request", "Give email_address and/or properties to update.");
+    }
+    if (rawEmail !== undefined) {
+      const email = contactMailbox(rawEmail);
+      if (!email) throw new HttpError(400, "invalid_request", "email_address must be a valid email address.");
+      if (email !== c.email_address && s.contacts.some((x) => x.id !== c.id && x.email_address === email)) {
+        throw new HttpError(409, "contact_exists", "That email address is already a contact in this project.");
+      }
+      c.email_address = email;
+    }
+    if (rawProps !== undefined) {
+      if (!isObj(rawProps) || Array.isArray(rawProps)) throw new HttpError(400, "invalid_request", "properties must be a JSON object.");
+      const merged = asJsonObject(c.properties);
+      for (const [k, v] of Object.entries(rawProps)) {
+        if (v === null) delete merged[k];
+        else merged[k] = asJsonValue(v);
+      }
+      c.properties = asProps(merged);
+    }
+    c.updated_at = iso(Date.now());
+    contactEvent(s, c, "contact.updated", "Contact updated");
+    return [200, c];
+  }],
+  ["DELETE", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const c = find(s.contacts, id, "contact");
+    contactEvent(s, c, "contact.deleted", "Contact deleted");
+    s.contacts = s.contacts.filter((x) => x.id !== id);
     return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
@@ -782,6 +1994,306 @@ const routes: Route[] = [
     const s = storeFor(req);
     return [202, attempt(s, find(s.deliveries, id, "delivery"))];
   }],
+  ["GET", /^\/v1\/topics$/, (_m, req) => {
+    const list = storeFor(req).topics.toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return [200, { data: list }];
+  }],
+  ["POST", /^\/v1\/topics$/, async (_m, req) => {
+    const s = storeFor(req);
+    const name = namedField(await readJson(req), "name");
+    if (s.topics.some((t) => t.name === name)) throw new HttpError(409, "topic_exists", "A topic with that name already exists in this project.");
+    const t: S["Topic"] = { id: newId("top_"), name, created_at: iso(Date.now()) };
+    s.topics.push(t);
+    return [201, t];
+  }],
+  ["GET", /^\/v1\/topics\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).topics, id, "topic")]],
+  ["PATCH", /^\/v1\/topics\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const t = find(s.topics, id, "topic");
+    const name = namedField(await readJson(req), "name");
+    if (s.topics.some((x) => x.id !== id && x.name === name)) throw new HttpError(409, "topic_exists", "A topic with that name already exists in this project.");
+    t.name = name;
+    return [200, t];
+  }],
+  ["DELETE", /^\/v1\/topics\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.topics, id, "topic");
+    s.topics = s.topics.filter((t) => t.id !== id);
+    s.subscriptions = s.subscriptions.filter((x) => x.topic_id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/segments$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.segments.map((seg) => segmentOut(s, seg)) }];
+  }],
+  ["POST", /^\/v1\/segments\/preview$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const def = segmentDefinition(isObj(body) ? field(body, "definition") : undefined);
+    const rawLimit = isObj(body) ? field(body, "limit") : undefined;
+    const limit = typeof rawLimit === "number" && rawLimit > 0 ? Math.min(200, rawLimit) : 50;
+    const matched = segmentMatches(s, def);
+    return [200, { count: matched.length, contacts: matched.slice(0, limit) } satisfies S["SegmentPreview"]];
+  }],
+  ["POST", /^\/v1\/segments$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const name = namedField(body, "name");
+    const definition = segmentDefinition(isObj(body) ? field(body, "definition") : undefined);
+    if (s.segments.some((x) => x.name === name)) throw new HttpError(409, "segment_exists", "A segment with that name already exists in this project.");
+    const seg: S["Segment"] = { id: newId("sg_"), name, definition, contact_count: 0, created_at: iso(Date.now()), updated_at: iso(Date.now()) };
+    s.segments.unshift(seg);
+    return [201, segmentOut(s, seg)];
+  }],
+  ["GET", /^\/v1\/segments\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, segmentOut(s, find(s.segments, id, "segment"))];
+  }],
+  ["PATCH", /^\/v1\/segments\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const seg = find(s.segments, id, "segment");
+    const body = await readJson(req);
+    const bodyObj = isObj(body) ? body : null;
+    const hasName = bodyObj !== null && field(bodyObj, "name") !== undefined;
+    const hasDef = bodyObj !== null && field(bodyObj, "definition") !== undefined;
+    if (!hasName && !hasDef) throw new HttpError(400, "invalid_request", "Give name and/or definition to update.");
+    const name = hasName ? namedField(body, "name") : undefined;
+    const definition = hasDef && bodyObj ? segmentDefinition(field(bodyObj, "definition")) : undefined;
+    if (name !== undefined && s.segments.some((x) => x.id !== id && x.name === name)) {
+      throw new HttpError(409, "segment_exists", "A segment with that name already exists in this project.");
+    }
+    if (name !== undefined) seg.name = name;
+    if (definition !== undefined) seg.definition = definition;
+    seg.updated_at = iso(Date.now());
+    return [200, segmentOut(s, seg)];
+  }],
+  ["DELETE", /^\/v1\/segments\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.segments, id, "segment");
+    s.segments = s.segments.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/segments\/([\w-]+)\/contacts$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    const seg = find(s.segments, id, "segment");
+    return [200, page(segmentMatches(s, seg.definition), url)];
+  }],
+  ["GET", /^\/v1\/broadcasts$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.broadcasts.map((b) => broadcastOut(s, b)) }];
+  }],
+  ["POST", /^\/v1\/broadcasts$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const name = namedField(body, "name");
+    const segmentId = isObj(body) ? field(body, "segment_id") : undefined;
+    const topicId = isObj(body) ? field(body, "topic_id") : undefined;
+    if ((segmentId === undefined || segmentId === null) && (topicId === undefined || topicId === null)) {
+      throw new HttpError(400, "invalid_request", "Give a segment_id and/or topic_id audience.");
+    }
+    const templateId = isObj(body) ? field(body, "template_id") : undefined;
+    if (typeof templateId !== "string" || !s.templates.some((t) => t.id === templateId)) {
+      throw new HttpError(400, "invalid_request", "template_id does not exist in this project.");
+    }
+    if (segmentId != null && (typeof segmentId !== "string" || !s.segments.some((x) => x.id === segmentId))) {
+      throw new HttpError(400, "invalid_request", "segment_id does not exist in this project.");
+    }
+    if (topicId != null && (typeof topicId !== "string" || !s.topics.some((x) => x.id === topicId))) {
+      throw new HttpError(400, "invalid_request", "topic_id does not exist in this project.");
+    }
+    const from = mailbox(isObj(body) ? field(body, "from") : undefined);
+    if (!from) throw new HttpError(400, "invalid_request", "from must be a valid email address.");
+    const dom = s.domains.find((d) => d.name === (from.split("@")[1] ?? ""));
+    if (!dom || dom.status !== "verified" || !dom.sending) {
+      throw new HttpError(422, "domain_not_verified", "The from domain must be a verified, sending-enabled domain in this project.");
+    }
+    const rawScheduled = isObj(body) ? field(body, "scheduled_at") : undefined;
+    let scheduledAt: string | null = null;
+    if (rawScheduled !== undefined && rawScheduled !== null) {
+      if (typeof rawScheduled !== "string" || !Number.isFinite(Date.parse(rawScheduled))) {
+        throw new HttpError(400, "invalid_request", "scheduled_at must be a valid date-time.");
+      }
+      scheduledAt = new Date(rawScheduled).toISOString();
+    }
+    // Spike guardrail, mirroring internal/api/broadcasts.go: warn when the
+    // segment now matches more than twice the largest previous audience.
+    let warning: string | null = null;
+    if (typeof segmentId === "string") {
+      const seg = s.segments.find((x) => x.id === segmentId);
+      if (seg) {
+        const prev = Math.max(0, ...s.broadcasts.filter((x) => x.segment_id === segmentId).map((x) => broadcastOut(s, x).recipient_count));
+        const count = segmentMatches(s, seg.definition).length;
+        if (prev > 0 && count > 2 * prev) {
+          warning = `Segment audience grew sharply: ${prev} recipients on the largest previous broadcast, ${count} contacts match now.`;
+        }
+      }
+    }
+    const b: S["Broadcast"] = {
+      id: newId("bc_"),
+      name,
+      template_id: templateId,
+      from,
+      segment_id: typeof segmentId === "string" ? segmentId : null,
+      topic_id: typeof topicId === "string" ? topicId : null,
+      status: scheduledAt !== null && Date.parse(scheduledAt) > Date.now() ? "scheduled" : "draft",
+      warning,
+      scheduled_at: scheduledAt,
+      recipient_count: 0,
+      suppressed_count: 0,
+      failed_count: 0,
+      pending_count: 0,
+      sent_count: 0,
+      delivered_count: 0,
+      bounced_count: 0,
+      complained_count: 0,
+      unsubscribed_count: 0,
+      opened_count: 0,
+      clicked_count: 0,
+      created_at: iso(Date.now()),
+      updated_at: iso(Date.now()),
+    };
+    s.broadcasts.unshift(b);
+    return [201, broadcastOut(s, b)];
+  }],
+  ["GET", /^\/v1\/broadcasts\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, broadcastOut(s, find(s.broadcasts, id, "broadcast"))];
+  }],
+  ...(["start", "pause", "resume", "cancel"] as const).map(
+    (action): Route => [
+      "POST",
+      new RegExp(`^\\/v1\\/broadcasts\\/([\\w-]+)\\/${action}$`),
+      ([, id = ""], req) => {
+        const s = storeFor(req);
+        const b = find(s.broadcasts, id, "broadcast");
+        const to: S["BroadcastStatus"] | undefined =
+          action === "start"
+            ? b.status === "draft" || b.status === "scheduled"
+              ? "sending"
+              : undefined
+            : action === "pause"
+              ? b.status === "sending"
+                ? "paused"
+                : undefined
+              : action === "resume"
+                ? b.status === "paused"
+                  ? "sending"
+                  : undefined
+                : ["draft", "scheduled", "sending", "paused"].includes(b.status)
+                  ? "canceled"
+                  : undefined;
+        if (!to) throw new HttpError(409, "broadcast_state_conflict", "That action does not fit the broadcast's current status.");
+        b.status = to;
+        b.updated_at = iso(Date.now());
+        if (action === "start") fanOut(s, b);
+        return [200, broadcastOut(s, b)];
+      },
+    ],
+  ),
+  ["GET", /^\/v1\/triggers$/, (_m, req) => [200, { data: storeFor(req).triggers }]],
+  ["POST", /^\/v1\/triggers$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const filter = triggerFilter(isObj(body) ? field(body, "filter") : undefined);
+    const name = namedField(body, "name");
+    const eventName = isObj(body) ? field(body, "event_name") : undefined;
+    if (typeof eventName !== "string" || !validAppEventName(eventName)) {
+      throw new HttpError(400, "invalid_request", "event_name must be a dotted lowercase event name like user.signed_up without a reserved system prefix.");
+    }
+    const templateId = isObj(body) ? field(body, "template_id") : undefined;
+    if (typeof templateId !== "string" || !s.templates.some((t) => t.id === templateId)) {
+      throw new HttpError(400, "invalid_request", "template_id does not exist in this project.");
+    }
+    const from = mailbox(isObj(body) ? field(body, "from") : undefined);
+    if (!from) throw new HttpError(400, "invalid_request", "from must be a valid email address.");
+    const topicId = isObj(body) ? field(body, "topic_id") : undefined;
+    if (topicId !== undefined && topicId !== null && (typeof topicId !== "string" || !s.topics.some((t) => t.id === topicId))) {
+      throw new HttpError(400, "invalid_request", "topic_id does not exist in this project.");
+    }
+    const delay = isObj(body) ? field(body, "delay_seconds") : undefined;
+    if (delay !== undefined && (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0 || delay > 2_592_000)) {
+      throw new HttpError(400, "invalid_request", "delay_seconds must be between 0 and 2592000.");
+    }
+    if (s.triggers.some((t) => t.name === name)) throw new HttpError(409, "trigger_exists", "A trigger with that name already exists in this project.");
+    const enabledRaw = isObj(body) ? field(body, "enabled") : undefined;
+    // SAFETY: the generated filter type is Record<string, never> for a free-form object; triggerFilter just validated a plain object.
+    const trg: S["Trigger"] = {
+      id: newId("trg_"),
+      name,
+      event_name: eventName,
+      filter: filter as S["Trigger"]["filter"],
+      template_id: templateId,
+      from,
+      topic_id: typeof topicId === "string" ? topicId : null,
+      delay_seconds: typeof delay === "number" ? delay : 0,
+      enabled: typeof enabledRaw === "boolean" ? enabledRaw : true,
+      created_at: iso(Date.now()),
+      updated_at: iso(Date.now()),
+    };
+    s.triggers.unshift(trg);
+    return [201, trg];
+  }],
+  ["GET", /^\/v1\/triggers\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).triggers, id, "trigger")]],
+  ["PATCH", /^\/v1\/triggers\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const trg = find(s.triggers, id, "trigger");
+    const body = await readJson(req);
+    const templateId = isObj(body) ? field(body, "template_id") : undefined;
+    if (templateId !== undefined && (typeof templateId !== "string" || !s.templates.some((t) => t.id === templateId))) {
+      throw new HttpError(400, "invalid_request", "template_id does not exist in this project.");
+    }
+    const topicId = isObj(body) ? field(body, "topic_id") : undefined;
+    if (topicId !== undefined && topicId !== null && (typeof topicId !== "string" || !s.topics.some((t) => t.id === topicId))) {
+      throw new HttpError(400, "invalid_request", "topic_id does not exist in this project.");
+    }
+    const nameRaw = isObj(body) ? field(body, "name") : undefined;
+    const name = nameRaw !== undefined ? namedField(body, "name") : undefined;
+    const eventName = isObj(body) ? field(body, "event_name") : undefined;
+    if (eventName !== undefined && (typeof eventName !== "string" || !validAppEventName(eventName))) {
+      throw new HttpError(400, "invalid_request", "event_name must be a dotted lowercase event name like user.signed_up without a reserved system prefix.");
+    }
+    const filterRaw = isObj(body) ? field(body, "filter") : undefined;
+    const filter = filterRaw !== undefined ? triggerFilter(filterRaw) : undefined;
+    const fromRaw = isObj(body) ? field(body, "from") : undefined;
+    const from = fromRaw !== undefined ? mailbox(fromRaw) : undefined;
+    if (fromRaw !== undefined && !from) throw new HttpError(400, "invalid_request", "from must be a valid email address.");
+    const delay = isObj(body) ? field(body, "delay_seconds") : undefined;
+    if (delay !== undefined && (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0 || delay > 2_592_000)) {
+      throw new HttpError(400, "invalid_request", "delay_seconds must be between 0 and 2592000.");
+    }
+    if (name !== undefined && s.triggers.some((x) => x.id !== id && x.name === name)) {
+      throw new HttpError(409, "trigger_exists", "A trigger with that name already exists in this project.");
+    }
+    if (name !== undefined) trg.name = name;
+    if (typeof eventName === "string") trg.event_name = eventName;
+    if (filter !== undefined) {
+      // SAFETY: same generated free-form filter type; triggerFilter just validated a plain object.
+      trg.filter = filter as S["Trigger"]["filter"];
+    }
+    if (typeof templateId === "string") trg.template_id = templateId;
+    if (from) trg.from = from;
+    if (topicId !== undefined) trg.topic_id = typeof topicId === "string" ? topicId : null;
+    if (typeof delay === "number") trg.delay_seconds = delay;
+    const enabledRaw = isObj(body) ? field(body, "enabled") : undefined;
+    if (typeof enabledRaw === "boolean") trg.enabled = enabledRaw;
+    trg.updated_at = iso(Date.now());
+    return [200, trg];
+  }],
+  ["DELETE", /^\/v1\/triggers\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.triggers, id, "trigger");
+    s.triggers = s.triggers.filter((t) => t.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/triggers\/([\w-]+)\/firings$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    find(s.triggers, id, "trigger");
+    const list = s.emails
+      .filter((e) => e.tags["trigger"] === id)
+      .map((e) => settle(s, e))
+      .map(({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }));
+    return [200, page(list, url)];
+  }],
   ["GET", /^\/v1\/projects$/, () => [200, { data: [...stores.values()].map(projectRecord) }]],
   ["POST", /^\/v1\/projects$/, async (_m, req) => {
     const body = await readJson(req);
@@ -801,6 +2313,7 @@ const routes: Route[] = [
       id: newId("key_"),
       name: "First key",
       prefix: plain.slice(0, 12),
+      mode: "live",
       // SAFETY: validScopes checked every entry is a scope enum string.
       scopes: validScopes ? (scopes as S["CreateApiKeyResponse"]["scopes"]) : ["admin"],
       created_at: s.created_at,
@@ -857,6 +2370,13 @@ function streamEvents(req: IncomingMessage, res: ServerResponse, url: URL) {
   };
   const subject = url.searchParams.get("subject_id") ?? "";
   const type = url.searchParams.get("type") ?? "";
+  const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+  const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+  const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+  if (!validType) {
+    send(res, 400, { error: { code: "invalid_filter", message: "That event type is not in the catalog." } });
+    return;
+  }
   const matches = (e: S["Event"]) =>
     (subject === "" || e.subject_id === subject) && (type === "" || (type.endsWith(".*") ? e.type.startsWith(type.slice(0, -1)) : e.type === type));
   // Mock events are regenerated (new ids) as an email settles, and parallel
@@ -925,7 +2445,7 @@ const handle: Connect.NextHandleFunction = (req, res, next) => {
   setTimeout(() => {
     Promise.resolve()
       .then(() => fn([...match], req, url))
-      .then(([status, body, type]) => send(res, status, body, type))
+      .then(([status, body, type, headers]) => send(res, status, body, type, headers))
       .catch((e: unknown) => {
         if (e instanceof HttpError) send(res, e.status, { error: { code: e.code, message: e.message } });
         else send(res, 500, { error: { code: "mock_error", message: e instanceof Error ? e.message : "Mock failed" } });

@@ -44,6 +44,11 @@ type InboundMessage struct {
 	PusherAPIKeyID   *string
 	PusherAPIKeyName *string
 	PusherIP         *string
+	// RawRetentionDays is the project's inbound retention window at read
+	// time and RawPresent reports whether the raw MIME is still stored (the
+	// sweeper nulls it). Detail reads only.
+	RawRetentionDays int
+	RawPresent       bool
 }
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
@@ -353,6 +358,14 @@ func (s *Store) GetInbound(ctx context.Context, projectID, messageID string) (In
 			return InboundMessage{}, fmt.Errorf("read pusher api key name: %w", err)
 		}
 	}
+	retention, err := s.GetRetention(ctx, projectID)
+	if err != nil {
+		return InboundMessage{}, fmt.Errorf("read retention: %w", err)
+	}
+	m.RawRetentionDays = retention.InboundDays
+	if err := s.db.QueryRow(ctx, `SELECT raw IS NOT NULL OR blob_key IS NOT NULL FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&m.RawPresent); err != nil {
+		return InboundMessage{}, fmt.Errorf("read raw presence: %w", err)
+	}
 	return m, nil
 }
 
@@ -418,7 +431,7 @@ func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status s
 	return out, matched, nil
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, q, cursor string, limit int) ([]InboundMessage, string, error) {
+func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to, cursor string, limit int) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -434,6 +447,15 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, q, cursor st
 		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
 			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
 			n, n, n, n, n, n, n)
+	}
+	if from != "" {
+		args = append(args, from)
+		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)) = lower($%d::text)", len(args))
+	}
+	if to != "" {
+		args = append(args, to)
+		n := len(args)
+		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
 	}
 	if cursor != "" {
 		var exists bool

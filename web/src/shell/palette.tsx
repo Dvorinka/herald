@@ -1,12 +1,13 @@
 import { Command } from "cmdk";
-import { ArrowRight, CornerDownLeft, Globe, Moon, Search, Send, Sun } from "lucide-react";
+import { ArrowRight, CornerDownLeft, FlaskConical, Globe, Moon, Search, Send, Sun } from "lucide-react";
 import { useDeferredValue, useState } from "react";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 
 import { useDomains, useEmailMatches, useInboundMatches, useMe, useSuppressionMatches } from "@/api/queries";
 import { Blazon, Kbd, Mark } from "@/components/brand/marks";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";
+import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { useTheme } from "@/lib/theme";
 
@@ -16,13 +17,25 @@ import { ALL_NAV, routeForId } from "./nav";
 export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onOpenChange: (o: boolean) => void; onSendTest: () => void }) {
   const project = useProject();
   const navigate = useNavigate();
+  const location = useLocation();
   const me = useMe();
   const { toggle, resolved } = useTheme();
+  const mode = useMode();
   const [q, setQ] = useState("");
   const go = (path: string) => {
     onOpenChange(false);
     setQ("");
     void navigate(path);
+  };
+  const toggleMode = () => {
+    const search = new URLSearchParams(location.search);
+    const toTest = mode !== "test";
+    if (toTest) search.set("mode", "test");
+    else search.delete("mode");
+    const qs = search.toString();
+    // The sandbox exists only in Test; leaving it for Live lands on Emails.
+    if (!toTest && location.pathname.endsWith("/sandbox")) go(`/p/${project}/emails${qs ? `?${qs}` : ""}`);
+    else go(`${location.pathname}${qs ? `?${qs}` : ""}`);
   };
   const idRoute = routeForId(q.trim());
   const term = useDeferredValue(q.trim());
@@ -31,7 +44,7 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
 
   // Live grouped search (ui.md 1.4): five per group, status marks first.
   // cmdk filtering is off; nav, actions and projects filter by hand below.
-  const emailHits = useEmailMatches(searching ? term : "");
+  const emailHits = useEmailMatches(searching ? term : "", mode);
   const inboundHits = useInboundMatches(searching ? term : "");
   const suppressionHits = useSuppressionMatches(searching ? term : "");
   const domains = useDomains();
@@ -44,7 +57,7 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
   const anyHits = emails.length + inbound.length + suppressions.length + domainHits.length > 0;
   const fetching = emailHits.isFetching || inboundHits.isFetching || suppressionHits.isFetching;
 
-  const navHits = ALL_NAV.filter((n) => !term || n.label.toLowerCase().includes(lower));
+  const navHits = ALL_NAV.filter((n) => (n.key !== "sandbox" || mode === "test") && (!term || n.label.toLowerCase().includes(lower)));
   const dark = resolved === "dark";
   const actionHits = [
     {
@@ -63,6 +76,13 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
       hint: "POST /v1/domains",
       icon: Globe,
       run: () => go(`/p/${project}/setup`),
+    },
+    {
+      value: "toggle live test mode sandbox",
+      label: `Switch to ${mode === "test" ? "Live" : "Test"} mode`,
+      hint: mode === "test" ? "Live traffic" : "Sandbox traffic",
+      icon: FlaskConical,
+      run: toggleMode,
     },
     {
       value: "toggle theme dark light",
@@ -89,7 +109,7 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
           <Command.List className="palette-body">
             {idRoute && (
               <Command.Group heading="Open" className="palette-group-wrap">
-                <Command.Item value={`open ${q.trim()}`} onSelect={() => go(`/p/${project}/${idRoute}`)} className="palette-item">
+                <Command.Item value={`open ${q.trim()}`} onSelect={() => go(`/p/${project}/${idRoute}${modeSuffix(mode)}`)} className="palette-item">
                   <ArrowRight size={18} /> <span className="mono">{q.trim()}</span><span className="s">Open</span>
                 </Command.Item>
               </Command.Group>
@@ -97,11 +117,11 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
             {emails.length > 0 && (
               <Command.Group heading="Emails" className="palette-group-wrap">
                 {emails.map((e) => (
-                  <Command.Item key={e.id} value={`email ${e.id}`} onSelect={() => go(`/p/${project}/emails/${e.id}`)} className="palette-item" data-testid="palette-email">
+                  <Command.Item key={e.id} value={`email ${e.id}`} onSelect={() => go(`/p/${project}/emails/${e.id}${modeSuffix(mode)}`)} className="palette-item" data-testid="palette-email">
                     <Mark status={e.status} /> <span className="trunc">{e.subject || "(no subject)"}</span><span className="s">{e.to[0] ?? e.from} · {formatRelative(e.created_at)}</span>
                   </Command.Item>
                 ))}
-                <Command.Item value="show all emails" onSelect={() => go(`/p/${project}/emails?q=${encodeURIComponent(term)}`)} className="palette-item">
+                <Command.Item value="show all emails" onSelect={() => go(`/p/${project}/emails?q=${encodeURIComponent(term)}${mode === "test" ? "&mode=test" : ""}`)} className="palette-item">
                   <Search size={18} /> <span className="trunc">All emails matching “{term}”</span><span className="s">Show all</span>
                 </Command.Item>
               </Command.Group>
@@ -121,7 +141,7 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
             {suppressions.length > 0 && (
               <Command.Group heading="Suppressions" className="palette-group-wrap">
                 {suppressions.map((s) => (
-                  <Command.Item key={s.id} value={`suppression ${s.id}`} onSelect={() => go(`/p/${project}/emails?q=${encodeURIComponent(s.address ?? s.domain ?? term)}`)} className="palette-item" data-testid="palette-suppression">
+                  <Command.Item key={s.id} value={`suppression ${s.id}`} onSelect={() => go(`/p/${project}/suppressions?q=${encodeURIComponent(s.address ?? s.domain ?? term)}`)} className="palette-item" data-testid="palette-suppression">
                     <Mark status="suppressed" /> <span className="trunc">{s.address ?? s.domain}</span><span className="s trunc" title={s.reason}>{s.type} · {s.reason}</span>
                   </Command.Item>
                 ))}
@@ -146,9 +166,9 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
             {navHits.length > 0 && (
               <Command.Group heading="Go to" className="palette-group-wrap">
                 {navHits.map((n) => (
-                  <Command.Item key={n.key} value={`go ${n.label}`} onSelect={() => go(`/p/${project}/${n.path}`)} className="palette-item">
+                  <Command.Item key={n.key} value={`go ${n.label}`} onSelect={() => go(`/p/${project}/${n.path}${modeSuffix(mode)}`)} className="palette-item">
                     <n.icon size={18} strokeWidth={1.5} /> <span>{n.label}</span>
-                    <span className="s"><Kbd>G</Kbd> <Kbd>{n.hotkey.toUpperCase()}</Kbd></span>
+                    {n.hotkey && <span className="s"><Kbd>G</Kbd> <Kbd>{n.hotkey.toUpperCase()}</Kbd></span>}
                   </Command.Item>
                 ))}
               </Command.Group>

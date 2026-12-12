@@ -20,6 +20,7 @@ const key = (over: Partial<Schemas["ApiKey"]>): Schemas["ApiKey"] => ({
   id: "key_1",
   name: "Billing app",
   prefix: "hk_live_9f2c1a",
+  mode: "live",
   scopes: ["send", "read"],
   created_at: "2026-12-01T00:00:00Z",
   ...over,
