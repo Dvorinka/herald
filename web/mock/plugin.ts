@@ -1271,6 +1271,10 @@ const routes: Route[] = [
     all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     return [200, page(all, url)];
   }],
+  ["GET", /^\/v1\/events\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find([...s.events.values()].flat(), id, "event")];
+  }],
   ["GET", /^\/v1\/events\/([\w-]+)\/deliveries$/, ([, id = ""], req, url) => {
     const s = storeFor(req);
     find([...s.events.values()].flat(), id, "event");

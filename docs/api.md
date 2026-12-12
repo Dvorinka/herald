@@ -634,6 +634,13 @@ message id and refetch the detail and its timeline per frame, with a
 Live indicator beside the status pill, so a delivery landing or a
 reprocess appears while the page is open.
 
+### `GET /v1/events/:id`
+
+One event row by id (`read` scope), the same JSON a list row carries. For
+deep links past the newest list page — the dashboard command palette jumps
+an `ev_` id straight to the Event log inspector. An event id unknown to
+the project returns `404`.
+
 ### `GET /v1/events/:id/deliveries`
 
 The webhook deliveries one event caused, across every endpoint it fanned out

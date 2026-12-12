@@ -559,11 +559,23 @@ function EndpointView({ ep }: { ep: Endpoint }) {
 
 export default function Webhooks() {
   const { id } = useParams();
+  const [params, setParams] = useSearchParams();
   const project = useProject();
   const navigate = useNavigate();
   const endpoints = useWebhookEndpoints();
-  const [creating, setCreating] = useState(false);
+  // ?new=1 (the palette's Add-webhook action) opens the create form on arrival.
+  const [creating, setCreating] = useState(params.get("new") === "1");
   const [newSecret, setNewSecret] = useState<string | null>(null);
+  // A delivery deep link (?d=, from the palette) names no endpoint; resolve
+  // it here and land on its endpoint below. No retry: unknown id, dead link.
+  const d = params.get("d") ?? "";
+  const exact = useWebhookDelivery(d, d !== "" && !id);
+  const clearNew = () => {
+    if (!params.get("new")) return;
+    const next = new URLSearchParams(params);
+    next.delete("new");
+    setParams(next, { replace: true });
+  };
   const list = endpoints.data?.data ?? [];
   if (endpoints.isError) return <ErrorState error={endpoints.error} retry={() => void endpoints.refetch()} />;
   if (!endpoints.data) return <Loading rows={4} />;
@@ -580,10 +592,15 @@ export default function Webhooks() {
     );
   }
   if (!id) {
+    if (d && exact.data) return <Navigate to={`${exact.data.endpoint_id}?d=${d}`} replace />;
+    if (d && !exact.isError) return <Loading rows={4} />;
     const first = list.find((e) => e.status === "failing") ?? list[0];
-    if (first) return <Navigate to={first.id} replace />;
+    // ?new=1 (palette Add webhook) must land on the form, not bounce to the
+    // first endpoint; the form renders above the first endpoint's view, and
+    // the shown-once secret stays until the user picks an endpoint.
+    if (first && !creating && !newSecret) return <Navigate to={first.id} replace />;
   }
-  const ep = list.find((e) => e.id === id);
+  const ep = list.find((e) => e.id === id) ?? (!id && (creating || newSecret) ? list[0] : undefined);
   return (
     <>
       {list.length > 1 && (
@@ -600,7 +617,7 @@ export default function Webhooks() {
         <Button variant="secondary" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint">New endpoint</Button>
       </div>
       {newSecret && <SecretNotice secret={newSecret} />}
-      {creating && <EndpointForm onDone={(s) => { setCreating(false); if (s) setNewSecret(s); }} />}
+      {creating && <EndpointForm onDone={(s) => { setCreating(false); clearNew(); if (s) setNewSecret(s); }} />}
       {ep ? <EndpointView key={ep.id} ep={ep} /> : <ErrorState error={new Error("This endpoint is not in this project.")} />}
     </>
   );

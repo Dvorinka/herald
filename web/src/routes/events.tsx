@@ -3,7 +3,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
+import { useEvent, useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
 import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { actorLabel } from "@/components/timeline";
@@ -90,7 +90,7 @@ export default function EventLog() {
   }
   const [live, setLive] = useState(false);
   const [selected, setSelected] = useState<EventRow | null>(null);
-  const [sel, setSel] = useState(0);
+  const [rowSel, setRowSel] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const { query: q, streamState } = useEventLog(type, subject, live);
   const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
@@ -99,20 +99,20 @@ export default function EventLog() {
   const [filterSeen, setFilterSeen] = useState(filterKey);
   if (filterSeen !== filterKey) {
     setFilterSeen(filterKey);
-    setSel(0);
+    setRowSel(0);
   }
 
   useListKeys({
-    sel,
+    sel: rowSel,
     count: events.length,
-    onSel: setSel,
+    onSel: setRowSel,
     onOpen: () => {
-      const row = events[sel];
+      const row = events[rowSel];
       if (row) setSelected(row);
     },
     onRefresh: () => void q.refetch(),
     searchRef: search,
-    copyId: events[sel]?.id,
+    copyId: events[rowSel]?.id,
   });
 
   const setFilter = (k: string, v: string) => {
@@ -126,12 +126,23 @@ export default function EventLog() {
     setFilter("subject", draft.trim());
   };
 
+  // Deep links (?sel=, e.g. from the command palette) can point past the
+  // loaded pages; fetch that one event by id instead of silently staying
+  // closed. A still-loading or 404 result leaves the inspector closed.
+  const sel = params.get("sel") ?? "";
+  const exact = useEvent(sel, sel !== "" && !events.some((e) => e.id === sel));
+  const picked = selected ?? (sel ? events.find((e) => e.id === sel) ?? exact.data ?? null : null);
+  const closeInspector = () => {
+    setSelected(null);
+    if (sel) setFilter("sel", "");
+  };
+
   const query = new URLSearchParams({
     limit: "50",
     ...(type ? { type } : {}),
     ...(subject ? { subject_id: subject } : {}),
   });
-  const subjectRoute = selected ? routeForId(selected.subject_id) : null;
+  const subjectRoute = picked ? routeForId(picked.subject_id) : null;
 
   return (
     <>
@@ -191,7 +202,7 @@ export default function EventLog() {
               {events.map((e, i) => {
                 const route = routeForId(e.subject_id);
                 return (
-                  <tr key={e.id} aria-selected={i === sel} onMouseEnter={() => setSel(i)}>
+                  <tr key={e.id} aria-selected={i === rowSel} onMouseEnter={() => setRowSel(i)}>
                     <td data-label="When" className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
                     <td data-label="Event" className="mono break-all">{e.type}</td>
                     <td data-label="Subject" className="mono break-all">
@@ -226,24 +237,24 @@ export default function EventLog() {
         </>
       )}
 
-      <Dialog open={selected !== null} onOpenChange={(o) => { if (!o) setSelected(null); }}>
+      <Dialog open={picked !== null} onOpenChange={(o) => { if (!o) closeInspector(); }}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg">
-          {selected && (
+          {picked && (
             <>
               <DialogHeader>
-                <DialogTitle className="font-mono text-lg font-semibold">{selected.type}</DialogTitle>
+                <DialogTitle className="font-mono text-lg font-semibold">{picked.type}</DialogTitle>
                 <DialogDescription>
-                  <span className="mono">{selected.subject_id}</span> · <time title={selected.created_at}>{formatRelative(selected.created_at)}</time>
-                  {actorLabel(selected) && <> · {actorLabel(selected)}</>}
+                  <span className="mono">{picked.subject_id}</span> · <time title={picked.created_at}>{formatRelative(picked.created_at)}</time>
+                  {actorLabel(picked) && <> · {actorLabel(picked)}</>}
                   {subjectRoute && (
-                    <> · <Link className="link" to={`/p/${project}/${subjectRoute}`} onClick={() => setSelected(null)}>Open subject</Link></>
+                    <> · <Link className="link" to={`/p/${project}/${subjectRoute}`} onClick={closeInspector}>Open subject</Link></>
                   )}
                 </DialogDescription>
               </DialogHeader>
               <pre className="max-h-[50vh] overflow-auto rounded-md bg-bg-hover p-3 font-mono text-xs whitespace-pre-wrap break-all" data-testid="event-json">
-                {JSON.stringify(selected, null, 2)}
+                {JSON.stringify(picked, null, 2)}
               </pre>
-              <EventDeliveries eventId={selected.id} onOpen={() => setSelected(null)} />
+              <EventDeliveries eventId={picked.id} onOpen={closeInspector} />
               <DialogFooter showCloseButton className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0" />
             </>
           )}
