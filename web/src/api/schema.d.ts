@@ -84,6 +84,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start authenticator-app enrollment for the signed-in user
+         * @description Generates a new base32 TOTP secret and stores it sealed as pending. The secret and its otpauth:// URL are returned once; TOTP is not enabled until `POST /v1/me/totp/confirm` proves the user can produce a code from it. Starting enrollment again replaces the pending secret. Returns `409 totp_enabled` when TOTP is already on.
+         */
+        post: operations["enrollTotp"];
+        /**
+         * Turn off authenticator-app TOTP for the signed-in user
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Clears the TOTP secret and every recovery code; the user must enroll again to turn TOTP back on.
+         */
+        delete: operations["disableTotp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm enrollment and enable authenticator-app TOTP
+         * @description Verifies a current code from the pending secret, enables TOTP, and returns eight one-time recovery codes shown once. A wrong code is `400 invalid_totp_code` and leaves enrollment pending.
+         */
+        post: operations["confirmTotp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/totp/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the signed-in user's TOTP recovery codes
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Invalidates every previous recovery code and returns eight new ones shown once.
+         */
+        post: operations["regenerateTotpRecoveryCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's live dashboard sessions
+         * @description Returns every session for the signed-in user that has not expired or been revoked, newest first. The session making the request is marked `current`, and each row carries the provenance recorded when it signed in (peer IP and user agent; null for sessions created before provenance was recorded). Session tokens are never part of the response.
+         */
+        get: operations["listMySessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one of the signed-in user's sessions
+         * @description Revokes the named session when it belongs to the signed-in user; an unknown or other user's session is `404 not_found`. Revoking the current session also clears both cookies, like logout.
+         */
+        delete: operations["revokeMySession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke every other session of the signed-in user
+         * @description Revokes every live session of the signed-in user except the current one, and answers how many were revoked.
+         */
+        post: operations["revokeOtherSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the signed-in user's password
+         * @description Requires the current password (`401 invalid_current_password` when it does not match) and a new password of 12 to 1024 characters. Every other session of the user is revoked, so other devices must sign in again with the new password.
+         */
+        put: operations["changePassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/me/preferences": {
         parameters: {
             query?: never;
@@ -275,13 +419,13 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
          */
         get: operations["listEmails"];
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -321,6 +465,26 @@ export interface paths {
         get: operations["getEmail"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/emails/clear-sandbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete every test-mode email in the project (clear the sandbox)
+         * @description Hard-deletes the emails accepted with test-mode keys (`mode=test`, including fully suppressed test sends) and their recipients and idempotency records in this project; live email is untouched. Rows in the event log (such as `email.test`) are deliberately kept: events are the immutable audit log, and webhook deliveries already fanned out from them stay as delivered. Because an email's idempotency record goes with it, the same `Idempotency-Key` can be reused after a clear and creates a fresh sandbox email. Clearing an empty sandbox deletes nothing and answers `deleted: 0`. Requires the `admin` scope of a live key; a test-mode key answers `403 test_mode_forbidden`.
+         */
+        post: operations["clearSandbox"];
         delete?: never;
         options?: never;
         head?: never;
@@ -528,7 +692,7 @@ export interface paths {
         put?: never;
         /**
          * Accept a raw RFC 822 message pushed by an inbound source
-         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
+         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail. Requires a live key (v0.2); a test-mode key is refused with `403 test_mode_forbidden`, so sandbox credentials cannot inject mail into the live inbound log.
          */
         post: operations["acceptInbound"];
         delete?: never;
@@ -969,7 +1133,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key
-         * @description Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+         * @description Requires the `admin` scope of a live key. The plaintext key is returned only in this response; herald stores only its SHA-256 hash. `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends with it are accepted, evented and kept in the sandbox (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage API keys or push inbound mail (`403 test_mode_forbidden`). Omitting `mode` mints a live key.
          */
         post: operations["createApiKey"];
         delete?: never;
@@ -1466,7 +1630,7 @@ export interface components {
             email: string;
             /** Format: password */
             password: string;
-            /** @description Current six-digit authenticator code, required when the account has TOTP enabled. */
+            /** @description Current six-digit authenticator code, or one unused recovery code, required when the account has TOTP enabled. */
             totp_code?: string;
         };
         Me: {
@@ -1475,6 +1639,8 @@ export interface components {
                 name: string;
                 /** Format: email */
                 email: string;
+                /** @description Whether authenticator-app TOTP is enabled for this user */
+                totp_enabled?: boolean;
             };
             projects: components["schemas"]["Project"][];
         };
@@ -1493,6 +1659,50 @@ export interface components {
             density?: "comfortable" | "compact";
             /** @description IANA time zone name, or empty for the browser's zone */
             timezone?: string;
+        };
+        TotpEnrollResponse: {
+            /** @description Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand. */
+            secret: string;
+            /** @description otpauth:// URL carrying the same secret for QR-code enrollment. */
+            otpauth_url: string;
+        };
+        TotpCodeRequest: {
+            /** @description Current six-digit authenticator code, or one unused recovery code. */
+            code: string;
+        };
+        TotpConfirmResponse: {
+            /** @description One-time recovery codes, shown once when TOTP is enabled or regenerated; herald stores only their hashes. */
+            recovery_codes: string[];
+        };
+        SessionInfo: {
+            /** @description Session id (`ses_...`); never a session token */
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Last authenticated request
+             */
+            last_seen_at?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description True for the session making the request */
+            current: boolean;
+            /** @description TCP peer IP the session signed in from (a proxy's address when herald sits behind one); null for sessions created before provenance was recorded or with an unparseable peer address */
+            ip_address?: string | null;
+            /** @description User-Agent header recorded at sign-in */
+            user_agent?: string | null;
+        };
+        SessionListResponse: {
+            sessions: components["schemas"]["SessionInfo"][];
+        };
+        RevokeOtherSessionsResponse: {
+            /** @description How many sessions were revoked */
+            revoked: number;
+        };
+        PasswordChangeRequest: {
+            current_password: string;
+            new_password: string;
         };
         Project: {
             id: string;
@@ -1593,12 +1803,18 @@ export interface components {
                 start: string;
             })[];
         };
+        /**
+         * @description `live` is real mail. `test` (v0.2) is accepted and evented but never delivered; sends keep it in the sandbox, keys carry it as the `hk_test_` prefix.
+         * @enum {string}
+         */
+        Mode: "live" | "test";
         /** @enum {string} */
-        EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled";
+        EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test";
         EmailSummary: {
             /** @example em_01JE6X2M8Q */
             id: string;
             status: components["schemas"]["EmailStatus"];
+            mode: components["schemas"]["Mode"];
             from: string;
             to: string[];
             subject: string;
@@ -1629,6 +1845,32 @@ export interface components {
             /** @description Attachment metadata (content is never returned). */
             attachments?: components["schemas"]["AttachmentInfo"][];
             bounce?: components["schemas"]["Bounce"] | null;
+            /** @description The envelope recipients herald holds for this email (to, cc and bcc), each with its own status. Addresses dropped as suppressed at acceptance are not listed; see the `email.suppressed` events on the timeline instead. */
+            recipients?: components["schemas"]["EmailRecipient"][];
+            /** @description Provider handoff attempts claimed so far (0 until the worker first claims the email). */
+            attempts?: number;
+            /** @description The Idempotency-Key this email was created with, or null when the send carried none (or the key has expired). */
+            idempotency_key?: string | null;
+            /**
+             * Format: int64
+             * @description Stored body size in bytes — html and text parts plus attachment sizes.
+             */
+            size_bytes?: number;
+            /** @description Id of the API key that sent this email, or null when the send carried no API-key identity (a dashboard session, or a row stored before this field existed). */
+            api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever api_key_id is null. */
+            api_key_name?: string | null;
+        };
+        EmailRecipient: {
+            /** @enum {string} */
+            kind: "to" | "cc" | "bcc";
+            /** Format: email */
+            address: string;
+            /**
+             * @description Per-recipient outcome: `queued` until the provider accepts the message (`sent`), then following provider feedback. `suppressed` when the address was dropped before handoff.
+             * @enum {string}
+             */
+            status: "queued" | "sent" | "delivered" | "bounced" | "complained" | "suppressed";
         };
         Bounce: {
             /** @enum {string} */
@@ -1691,6 +1933,11 @@ export interface components {
         SendEmailResponse: {
             id: string;
             status: components["schemas"]["EmailStatus"];
+            mode: components["schemas"]["Mode"];
+        };
+        ClearSandboxResponse: {
+            /** @description Test-mode emails deleted from this project */
+            deleted: number;
         };
         BatchEmailItem: components["schemas"]["SendEmailRequest"] & {
             /** @description Per-item equivalent of the `Idempotency-Key` header on single sends. Unique per project for 24 hours; the same effective payload returns the original email, a changed payload rejects only this item with `idempotency_conflict`. */
@@ -1864,6 +2111,7 @@ export interface components {
             id: string;
             name: string;
             prefix: string;
+            mode: components["schemas"]["Mode"];
             scopes: ("send" | "read" | "inbound" | "admin")[];
             /** Format: date-time */
             created_at: string;
@@ -1878,6 +2126,11 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             scopes: ("send" | "read" | "inbound" | "admin")[];
+            /**
+             * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
+             * @default live
+             */
+            mode: components["schemas"]["Mode"];
         };
         CreateApiKeyResponse: components["schemas"]["ApiKey"] & {
             /** @description Shown once */
@@ -1911,7 +2164,7 @@ export interface components {
             default_provider_id?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -1922,6 +2175,14 @@ export interface components {
             detail?: string | null;
             /** @description The provider or remote server response, verbatim. */
             response?: string | null;
+            /** @description Id of the API key that performed the action this event records, snapshotted when the event was written, or null for system events (worker claims and outcomes, provider feedback) and rows stored before this field existed. */
+            actor_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time; it survives revocation. Null whenever actor_api_key_id is null. */
+            actor_api_key_name?: string | null;
+            /** @description Id of the dashboard user that performed the action this event records, snapshotted when the event was written; null for API-key and system events. */
+            actor_user_id?: string | null;
+            /** @description Display name of that user, resolved at read time. Null whenever actor_user_id is null. */
+            actor_user_name?: string | null;
         };
         EventList: {
             data: components["schemas"]["Event"][];
@@ -2797,6 +3058,355 @@ export interface operations {
             };
         };
     };
+    enrollTotp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending secret created; confirm it to enable TOTP */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description TOTP is already enabled (`totp_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    disableTotp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description TOTP disabled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The supplied code is not valid (`invalid_totp_code`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description TOTP is not enabled (`totp_not_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    confirmTotp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description TOTP enabled; recovery codes shown once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResponse"];
+                };
+            };
+            /** @description The supplied code is not valid (`invalid_totp_code`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No enrollment is pending (`totp_not_enrolling`), or TOTP is already enabled (`totp_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    regenerateTotpRecoveryCodes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Recovery codes replaced; new codes shown once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResponse"];
+                };
+            };
+            /** @description The supplied code is not valid (`invalid_totp_code`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description TOTP is not enabled (`totp_not_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMySessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionListResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    revokeMySession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    revokeOtherSessions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Other sessions revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeOtherSessionsResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Password changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The new password is not 12 to 1024 characters (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The current password does not match (`invalid_current_password`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getMyPreferences: {
         parameters: {
             query?: never;
@@ -3283,6 +3893,8 @@ export interface operations {
                 before?: string;
                 /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
+                /** @description `live` (the default when omitted) lists only email sent with live keys. `test` lists the sandbox: email accepted with a test-mode key (`hk_test_...`), recorded and evented but never delivered. */
+                mode?: components["schemas"]["Mode"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -3411,6 +4023,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Email"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    clearSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearSandboxResponse"];
                 };
             };
             default: components["responses"]["Error"];

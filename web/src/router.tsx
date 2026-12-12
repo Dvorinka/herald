@@ -3,6 +3,7 @@ import { createBrowserRouter, Navigate, useRouteError } from "react-router";
 
 import { useMe } from "@/api/queries";
 import { ErrorState, Loading } from "@/components/common";
+import { authGate } from "@/lib/auth";
 import { AppShell } from "@/shell/app-shell";
 
 const Overview = lazy(() => import("@/routes/overview"));
@@ -10,6 +11,7 @@ const Emails = lazy(() => import("@/routes/emails"));
 const EmailDetail = lazy(() => import("@/routes/email"));
 const Inbound = lazy(() => import("@/routes/inbound"));
 const InboundMessage = lazy(() => import("@/routes/inbound-message"));
+const Sandbox = lazy(() => import("@/routes/sandbox"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Providers = lazy(() => import("@/routes/providers"));
 const Projects = lazy(() => import("@/routes/projects"));
@@ -19,10 +21,15 @@ const Settings = lazy(() => import("@/routes/settings"));
 const EventLog = lazy(() => import("@/routes/events"));
 const Templates = lazy(() => import("@/routes/templates"));
 const Setup = lazy(() => import("@/routes/setup"));
+const Login = lazy(() => import("@/routes/login"));
+const Bootstrap = lazy(() => import("@/routes/bootstrap"));
 
 /** "/" opens the first project the user can see. */
 function Home() {
   const me = useMe();
+  const gate = authGate(me.error);
+  if (gate === "bootstrap") return <Navigate to="/bootstrap" replace />;
+  if (gate === "login") return <Navigate to="/login" replace />;
   if (me.isError) return <div className="mx-auto max-w-xl p-10"><ErrorState error={me.error} retry={() => void me.refetch()} /></div>;
   const first = me.data?.projects[0];
   if (!me.data) return <div className="p-10"><Loading /></div>;
@@ -51,6 +58,8 @@ function NotFound() {
 
 export const router = createBrowserRouter([
   { path: "/", element: <Home /> },
+  { path: "/login", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Login /></Suspense>, errorElement: <Crashed /> },
+  { path: "/bootstrap", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Bootstrap /></Suspense>, errorElement: <Crashed /> },
   { path: "/p/:project/setup", element: <Suspense fallback={<div className="p-10"><Loading /></div>}><Setup /></Suspense>, errorElement: <Crashed /> },
   {
     path: "/p/:project",
@@ -65,6 +74,7 @@ export const router = createBrowserRouter([
           { path: "overview", element: <Overview /> },
           { path: "emails", element: <Emails /> },
           { path: "emails/:id", element: <EmailDetail /> },
+          { path: "sandbox", element: <Sandbox /> },
           { path: "inbound", element: <Inbound /> },
           { path: "inbound/:id", element: <InboundMessage /> },
           { path: "domains", element: <Domains /> },

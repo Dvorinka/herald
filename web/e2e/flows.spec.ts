@@ -13,6 +13,146 @@ test("send a test email from the shell and open it", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Test from herald");
 });
 
+test("test mode switches traffic, shows the hatch band and opens the sandbox inbox", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await expect(page.getByTestId("nav-sandbox")).toHaveCount(0);
+  await page.getByRole("group", { name: "Traffic mode" }).getByRole("button", { name: "Test" }).click();
+  await expect(page).toHaveURL(/mode=test/);
+  await expect(page.getByTestId("test-band")).toBeVisible();
+  await expect(page.getByTestId("emails-table")).toContainText("INV-2026-0151");
+  await page.getByTestId("nav-sandbox").click();
+  await expect(page.getByTestId("sandbox-list")).toBeVisible();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(3);
+  const detail = page.getByTestId("sandbox-detail");
+  await expect(detail).toContainText("Your invoice INV-2026-0151 is ready");
+  await expect(page.getByTestId("sandbox-headers")).toContainText("List-Unsubscribe:");
+  await page.getByTestId("sandbox-row").nth(1).click();
+  await expect(detail).toContainText("Welcome to Acme Billing");
+  await page.getByTestId("sandbox-open").click();
+  await expect(page).toHaveURL(/\/emails\/em_8TstBoxD3e4F\?mode=test/);
+  await expect(page.getByText("herald did not send this")).toBeVisible();
+});
+
+test("the sandbox refuses to show test mail in Live mode", async ({ page }) => {
+  await page.goto(`${P}/sandbox`);
+  await expect(page.getByText("Sandbox is a Test-mode view")).toBeVisible();
+  await expect(page.getByTestId("sandbox-list")).toHaveCount(0);
+  await page.getByRole("button", { name: "Switch to Test" }).click();
+  await expect(page.getByTestId("sandbox-list")).toBeVisible();
+});
+
+test("clearing the sandbox deletes its test mail and leaves live mail alone", async ({ page }) => {
+  // Northwind starts with an empty sandbox in the mock, so this test owns
+  // every row it clears and cannot race the seeded acme-billing sandbox.
+  const project = { "Herald-Project": "northwind", "Content-Type": "application/json" };
+  const subject = `Clear me ${Date.now()}`;
+  const live = await page.request.post("/v1/emails", {
+    headers: { ...project, Authorization: "Bearer hk_live_mock" },
+    data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject: "Keep me", text: "body" },
+  });
+  expect(live.ok()).toBeTruthy();
+  // SAFETY: the mock answers every accepted send with {id,status,mode}, and ok() passed above.
+  const liveBody = (await live.json()) as { id: string };
+  const testMail = await page.request.post("/v1/emails", {
+    headers: { ...project, Authorization: "Bearer hk_test_mock" },
+    data: { from: "Sender <sender@example.com>", to: ["someone@example.com"], subject, text: "body" },
+  });
+  expect(testMail.ok()).toBeTruthy();
+  // SAFETY: same send response shape as above; ok() passed.
+  const testBody = (await testMail.json()) as { id: string };
+
+  await page.goto("/p/northwind/sandbox?mode=test");
+  await expect(page.getByTestId("sandbox-list")).toBeVisible();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(1);
+  await page.getByTestId("sandbox-clear").click();
+  const dialog = page.getByTestId("clear-sandbox");
+  await expect(dialog).toBeVisible();
+  await dialog.getByTestId("clear-sandbox-confirm").click();
+  await expect(page.getByText("Sandbox is empty")).toBeVisible();
+  await expect(page.getByTestId("sandbox-row")).toHaveCount(0);
+
+  const after = await page.request.get("/v1/emails", { headers: { ...project, Authorization: "Bearer hk_live_mock" } });
+  // SAFETY: the list endpoint always answers {data:[{id,...}],next_cursor}; ids are read only for membership checks.
+  const list = (await after.json()) as { data: { id: string }[] };
+  expect(list.data.map((e) => e.id)).toContain(liveBody.id);
+  expect(list.data.map((e) => e.id)).not.toContain(testBody.id);
+});
+
+test("create, edit and delete a provider; an in-use provider refuses to delete", async ({ page }) => {
+  const name = `E2E relay ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers`);
+  await expect(page.getByTestId("providers-table")).toContainText("Local relay");
+
+  // The seeded SES provider is selected by mail.acme.test, so deleting it is refused.
+  await page.getByTestId("delete-pv_7SesAcme01xY").click();
+  await page.getByTestId("confirm-delete-provider").click();
+  await expect(page.getByTestId("delete-provider-dialog").getByRole("alert")).toContainText("provider_in_use");
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByTestId("open-create-provider").click();
+  await page.getByTestId("provider-name").fill(name);
+  await page.getByRole("button", { name: "SMTP", exact: true }).click();
+  await page.getByTestId("provider-host").fill("relay-e2e.example.net");
+  await page.getByTestId("provider-port").fill("2525");
+  await page.getByTestId("provider-username").fill("e2e-user");
+  await page.getByTestId("provider-password").fill("e2e-secret");
+  await page.getByTestId("create-provider-submit").click();
+  const row = page.getByTestId("provider-row").filter({ hasText: name });
+  await expect(row).toContainText("relay-e2e.example.net:2525 (starttls)");
+  await expect(row).toContainText("Set");
+
+  await row.getByRole("button", { name: "Edit" }).click();
+  await page.getByTestId("provider-host").fill("relay-e2e2.example.net");
+  await page.getByTestId("save-provider-submit").click();
+  await expect(row).toContainText("relay-e2e2.example.net:2525");
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-provider").click();
+  await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
+});
+
+test("create, rotate and delete a push inbound source from the Inbound tab", async ({ page }) => {
+  const name = `E2E push ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers?tab=inbound`);
+  await expect(page.getByTestId("inbound-sources-table")).toContainText("Cloudflare Worker push");
+
+  await page.getByTestId("open-create-inbound-source").click();
+  await page.getByTestId("inbound-source-name").fill(name);
+  await page.getByTestId("create-inbound-source-submit").click();
+
+  // A push source's token is shown once, in a dialog that stays until dismissed.
+  const tokenDialog = page.getByTestId("inbound-token-dialog");
+  await expect(tokenDialog).toBeVisible();
+  await expect(page.getByTestId("inbound-token-value")).toContainText("ins_");
+  await page.getByTestId("inbound-token-done").click();
+
+  const row = page.getByTestId("inbound-source-row").filter({ hasText: name });
+  await expect(row).toContainText("PUSH");
+  await expect(row).toContainText("Whole project");
+
+  await row.getByRole("button", { name: /Rotate token/ }).click();
+  await expect(page.getByTestId("inbound-token-dialog")).toBeVisible();
+  await expect(page.getByTestId("inbound-token-value")).toContainText("ins_");
+  await page.getByTestId("inbound-token-done").click();
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-inbound-source").click();
+  await expect(page.getByTestId("inbound-source-row").filter({ hasText: name })).toHaveCount(0);
+});
+
+test("a domain selects and clears its provider row", async ({ page }) => {
+  // acme.test is touched by no other test; mail.acme.test keeps its SES row so
+  // the provider test above stays deterministic under fullyParallel mock sharing.
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").getByText("acme.test", { exact: true }).click();
+  await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
+  await page.getByTestId("domain-provider-select").selectOption("pv_3SmtpRelay9Qw");
+  await expect(page.getByTestId("domain-provider")).toContainText("Local relay");
+  await page.getByTestId("domain-provider-select").selectOption("");
+  await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
+});
+
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
   await page.goto(`${P}/emails`);
   await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
@@ -381,11 +521,21 @@ test("an invalid domain is refused before the API call", async ({ page }) => {
   await expect(page.getByRole("alert")).toContainText("without https://");
 });
 
-test("settings: project info is read-only and the audit log filters by type", async ({ page }) => {
+test("settings: project info is read-only, retention and audit mirror their API calls, and the audit log filters by type with actors", async ({ page }) => {
+  await page.context().grantPermissions(["clipboard-write", "clipboard-read"]);
   await page.goto(`${P}/settings`);
   await expect(page.getByTestId("project-info")).toContainText("Acme Billing");
   await expect(page.getByTestId("project-info")).toContainText("prj_1");
   await expect(page.getByTestId("project-info")).toContainText("owner");
+  const curl = page.getByRole("button", { name: "Copy as cURL" });
+  await expect(curl).toHaveCount(0);
+  await page.getByRole("tab", { name: "Retention" }).click();
+  await expect(curl).toHaveCount(1);
+  const inbound = page.getByTestId("retention-inbound");
+  await inbound.fill(String(Number(await inbound.inputValue()) + 1));
+  await expect(curl).toHaveCount(2);
+  await curl.last().click();
+  await expect(page.getByText("PATCH /v1/settings/retention", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByTestId("audit-table");
   await expect(audit).toBeVisible();
@@ -393,6 +543,11 @@ test("settings: project info is read-only and the audit log filters by type", as
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
   await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
+  await curl.click();
+  await expect(page.getByText("GET /v1/events?limit=50&type=inbound.*", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await expect(audit.getByText("by API key Billing app").first()).toBeVisible();
   await page.getByRole("button", { name: "Domains", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("domain.");
 });
@@ -405,6 +560,7 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByRole("button", { name: "Inbound", exact: true }).click();
   await expect(table.locator("tbody tr").first()).toContainText("inbound.");
   await expect(table.locator("tbody tr").first().locator("a")).toContainText("in_");
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
 
   const live = page.getByTestId("event-live");
   await expect(live).toHaveAttribute("aria-pressed", "false");
@@ -442,6 +598,14 @@ test("event log: type facet, subject search, live tail and inspector", async ({ 
   await page.getByTestId("event-subject").press("Enter");
   await expect(page).toHaveURL(/subject=in_5Tg8wQ2nHk3c/);
   await expect(table.locator("tbody tr").first()).toContainText("in_5Tg8wQ2nHk3c");
+
+  await page.getByTestId("event-subject").fill("em_2xK9fQ7mRw4k");
+  await page.getByTestId("event-subject").press("Enter");
+  await expect(page).toHaveURL(/subject=em_2xK9fQ7mRw4k/);
+  await page.getByRole("button", { name: "All", exact: true }).click();
+  await expect(table.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("by API key Billing app");
+  await table.locator("tbody tr").first().getByRole("button", { name: "Inspect" }).click();
+  await expect(page.getByTestId("event-json")).toContainText("Billing app");
 });
 
 test("event log inspector links to the deliveries an event caused", async ({ page }) => {
@@ -536,4 +700,156 @@ test("settings: retention saves against the API and sticks", async ({ page }) =>
   await page.reload();
   await expect(page.getByTestId("retention-outbound")).toHaveValue("45");
   await expect(inbound).toHaveValue("90");
+});
+
+test("settings: rate limits save against the API, clear to the instance default, and stick", async ({ page }) => {
+  await page.goto(`${P}/settings?tab=rate-limits`);
+  const key = page.getByTestId("rate-limit-key");
+  const project = page.getByTestId("rate-limit-project");
+  await expect(key).toHaveValue("120");
+  await expect(project).toHaveValue("");
+  const save = page.getByTestId("rate-limits-save");
+  await expect(save).toBeDisabled();
+  await key.fill("-1");
+  await expect(page.getByRole("alert")).toContainText("whole number of requests per minute");
+  await expect(save).toBeDisabled();
+  await key.fill("0");
+  await project.fill("3000");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Rate limits updated")).toBeVisible();
+  await page.reload();
+  await expect(key).toHaveValue("0");
+  await expect(project).toHaveValue("3000");
+  await key.fill("");
+  await project.fill("");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Rate limits updated").last()).toBeVisible();
+  await page.reload();
+  await expect(key).toHaveValue("");
+  await expect(project).toHaveValue("");
+});
+
+test("email detail shows recipients and cancels a scheduled send", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.locator(".timeline .delta").first()).toContainText("+");
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Bounced");
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4l`);
+  await expect(page.getByTestId("cancel-send")).toBeVisible();
+  await page.getByTestId("tab-recipients").click();
+  await expect(page.getByTestId("recipients-table")).toContainText("jordan.lee@example.com");
+  await expect(page.getByTestId("recipients-table")).toContainText("Queued");
+  await page.getByTestId("cancel-send").click();
+  await expect(page.getByTestId("cancel-send-dialog")).toBeVisible();
+  await page.getByTestId("cancel-send-confirm").click();
+  await expect(page.getByText("Scheduled email canceled")).toBeVisible();
+  await expect(page.getByTestId("cancel-send")).toHaveCount(0);
+});
+
+test("email detail shows the Sending step, a late-event note, all fields and the remote-image toggle", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await expect(page.getByTestId("journey")).toContainText("Sending");
+  await expect(page.getByTestId("journey")).toContainText("attempt 1");
+  await expect(page.getByTestId("timeline")).toContainText("Arrived after a final status. Recorded; status stays Bounced.");
+  await expect(page.getByTestId("timeline")).toContainText("by API key Billing app");
+  await expect(page.locator("aside")).toContainText("API key");
+  await expect(page.locator("aside")).toContainText("Billing app");
+  await page.getByTestId("all-fields-toggle").click();
+  await expect(page.locator("aside")).toContainText("Idempotency key");
+  await expect(page.locator("aside")).toContainText("invoice-2026-0142-send");
+  await expect(page.locator("aside")).toContainText("Attempts");
+  await page.getByTestId("tab-preview").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src data:/);
+  await page.getByTestId("remote-images-toggle").click();
+  await expect(page.getByTestId("preview")).toHaveAttribute("srcdoc", /img-src https:/);
+});
+
+test("inbound arrivals wait behind the bar until clicked", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await expect(page.getByTestId("inbound-live")).toHaveText("Live");
+  const table = page.getByTestId("inbound-table");
+  await expect(table).toBeVisible();
+  const before = await table.locator("tbody tr").count();
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/inbound", {
+      method: "POST",
+      headers: { "Content-Type": "message/rfc822", "Herald-Project": project, "X-Herald-Rcpt-To": "billing@in.acme.test" },
+      body: "From: Pat <pat@example.net>\r\nTo: billing@in.acme.test\r\nSubject: arrivals probe inbound\r\n\r\nhello\r\n",
+    });
+    if (!res.ok) throw new Error(`inbound push: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  const bar = page.getByTestId("show-new-inbound");
+  await expect(bar).toContainText(/new messages?/, { timeout: 15_000 });
+  await expect(table.locator("tbody tr")).toHaveCount(before);
+  await expect(table).not.toContainText("arrivals probe inbound");
+  await bar.click();
+  await expect(table.locator("tbody tr")).toHaveCount(before + 1);
+  await expect(table).toContainText("arrivals probe inbound");
+});
+
+test("email arrivals wait behind the bar until clicked", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.getByTestId("emails-live")).toHaveText("Live");
+  const table = page.getByTestId("emails-table");
+  await expect(table).toBeVisible();
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "arrivals probe email", html: "<p>live</p>" }),
+    });
+    if (!res.ok) throw new Error(`email send: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  const bar = page.getByTestId("show-new");
+  await expect(bar).toContainText(/new emails?/, { timeout: 15_000 });
+  await expect(table).not.toContainText("arrivals probe email");
+  await bar.click();
+  // No exact row count: parallel tests send mail into the same mock store.
+  await expect(table).toContainText("arrivals probe email");
+  await expect(page.getByTestId("show-new")).toBeHidden();
+});
+
+test("an open email detail follows its timeline live", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  const id = await page.evaluate(async (project) => {
+    const res = await fetch("/v1/emails", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Herald-Project": project },
+      body: JSON.stringify({ from: "sam@acme.test", to: ["jordan.lee@example.com"], subject: "detail probe email", html: "<p>live</p>" }),
+    });
+    if (!res.ok) throw new Error(`email send: ${res.status}`);
+    // SAFETY: the mock answers POST /v1/emails with the created email row, whose id is a string.
+    const body: { id: string } = (await res.json()) as { id: string };
+    return body.id;
+  }, P.split("/")[2] ?? "");
+  await page.goto(`${P}/emails/${id}`);
+  await expect(page.getByTestId("email-live")).toHaveText("Live");
+  const pill = page.locator(".eyebrow-st .pill");
+  // The mock settles queued -> sent -> delivered seconds after the send; the
+  // open detail must follow to Delivered without a reload or manual refresh.
+  await expect(pill).toContainText("Delivered", { timeout: 15_000 });
+  await expect(page.getByTestId("timeline")).toContainText("Handed to the provider", { timeout: 15_000 });
+});
+
+test("an open inbound detail gains reprocess events live", async ({ page }) => {
+  await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
+  await expect(page.getByTestId("inbound-detail-live")).toHaveText("Live");
+  await page.getByTestId("tab-events").click();
+  const timeline = page.getByTestId("timeline");
+  await expect(timeline).toBeVisible();
+  // Reprocess over the API directly (no button, so no local invalidation):
+  // only the stream tail can bring the new event onto the open page.
+  await page.evaluate(async (project) => {
+    const res = await fetch("/v1/inbound/in_5Tg8wQ2nHk3c/reprocess", {
+      method: "POST",
+      headers: { "Herald-Project": project },
+    });
+    if (!res.ok) throw new Error(`reprocess: ${res.status}`);
+  }, P.split("/")[2] ?? "");
+  await expect(timeline).toContainText("Reprocessed:", { timeout: 15_000 });
 });

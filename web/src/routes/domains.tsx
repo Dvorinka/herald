@@ -15,9 +15,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { outstanding } from "@/lib/dns";
 import { useProject } from "@/lib/project";
-import { statusOf } from "@/lib/status";
 
 import { routingSummary } from "./providers";
+import { statusOf } from "@/lib/status";
 
 type Domain = Schemas["Domain"];
 type Rec = Schemas["DnsRecord"];
@@ -75,6 +75,61 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
         <div className="mt-6">
           <DnsActions id={d.id} records={records} checkedAt={d.checked_at} every={done ? null : 60_000} />
         </div>
+      </div>
+    </section>
+  );
+}
+
+/**
+ * Which provider row delivers this domain's mail, or the instance provider when
+ * none is selected. Changing the selection resets the domain to pending until
+ * DNS is re-checked (PATCH /v1/domains/:id).
+ */
+function DomainProvider({ d }: { d: Domain }) {
+  const project = useProject();
+  const providers = useProviders();
+  const update = useUpdateDomainProvider();
+  const [error, setError] = useState<string | null>(null);
+  const list = providers.data?.data ?? [];
+  const selected = list.find((p) => p.id === d.provider_id);
+  const apply = (providerId: string | null) => {
+    setError(null);
+    update.mutate(
+      { id: d.id, providerId },
+      {
+        onSuccess: () => toast.success("Provider selection updated", { description: d.name }),
+        onError: (err) => {
+          setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+          toast.error("Selection not saved", { description: err instanceof ApiError ? err.message : "The request failed." });
+        },
+      },
+    );
+  };
+  return (
+    <section className="section" aria-label="Outbound provider" data-testid="domain-provider">
+      <div className="section-head">
+        <h2>Outbound provider</h2>
+        <span className="meta">
+          {selected ? `${selected.name} - ${routingSummary(selected)}` : `Instance provider${d.provider ? ` (${d.provider.toUpperCase()})` : ""}`}
+        </span>
+      </div>
+      <div className="grid max-w-xl gap-2">
+        <label className="field-label" htmlFor="domain-provider-select">Deliver {d.name} through</label>
+        <select
+          id="domain-provider-select"
+          className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50"
+          value={d.provider_id ?? ""}
+          disabled={providers.isPending || update.isPending}
+          onChange={(e) => apply(e.target.value === "" ? null : e.target.value)}
+          data-testid="domain-provider-select"
+        >
+          <option value="">Instance provider</option>
+          {list.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()}, {routingSummary(p)})</option>)}
+        </select>
+        <p className="field-help">
+          Manage rows on the <Link className="link" to={`/p/${project}/providers`}>Providers</Link> screen. Changing the selection resets this domain to pending until DNS is re-checked.
+        </p>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
       </div>
     </section>
   );

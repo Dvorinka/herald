@@ -20,11 +20,11 @@ func TestGetInboundRecordsPusher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pusher, pusherPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Inbound pusher", []apikey.Scope{apikey.Inbound, apikey.Read})
+	pusher, pusherPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Inbound pusher", []apikey.Scope{apikey.Inbound, apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, secondPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Second pusher", []apikey.Scope{apikey.Inbound, apikey.Read})
+	_, secondPlain, err := d.Store.CreateAPIKey(ctx, project.ID, "Second pusher", []apikey.Scope{apikey.Inbound, apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

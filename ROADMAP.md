@@ -357,15 +357,17 @@ delivery feedback, batch/templates/attachments, object storage,
 multi-project, rate limits, retention and its blob GC, SMTP submission,
 the local MTA profile, CLI/SDKs, stats, the SSE event stream, the inbound
 detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
-inbound pusher fact (key and peer IP at accept), and
-packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+inbound pusher fact (key and peer IP at accept), email-detail
+completion (recipients, all-fields aside, Sending journey step, late-event
+notes, remote-image preview toggle, sending API key fact, event actor
+snapshot), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
 its recipient-routing contract is tracked in
 [#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
 below are post-merge verification (docs-only operator run, Resend swap
 test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
-- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA
+- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain)
 - [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
 - [x] React app embedded in the Go binary, served at `/`
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
@@ -402,6 +404,8 @@ test, 14-day Invico run on the tagged release).
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
+- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test`, with the dashboard Live/Test switch (`?mode=test`, hatched test band) and Sandbox screen against it (see §6)
+- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test` (the dashboard Live/Test switch and sandbox screen follow against this API, see §6)
 - [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
 
 **Transports** ([docs/transports.md](docs/transports.md))
@@ -532,8 +536,8 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
-| **Emails** | Searchable log, filters (status/tag/domain/date), message detail with event timeline, rendered preview, raw headers, resend | v0.2 |
-| **Inbound** | Log, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), reprocess, route that matched | v0.2 → v0.4 |
+| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled | v0.2 |
+| **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
@@ -549,6 +553,9 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Settings** | Project, members & roles, retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
 | **Sandbox** | Test-mode inbox showing what would have been sent | v0.2 |
 | **Command palette** | Jump to any email, inbound message, event, webhook delivery, domain or provider by id, address or subject; actions include Add webhook endpoint | v0.2 |
+| **Settings** | Project, members & roles, account security (password, sessions with sign-in provenance), retention, tracking, rate limits (per-project overrides over the instance sizes, edited in the Settings tab), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
+| **Sandbox** | Test-mode inbox showing what would have been sent, with clear (stored attachment objects included) | v0.2 |
+| **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |
 
 ---
 
@@ -676,6 +683,7 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `email.complained` | Provider feedback reports a spam complaint | v0.2 |
 | `email.failed` | Herald gave up (retries exhausted, rejected) | v0.1 |
 | `email.suppressed` | Recipient blocked by suppression | v0.1 |
+| `email.test` | Accepted with a test-mode key; recorded in the sandbox, never handed to a provider | v0.2 |
 | `email.canceled` | Scheduled email canceled before send | v0.2 |
 | `email.opened` / `email.clicked` | Tracking enabled only | v0.3 |
 | `email.replied` | Inbound reply matched to this email | v0.4 |

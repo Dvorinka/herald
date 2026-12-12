@@ -1,6 +1,7 @@
 # Herald API — v0.1 surface
 
-Base URL: `https://<herald-host>/v1` · Auth: `Authorization: Bearer hk_...`
+Base URL: `https://<herald-host>/v1` · Auth: `Authorization: Bearer hk_live_...`
+(or `hk_test_...` for test-mode keys, see below)
 
 Conventions: JSON in/out · idempotency via `Idempotency-Key` header on POST ·
 errors as `{ "error": { "code": "...", "message": "..." } }` · all timestamps
@@ -58,10 +59,12 @@ require the `admin` scope; an unknown slug is `404 not_found`:
 Overrides take effect on the next request; tokens already spent stay spent,
 and a bucket that was empty under the old size simply refills at the new
 rate. Dashboard sessions are not rate limited and never spend tokens.
-## Dashboard sessions (proposed v0.2)
 
-The draft session contract in `api/openapi.yaml` has three operations:
-`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`.
+## Dashboard sessions (v0.2)
+
+The session contract in `api/openapi.yaml` has three operations:
+`POST /v1/auth/bootstrap`, `POST /v1/auth/login` and `POST /v1/auth/logout`,
+plus the TOTP enrollment, password and session operations described below.
 Bootstrap is the only user-creating call that can run without a session, and
 only while the instance has no users. A fresh instance with no projects needs no
 credential. When a v0.1 deployment already has a project, the call must carry
@@ -81,10 +84,7 @@ that deployment with `HERALD_SECURE_COOKIES=true` rather than herald trusting
 forwarded-proto headers implicitly. A
 mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
-token bound to that session. Passwords are stored only as Argon2id hashes. The
-login request already reserves `totp_code` for accounts with TOTP enabled;
-TOTP enrollment is a separate proposed v0.2 slice. Invite management is
-implemented, next.
+token bound to that session. Passwords are stored only as Argon2id hashes.
 
 ### Members and invites (v0.2)
 
@@ -152,6 +152,48 @@ time zone on load and saves theme and density changes back here; `density`
 swaps the list row token (`compact` rows are 44 px against the 56 px default,
 phones always comfortable) via a `data-density` attribute on the document.
 `localStorage` remains only the pre-paint cache.
+
+Optional authenticator-app TOTP is per user, managed from the signed-in
+session (mutating calls need the CSRF header like logout):
+
+- `POST /v1/me/totp` — starts enrollment: returns a base32 `secret` and its
+  `otpauth_url` once and stores the secret sealed (pending) with
+  `HERALD_SECRET_KEY`. `409 totp_enabled` when already on.
+- `POST /v1/me/totp/confirm` — `{ "code" }` from the authenticator app.
+  A wrong code is `400 invalid_totp_code` and enrollment stays pending;
+  success enables TOTP and returns eight `recovery_codes` shown once
+  (herald stores only their SHA-256 hashes).
+- `POST /v1/me/totp/recovery-codes` — `{ "code" }` replaces the recovery
+  codes and returns new ones; old codes stop working.
+- `DELETE /v1/me/totp` — `{ "code" }` turns TOTP off and clears the secret
+  and every recovery code. `204` on success.
+
+Codes are RFC 6238 (SHA-1, 30-second steps, six digits, one step of skew);
+a matched time-step code is consumed, so it cannot be replayed inside its
+window. `GET /v1/me` reports `user.totp_enabled`. When TOTP is on, login
+requires `totp_code` — a current authenticator code or one unused recovery
+code — and a missing or wrong code returns the same
+`401 invalid_credentials` as a wrong password.
+
+The signed-in user's own password and sessions are managed the same way
+(session + CSRF; API keys are never accepted):
+
+- `GET /v1/me/sessions` — the user's live sessions, newest first, with the
+  requesting session marked `current`. Each row also carries `ip_address`
+  and `user_agent` recorded when that session signed in: the IP is the TCP
+  peer herald accepted the sign-in from (a proxy's address when herald sits
+  behind one; forwarded headers are never trusted for it), and the agent is
+  the `User-Agent` header truncated to 512 characters. Both are `null` for
+  sessions created before provenance was recorded. Tokens are never returned.
+- `DELETE /v1/me/sessions/{sessionId}` — revokes one of the user's sessions
+  (`404 not_found` for an unknown or other user's id). Revoking the current
+  session also clears both cookies, like logout. `204` on success.
+- `POST /v1/me/sessions/revoke-others` — revokes every live session except
+  the current one and answers `{ "revoked": n }`.
+- `PUT /v1/me/password` — `{ "current_password", "new_password" }`; a wrong
+  current password is `401 invalid_current_password`, a new password outside
+  12–1024 characters is `400 invalid_request`. On success every other
+  session is revoked, so other devices must sign in again. `204`.
 
 ## Outbound
 
@@ -266,9 +308,29 @@ than 100 items is rejected wholesale with `400 invalid_request`.
 
 ### `GET /v1/emails/:id`
 
-`{ "id", "status", "last_event", "created_at", "sent_at", ... }`
+The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
+`provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
+`template_id`/`template_version`/`variables` when the send used a template,
+`attachments` metadata (filename, content type, size — never the content),
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null), and
+`recipients`: the envelope recipients herald holds for this email, each
+`{ kind: "to" | "cc" | "bcc", address, status }` with a per-recipient status
+(`queued` until the provider accepts the message, then `sent`, following
+provider feedback to `delivered`, `bounced` or `complained`; `suppressed`
+when the address was dropped before handoff). Addresses dropped as suppressed
+at acceptance are not listed — the `email.suppressed` events returned by
+`GET /v1/events?subject_id=` say which ones and why. `attempts` counts the
+provider handoff attempts claimed so far, `idempotency_key` is the key the
+send carried (null when none, or once it has expired), and `size_bytes` is
+the stored body size (html + text + attachment sizes). `api_key_id` and
+`api_key_name` name the API key that sent the email (the name resolves at
+read time and survives revocation); both are null for dashboard-session
+sends and for rows stored before the fields existed.
 
-Status enum: `queued → sent → delivered | bounced | complained | failed`
+Status enum: `queued → sent → delivered | bounced | complained | failed`, plus
+`scheduled`, `sending`, `suppressed`, `canceled`, and `test` (test-mode sends
+only; terminal, never delivered). Every email also carries `mode`: `live` or
+`test`.
 
 ### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
 
@@ -281,9 +343,50 @@ Cursor-paginated list, newest first. Filters combine with AND:
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
 - `q` — simple substring match over recipient, sender, subject, tag value, herald id or provider message id
+- `mode` — `live` or `test`. Omitted means live mail only; `mode=test` is the
+  sandbox inbox (email accepted with a test-mode key). Any other value is
+  `400 invalid_filter`, like the other filters.
 
 Malformed filters return `400` with code `invalid_filter`; an unknown cursor
 returns `invalid_cursor`.
+
+### Test-mode keys
+
+Mint one with `POST /v1/api-keys` and `"mode": "test"`; the key starts
+`hk_test_...` and its record carries `"mode": "test"` (live keys carry
+`"mode": "live"`). A send with a test-mode key is validated,
+suppression-checked, persisted and idempotency-recorded exactly like a live
+send, and the `202` response is `{ "id", "status": "test", "mode": "test" }`.
+The email records one `email.test` event (plus `email.suppressed` for dropped
+recipients) and is **never handed to a provider** — the worker never claims
+it, and a future `scheduled_at` does not queue it either. If every recipient
+is suppressed the status is `suppressed` instead, with `mode` still `test`.
+Sandbox mail is read with `GET /v1/emails?mode=test`; the default list and
+`mode=live` exclude it, while `GET /v1/emails/:id` returns it with its mode.
+The dashboard's Live/Test topbar switch selects between the two lists
+(`?mode=test` in the page URL, a hatched band under the topbar while active),
+and its Sandbox screen is the `mode=test` inbox: the list on the left, the
+rendered message and headers on the right, with *Open as email* for the full
+timeline.
+
+`POST /v1/emails/clear-sandbox` empties the sandbox: it hard-deletes this
+project's test-mode emails (including fully suppressed test sends) with their
+recipients, idempotency records and attachment rows, and in object-storage
+mode their stored attachment objects too, and answers `{ "deleted": <count> }`
+(`0` when the sandbox is already empty). Live email is untouched, and the
+event log rows (`email.test` and friends) are deliberately kept — events are
+the immutable audit log, and webhook deliveries already fanned out from them
+stay as delivered. Because an idempotency record goes with its email,
+reusing the same `Idempotency-Key` after a clear creates a fresh sandbox
+email. The Sandbox screen's *Clear sandbox* action is this call, behind a
+confirmation. It requires the `admin` scope of a live key.
+
+Test-mode keys keep their scopes for sending and reading, but they cannot
+manage API keys, push inbound mail or clear the sandbox: all answer
+Test-mode keys keep their scopes for sending and reading, but they cannot
+manage API keys or push inbound mail: both answer
+`403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
+inject mail into the live inbound log.
 
 ## Inbound
 
@@ -417,6 +520,11 @@ and names the generic `push` source. `smtp`, `provider` and `imap` rows
 hold the encrypted configuration their transports consume; a source's
 `cursor` is its transport's resume position.
 
+Dashboard: Deliverability → Providers → Inbound tab is a plain client of
+these endpoints — it creates and edits source rows (blank credential fields
+on edit keep the stored ones), shows a push source's token once in a dialog
+on create and on rotate, and deletes through the same admin endpoints.
+
 ## Events
 
 ### `GET /v1/events?subject_id=&type=&limit=&cursor=`
@@ -426,7 +534,13 @@ oldest first for that subject; without it they return newest first. `type`
 keeps one event type, or every type under a `prefix.*` filter (for example
 `email.*`), matching the webhook endpoint event filters. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
-payloads carry the full event fields.
+payloads carry the full event fields. Each row also carries `actor_api_key_id`
+and `actor_api_key_name`, or `actor_user_id` and `actor_user_name`, naming who
+performed the action the event records: the identity is snapshotted onto the
+event when it is written (email acceptance, suppression drops at acceptance
+and scheduled-email cancellation), the names resolve at read time and survive
+key revocation, and system events — worker claims and outcomes, provider
+feedback — carry nulls rather than an identity derived from the subject.
 
 ### `GET /v1/events/stream?type=&subject_id=&after=`
 
@@ -437,7 +551,15 @@ idle streams open. Without `after` only events created after connecting
 stream. Reconnect with `after` set to the last frame's id to replay what
 was missed, oldest first; an id unknown to the project answers
 `400 invalid_cursor` before the stream starts. `type` (including
-`prefix.*`) and `subject_id` filter exactly like the paged list.
+`prefix.*`) and `subject_id` filter exactly like the paged list. The
+dashboard Emails (`type=email.*`) and Inbound (`type=inbound.*`) lists
+subscribe to the stream and hold new rows behind a live-arrivals bar
+until clicked, with a Live indicator in the filter bar; while the
+stream reconnects the lists fall back to their usual polling. The
+email and inbound detail pages subscribe with `subject_id` set to the
+message id and refetch the detail and its timeline per frame, with a
+Live indicator beside the status pill, so a delivery landing or a
+reprocess appears while the page is open.
 
 ### `GET /v1/events/:id`
 
@@ -455,8 +577,11 @@ An event id unknown to the project returns `404`.
 The dashboard Settings screen is built on these reads plus project info from
 `GET /v1/me` and the retention windows above: the Project tab is read-only,
 the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
-(`admin` scope), and the Audit tab pages `GET /v1/events` newest first with
-the `type` filter.
+(`admin` scope), the Rate limits tab reads and replaces the per-project
+overrides with `GET`/`PUT /v1/projects/{slug}/rate-limits` (`admin` scope;
+an empty field is the instance default, `0` disables that bucket, and
+non-admin roles see a note instead of the form), and the Audit tab pages
+`GET /v1/events` newest first with the `type` filter.
 
 ## Instance
 
@@ -580,7 +705,9 @@ v0.1 events: `email.queued|attempted|suppression_checked|sent|failed|suppressed`
 `inbound.stored|duplicate|received|failed`, `domain.verified|failed`,
 `webhook.test`, and `webhook.endpoint_disabled`. Provider feedback events
 (`email.delivered`, `email.delayed`, `email.bounced`, `email.complained`) arrive
-with the v0.2 feedback ingestion paths.
+with the v0.2 feedback ingestion paths. `email.test` (test-mode sends) also
+arrives in v0.2; webhook endpoints may subscribe to it like any `email.*`
+event.
 
 ## Domains
 
@@ -591,6 +718,13 @@ with the v0.2 feedback ingestion paths.
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
+
+Which provider delivers a domain's mail: the domain's selected provider row
+when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
+events for a handoff carry `data.provider` (the type) and, for a selected
+row, `data.provider_id`. A domain with neither selection nor instance
+provider fails its sends permanently with a "no usable outbound provider"
+failure event — configure a selection or the env default.
 
 Which provider delivers a domain's mail: the domain's selected provider row
 when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
@@ -620,6 +754,12 @@ routing fields plus `credentials_set`, never the secrets.
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects, or that is its project's default, is `409 provider_in_use`
 
+Dashboard: Deliverability → Providers is a plain client of these endpoints —
+it creates and edits provider rows (blank credential fields on edit keep the
+stored ones), shows which domains select each row, and refuses deletes the
+API refuses. A domain's selection itself is changed on its Domains screen,
+which PATCHes `provider_id` (or `null` for the instance provider).
+
 An `smtp` provider may point at an internal relay (for example a local MTA
 on loopback): provider configuration is admin-only operator configuration,
 like the env SMTP settings it replaces per domain, so no SSRF destination
@@ -632,9 +772,11 @@ create response or the `herald init` output — and herald stores only its
 SHA-256 hash. Scopes are `send`, `read`, `inbound` and `admin`; `admin`
 passes every scope check and is required for key management.
 
-- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"] }` → `201`
+- `POST /v1/api-keys` — `{ "name", "scopes": ["send", "read"], "mode"? }` → `201`
   with `key: "hk_..."` once. `name` must be non-blank and at most 120 characters;
-  `scopes` must be non-empty and contain only the four documented values. Requires `admin`.
+  `scopes` must be non-empty and contain only the four documented values;
+  `mode` is `live` (the default when omitted) or `test` for a test-mode key
+  (`hk_test_...`, see Test-mode keys above). Requires `admin` on a live key.
 - `GET /v1/api-keys` — active and revoked keys in the key's own project,
   with metadata and display prefixes only, never secrets or hashes. Requires
   `admin`.

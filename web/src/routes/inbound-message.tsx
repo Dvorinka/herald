@@ -5,11 +5,11 @@ import { useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { inboundRawQuery, useEvents, useInbound, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
-import { CurlButton, ErrorState, Loading, PageHead, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatDateTime, formatRelative, formatTime } from "@/lib/format";
@@ -185,6 +185,7 @@ export default function InboundMessage() {
   const qc = useQueryClient();
   const msg = useInbound(id);
   const events = useEvents(id);
+  const streamState = useLiveDetail(id, "inbound");
   const play = useFirstTime(`journey-${id}`);
   const [tab, setTab] = useState<"parsed" | "raw" | "attachments" | "events">("parsed");
   const raw = useInboundRaw(id, tab === "raw");
@@ -231,6 +232,7 @@ export default function InboundMessage() {
           <>
             <span className={`pill t-${s.tincture}`}><Mark status={m.status} label="" />{s.label}</span>
             <span className="subtle text-sm">received {formatRelative(m.received_at)}, raw message stored</span>
+            <LiveIndicator state={streamState} testId="inbound-detail-live" />
           </>
         }
         title={m.subject || "(no subject)"}
