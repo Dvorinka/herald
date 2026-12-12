@@ -6,6 +6,7 @@ import type { Schemas } from "@/api/client";
 import { useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { actorLabel } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";
@@ -160,7 +161,7 @@ export default function EventLog() {
         <>
           <table className="table table-stack event-log" aria-label="Event log" data-testid="event-table">
             <thead>
-              <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Summary</th><th scope="col"><span className="sr-only">Inspect</span></th></tr>
+              <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Summary</th><th scope="col">Actor</th><th scope="col"><span className="sr-only">Inspect</span></th></tr>
             </thead>
             <tbody>
               {events.map((e) => {
@@ -173,6 +174,7 @@ export default function EventLog() {
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>
                     <td data-label="Summary">{e.detail ?? ""}</td>
+                    <td data-label="Actor">{actorLabel(e) ?? "—"}</td>
                     <td data-label="Inspect">
                       <Button variant="ghost" size="sm" onClick={() => setSelected(e)}>Inspect</Button>
                     </td>
@@ -199,6 +201,7 @@ export default function EventLog() {
                 <DialogTitle className="font-mono text-lg font-semibold">{selected.type}</DialogTitle>
                 <DialogDescription>
                   <span className="mono">{selected.subject_id}</span> · <time title={selected.created_at}>{formatRelative(selected.created_at)}</time>
+                  {actorLabel(selected) && <> · {actorLabel(selected)}</>}
                   {subjectRoute && (
                     <> · <Link className="link" to={`/p/${project}/${subjectRoute}`} onClick={() => setSelected(null)}>Open subject</Link></>
                   )}

@@ -4,10 +4,10 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainRecords, useDomains, useProviders, useUpdateDomainProvider } from "@/api/queries";
+import { useDeleteDomain, useDomainRecords, useDomains, useProviders, useUpdateDomain, useUpdateDomainProvider } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -22,7 +22,7 @@ import { statusOf } from "@/lib/status";
 type Domain = Schemas["Domain"];
 type Rec = Schemas["DnsRecord"];
 
-const role = (d: Domain) => (d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : "sending");
+const role = (d: Domain) => (d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : d.sending ? "sending" : "paused");
 
 export interface VerifyCopy {
   title: string;
@@ -72,10 +72,78 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
         </div>
         <h2>{copy.title}</h2>
         <p>{copy.text}</p>
+        {d.dkim_public_key && d.dkim_selector ? (
+          <p className="subtle text-sm">DKIM: {d.dkim_selector}._domainkey.{d.name}</p>
+        ) : null}
         <div className="mt-6">
           <DnsActions id={d.id} records={records} checkedAt={d.checked_at} every={done ? null : 60_000} />
         </div>
       </div>
+    </section>
+  );
+}
+
+/** Sending/receiving switches for this domain (Edit sending dialog). The
+ * provider selection itself lives in the Outbound provider section below;
+ * this dialog only carries the two switches, so a save that changes neither
+ * field the operator toggled never resets DNS verification. */
+function SendingSettings({ d }: { d: Domain }) {
+  const update = useUpdateDomain();
+  const [open, setOpen] = useState(false);
+  const [sending, setSending] = useState(d.sending);
+  const [receiving, setReceiving] = useState(d.receiving);
+  const openDialog = () => {
+    setSending(d.sending);
+    setReceiving(d.receiving);
+    setOpen(true);
+  };
+  const body: Schemas["UpdateDomainRequest"] = {};
+  if (sending !== d.sending) body.sending = sending;
+  if (receiving !== d.receiving) body.receiving = receiving;
+  const save = () =>
+    update.mutate(
+      { id: d.id, body },
+      {
+        onSuccess: () => {
+          setOpen(false);
+          toast.success("Domain updated", { description: d.name });
+        },
+        onError: (err) => toast.error("Update failed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      },
+    );
+  return (
+    <section className="section" data-testid="sending-settings">
+      <div className="section-head">
+        <h2>Sending settings</h2>
+        <span className="meta">{role(d)}</span>
+        <Button variant="secondary" size="sm" onClick={openDialog} data-testid="edit-sending">Edit sending</Button>
+      </div>
+      <p className="field-help">
+        Sending {d.sending ? "on" : "off"}: {d.sending ? "live sends from this domain are accepted." : "live sends are refused at acceptance and queued mail fails at handoff; test-mode sends still record in the sandbox."}{" "}
+        Receiving {d.receiving ? "on" : "off"}: {d.receiving ? "pushed inbound is stored." : "pushes to this domain are refused before storage, so the pusher keeps the message."}
+      </p>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="domain-edit-dialog">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Edit sending for {d.name}</DialogTitle>
+            <DialogDescription>The domain name cannot change. Turning sending or receiving off takes effect on the next send or push.</DialogDescription>
+          </DialogHeader>
+          <div className="field">
+            <span className="field-label">Sending</span>
+            <Seg label="Sending" value={sending ? "on" : "off"} onChange={(v) => setSending(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+            <span className="field-help">Off refuses live-key sends from this domain. Test-mode sends still record in the sandbox.</span>
+          </div>
+          <div className="field">
+            <span className="field-label">Receiving</span>
+            <Seg label="Receiving" value={receiving ? "on" : "off"} onChange={(v) => setReceiving(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+            <span className="field-help">Off refuses pushed inbound for this domain before storage; the pusher keeps the message and can retry.</span>
+          </div>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button onClick={save} disabled={update.isPending || Object.keys(body).length === 0} data-testid="domain-edit-save">{update.isPending ? "Saving" : "Save changes"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }
@@ -283,6 +351,7 @@ export default function Domains() {
             <>
               <Verify d={d} records={records.data.records} />
               {d.sending && <DomainProvider d={d} />}
+              <SendingSettings d={d} />
               <ProviderInstructions instructions={records.data.instructions} />
               <section className="section">
                 <div className="section-head">

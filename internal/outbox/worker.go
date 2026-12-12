@@ -28,11 +28,12 @@ type Worker struct {
 	log          *slog.Logger
 	secretKey    secret.Key
 	bounceDomain string
+	publicURL    string
 	interval     time.Duration
 }
 
-func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string) *Worker {
-	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, interval: time.Second}
+func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string, publicURL string) *Worker {
+	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second}
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -305,6 +306,12 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		}
 		return err
 	}
+	// Mail queued or scheduled before the operator disabled sending for this
+	// domain fails permanently here instead of being handed to a provider.
+	// Test-mode rows are never claimed, so they are unaffected.
+	if resolved.domain != nil && !resolved.domain.Sending {
+		return w.store.MarkEmailProviderFailed(ctx, e.ID, resolved.name, "Sending is disabled for the domain "+resolved.domain.Name+".", "domain_sending_disabled")
+	}
 	if w.bounceDomain != "" && recipientCount == 1 {
 		recipient := ""
 		for _, rcpts := range [][]string{to, cc, bcc} {
@@ -325,6 +332,7 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	if _, err := w.store.RecordEvent(ctx, e.ProjectID, "email.suppression_checked", "email", e.ID, suppressionData); err != nil {
 		return fmt.Errorf("record suppression check: %w", err)
 	}
+	e = w.applyTracking(ctx, e)
 	raw, err := provider.BuildMIME(e, to, cc)
 	if err != nil {
 		return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")

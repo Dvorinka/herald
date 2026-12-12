@@ -355,17 +355,19 @@ stay unticked until each item lands — the legend's `[x]` means shipped.
 The stack covers the dashboard, session auth, Resend compatibility,
 delivery feedback, batch/templates/attachments, object storage,
 multi-project, rate limits, retention and its blob GC, SMTP submission,
-the local MTA profile, CLI/SDKs, stats, the SSE event stream, the inbound
+the local MTA profile, CLI/SDKs, stats, per-project stats alert thresholds, the stored email last-error, next-attempt and updated-at facts and the stored webhook-delivery updated-at fact and the stored inbound processed-at fact, the event `subject_type` fact and an exact `type` filter on the event log read, the SSE event stream, the inbound
 detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
-inbound pusher fact (key and peer IP at accept), and
-packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+inbound pusher fact (key and peer IP at accept), email-detail
+completion (recipients, all-fields aside, Sending journey step, late-event
+notes, remote-image preview toggle, sending API key fact, event actor
+snapshot and its webhook payload fields), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
 its recipient-routing contract is tracked in
 [#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
 below are post-merge verification (docs-only operator run, Resend swap
 test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
-- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA
+- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain)
 - [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
 - [x] React app embedded in the Go binary, served at `/`
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
@@ -403,8 +405,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
 - [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test`, with the dashboard Live/Test switch (`?mode=test`, hatched test band) and Sandbox screen against it (see §6)
-- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test` (the dashboard Live/Test switch and sandbox screen follow against this API, see §6)
-- [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
+
 
 **Transports** ([docs/transports.md](docs/transports.md))
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
@@ -427,28 +428,28 @@ test, 14-day Invico run on the tagged release).
 The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 
 **Contacts**
-- [ ] Contacts with custom properties (JSONB), import CSV, export, API CRUD
-- [ ] Lists and dynamic segments (filter on properties and events: "opened in last 30 days")
-- [ ] Subscription topics (newsletter, product updates…) with per-topic consent
-- [ ] Double opt-in flow with confirmation template
-- [ ] Hosted preference center and unsubscribe page (themable, per project)
-- [ ] One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) on every marketing send
+- [x] Contacts with custom properties (JSONB), import CSV, export, API CRUD
+- [x] Lists and dynamic segments (filter on properties and events: "opened in last 30 days")
+- [x] Subscription topics (newsletter, product updates…) with per-topic consent
+- [x] Double opt-in flow with confirmation template
+- [ ] Hosted preference center and unsubscribe page (themable, per project) — hosted pages shipped; per-project theming pending
+- [x] One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) on every marketing send
 
 **Broadcasts**
-- [ ] Broadcast = template + segment + topic + schedule
-- [ ] Throttled fan-out (per-provider send rate), pause / resume / cancel
-- [ ] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked
-- [ ] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes
+- [x] Broadcast = template + segment + topic + schedule
+- [x] Throttled fan-out (per-provider send rate), pause / resume / cancel
+- [x] Per-broadcast stats: sent, delivered, bounced, complained, unsubscribed, (opt-in) opened/clicked
+- [x] Send-time guardrails: block if domain not DMARC-aligned, warn on segment size spikes
 
 **Triggered sends** (simple, not a workflow engine)
-- [ ] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…
-- [ ] Trigger rule = event name + optional filter + delay + template → one email
-- [ ] Contact timeline in UI: events received, emails sent, subscription changes
+- [x] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…
+- [x] Trigger rule = event name + optional filter + delay + template → one email
+- [ ] Contact timeline in UI: events received, emails sent, subscription changes — unified timeline API shipped; Contacts screen still shows contact events only, wiring pending
 
 **Tracking (off by default)**
-- [ ] Open pixel and click redirect, per project opt-in, per message opt-out
-- [ ] Custom tracking domain (CNAME) with TLS
-- [ ] Bot/prefetch filtering (Apple MPP, security scanners) flagged, not counted as human
+- [x] Open pixel and click redirect, per project opt-in, per message opt-out
+- [x] Custom tracking domain (CNAME) with TLS
+- [x] Bot/prefetch filtering (Apple MPP, security scanners) flagged, not counted as human
 
 **Exit criteria**
 - [ ] Gmail/Yahoo bulk-sender requirements met by default: SPF+DKIM+DMARC alignment,
@@ -462,7 +463,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Inbound addresses: explicit addresses, wildcard / catch-all per domain, plus-addressing (`invoices+acme@`)
 - [ ] Routing rules (ordered, first match): match on recipient, sender, subject, header → action
 - [ ] Actions: webhook (with parsed JSON), forward (re-send via provider with SRS-safe envelope), store-only, drop
-- [ ] Full parse on request: text/html bodies, attachments listed and downloadable individually, inline images
+- [ ] Full parse on request: text/html bodies, inline images (attachments are listed in the detail read's MIME tree and downloadable individually)
 - [ ] `include: ["raw" | "parsed" | "attachments"]` on inbound webhooks
 - [ ] Threading: link replies to the outbound email they answer; conversation view in UI
 - [ ] Reply detection event `email.replied` on the original outbound message
@@ -534,22 +535,22 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
-| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail whose timeline follows the same stream live, rendered preview, raw headers, resend | v0.2 |
-| **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched | v0.2 → v0.4 |
-| **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
+| **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled, body-retention fact and swept-body notice | v0.2 |
+| **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched, raw-retention fact | v0.2 → v0.4 |
+| **Domains** | List, DNS records with copy buttons, verification state, provider per domain, sending/receiving switches, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
-| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
-| **Suppressions** | List by reason, add/remove, bulk import, CSV export | v0.2 |
+| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation, actor fields in event payloads | v0.2 |
+| **Suppressions** | List by reason, add/remove, bulk import, CSV export, J/K selection and Enter remove/R refresh keyboard | v0.2 |
 | **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
-| **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health, project-default provider | v0.2 → v0.5 |
+| **Providers** | Outbound providers and inbound sources, credentials (write-only, connection test), setup snippets, health, project-default provider | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |
 | **Triggers** | Event → template rules, recent firings | v0.3 |
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
-| **Settings** | Project with default provider, members & roles, retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
-| **Sandbox** | Test-mode inbox showing what would have been sent, with clear | v0.2 |
+| **Settings** | Project, members & roles, account security (password, sessions with sign-in provenance), retention, tracking, rate limits (per-project overrides over the instance sizes, edited in the Settings tab), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
+| **Sandbox** | Test-mode inbox showing what would have been sent, with clear (stored attachment objects included) | v0.2 |
 | **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |
 
 ---
