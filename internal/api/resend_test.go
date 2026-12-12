@@ -449,14 +449,33 @@ func TestResendListEmailsPagination(t *testing.T) {
 	if len(page.Data) != 1 || page.Data[0].ID == first || page.HasMore {
 		t.Fatalf("page 2 %+v", page)
 	}
+	second := page.Data[0].ID
+
+	// before= is the first item of the current page and returns the page
+	// immediately newer than it, newest first.
+	rec = jsonRequest(t, r, "GET", "/resend/emails?limit=1&before="+second, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("before page: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Data) != 1 || page.Data[0].ID != first || page.HasMore {
+		t.Fatalf("before page %+v", page)
+	}
 
 	rec = jsonRequest(t, r, "GET", "/resend/emails?before=x", key, nil, nil)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("before cursor: %d %s", rec.Code, rec.Body)
+		t.Fatalf("bogus before cursor: %d %s", rec.Code, rec.Body)
 	}
 	e := resendErr(t, rec.Body.Bytes())
-	if e.Name != "unsupported_option" {
-		t.Fatalf("before error %+v", e)
+	if e.Name != "invalid_cursor" {
+		t.Fatalf("bogus before error %+v", e)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails?after="+first+"&before="+second, key, nil, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("after+before: %d %s", rec.Code, rec.Body)
 	}
 }
 

@@ -292,8 +292,8 @@ func resendEmailJSON(e store.Email) gin.H {
 }
 
 func (h *handlers) resendListEmails(c *gin.Context) {
-	if before := c.Query("before"); before != "" {
-		resendFail(c, http.StatusBadRequest, "unsupported_option", "before is not supported; herald pages forward only — pass the last item's id as after.")
+	if c.Query("before") != "" && c.Query("after") != "" {
+		resendFail(c, http.StatusBadRequest, "invalid_request", "Pass either after or before, not both.")
 		return
 	}
 	limit := 20
@@ -306,7 +306,7 @@ func (h *handlers) resendListEmails(c *gin.Context) {
 		limit = n
 	}
 	emails, next, err := h.store.ListEmails(c.Request.Context(), keyOf(c).ProjectID, store.EmailFilter{
-		Cursor: c.Query("after"), Limit: limit,
+		Cursor: c.Query("after"), BeforeCursor: c.Query("before"), Limit: limit,
 	})
 	if errors.Is(err, store.ErrInvalidCursor) {
 		resendFail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")

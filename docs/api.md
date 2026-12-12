@@ -1117,16 +1117,18 @@ Differences an integrator should know:
   `/emails/batch` the key is derived per message position, so a retried
   batch dedupes message-by-message. A batch validates every item before
   queueing any — one bad message rejects the whole request.
-- List pagination matches Resend exactly: `after` takes the `id` of the
-  last item (herald's cursor is the same value), `has_more` mirrors
-  `next_cursor`, and `before` returns `400 unsupported_option` — herald
-  pages forward only.
+- List pagination matches Resend: `after` takes the `id` of the last item
+  (herald's cursor is the same value) and `has_more` mirrors `next_cursor`;
+  `before` takes the `id` of the first item of the current page and returns
+  the page immediately newer than it (newest first), with `has_more`
+  reporting a further page in that direction. `after` and `before`
+  together are `400 invalid_request`; a bogus cursor is `400
+  invalid_cursor`.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
   than silently ignored: `template`, `topic_id`, multi-value
   `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
   `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
-  `capabilities.receiving`), and `domain_id` on key creation, and `before` on
-  the paginated email list.
+  `capabilities.receiving`), and `domain_id` on key creation.
 - `attachments` map onto herald's send attachments: Resend's `content`
   (base64) is herald's `content`, and Resend's `path` (an http/https URL)
   is herald's fetched `url` — fetched once at acceptance, SSRF-guarded and

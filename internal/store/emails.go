@@ -708,7 +708,11 @@ type EmailFilter struct {
 	After    *time.Time
 	Before   *time.Time
 	Cursor   string
-	Limit    int
+	// BeforeCursor pages backwards: the page immediately newer than this
+	// email id (ids are time-sorted), returned newest first. Callers must
+	// not combine it with Cursor.
+	BeforeCursor string
+	Limit        int
 }
 
 // senderMailbox extracts the mailbox from a stored From value, which keeps
@@ -874,9 +878,23 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		args = append(args, filter.Cursor)
 		where += fmt.Sprintf(" AND id < $%d", len(args))
 	}
+	beforeCursor := filter.BeforeCursor
+	order := "id DESC"
+	if beforeCursor != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, beforeCursor).Scan(&exists); err != nil {
+			return nil, "", err
+		}
+		if !exists {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, beforeCursor)
+		where += fmt.Sprintf(" AND id > $%d", len(args))
+		order = "id ASC"
+	}
 	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, `SELECT `+emailColumns+` FROM emails WHERE `+where+`
-		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+		ORDER BY `+order+` LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list emails: %w", err)
 	}
@@ -893,7 +911,17 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		return nil, "", err
 	}
 	next := ""
-	if len(out) > limit {
+	if beforeCursor != "" {
+		// ASC fetch: a (limit+1)th row means the page before this one
+		// exists; drop the farthest row, then present newest first.
+		if len(out) > limit {
+			next = out[limit].ID
+			out = out[:limit]
+		}
+		for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+			out[i], out[j] = out[j], out[i]
+		}
+	} else if len(out) > limit {
 		next = out[limit-1].ID
 		out = out[:limit]
 	}
