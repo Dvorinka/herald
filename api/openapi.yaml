@@ -3135,9 +3135,11 @@ paths:
         key; dashboard sessions are not accepted on `/resend/*`. At least one
         of `html` or `text` must be non-empty. `Idempotency-Key` follows
         herald's semantics (canonical payload compare, 24 h). Fields herald
-        cannot honor — `template`, `topic_id`, and a `reply_to` list of more
-        than one address — are rejected with `422 unsupported_option`
-        rather than silently dropped. `attachments` map onto herald's
+        cannot honor — `template` and `topic_id` — are rejected with
+        `422 unsupported_option` rather than silently dropped.
+        `reply_to` takes one address or a list; herald stores the joined
+        RFC 5322 header value and returns the bare addresses on reads.
+        `attachments` map onto herald's
         send attachments: Resend's `content` is herald's base64 `content`
         and Resend's `path` is herald's fetched `url`, under herald's
         per-email limits.
@@ -5832,7 +5834,7 @@ components:
         cc: { $ref: "#/components/schemas/ResendAddressList" }
         reply_to:
           $ref: "#/components/schemas/ResendAddressList"
-          description: Herald stores one reply-to address; a list of more than one is `422 unsupported_option`.
+          description: One address or a list; herald stores the joined RFC 5322 header value.
         html: { type: string }
         text: { type: string }
         template:
