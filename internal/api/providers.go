@@ -133,8 +133,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark or mailgun are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "brevo") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun or brevo are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -181,6 +181,23 @@ func (h *handlers) createProvider(c *gin.Context) {
 		}
 		creds = store.ProviderCredentials{
 			APIKey: *key, SigningKey: strPtrValue(signing), Domain: strPtrValue(domain),
+		}
+	} else if typ == "brevo" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		whUser, okUser := rawPtr(req.WebhookUsername, 512)
+		whPass, okPass := rawPtr(req.WebhookPassword, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
+		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A brevo provider needs api_key; webhook_username and webhook_password must be sent together.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIKey:          *key,
+			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
 		}
 	} else {
 		host, okHost := trimmedPtr(req.Host, 253)
@@ -414,6 +431,51 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
+	} else if p.Type == "brevo" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A brevo provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if req.WebhookUsername != nil {
+			v, ok := rawPtr(req.WebhookUsername, 512)
+			if !ok {
+				invalid("webhook_username must be at most 512 characters.")
+				return
+			}
+			creds.WebhookUsername = *v
+		}
+		if req.WebhookPassword != nil {
+			v, ok := rawPtr(req.WebhookPassword, 512)
+			if !ok {
+				invalid("webhook_password must be at most 512 characters.")
+				return
+			}
+			creds.WebhookPassword = *v
+		}
+		if (creds.WebhookUsername == "") != (creds.WebhookPassword == "") {
+			invalid("webhook_username and webhook_password must be set together or both cleared.")
+			return
+		}
+		if creds.APIKey == "" {
+			invalid("A brevo provider needs api_key.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Brevo API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else {
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
@@ -507,7 +569,7 @@ func (h *handlers) deleteProvider(c *gin.Context) {
 }
 
 // postmarkBaseURL is the row's optional API base-URL override (host),
-// empty for the provider's default endpoint (Postmark, Mailgun).
+// empty for the provider's default endpoint (Postmark, Mailgun, Brevo).
 func postmarkBaseURL(p store.Provider) string {
 	if p.Host != nil {
 		return strings.TrimSpace(*p.Host)
@@ -552,6 +614,10 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 	case "mailgun":
 		return provider.NewMailgun(provider.MailgunConfig{
 			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: postmarkBaseURL(p),
+		})
+	case "brevo":
+		return provider.NewBrevo(provider.BrevoConfig{
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
 		})
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", p.Type)
