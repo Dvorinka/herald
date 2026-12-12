@@ -2546,7 +2546,7 @@ export interface components {
         EmailList: {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
-            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". The derived key `in_flight` sums `scheduled`, `queued` and `sending` (capped the same way) and is present only when the sum is positive. */
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
             status_counts?: {
                 [key: string]: number;
             };

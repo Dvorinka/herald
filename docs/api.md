@@ -375,9 +375,7 @@ token is the param of the same name and the remaining words are `q`.
 
 The response also carries `status_counts`: per-status counts for the status
 facets, respecting every filter except `status` and `cursor`. Counts are exact
-up to 10,000; `10001` means "10,000 or more". The derived key `in_flight`
-sums `scheduled`, `queued` and `sending` under the same cap and is present
-only when positive, so an All-facets total must skip it.
+up to 10,000; `10001` means "10,000 or more".
 
 ### Test-mode keys
 
