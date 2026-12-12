@@ -20,6 +20,10 @@ type inboundSourceCredentialsRequest struct {
 	Password      *string `json:"password"`
 	APIKey        *string `json:"api_key"`
 	SigningSecret *string `json:"signing_secret"`
+	// SES receipt-bucket access (ses sources only).
+	AccessKeyID     *string `json:"access_key_id"`
+	SecretAccessKey *string `json:"secret_access_key"`
+	Region          *string `json:"region"`
 }
 
 type createInboundSourceRequest struct {
@@ -71,17 +75,26 @@ func srcSecret(s *string, maxRunes int) (*string, bool) {
 
 func validInboundSourceType(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP:
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES:
 		return true
 	}
 	return false
+}
+
+// tokenBearing reports whether the source type authenticates with a
+// generated per-source token (push posts, ses names its SNS endpoint).
+func tokenBearing(t string) bool {
+	return t == store.InboundSourcePush || t == store.InboundSourceSES
 }
 
 func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCredentials, bool) {
 	password, okPassword := srcSecret(r.Password, 512)
 	apiKey, okAPIKey := srcSecret(r.APIKey, 512)
 	signing, okSigning := srcSecret(r.SigningSecret, 512)
-	if !okPassword || !okAPIKey || !okSigning {
+	access, okAccess := srcSecret(r.AccessKeyID, 512)
+	secretKey, okSecret := srcSecret(r.SecretAccessKey, 512)
+	region, okRegion := srcSecret(r.Region, 512)
+	if !okPassword || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -94,7 +107,56 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	if signing != nil {
 		creds.SigningSecret = *signing
 	}
+	if access != nil {
+		creds.AccessKeyID = *access
+	}
+	if secretKey != nil {
+		creds.SecretAccessKey = *secretKey
+	}
+	if region != nil {
+		creds.Region = *region
+	}
 	return creds, true
+}
+
+// sesCredentials merges a ses credential update onto the stored blob:
+// fields the request omits keep their current values, so rotating only
+// the secret access key does not blank the access key id or region.
+func (r *inboundSourceCredentialsRequest) sesCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.AccessKeyID != nil {
+		current.AccessKeyID = sent.AccessKeyID
+	}
+	if r.SecretAccessKey != nil {
+		current.SecretAccessKey = sent.SecretAccessKey
+	}
+	if r.Region != nil {
+		current.Region = sent.Region
+	}
+	if strings.ContainsAny(current.Region, " \t\r\n") {
+		return store.InboundSourceCredentials{}, false
+	}
+	if current.Region == "" {
+		current.Region = "us-east-1"
+	}
+	return current, true
+}
+
+// storedCredentials decodes a source's sealed blob; a blob this instance
+// cannot read decodes as empty (the operator re-sends the secrets).
+func (h *handlers) storedCredentials(src store.InboundSource) store.InboundSourceCredentials {
+	plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted)
+	if err != nil {
+		return store.InboundSourceCredentials{}
+	}
+	creds, err := store.UnmarshalInboundSourceCredentials(plain)
+	if err != nil {
+		return store.InboundSourceCredentials{}
+	}
+	return creds
 }
 
 // inboundSourceJSON never includes credentials or token hashes: secrets
@@ -105,7 +167,8 @@ func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalInboundSourceCredentials(plain); err == nil {
-			set = creds.Password != "" || creds.APIKey != "" || creds.SigningSecret != ""
+			set = creds.Password != "" || creds.APIKey != "" || creds.SigningSecret != "" ||
+				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != ""
 		}
 	}
 	return gin.H{"id": src.ID, "name": src.Name, "type": src.Type, "domain_id": src.DomainID,
@@ -138,7 +201,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	host, okHost := srcField(req.Host, 253)
 	username, okUsername := srcField(req.Username, 512)
 	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
-		invalid("name and a type of push, smtp, provider or imap are required.")
+		invalid("name and a type of push, smtp, provider, imap or ses are required.")
 		return
 	}
 	if !okHost || !okUsername {
@@ -169,15 +232,32 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		src.Enabled = *req.Enabled
 	}
 	var token *string
-	if typ == store.InboundSourcePush {
-		if req.Credentials != nil {
-			invalid("A push source authenticates with its generated token; credentials do not apply.")
-			return
-		}
+	if tokenBearing(typ) {
 		generated, prefix, hash := apikey.NewSourceToken()
 		token = &generated
 		src.TokenHash, src.TokenPrefix = hash, &prefix
-	} else if req.Credentials != nil {
+	}
+	if typ == store.InboundSourcePush && req.Credentials != nil {
+		invalid("A push source authenticates with its generated token; credentials do not apply.")
+		return
+	}
+	if typ == store.InboundSourceSES {
+		if req.Credentials == nil {
+			invalid("A ses source needs AWS credentials (access_key_id and secret_access_key, region optional) to read its receipt bucket.")
+			return
+		}
+		creds, ok := req.Credentials.sesCredentials(store.InboundSourceCredentials{})
+		if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+			invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	} else if req.Credentials != nil && typ != store.InboundSourcePush {
 		creds, ok := req.Credentials.credentials()
 		if !ok {
 			invalid("Each credential must be at most 512 characters.")
@@ -334,10 +414,22 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			invalid("A push source authenticates with its generated token; credentials do not apply.")
 			return
 		}
-		creds, ok := req.Credentials.credentials()
-		if !ok {
-			invalid("Each credential must be at most 512 characters.")
-			return
+		var creds store.InboundSourceCredentials
+		var ok bool
+		if src.Type == store.InboundSourceSES {
+			// Merge onto the stored blob: omitted AWS fields keep their
+			// current values, so rotating one key does not blank the rest.
+			creds, ok = req.Credentials.sesCredentials(h.storedCredentials(src))
+			if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
+				invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
+				return
+			}
+		} else {
+			creds, ok = req.Credentials.credentials()
+			if !ok {
+				invalid("Each credential must be at most 512 characters.")
+				return
+			}
 		}
 		sealed, err := h.sealInboundCredentials(creds)
 		if err != nil {
@@ -390,8 +482,8 @@ func (h *handlers) rotateInboundSourceToken(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound source. Try again shortly.")
 		return
 	}
-	if src.Type != store.InboundSourcePush {
-		fail(c, http.StatusBadRequest, "invalid_request", "Only a push source has a token to rotate.")
+	if !tokenBearing(src.Type) {
+		fail(c, http.StatusBadRequest, "invalid_request", "Only a push or ses source has a token to rotate.")
 		return
 	}
 	token, prefix, hash := apikey.NewSourceToken()

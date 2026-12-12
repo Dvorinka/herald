@@ -749,12 +749,12 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string };
+type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
   const push = src.type === "push";
-  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret) };
+  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret || c?.access_key_id || c?.secret_access_key || c?.region) };
 }
 
 interface ParsedInboundSource {
@@ -762,7 +762,7 @@ interface ParsedInboundSource {
   host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
 }
 
-const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap"];
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses"];
 
 /** Validates a create (existing undefined) or partial update the way the Go handler does. */
 function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
@@ -774,15 +774,15 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
   const typeRaw = field(v, "type");
   if (typeRaw !== undefined && typeof typeRaw !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
   const type = typeof typeRaw === "string" ? typeRaw.trim().toLowerCase() : undefined;
-  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+  if (type !== undefined && !SOURCE_TYPES.includes(type)) throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap or ses are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
-    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider or imap are required.");
+    throw new HttpError(400, "invalid_request", "name and a type of push, smtp, provider, imap or ses are required.");
   }
   if (partial && name !== undefined && (name === "" || [...name].length > 120)) {
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   }
   const checkedType: S["InboundSourceType"] | undefined =
-    type === "push" || type === "smtp" || type === "provider" || type === "imap" ? type : undefined;
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" ? type : undefined;
   const kind = existing?.type ?? checkedType;
   const out: ParsedInboundSource = { creds: null };
   if (name !== undefined) out.name = name;
@@ -829,7 +829,7 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "api_key", "signing_secret"] as const) {
+    for (const k of ["password", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
       if (typeof raw !== "string" || [...raw].length > 512) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
@@ -1906,7 +1906,8 @@ const routes: Route[] = [
     if (s.inboundSources.some((x) => x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
     const now = iso(Date.now());
     const isPush = parsed.type === "push";
-    const { token, prefix } = isPush ? newSourceToken() : { token: null, prefix: null };
+    const tokenBearing = isPush || parsed.type === "ses";
+    const { token, prefix } = tokenBearing ? newSourceToken() : { token: null, prefix: null };
     const src: S["InboundSource"] = {
       id: newId("src_"),
       name: parsed.name ?? "",
@@ -1957,7 +1958,7 @@ const routes: Route[] = [
   ["POST", /^\/v1\/inbound-sources\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const src = find(s.inboundSources, id, "inbound source");
-    if (src.type !== "push") throw new HttpError(400, "invalid_request", "Only a push source has a token to rotate.");
+    if (src.type !== "push" && src.type !== "ses") throw new HttpError(400, "invalid_request", "Only a push or ses source has a token to rotate.");
     const { token, prefix } = newSourceToken();
     src.token_prefix = prefix;
     src.updated_at = iso(Date.now());

@@ -133,6 +133,17 @@ Each adapter ships only when it has been tested against the provider's real
 payload, recorded as a fixture with fictional data. The spec gains one route
 per adapter when that adapter lands, and never before.
 
+The SES adapter shipped in v0.4 as its own `ses` source type (not `provider`):
+create one with AWS credentials (`access_key_id`, `secret_access_key`,
+`region`) sealed at rest and a per-source token shown once. Point the receipt
+rule's SNS topic at `POST /v1/inbound/ses/{token}`; herald verifies the SNS
+signature, confirms subscriptions, fetches the object the receipt's S3 action
+names (`receipt.action.bucketName`/`objectKey`) with those credentials, and
+stores it (source `ses`, envelope recipients `receipt.recipients`) before
+answering `200`. A failed S3 fetch answers `503` so SNS retries; the SES
+setup-test notification is answered and ignored. Unknown or disabled tokens
+answer `404`.
+
 ### `imap`: pull from a mailbox (v0.4)
 
 Herald logs in to an existing mailbox and takes in what arrives there.
@@ -294,7 +305,9 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   it moves to the API and the dashboard: providers in the `providers` table,
   sources in an `inbound_sources` table, both with encrypted, write-only
   credentials. Inbound sources are managed at `/v1/inbound-sources`: a
-  `push` source pushes through its own per-source token today, and `smtp`,
+  `push` source pushes through its own per-source token, a `ses` source
+  (v0.4) receives SES receipt-rule SNS notifications at
+  `/v1/inbound/ses/{token}` and reads the raw object from S3, and `smtp`,
   `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
@@ -305,7 +318,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,
   ROADMAP §4.3 step 3) for domains that select none; only domains with no
   selection and no project default fall back to the env instance provider.
-  Inbound sources stay env/push-only until their v0.4 adapters.
+  Inbound sources beyond push arrived with the v0.4 adapters; the SES S3+SNS
+  adapter is the first.
 
 ## Building a transport
 

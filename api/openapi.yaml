@@ -1316,7 +1316,7 @@ paths:
       tags: [inbound sources]
       operationId: listInboundSources
       summary: Inbound sources in this project, without their secrets
-      description: Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+      description: Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1331,7 +1331,7 @@ paths:
       tags: [inbound sources]
       operationId: createInboundSource
       summary: Create an inbound source
-      description: Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+      description: Requires the `admin` scope. An `imap` source needs `host`. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1342,7 +1342,7 @@ paths:
             schema: { $ref: "#/components/schemas/CreateInboundSourceRequest" }
       responses:
         "201":
-          description: Created; a push source's `token` is shown only in this response
+          description: Created; a push or ses source's `token` is shown only in this response
           content:
             application/json:
               schema: { $ref: "#/components/schemas/CreateInboundSourceResponse" }
@@ -1426,8 +1426,8 @@ paths:
     post:
       tags: [inbound sources]
       operationId: rotateInboundSourceToken
-      summary: Replace a push source's token
-      description: Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+      summary: Replace a push or ses source's token
+      description: Requires the `admin` scope. Push and ses sources only. The old token stops working at once; the new one is shown only in this response.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1465,6 +1465,57 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound/ses/{token}:
+    post:
+      tags: [inbound sources]
+      operationId: sesInboundNotification
+      summary: SES receipt notification over SNS for one ses source
+      description: >-
+        The endpoint an SES receipt rule's SNS topic subscription points at
+        for one `ses` inbound source: the token in the path must be that
+        source's (`ins_...`, shown once at creation or rotation), and every
+        request must carry a valid SNS signature. `SubscriptionConfirmation`
+        messages are signature-checked and confirmed automatically. A
+        `Notification` whose SES payload is a `Received` receipt with an S3
+        action (`receipt.action.bucketName`/`objectKey`) makes herald fetch
+        the raw message from that bucket with the source's AWS credentials
+        and store it through the one inbound accept path (source `ses`,
+        envelope recipients `receipt.recipients`) before answering `200`;
+        an S3 fetch failure answers `503` so SNS retries, and nothing is
+        stored. The SES setup-test notification is answered `200` and
+        ignored. Unknown, disabled or non-ses tokens answer `404`.
+      x-herald-since: v0.4
+      security: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          schema: { type: string }
+          description: The ses source's token (`ins_...`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: An SNS `Notification` or `SubscriptionConfirmation` message.
+      responses:
+        "200":
+          description: Confirmed, stored, or ignored (setup test / non-Received)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+                  id: { type: string, description: Stored inbound message id, when a message was stored }
+                  duplicate: { type: boolean }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 
   /v1/inbound:
     get:
@@ -5167,15 +5218,18 @@ components:
 
     InboundSourceType:
       type: string
-      enum: [push, smtp, provider, imap]
+      enum: [push, smtp, provider, imap, ses]
 
     InboundSourceCredentials:
       type: object
-      description: Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned.
+      description: Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned.
       properties:
         password: { type: string, maxLength: 512 }
         api_key: { type: string, maxLength: 512 }
         signing_secret: { type: string, maxLength: 512 }
+        access_key_id: { type: string, maxLength: 512, description: AWS access key id a `ses` source reads its receipt bucket with }
+        secret_access_key: { type: string, maxLength: 512, description: AWS secret access key for a `ses` source }
+        region: { type: string, maxLength: 512, description: AWS region of the receipt bucket for a `ses` source; default `us-east-1` }
 
     InboundSource:
       type: object
@@ -5190,7 +5244,7 @@ components:
         port: { type: ["integer", "null"] }
         username: { type: ["string", "null"] }
         credentials_set: { type: boolean }
-        token_prefix: { type: ["string", "null"], description: Display prefix of a push source's token; the token itself is never returned after creation or rotation }
+        token_prefix: { type: ["string", "null"], description: Display prefix of a push or ses source's token; the token itself is never returned after creation or rotation }
         cursor: { type: string, description: The transport's resume position, owned by the transport }
         last_used_at: { type: ["string", "null"], format: date-time }
         created_at: { type: string, format: date-time }
@@ -5221,7 +5275,7 @@ components:
         - type: object
           required: [token]
           properties:
-            token: { type: ["string", "null"], description: A push source's token, shown once; null for other source types }
+            token: { type: ["string", "null"], description: A push or ses source's token, shown once; null for other source types }
 
     UpdateInboundSourceRequest:
       type: object

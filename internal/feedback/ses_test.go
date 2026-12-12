@@ -58,11 +58,17 @@ func canonicalStringToSign(env SNSEnvelope) string {
 		"TopicArn":  env.TopicARN,
 		"Type":      env.Type,
 	}
-	// AWS signs fields sorted by name; Subject only when present.
+	// AWS signs fields sorted by name; Subject only when present, and
+	// SubscribeURL/Token on a SubscriptionConfirmation.
 	names := []string{"Message", "MessageId", "Timestamp", "TopicArn", "Type"}
 	if env.Subject != "" {
 		values["Subject"] = env.Subject
 		names = append(names, "Subject")
+	}
+	if env.Type == "SubscriptionConfirmation" {
+		values["SubscribeURL"] = env.SubscribeURL
+		values["Token"] = env.Token
+		names = append(names, "SubscribeURL", "Token")
 	}
 	sort.Strings(names)
 	var b strings.Builder
