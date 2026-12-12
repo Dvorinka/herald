@@ -354,6 +354,16 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
+	case "direct":
+		helo := w.directHELO
+		if row.HELO != nil && *row.HELO != "" {
+			helo = *row.HELO
+		}
+		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
 	default:
 		return nil, fmt.Errorf("%w: unknown provider type %q", errProviderUnusable, row.Type)
 	}
