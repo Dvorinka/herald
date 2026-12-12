@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addDomain, checkDns, reprocess, stats, stores } from "./data";
+import { addDomain, bulkReprocess, checkDns, reprocess, stats, stores } from "./data";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -27,6 +27,16 @@ describe("mock reprocess", () => {
     if (!broken || !unrouted) throw new Error("fixtures missing");
     expect(reprocess(acme, broken).status).toBe("failed");
     expect(reprocess(acme, unrouted)).toMatchObject({ status: "routed", error: null });
+  });
+
+  it("bulk-reprocesses the failed filter oldest first and reports the match count", () => {
+    const broken = acme.inbound.find((m) => m.error?.code === "parse_failed");
+    if (!broken) throw new Error("fixtures missing");
+    const out = bulkReprocess(acme, "failed");
+    expect(out.matched).toBe(1);
+    expect(out.results.map((m) => m.id)).toEqual([broken.id]);
+    expect(out.results[0]?.status).toBe("failed");
+    expect(bulkReprocess(acme, "duplicate")).toEqual({ matched: 0, results: [] });
   });
 });
 
