@@ -1623,11 +1623,13 @@ const member = (name: string, email: string, role: S["Member"]["role"], joinedDa
 
 
 function seedNorthwind(): ProjectStore {
-  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0, created_at: iso(T0 - 30 * DAY) }, iso(T0 - 30 * DAY));
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2, created_at: iso(T0 - 30 * DAY), joined_at: iso(T0 - 30 * DAY) }, iso(T0 - 30 * DAY));
   s.members = [
     member("Marta Kowal", "marta.kowal@example.com", "owner", 150),
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "developer", 140), id: me.user.id },
   ];
+  makeDomain(s, "mail.northwind.test", T0 - DAY, { missing: [0] });
+  makeDomain(s, "in.northwind.test", T0 - DAY, { receiving: true });
   return s;
 }
 
