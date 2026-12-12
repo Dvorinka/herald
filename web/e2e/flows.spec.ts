@@ -1097,3 +1097,45 @@ test("an open inbound detail gains reprocess events live", async ({ page }) => {
   }, P.split("/")[2] ?? "");
   await expect(timeline).toContainText("Reprocessed:", { timeout: 15_000 });
 });
+test("settings: members can be re-roled, invited once, and revoked", async ({ page }) => {
+  await page.goto(`${P}/settings?tab=members`);
+  const table = page.getByTestId("members-table");
+  await expect(table).toBeVisible();
+  await expect(table).toContainText("sam.ortiz@example.com");
+  await expect(table).toContainText("tom.becker@example.net");
+  // The signed-in owner manages Tom's role; her own row stays locked.
+  const tom = table.locator("tr", { hasText: "tom.becker@example.net" });
+  const tomRole = tom.locator("select");
+  await expect(tomRole).toBeEnabled();
+  await tomRole.selectOption("viewer");
+  await expect(page.getByText("Role updated")).toBeVisible();
+  await expect(tomRole).toHaveValue("viewer");
+  const selfRole = table.locator("tr", { hasText: "sam.ortiz@example.com" }).locator("select");
+  await expect(selfRole).toBeDisabled();
+
+  // Invite: the token is shown once and the pending invite appears.
+  await page.getByTestId("invite-email").fill("new.person@example.com");
+  await page.getByTestId("invite-role").selectOption("admin");
+  await page.getByTestId("invite-send").click();
+  const notice = page.getByTestId("invite-token-notice");
+  await expect(notice).toBeVisible();
+  await expect(notice.locator("pre")).not.toBeEmpty();
+  const invites = page.getByTestId("invites-table");
+  await expect(invites).toContainText("new.person@example.com");
+  await expect(invites).toContainText("jordan.lee@example.com");
+
+  // Revoke the seeded pending invite.
+  const seeded = invites.locator("tr", { hasText: "jordan.lee@example.com" });
+  await seeded.getByRole("button", { name: "Revoke", exact: true }).click();
+  await seeded.getByRole("button", { name: "Confirm revoke" }).click();
+  await expect(invites).not.toContainText("jordan.lee@example.com");
+});
+
+test("settings: a developer sees members but not the invite form", async ({ page }) => {
+  await page.goto("/p/northwind/settings?tab=members");
+  await expect(page.getByTestId("members-table")).toBeVisible();
+  await expect(page.getByTestId("members-table")).toContainText("marta.kowal@example.com");
+  await expect(page.getByTestId("invites-admin-only")).toBeVisible();
+  await expect(page.getByTestId("invite-form")).toHaveCount(0);
+});
+
