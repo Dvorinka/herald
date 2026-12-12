@@ -861,6 +861,7 @@ function seedWebhooks(store: ProjectStore) {
       max_attempts: 8,
       next_attempt_at: null,
       created_at: bounced.created_at,
+      updated_at: bounced.created_at,
       request_body: JSON.stringify({ type: bounced.type, data: { event_id: bounced.id, subject_id: bounced.subject_id } }, null, 2),
       response_body: '{"ok":true}',
     });
