@@ -246,7 +246,7 @@ sends whatever credentials it has in cleartext.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
-Adapters for Postmark and Mailgun (shipped), SendGrid, Brevo, Scaleway TEM,
+Adapters for Postmark, Mailgun and Brevo (shipped), SendGrid, Scaleway TEM,
 Cloudflare Email Service, Resend and the SES v2 API. Their APIs already work through
 `smtp`. An adapter adds native message ids, tags, and the provider's event
 webhook, so delivered, bounced and complained events arrive without DSN
@@ -319,6 +319,40 @@ provider row's project. A repeated Mailgun event id does not apply
 twice. `unsubscribed` is accepted and ignored: it carries no topic,
 so it cannot suppress without over-blocking transactional mail, and
 herald's own unsubscribe state owns consent.
+
+#### `brevo` (v0.5, shipped)
+
+Brevo through its transactional REST API (`POST /v3/smtp/email`, the
+provider's sealed `api_key` sent as the `api-key` header). The outbox's
+MIME is parsed into `sender`/`to`/`cc`/`bcc`/`replyTo` contacts
+(`replyTo` takes the first parsed reply address), `subject`,
+`textContent`/`htmlContent`, custom headers, and base64 attachments;
+`tags` carries the herald email id for event correlation (tags, not
+`params`: Brevo params are template parameters for template sends and
+are not echoed reliably on transactional events). An optional `host`
+value overrides the API base URL (for example a test fake). Brevo
+signs with the sender domain's DKIM configured in Brevo, so herald
+adds no signature for Brevo domains (the SES/Postmark rule) and stores
+no herald DKIM key for them. HTTP `429` and `5xx` (and network
+failures) are transient; other `4xx` responses are permanent, and a
+permanent response naming an envelope recipient auto-suppresses it.
+The `test-connection` probe calls `GET /v3/account` with the stored
+key and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/brevo/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group. When the
+row stores `webhook_username`/`webhook_password`, requests must carry
+matching HTTP Basic Auth (configure the same credentials in Brevo
+where the plan supports it); without them the unguessable provider row
+id is the only credential, so configuring Basic Auth is recommended.
+`delivered`, `hard_bounce`, `soft_bounce`, `blocked`, `invalid_email`,
+`spam`, `opened` and `clicked` apply through the same feedback path as
+SES SNS (hard bounces and complaints suppress, soft bounces count
+toward the threshold), correlated by the herald email id in
+`tag`/`tags` or by Brevo `message-id`, scoped to the provider row's
+project. A repeated Brevo event — same `uuid` when the payload carries
+one, else the same message id for the same event kind — does not apply
+twice. Unknown event types are accepted and ignored.
 
 ### `cloudflare`: Email Service (v0.5)
 

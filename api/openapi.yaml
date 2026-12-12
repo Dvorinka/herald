@@ -3106,11 +3106,10 @@ paths:
         domain, empty derives it from the sender address), `signing_key`
         (optional Mailgun webhook signing key) and `host` (optional
         Mailgun API base-URL override, for example an EU endpoint) are
-        optional. For `direct`, no fields are required and no
-        credentials exist: herald resolves each recipient domain's MX
-        and delivers over port 25 itself, signing with the sending
-        domain's herald DKIM key; `helo` (optional) is the EHLO name
-        presented to recipient servers. Secret
+        optional. For `brevo`, `api_key` is required;
+        `webhook_username`/`webhook_password` (optional HTTP Basic Auth
+        pair for the Brevo event webhook) and `host` (optional Brevo API
+        base-URL override, for example a test fake) are optional. Secret
         fields are encrypted at rest with the instance key and are never
         returned afterwards.
       x-herald-since: v0.2
@@ -3197,7 +3196,8 @@ paths:
         stored; SES providers use the SES SMTP interface with the
         SigV4-derived password; Postmark providers call `GET /server` with
         the stored server token; Mailgun providers call `GET /v3/domains` with
-        the stored API key), then quits without sending mail.
+        the stored API key; Brevo providers call `GET /v3/account` with the
+        stored API key), then quits without sending mail.
         The probe outcome is a normal result, like domain verification:
         `200` with `ok: false` and a `detail` naming the failure (dial,
         TLS, greeting or credentials) instead of an error envelope.
@@ -3308,6 +3308,59 @@ paths:
             schema:
               type: object
               description: A Mailgun webhook payload (`signature`, `event-data` with `event`, `id`, `recipient`, `tags`, `message.headers`, event fields).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/providers/brevo/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postBrevoWebhook
+      summary: Brevo delivery-event webhook for one provider row
+      description: |
+        The endpoint a Brevo transactional webhook points at for one
+        `brevo` provider row; `{id}` is the herald provider row id. It is
+        not called with an API key or session. When the provider row
+        stores `webhook_username`/`webhook_password`, requests must carry
+        matching HTTP Basic Auth; without them the unguessable provider
+        row id in the path is the only credential, so configuring Basic
+        Auth is recommended where the sender supports it. `event` values
+        `delivered`, `hard_bounce`, `soft_bounce`, `blocked`,
+        `invalid_email`, `spam`, `opened` and `clicked` map onto
+        `email.delivered`, `email.bounced` (hard/soft/blocked/invalid
+        class), `email.complained`, `email.opened` and `email.clicked`,
+        correlated by Brevo `message-id` (the id the send returned) or by
+        the herald email id echoed in `tag`/`tags`; hard bounces and
+        complained recipients are suppressed through the same feedback
+        path as SES. A repeated Brevo event (same `uuid` when present,
+        else the same message id) does not apply twice. Events for
+        unknown emails or other projects are accepted and ignored, and
+        unknown event types are ignored safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `brevo` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A Brevo transactional webhook payload (`event`, `email`, `message-id`, `uuid`, `tag`/`tags`, event fields).
       responses:
         "200":
           description: The event was accepted (or safely ignored).
@@ -6712,7 +6765,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, direct]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -6773,7 +6826,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, direct]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct]
 
     Provider:
       type: object
@@ -6836,15 +6889,15 @@ components:
         webhook_username:
           type: string
           maxLength: 512
-          description: Postmark only. Optional HTTP Basic Auth username for `/v1/providers/postmark/webhook/{id}`; must be sent together with `webhook_password`. Write-only; stored encrypted, never returned.
+          description: Postmark and brevo only. Optional HTTP Basic Auth username for the provider event webhook (`/v1/providers/postmark/webhook/{id}` or `/v1/providers/brevo/webhook/{id}`); must be sent together with `webhook_password`. Write-only; stored encrypted, never returned.
         webhook_password:
           type: string
           maxLength: 512
-          description: Postmark only. Optional HTTP Basic Auth password for the Postmark event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned.
+          description: Postmark and brevo only. Optional HTTP Basic Auth password for the provider event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned.
         api_key:
           type: string
           maxLength: 512
-          description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`). Write-only; stored encrypted, never returned.
+          description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`) and for `brevo` (the Brevo transactional API key, sent as the `api-key` header). Write-only; stored encrypted, never returned.
         signing_key:
           type: string
           maxLength: 512
@@ -6856,7 +6909,7 @@ components:
         host:
           type: string
           maxLength: 253
-          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark` and `mailgun`, an optional API base-URL override (for example an EU endpoint or a test fake).
+          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun` and `brevo`, an optional API base-URL override (for example an EU endpoint or a test fake).
         port:
           type: integer
           minimum: 1
@@ -6890,12 +6943,12 @@ components:
         region: { type: string, maxLength: 64 }
         server_token: { type: string, maxLength: 512, description: Postmark only. Write-only replacement; an empty value is refused (a postmark provider needs a token) }
         message_stream: { type: string, maxLength: 128, description: Postmark only. Message stream slug; an empty value clears it back to the default stream }
-        webhook_username: { type: string, maxLength: 512, description: Postmark only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
-        webhook_password: { type: string, maxLength: 512, description: Postmark only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
-        api_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value is refused (a mailgun provider needs an API key) }
+        webhook_username: { type: string, maxLength: 512, description: Postmark and brevo only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
+        webhook_password: { type: string, maxLength: 512, description: Postmark and brevo only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
+        api_key: { type: string, maxLength: 512, description: Mailgun and brevo only. Write-only replacement; an empty value is refused (a mailgun or brevo provider needs an API key) }
         signing_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         domain: { type: string, maxLength: 253, description: Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address }
-        host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun API base-URL override }
+        host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun/Brevo API base-URL override }
         access_key_id: { type: string, maxLength: 512, description: Write-only replacement }
         secret_access_key: { type: string, maxLength: 512, description: Write-only replacement }
         port: { type: integer, minimum: 1, maximum: 65535 }
