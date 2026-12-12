@@ -1,5 +1,5 @@
 import { Command } from "cmdk";
-import { ArrowRight, CornerDownLeft, FlaskConical, Globe, Moon, Search, Send, Sun } from "lucide-react";
+import { ArrowRight, CornerDownLeft, FlaskConical, Globe, Moon, Search, Send, Sun, Webhook } from "lucide-react";
 import { useDeferredValue, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
@@ -76,6 +76,13 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
       hint: "POST /v1/domains",
       icon: Globe,
       run: () => go(`/p/${project}/setup`),
+    },
+    {
+      value: "add webhook endpoint",
+      label: "Add a webhook endpoint",
+      hint: "POST /v1/webhook-endpoints",
+      icon: Webhook,
+      run: () => go(`/p/${project}/webhooks?new=1`),
     },
     {
       value: "toggle live test mode sandbox",

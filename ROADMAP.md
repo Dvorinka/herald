@@ -542,13 +542,16 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation, actor fields in event payloads | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import, CSV export, J/K selection and Enter remove/R refresh keyboard | v0.2 |
 | **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
-| **Providers** | Outbound providers and inbound sources, credentials (write-only, connection test), setup snippets, health, project-default provider | v0.2 → v0.5 |
+| **Providers** | Outbound providers and inbound sources, credentials (write-only, connection test), per-domain selection on Domains, project-default provider, setup snippets, health | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |
 | **Triggers** | Event → template rules, recent firings | v0.3 |
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
+| **Settings** | Project, members & roles, retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
+| **Sandbox** | Test-mode inbox showing what would have been sent | v0.2 |
+| **Command palette** | Jump to any email, inbound message, event, webhook delivery, domain or provider by id, address or subject; actions include Add webhook endpoint | v0.2 |
 | **Settings** | Project, members & roles, account security (password, sessions with sign-in provenance), retention, tracking, rate limits (per-project overrides over the instance sizes, edited in the Settings tab), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
 | **Sandbox** | Test-mode inbox showing what would have been sent, with clear (stored attachment objects included) | v0.2 |
 | **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |

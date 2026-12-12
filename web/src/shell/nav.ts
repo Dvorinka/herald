@@ -42,6 +42,13 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
+    label: "Deliverability",
+    items: [
+      { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
+      { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "v" },
+    ],
+  },
+  {
     label: "Developers",
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
@@ -55,6 +62,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
 
+/** Ids open their detail page (or the screen whose inspector shows them): em_ -> emails, in_ -> inbound, we_ -> webhooks, dom_ -> domains, pv_ -> providers, ev_ -> the event inspector, wd_ -> the delivery inspector. */
 /** Ids open their detail page: em_ -> emails, in_ -> inbound, bc_ -> broadcasts, trg_ -> triggers, sg_ -> segments, src_ -> providers (Inbound tab). Contacts have no detail page; ct_ opens the list. */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;
@@ -68,6 +76,8 @@ export function routeForId(id: string): string | null {
   if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
   if (/^src_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}?tab=inbound`;
   if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
+  if (/^ev_[A-Za-z0-9]{4,}$/.test(id)) return `events?sel=${id}`;
+  if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
   if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
   return null;
 }

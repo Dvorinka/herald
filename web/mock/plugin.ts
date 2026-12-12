@@ -852,6 +852,7 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
   return myPreferences;
 }
 
+
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
@@ -1265,6 +1266,10 @@ const routes: Route[] = [
     const all = [...s.events.values()].flat().filter((e) => matchType(e.type));
     all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     return [200, page(all, url)];
+  }],
+  ["GET", /^\/v1\/events\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find([...s.events.values()].flat(), id, "event")];
   }],
   ["GET", /^\/v1\/events\/([\w-]+)\/deliveries$/, ([, id = ""], req, url) => {
     const s = storeFor(req);
