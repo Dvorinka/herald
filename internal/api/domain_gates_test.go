@@ -107,6 +107,59 @@ func TestDomainSendingGate(t *testing.T) {
 	}
 }
 
+func TestDomainSendingGateBatch(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	dom := createGateDomain(t, r, key, "mail.example.com")
+	patchDomain(t, r, key, dom.ID, map[string]any{"sending": false})
+
+	item := func(from, subject string) map[string]any {
+		return map[string]any{"from": from, "to": []string{"customer@example.com"}, "subject": subject, "text": "body"}
+	}
+	rec := jsonRequest(t, r, "POST", "/v1/emails/batch", key, map[string]any{"emails": []any{
+		item("Sender <sender@mail.example.com>", "Gate"),
+		item("Sender <sender@other.example.com>", "Ungated"),
+	}}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("batch: %d %s, want 202", rec.Code, rec.Body)
+	}
+	var out struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Data) != 2 {
+		t.Fatalf("batch results = %d, want 2: %s", len(out.Data), rec.Body)
+	}
+	errObj, _ := out.Data[0]["error"].(map[string]any)
+	if errObj["code"] != "domain_sending_disabled" {
+		t.Fatalf("disabled-domain item = %v, want domain_sending_disabled error: %s", out.Data[0], rec.Body)
+	}
+	if out.Data[1]["id"] == nil || out.Data[1]["error"] != nil {
+		t.Fatalf("ungated neighbour = %v, want created id: %s", out.Data[1], rec.Body)
+	}
+	var count int
+	if err := d.DB.QueryRow(context.Background(), `SELECT count(*) FROM emails`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("emails stored=%d, want 1 (only the ungated neighbour)", count)
+	}
+
+	// Test-mode batch items are exempt, like single sends.
+	testKey := createKeyThroughAPI(t, r, key, map[string]any{
+		"name": "sandbox", "scopes": []string{"send"}, "mode": "test",
+	})
+	rec = jsonRequest(t, r, "POST", "/v1/emails/batch", testKey.Key, map[string]any{"emails": []any{
+		item("Sender <sender@mail.example.com>", "Gate"),
+	}}, nil)
+	if rec.Code != http.StatusAccepted || !strings.Contains(rec.Body.String(), `"status":"test"`) {
+		t.Fatalf("test-mode batch from disabled domain: %d %s, want 202 test item", rec.Code, rec.Body)
+	}
+}
+
 func pushGateInbound(t *testing.T, r http.Handler, key, subject, rcptTo string) *httptest.ResponseRecorder {
 	t.Helper()
 	raw := []byte("From: Sender <sender@example.com>\r\nTo: " + rcptTo + "\r\nSubject: " + subject + "\r\nMessage-ID: <" + subject + "@example.com>\r\n\r\nbody\r\n")

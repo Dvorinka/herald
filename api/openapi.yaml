@@ -1217,8 +1217,9 @@ paths:
         /v1/emails`: validation, per-recipient suppression before handoff,
         and scheduling, including per-item `template_id` rendering and `topic_id`
         unsubscribe filtering. Valid items are created in one transaction; an item
-        that fails validation, idempotency or suppression checks never
-        blocks its neighbours. Results are returned in request order: a
+        that fails validation, idempotency, the sender-domain sending gate
+        (`422 domain_sending_disabled` per item, as in single sends) or
+        suppression checks never blocks its neighbours. Results are returned in request order: a
         created (or idempotent-duplicate) item carries `id` and `status`;
         a rejected item carries `error` with the same `code`/`message`
         shape as the single-send error envelope. Per-item idempotency uses
