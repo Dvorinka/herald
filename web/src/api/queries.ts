@@ -1571,3 +1571,18 @@ export function useRevokeInvite() {
   });
 }
 
+/**
+ * Accepting an invite needs no project scope: the token is the credential,
+ * and the project is the invite's. A signed-in caller still echoes the
+ * CSRF cookie; without a session the header is empty and the server
+ * ignores it. The spec declares no CSRF parameter on this op, so the
+ * header rides the request init like Herald-Project does above.
+ */
+export function useAcceptInvite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["AcceptInviteRequest"]) =>
+      unwrap(api.POST("/v1/invites/accept", { headers: { "X-Herald-CSRF": csrf() }, body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
