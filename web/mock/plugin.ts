@@ -1144,7 +1144,19 @@ const routes: Route[] = [
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";
-    return [200, stats(storeFor(req), range)];
+    let domain: string | undefined;
+    const rawDomain = url.searchParams.get("domain");
+    if (rawDomain !== null) {
+      const d = rawDomain.trim().toLowerCase().replace(/\.$/, "");
+      if (d === "" || d.length > 253 || /[\s@/\\<>]/.test(d)) throw new HttpError(400, "invalid_filter", "domain must be a plain domain name like mail.example.com.");
+      domain = d;
+    }
+    const rawTag = url.searchParams.get("tag");
+    const sep = rawTag?.indexOf("=") ?? -1;
+    if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
+    const rawGroupBy = url.searchParams.get("group_by");
+    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag") throw new HttpError(400, "invalid_filter", "group_by must be domain or tag.");
+    return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -1389,11 +1401,13 @@ const routes: Route[] = [
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const fromFilter = mailboxFilter(url, "from");
     const toFilter = mailboxFilter(url, "to");
+    const domain = domainFilter(url);
     const list = s.inbound
       .filter((m) => !status || m.status === status)
       .filter((m) => !q || [m.id, m.from, m.subject, m.message_id, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(q)))
       .filter((m) => !fromFilter || mailboxOf(m.from) === fromFilter)
       .filter((m) => !toFilter || [...m.to, ...m.recipients].some((address) => address.toLowerCase() === toFilter))
+      .filter((m) => !domain || domainOf(m.from) === domain)
       .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],
@@ -1424,6 +1438,7 @@ const routes: Route[] = [
     const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
     const summaries = results.map((m) => ({ id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
     return [202, { matched, reprocessed: summaries.length, results: summaries }];
+
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
     const s = storeFor(req);

@@ -410,6 +410,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Grouped substring search across this project's mail and address book
+         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row; id-prefix jumps (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation because the detail reads already resolve them in one hop.
+         */
+        get: operations["searchProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails": {
         parameters: {
             query?: never;
@@ -2380,11 +2400,20 @@ export interface components {
             failed: number;
             suppressed: number;
         };
+        StatsGroup: {
+            /** @description Group key — a sender domain for `group_by=domain`, or an exact tag pair `key=value` for `group_by=tag`. */
+            key: string;
+            totals: components["schemas"]["StatsCounts"];
+            /** @description Inbound messages in the range for this group; zero in tag groups */
+            received: number;
+        };
         Stats: {
             range: components["schemas"]["StatsRange"];
             totals: components["schemas"]["StatsCounts"];
             /** @description Inbound messages in the range */
             received: number;
+            /** @description Range totals broken down per group, present only when `group_by` is set, sorted by key. Buckets always stay ungrouped. */
+            groups?: components["schemas"]["StatsGroup"][];
             /** @description This project's alert levels, as fractions (0.02 = 2%); see `GET /v1/settings/alert-thresholds`. */
             thresholds: {
                 bounce_rate: number;
@@ -3180,6 +3209,12 @@ export interface components {
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
+        };
+        SearchResults: {
+            emails: components["schemas"]["EmailSummary"][];
+            inbound: components["schemas"]["InboundSummary"][];
+            suppressions: components["schemas"]["Suppression"][];
+            domains: components["schemas"]["Domain"][];
         };
         BulkReprocessInboundRequest: {
             /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
@@ -4810,6 +4845,12 @@ export interface operations {
         parameters: {
             query?: {
                 range?: components["schemas"]["StatsRange"];
+                /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. The `received` count follows the inbound envelope sender domain instead. Combines with `tag` using AND. */
+                domain?: string;
+                /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
+                tag?: string;
+                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
+                group_by?: "domain" | "tag";
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -4827,6 +4868,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    searchProject: {
+        parameters: {
+            query: {
+                /** @description Non-empty substring; surrounding whitespace is trimmed. */
+                q: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. Groups are always present, possibly empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description The q parameter is missing or blank (invalid_query). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             default: components["responses"]["Error"];
@@ -5390,6 +5467,8 @@ export interface operations {
                 q?: string;
                 /** @description Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored. */
                 from?: string;
+                /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. */
+                domain?: string;
                 /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
                 to?: string;
             };
@@ -5454,7 +5533,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["BulkReprocessInboundRequest"];
             };
