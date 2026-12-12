@@ -204,16 +204,27 @@ func (s *session) Rcpt(to string, _ *gosmtp.RcptOptions) error {
 
 // parsed is the message split into the same shape POST /v1/emails takes.
 type parsed struct {
-	subject   string
-	text      string
-	html      string
-	replyTo   *string
-	headers   map[string]string
-	messageID string
-	cc        []string
+	subject     string
+	text        string
+	html        string
+	replyTo     *string
+	headers     map[string]string
+	messageID   string
+	cc          []string
+	attachments []store.Attachment
 }
 
+// Attachment caps mirror POST /v1/emails (prepareAttachments): at most 10
+// per email, 5 MiB each decoded, 10 MiB together.
+const (
+	maxAttachments      = 10
+	maxAttachmentBytes  = 5 << 20
+	maxAttachmentsTotal = 10 << 20
+)
+
 var errAttachments = errors.New("attachments are not supported over submission yet")
+var errTooManyAttachments = errors.New("too many attachments")
+var errAttachmentTooLarge = errors.New("attachment too large")
 
 func decodeBody(r io.Reader, cte string) ([]byte, error) {
 	switch strings.ToLower(strings.TrimSpace(cte)) {
@@ -251,6 +262,28 @@ func walkPart(r io.Reader, header textproto.MIMEHeader, out *parsed) error {
 			}
 		}
 	}
+	if disp, _, _ := mime.ParseMediaType(header.Get("Content-Disposition")); strings.EqualFold(disp, "attachment") {
+		if len(out.attachments) >= maxAttachments {
+			return errTooManyAttachments
+		}
+		body, err := decodeBody(io.LimitReader(r, maxAttachmentBytes+1), header.Get("Content-Transfer-Encoding"))
+		if err != nil {
+			return err
+		}
+		if int64(len(body)) > maxAttachmentBytes {
+			return errAttachmentTooLarge
+		}
+		total := int64(len(body))
+		for _, a := range out.attachments {
+			total += int64(len(a.Content))
+		}
+		if total > maxAttachmentsTotal {
+			return errAttachmentTooLarge
+		}
+		fn := attachmentFilename(header, params, len(out.attachments))
+		out.attachments = append(out.attachments, store.Attachment{Filename: fn, ContentType: mt, Content: body})
+		return nil
+	}
 	if header.Get("Content-Disposition") != "" {
 		return errAttachments
 	}
@@ -270,6 +303,33 @@ func walkPart(r io.Reader, header textproto.MIMEHeader, out *parsed) error {
 	default:
 		return errAttachments
 	}
+}
+
+// attachmentFilename mirrors the API attachment filename rule (bare name,
+// printable ASCII, at most 255 chars); a missing or unsafe name falls back
+// to attachment-<n> rather than refusing the whole message.
+func attachmentFilename(header textproto.MIMEHeader, ctParams map[string]string, n int) string {
+	fn := ""
+	if _, dp, err := mime.ParseMediaType(header.Get("Content-Disposition")); err == nil {
+		fn = dp["filename"]
+	}
+	if fn == "" {
+		fn = ctParams["name"]
+	}
+	fn = strings.TrimSpace(fn)
+	ok := fn != "" && len(fn) <= 255 && !strings.ContainsAny(fn, "/\\\r\n") && !strings.ContainsRune(fn, '\x00')
+	if ok {
+		for _, r := range fn {
+			if r < 32 || r > 126 {
+				ok = false
+				break
+			}
+		}
+	}
+	if !ok {
+		return fmt.Sprintf("attachment-%d", n+1)
+	}
+	return fn
 }
 
 func parseMessage(raw []byte) (parsed, error) {
@@ -333,6 +393,12 @@ func (s *session) Data(r io.Reader) error {
 		return smtpError(552, [3]int{5, 3, 4}, "Message exceeds the size limit.")
 	}
 	p, err := parseMessage(raw)
+	if errors.Is(err, errTooManyAttachments) {
+		return smtpError(552, [3]int{5, 6, 0}, "At most 10 attachments per email.")
+	}
+	if errors.Is(err, errAttachmentTooLarge) {
+		return smtpError(552, [3]int{5, 6, 0}, "Each attachment may decode to at most 5 MiB, and attachments together to at most 10 MiB.")
+	}
 	if errors.Is(err, errAttachments) {
 		return smtpError(552, [3]int{5, 6, 0}, "Attachments are not supported over submission yet; send via the API.")
 	}
@@ -392,8 +458,13 @@ func (s *session) Data(r io.Reader) error {
 	var idemKey string
 	var bodyHash []byte
 	if p.messageID != "" {
+		atts := make([]any, len(p.attachments))
+		for i, a := range p.attachments {
+			sum := sha256.Sum256(a.Content)
+			atts[i] = map[string]any{"filename": a.Filename, "content_type": a.ContentType, "sha256": sum[:]}
+		}
 		canon, _ := json.Marshal(map[string]any{
-			"from": s.from, "to": to, "cc": cc, "subject": p.subject, "text": p.text, "html": p.html,
+			"from": s.from, "to": to, "cc": cc, "subject": p.subject, "text": p.text, "html": p.html, "attachments": atts,
 		})
 		h := sha256.Sum256(canon)
 		bodyHash = h[:]
@@ -402,7 +473,7 @@ func (s *session) Data(r io.Reader) error {
 	e, _, err := s.b.st.CreateEmail(ctx, store.CreateEmailInput{
 		ProjectID: s.projectID, Sender: s.from, Subject: p.subject, Text: textPtr, HTML: htmlPtr,
 		ReplyTo: p.replyTo, Headers: p.headers, Tags: map[string]string{},
-		To: to, CC: cc, IdempotencyKey: idemKey, BodyHash: bodyHash, Dropped: hits,
+		To: to, CC: cc, Attachments: p.attachments, IdempotencyKey: idemKey, BodyHash: bodyHash, Dropped: hits,
 	})
 	if errors.Is(err, store.ErrIdempotencyConflict) {
 		return smtpError(550, [3]int{5, 6, 0}, "This Message-ID was already used with different content.")
