@@ -34,15 +34,15 @@ func TestEventDeliveriesByEvent(t *testing.T) {
 
 	// One endpoint in acme subscribed to email.* and one in globex; the
 	// acme event fans out only to the acme endpoint.
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, []byte("sealed"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	ep2, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook2", "Acme hook 2", []string{"email.*"}, []byte("sealed"))
+	ep2, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook2", "Acme hook 2", []string{"email.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Store.CreateWebhookEndpoint(ctx, globex.ID, "https://example.com/other", "Globex hook", []string{"email.*"}, []byte("sealed")); err != nil {
+	if _, err := d.Store.CreateWebhookEndpoint(ctx, globex.ID, "https://example.com/other", "Globex hook", []string{"email.*"}, nil, []byte("sealed")); err != nil {
 		t.Fatal(err)
 	}
 	ev, err := d.Store.RecordEvent(ctx, acme.ID, "email.queued", "email", "em_one", map[string]any{"detail": "x"})

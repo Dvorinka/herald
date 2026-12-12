@@ -2912,7 +2912,7 @@ paths:
       tags: [webhooks]
       operationId: updateWebhookEndpoint
       summary: Update mutable webhook endpoint fields
-      description: Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
+      description: Partial update of `url`, `events`, `description` and `inbound_include`. At least one field is required; an empty `inbound_include` array clears the selection. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -5182,6 +5182,16 @@ components:
         code: { type: string, description: Stable validation error code. }
         message: { type: string }
 
+    InboundInclude:
+      type: string
+      enum: [raw, parsed, attachments]
+      description: >-
+        One extra inbound payload section requested on `inbound.*` deliveries:
+        `raw` is the stored raw MIME as a string, `parsed` is
+        `{subject, from, to, cc, text, html}`, and `attachments` lists filename
+        parts with base64 data. Sections are added under `data` (`data.raw`,
+        `data.parsed`, `data.attachments`) and omitted when unavailable.
+
     CreateWebhookEndpointRequest:
       type: object
       required: [url, events]
@@ -5192,6 +5202,11 @@ components:
           description: Public http(s) destination. Private, loopback, link-local and metadata-service addresses are rejected unless the operator explicitly allowlists them.
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
         description: { type: string, default: "", maxLength: 1024 }
+        inbound_include:
+          type: array
+          default: []
+          items: { $ref: "#/components/schemas/InboundInclude" }
+          description: Extra inbound sections to add to `inbound.*` deliveries. Empty (the default) delivers the legacy payload unchanged. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
 
     UpdateWebhookEndpointRequest:
       type: object
@@ -5203,6 +5218,10 @@ components:
           description: Replacement public http(s) destination, validated against SSRF protections before it is stored.
         events: { type: array, minItems: 1, items: { type: string, examples: ["email.*"] } }
         description: { type: string, maxLength: 1024 }
+        inbound_include:
+          type: array
+          items: { $ref: "#/components/schemas/InboundInclude" }
+          description: Replacement extra inbound sections; an empty array clears the selection back to the legacy payload. Omitted keeps the stored selection. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
 
     WebhookEndpointSecretResponse:
       allOf:
@@ -5832,6 +5851,10 @@ components:
         url: { type: string, format: uri }
         description: { type: string, maxLength: 1024 }
         events: { type: array, items: { type: string, examples: ["email.*"] } }
+        inbound_include:
+          type: array
+          items: { $ref: "#/components/schemas/InboundInclude" }
+          description: Extra inbound sections added to `inbound.*` deliveries under `data`; empty delivers the legacy payload unchanged.
         status: { type: string, enum: [enabled, failing, disabled] }
         failing_since: { type: [string, "null"], format: date-time }
         old_secret_expires_at:

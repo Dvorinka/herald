@@ -5,6 +5,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
@@ -72,7 +74,7 @@ func expectedSignature(t *testing.T, whsec, id, timestamp string, body []byte) s
 func queueEndpointEvent(t *testing.T, st *store.Store, projectID, url string, sealed []byte) store.WebhookEndpoint {
 	t.Helper()
 	ctx := context.Background()
-	ep, err := st.CreateWebhookEndpoint(ctx, projectID, url, "test", []string{"email.*"}, sealed)
+	ep, err := st.CreateWebhookEndpoint(ctx, projectID, url, "test", []string{"email.*"}, nil, sealed)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +300,7 @@ func TestDispatcherUsesUpdatedURLForAlreadyQueuedDelivery(t *testing.T) {
 	key := secret.Key{}
 	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
 	ep := queueEndpointEvent(t, st, projectID, original.URL, sealSecret(t, key, sec))
-	if _, err := st.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &updated.URL, nil, []string{"webhook.test"}); err != nil {
+	if _, err := st.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &updated.URL, nil, []string{"webhook.test"}, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -348,6 +350,193 @@ func TestDispatcherBlocksPrivateDestination(t *testing.T) {
 	if deliveries[0].Status != "retrying" || len(attempts) != 1 || attempts[0].Error == nil || !strings.Contains(*attempts[0].Error, "private, local or non-public") {
 		t.Fatalf("blocked delivery: %+v", deliveries[0])
 	}
+}
+
+func inboundMIME(attachmentB64 string) string {
+	return "From: Sender <sender@example.com>\r\n" +
+		"To: rcpt@example.com\r\n" +
+		"Cc: cc@example.com\r\n" +
+		"Subject: Invoice 42\r\n" +
+		"MIME-Version: 1.0\r\n" +
+		"Content-Type: multipart/mixed; boundary=\"BOUND\"\r\n" +
+		"\r\n" +
+		"--BOUND\r\n" +
+		"Content-Type: text/plain; charset=utf-8\r\n" +
+		"\r\n" +
+		"Hello body.\r\n" +
+		"--BOUND\r\n" +
+		"Content-Type: text/plain; name=\"note.txt\"\r\n" +
+		"Content-Disposition: attachment; filename=\"note.txt\"\r\n" +
+		"Content-Transfer-Encoding: base64\r\n" +
+		"\r\n" +
+		attachmentB64 + "\r\n" +
+		"--BOUND--\r\n"
+}
+
+// deliverInbound stores one inbound message for an endpoint subscribed to
+// inbound.received, runs one dispatcher pass, and returns the posted body.
+func deliverInbound(t *testing.T, include []string, raw string) ([]byte, store.WebhookEndpoint, *store.Store, string, string) {
+	t.Helper()
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	type captured struct {
+		id, timestamp, sig string
+		body               []byte
+	}
+	got := make(chan captured, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		got <- captured{id: r.Header.Get("webhook-id"), timestamp: r.Header.Get("webhook-timestamp"), sig: r.Header.Get("webhook-signature"), body: body}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+
+	key := secret.Key{}
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	ep, err := st.CreateWebhookEndpoint(ctx, projectID, server.URL, "test", []string{"inbound.received"}, include, sealSecret(t, key, sec))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := inbound.Accept(ctx, st, projectID, "push", []string{"rcpt@example.com"}, []byte(raw)); err != nil {
+		t.Fatal(err)
+	}
+	d := newTestDispatcher(t, st, key, "127.0.0.1")
+	processed, err := d.ProcessOnce(ctx)
+	if err != nil || !processed {
+		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
+	}
+	select {
+	case c := <-got:
+		return c.body, ep, st, sec, c.id + "|" + c.timestamp + "|" + c.sig
+	case <-time.After(2 * time.Second):
+		t.Fatal("endpoint received no delivery")
+		return nil, ep, st, sec, ""
+	}
+}
+
+func payloadData(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var payload struct {
+		Type string         `json:"type"`
+		Data map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		t.Fatalf("posted body is not JSON: %v (%s)", err, body)
+	}
+	if payload.Type != "inbound.received" {
+		t.Fatalf("posted type %q, want inbound.received", payload.Type)
+	}
+	return payload.Data
+}
+
+func TestDispatcherEnrichesInboundPayload(t *testing.T) {
+	raw := inboundMIME(base64.StdEncoding.EncodeToString([]byte("hello attachment")))
+
+	t.Run("raw only", func(t *testing.T) {
+		body, ep, st, sec, sigHead := deliverInbound(t, []string{"raw"}, raw)
+		data := payloadData(t, body)
+		if data["raw"] != raw {
+			t.Fatalf("data.raw = %v, want the stored raw MIME", data["raw"])
+		}
+		if _, ok := data["parsed"]; ok {
+			t.Fatalf("data.parsed present for a raw-only include: %v", data["parsed"])
+		}
+		if _, ok := data["attachments"]; ok {
+			t.Fatalf("data.attachments present for a raw-only include: %v", data["attachments"])
+		}
+		// The signature covers the enriched body that was posted.
+		parts := strings.Split(sigHead, "|")
+		if len(parts) == 3 && parts[2] != expectedSignature(t, sec, parts[0], parts[1], body) {
+			t.Fatalf("enriched body signature mismatch")
+		}
+		// The enriched body is persisted as the delivery's request body.
+		ds, _, err := st.ListWebhookDeliveries(context.Background(), ep.ProjectID, ep.ID, "", 10)
+		if err != nil || len(ds) != 1 {
+			t.Fatalf("deliveries len=%d err=%v", len(ds), err)
+		}
+		if ds[0].RequestBody != string(body) {
+			t.Fatalf("persisted request_body differs from the posted enriched body")
+		}
+	})
+
+	t.Run("parsed only", func(t *testing.T) {
+		body, _, _, _, _ := deliverInbound(t, []string{"parsed"}, raw)
+		data := payloadData(t, body)
+		parsed, ok := data["parsed"].(map[string]any)
+		if !ok {
+			t.Fatalf("data.parsed = %v, want an object", data["parsed"])
+		}
+		if parsed["subject"] != "Invoice 42" || parsed["from"] != "Sender <sender@example.com>" {
+			t.Fatalf("parsed headers %+v", parsed)
+		}
+		if fmt.Sprint(parsed["to"]) != "[rcpt@example.com]" || fmt.Sprint(parsed["cc"]) != "[cc@example.com]" {
+			t.Fatalf("parsed recipients %+v", parsed)
+		}
+		if !strings.Contains(fmt.Sprint(parsed["text"]), "Hello body.") {
+			t.Fatalf("parsed.text %q, want the plain body", parsed["text"])
+		}
+		if parsed["html"] != "" {
+			t.Fatalf("parsed.html %q, want empty (no html part)", parsed["html"])
+		}
+		if _, ok := data["raw"]; ok {
+			t.Fatalf("data.raw present for a parsed-only include")
+		}
+	})
+
+	t.Run("attachments only", func(t *testing.T) {
+		body, _, _, _, _ := deliverInbound(t, []string{"attachments"}, raw)
+		data := payloadData(t, body)
+		atts, ok := data["attachments"].([]any)
+		if !ok || len(atts) != 1 {
+			t.Fatalf("data.attachments = %v, want one entry", data["attachments"])
+		}
+		entry, ok := atts[0].(map[string]any)
+		if !ok {
+			t.Fatalf("attachment entry %v, want an object", atts[0])
+		}
+		if entry["path"] != "2" || entry["content_type"] != "text/plain" || entry["filename"] != "note.txt" {
+			t.Fatalf("attachment entry %+v", entry)
+		}
+		decoded, err := base64.StdEncoding.DecodeString(fmt.Sprint(entry["data_base64"]))
+		if err != nil || string(decoded) != "hello attachment" || entry["size_bytes"] != float64(len("hello attachment")) {
+			t.Fatalf("attachment data %q err=%v size=%v", decoded, err, entry["size_bytes"])
+		}
+	})
+
+	t.Run("no include keeps the legacy payload", func(t *testing.T) {
+		body, _, _, _, _ := deliverInbound(t, nil, raw)
+		data := payloadData(t, body)
+		for _, key := range []string{"raw", "parsed", "attachments"} {
+			if _, ok := data[key]; ok {
+				t.Fatalf("legacy payload gained data.%s: %v", key, data[key])
+			}
+		}
+		if _, ok := data["fields"]; !ok {
+			t.Fatalf("legacy payload lost data.fields: %v", data)
+		}
+	})
+
+	t.Run("oversized attachment is listed truncated without data", func(t *testing.T) {
+		big := inboundMIME(base64.StdEncoding.EncodeToString([]byte(strings.Repeat("a", (2<<20)+1))))
+		body, _, _, _, _ := deliverInbound(t, []string{"attachments"}, big)
+		data := payloadData(t, body)
+		atts, ok := data["attachments"].([]any)
+		if !ok || len(atts) != 1 {
+			t.Fatalf("data.attachments = %v, want one entry", data["attachments"])
+		}
+		entry := atts[0].(map[string]any)
+		if entry["truncated"] != true {
+			t.Fatalf("oversized attachment not marked truncated: %+v", entry)
+		}
+		if _, ok := entry["data_base64"]; ok {
+			t.Fatalf("oversized attachment carried inline data")
+		}
+		if entry["filename"] != "note.txt" {
+			t.Fatalf("attachment entry %+v", entry)
+		}
+	})
 }
 
 func TestHmacKeyRejectsMalformedSecret(t *testing.T) {

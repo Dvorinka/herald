@@ -32,7 +32,7 @@ func TestGetWebhookDelivery(t *testing.T) {
 	}
 	r := New(d)
 
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, []byte("sealed"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}

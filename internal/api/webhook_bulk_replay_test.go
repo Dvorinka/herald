@@ -30,7 +30,7 @@ func TestBulkWebhookReplay(t *testing.T) {
 	}
 	r := New(d)
 
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, []byte("sealed"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestBulkWebhookReplayCap(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := New(d)
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, []byte("sealed"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, acme.ID, "https://example.com/hook", "Acme hook", []string{"email.*"}, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}

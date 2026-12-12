@@ -21,15 +21,17 @@ import (
 const webhookDescriptionMaxChars = 1024
 
 type createWebhookEndpointRequest struct {
-	URL         string   `json:"url"`
-	Events      []string `json:"events"`
-	Description string   `json:"description"`
+	URL            string   `json:"url"`
+	Events         []string `json:"events"`
+	Description    string   `json:"description"`
+	InboundInclude []string `json:"inbound_include"`
 }
 
 type updateWebhookEndpointRequest struct {
-	URL         *string   `json:"url"`
-	Events      *[]string `json:"events"`
-	Description *string   `json:"description"`
+	URL            *string   `json:"url"`
+	Events         *[]string `json:"events"`
+	Description    *string   `json:"description"`
+	InboundInclude *[]string `json:"inbound_include"`
 }
 
 func endpointJSON(ep store.WebhookEndpoint) gin.H {
@@ -41,9 +43,40 @@ func endpointJSON(ep store.WebhookEndpoint) gin.H {
 	if ep.PreviousSecretExpiresAt != nil && time.Now().Before(*ep.PreviousSecretExpiresAt) {
 		rotationExpires = ep.PreviousSecretExpiresAt
 	}
-	return gin.H{"id": ep.ID, "url": ep.URL, "description": ep.Description, "events": ep.Events,
+	include := ep.InboundInclude
+	if include == nil {
+		include = []string{}
+	}
+	return gin.H{"id": ep.ID, "url": ep.URL, "description": ep.Description, "events": ep.Events, "inbound_include": include,
 		"status": ep.Status, "failing_since": ep.FailingSince, "old_secret_expires_at": rotationExpires,
 		"disable_at": disableAt, "waiting": ep.Waiting, "created_at": ep.CreatedAt}
+}
+
+func validInboundInclude(v string) bool {
+	return v == "raw" || v == "parsed" || v == "attachments"
+}
+
+// normalizeInboundInclude validates nothing; it dedupes preserving order and
+// always returns a non-nil slice (an empty one clears the selection).
+func normalizeInboundInclude(in []string) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	for _, v := range in {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+func invalidInboundInclude(in []string) string {
+	for _, v := range in {
+		if !validInboundInclude(v) {
+			return v
+		}
+	}
+	return ""
 }
 
 func deliveryJSON(d store.WebhookDelivery) gin.H {
@@ -134,6 +167,10 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "description must be at most 1024 characters.")
 		return
 	}
+	if bad := invalidInboundInclude(req.InboundInclude); bad != "" {
+		fail(c, http.StatusBadRequest, "invalid_request", bad+" is not a valid inbound_include value (raw, parsed, attachments).")
+		return
+	}
 	if err := h.webhookGuard.ValidateURL(c.Request.Context(), req.URL); err != nil {
 		fail(c, http.StatusBadRequest, "invalid_webhook_url", "The webhook URL must resolve only to public IP addresses. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them.")
 		return
@@ -148,7 +185,7 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
 		return
 	}
-	ep, err := h.store.CreateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, req.URL, req.Description, req.Events, sealed)
+	ep, err := h.store.CreateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, req.URL, req.Description, req.Events, normalizeInboundInclude(req.InboundInclude), sealed)
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the webhook endpoint. Try again shortly.")
 		return
@@ -190,9 +227,18 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid webhook endpoint JSON.")
 		return
 	}
-	if req.URL == nil && req.Events == nil && req.Description == nil {
-		fail(c, http.StatusBadRequest, "invalid_request", "At least one of url, events or description is required.")
+	if req.URL == nil && req.Events == nil && req.Description == nil && req.InboundInclude == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "At least one of url, events, description or inbound_include is required.")
 		return
+	}
+	var inboundInclude *[]string
+	if req.InboundInclude != nil {
+		if bad := invalidInboundInclude(*req.InboundInclude); bad != "" {
+			fail(c, http.StatusBadRequest, "invalid_request", bad+" is not a valid inbound_include value (raw, parsed, attachments).")
+			return
+		}
+		normalized := normalizeInboundInclude(*req.InboundInclude)
+		inboundInclude = &normalized
 	}
 	if req.Description != nil && !validWebhookDescription(*req.Description) {
 		fail(c, http.StatusBadRequest, "invalid_request", "description must be at most 1024 characters.")
@@ -220,7 +266,7 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 		}
 		events = *req.Events
 	}
-	ep, err := h.store.UpdateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.URL, req.Description, events)
+	ep, err := h.store.UpdateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.URL, req.Description, events, inboundInclude)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
 		return

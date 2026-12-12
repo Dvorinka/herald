@@ -31,6 +31,7 @@ type WebhookEndpoint struct {
 	URL                     string
 	Description             string
 	Events                  []string
+	InboundInclude          []string
 	SecretEncrypted         []byte
 	PreviousSecrets         []RotatedWebhookSecret
 	PreviousSecretExpiresAt *time.Time
@@ -66,19 +67,25 @@ type WebhookDelivery struct {
 
 func scanEndpoint(row pgx.Row) (WebhookEndpoint, error) {
 	var ep WebhookEndpoint
-	err := row.Scan(&ep.ID, &ep.ProjectID, &ep.URL, &ep.Description, &ep.Events, &ep.SecretEncrypted,
+	err := row.Scan(&ep.ID, &ep.ProjectID, &ep.URL, &ep.Description, &ep.Events, &ep.InboundInclude, &ep.SecretEncrypted,
 		&ep.PreviousSecretExpiresAt, &ep.Status, &ep.FailingSince, &ep.CreatedAt)
+	if err == nil && ep.InboundInclude == nil {
+		ep.InboundInclude = []string{}
+	}
 	return ep, err
 }
 
-const endpointColumns = `id, project_id, url, description, events, secret_encrypted, previous_secret_expires_at, status, failing_since, created_at`
+const endpointColumns = `id, project_id, url, description, events, inbound_include, secret_encrypted, previous_secret_expires_at, status, failing_since, created_at`
 
-func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, description string, events []string, secretEncrypted []byte) (WebhookEndpoint, error) {
-	ep := WebhookEndpoint{ID: id.New("we"), ProjectID: projectID, URL: url, Description: description, Events: events, SecretEncrypted: secretEncrypted, Status: "enabled"}
+func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, description string, events, inboundInclude []string, secretEncrypted []byte) (WebhookEndpoint, error) {
+	if inboundInclude == nil {
+		inboundInclude = []string{}
+	}
+	ep := WebhookEndpoint{ID: id.New("we"), ProjectID: projectID, URL: url, Description: description, Events: events, InboundInclude: inboundInclude, SecretEncrypted: secretEncrypted, Status: "enabled"}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO webhook_endpoints (id, project_id, url, description, events, secret_encrypted)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at`, ep.ID, projectID, url, description, events, secretEncrypted,
+		INSERT INTO webhook_endpoints (id, project_id, url, description, events, inbound_include, secret_encrypted)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at`, ep.ID, projectID, url, description, events, inboundInclude, secretEncrypted,
 	).Scan(&ep.CreatedAt)
 	if err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("create webhook endpoint: %w", err)
@@ -87,18 +94,24 @@ func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, descr
 }
 
 // UpdateWebhookEndpoint changes only mutable endpoint fields. Nil arguments
-// leave their column unchanged.
-func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID string, url, description *string, events []string) (WebhookEndpoint, error) {
+// leave their column unchanged; a non-nil inboundInclude pointing at an
+// empty slice clears the selection.
+func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID string, url, description *string, events []string, inboundInclude *[]string) (WebhookEndpoint, error) {
 	if events != nil && len(events) == 0 {
 		return WebhookEndpoint{}, errors.New("webhook endpoint events must not be empty")
+	}
+	var includeArg []string
+	if inboundInclude != nil {
+		includeArg = *inboundInclude
 	}
 	ep, err := scanEndpoint(s.db.QueryRow(ctx, `
 		UPDATE webhook_endpoints
 		SET url = COALESCE($3::text, url),
 		    description = COALESCE($4::text, description),
-		    events = COALESCE($5::text[], events)
+		    events = COALESCE($5::text[], events),
+		    inbound_include = COALESCE($6::text[], inbound_include)
 		WHERE project_id = $1 AND id = $2
-		RETURNING `+endpointColumns, projectID, endpointID, url, description, events))
+		RETURNING `+endpointColumns, projectID, endpointID, url, description, events, includeArg))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return WebhookEndpoint{}, ErrNotFound
 	}
@@ -249,6 +262,20 @@ func (s *Store) DeliveryForEvent(ctx context.Context, projectID, endpointID, eve
 		return WebhookDelivery{}, fmt.Errorf("read webhook delivery: %w", err)
 	}
 	return d, nil
+}
+
+// SetWebhookDeliveryRequestBody replaces a queued delivery's stored body.
+// The dispatcher uses it to persist inbound enrichment at claim time, so the
+// delivery log shows the bytes actually posted and retries resend them.
+func (s *Store) SetWebhookDeliveryRequestBody(ctx context.Context, deliveryID, body string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE webhook_deliveries SET request_body = $2, updated_at = now() WHERE id = $1`, deliveryID, body)
+	if err != nil {
+		return fmt.Errorf("set webhook delivery body: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) GetWebhookDelivery(ctx context.Context, projectID, deliveryID string) (WebhookDelivery, error) {
