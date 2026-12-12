@@ -524,8 +524,11 @@ function endpointOut(ep: S["WebhookEndpoint"]) {
   if (ep.old_secret_expires_at != null && Date.parse(ep.old_secret_expires_at) <= Date.now()) {
     ep.old_secret_expires_at = null;
   }
+  ep.inbound_include ??= [];
   return ep;
 }
+
+const inboundIncludeValues = ["raw", "parsed", "attachments"];
 
 function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointRequest"] {
   if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
@@ -556,7 +559,16 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
     if ([...description].length > 1024) throw new HttpError(400, "invalid_request", "description must be at most 1024 characters.");
     out.description = description;
   }
-  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events or description is required.");
+  const inboundInclude = field(v, "inbound_include");
+  if (inboundInclude !== undefined) {
+    present = true;
+    if (!Array.isArray(inboundInclude) || inboundInclude.some((x) => typeof x !== "string")) throw new HttpError(400, "invalid_json", "The request body is not valid webhook endpoint JSON.");
+    const bad = inboundInclude.find((x) => !inboundIncludeValues.includes(String(x)));
+    if (bad) throw new HttpError(400, "invalid_request", `${String(bad)} is not a valid inbound_include value (raw, parsed, attachments).`);
+    // SAFETY: every element was just checked to be a string in inboundIncludeValues.
+    out.inbound_include = [...new Set(inboundInclude.map(String))] as S["InboundInclude"][];
+  }
+  if (!present && partial) throw new HttpError(400, "invalid_request", "At least one of url, events, description or inbound_include is required.");
   if (!partial && (out.url === undefined || out.events === undefined)) throw new HttpError(400, "invalid_request", "url must be http or https and events must not be empty.");
   return out;
 }
@@ -2294,6 +2306,7 @@ const routes: Route[] = [
       url: body.url ?? "",
       description: body.description ?? "",
       events: body.events ?? [],
+      inbound_include: body.inbound_include ?? [],
       status: "enabled",
       failing_since: null,
       old_secret_expires_at: null,

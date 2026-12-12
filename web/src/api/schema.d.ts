@@ -1660,7 +1660,7 @@ export interface paths {
         head?: never;
         /**
          * Update mutable webhook endpoint fields
-         * @description Partial update of `url`, `events` and `description`. At least one field is required. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
+         * @description Partial update of `url`, `events`, `description` and `inbound_include`. At least one field is required; an empty `inbound_include` array clears the selection. A changed URL passes the same SSRF validation as endpoint creation and is used when queued deliveries are claimed. Event-filter changes affect future fanout only; they do not rewrite queued deliveries.
          */
         patch: operations["updateWebhookEndpoint"];
         trace?: never;
@@ -3157,6 +3157,11 @@ export interface components {
             code: string;
             message: string;
         };
+        /**
+         * @description One extra inbound payload section requested on `inbound.*` deliveries: `raw` is the stored raw MIME as a string, `parsed` is `{subject, from, to, cc, text, html}`, and `attachments` lists filename parts with base64 data. Sections are added under `data` (`data.raw`, `data.parsed`, `data.attachments`) and omitted when unavailable.
+         * @enum {string}
+         */
+        InboundInclude: "raw" | "parsed" | "attachments";
         CreateWebhookEndpointRequest: {
             /**
              * Format: uri
@@ -3166,6 +3171,11 @@ export interface components {
             events: string[];
             /** @default  */
             description: string;
+            /**
+             * @description Extra inbound sections to add to `inbound.*` deliveries. Empty (the default) delivers the legacy payload unchanged. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise.
+             * @default []
+             */
+            inbound_include: components["schemas"]["InboundInclude"][];
         };
         UpdateWebhookEndpointRequest: {
             /**
@@ -3175,6 +3185,8 @@ export interface components {
             url?: string;
             events?: string[];
             description?: string;
+            /** @description Replacement extra inbound sections; an empty array clears the selection back to the legacy payload. Omitted keeps the stored selection. Meaningful only for endpoints subscribed to `inbound.*` events; stored permissively otherwise. */
+            inbound_include?: components["schemas"]["InboundInclude"][];
         };
         WebhookEndpointSecretResponse: components["schemas"]["WebhookEndpoint"] & {
             /** @description Write it down now; herald never returns it again */
@@ -3639,6 +3651,8 @@ export interface components {
             url: string;
             description: string;
             events: string[];
+            /** @description Extra inbound sections added to `inbound.*` deliveries under `data`; empty delivers the legacy payload unchanged. */
+            inbound_include?: components["schemas"]["InboundInclude"][];
             /** @enum {string} */
             status: "enabled" | "failing" | "disabled";
             /** Format: date-time */

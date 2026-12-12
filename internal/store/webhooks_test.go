@@ -22,7 +22,7 @@ func webhookProject(t *testing.T, s *store.Store) string {
 
 func createEndpoint(t *testing.T, s *store.Store, projectID string, events []string) store.WebhookEndpoint {
 	t.Helper()
-	ep, err := s.CreateWebhookEndpoint(context.Background(), projectID, "https://example.com/hook", "test", events, []byte("sealed"))
+	ep, err := s.CreateWebhookEndpoint(context.Background(), projectID, "https://example.com/hook", "test", events, nil, []byte("sealed"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestUpdateWebhookEndpointLeavesOmittedFields(t *testing.T) {
 	ep := createEndpoint(t, s, projectID, []string{"email.*"})
 
 	description := "billing hooks"
-	got, err := s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, nil, &description, nil)
+	got, err := s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, nil, &description, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,13 +59,13 @@ func TestUpdateWebhookEndpointLeavesOmittedFields(t *testing.T) {
 		t.Fatalf("partial update: %+v", got)
 	}
 
-	if _, err := s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, nil, nil, []string{}); err == nil {
+	if _, err := s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, nil, nil, []string{}, nil); err == nil {
 		t.Fatal("empty non-nil event filter accepted by the store")
 	}
 
 	url := "https://hooks.example.net/updated"
 	events := []string{"inbound.*", "webhook.endpoint_disabled"}
-	got, err = s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &url, nil, events)
+	got, err = s.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &url, nil, events, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

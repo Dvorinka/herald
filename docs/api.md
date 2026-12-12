@@ -988,13 +988,13 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
 
 ## Webhooks (outbound)
 
-- `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
+- `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description", "inbound_include": ["raw"] }`
   → returns `secret` once, for verifying `webhook-signature`
 - `GET /v1/webhook-endpoints`, `GET /v1/webhook-endpoints/:id`,
   `DELETE /v1/webhook-endpoints/:id`
-- `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events` and
-  `description` (maximum 1024 characters); a changed URL passes the same SSRF
-  validation as creation
+- `PATCH /v1/webhook-endpoints/:id` — partial update of `url`, `events`,
+  `description` (maximum 1024 characters) and `inbound_include`; a changed URL
+  passes the same SSRF validation as creation
 - `POST /v1/webhook-endpoints/:id/rotate-secret` — returns the replacement
   `secret` once and keeps every replaced secret as an additional signature for
   24 h
@@ -1013,11 +1013,32 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
 Endpoint updates do not rewrite history. Event-filter changes affect only
 events fanned out after the update. A queued delivery keeps the event body fixed
 when it was created, but uses the endpoint URL and signing state visible when
-the delivery is claimed.
+the delivery is claimed. `inbound_include` follows the claim-time rule: it is
+applied from the endpoint's current selection when an `inbound.*` delivery is
+claimed, and the enriched body is then saved back onto the delivery, so the
+delivery log's `request_body` shows the bytes actually posted and retries
+resend them unchanged.
 
 Payload: `{ "type", "occurred_at", "data": { "event_id", "subject_type",
 "subject_id", "actor_api_key_id", "actor_api_key_name", "actor_user_id",
 "actor_user_name", "fields" } }`. `fields` is the event's stored data object.
+
+An endpoint may request extra inbound sections with `inbound_include`
+(`raw`, `parsed`, `attachments`; empty — the default — delivers the legacy
+payload unchanged; meaningful only for `inbound.*` subscriptions, stored
+permissively otherwise, and unknown values are `400 invalid_request`).
+Requested sections are added under `data` on `inbound.*` deliveries:
+`data.raw` is the stored raw MIME as a string, `data.parsed` is
+`{subject, from, to, cc, text, html}` (headers from the ingest-time parse,
+bodies re-derived from the raw bytes, each body capped as on the inbound
+detail read), and `data.attachments` lists filename parts as
+`{path, content_type, filename, size_bytes, data_base64}` with the
+transfer-decoded bytes base64-encoded. A decoded attachment over 2 MiB is
+listed with `truncated: true` and no `data_base64`. Sections are omitted —
+never delivery-failing — when their source is unavailable: a raw body swept
+by retention omits `data.raw` and `data.attachments` and leaves parsed
+text/html empty, and any other read error logs and delivers the standard
+payload without the affected keys.
 The actor fields name who performed the action the event records - the API
 key or dashboard user behind the request that wrote it - with the name
 resolved when the delivery was queued; all four are null for system events

@@ -330,12 +330,12 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
     const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : "The request failed.");
     if (initial) {
       update.mutate(
-        { id: initial.id, body: { url: url.trim(), description: description.trim(), events } },
+        { id: initial.id, body: { url: url.trim(), description: description.trim(), events, inbound_include: initial.inbound_include ?? [] } },
         { onSuccess: () => { toast.success("Endpoint updated"); onDone(); }, onError: fail },
       );
     } else {
       create.mutate(
-        { url: url.trim(), description: description.trim(), events },
+        { url: url.trim(), description: description.trim(), events, inbound_include: [] },
         { onSuccess: (r) => { toast.success("Endpoint created"); onDone(r.secret); }, onError: fail },
       );
     }

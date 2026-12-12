@@ -80,7 +80,7 @@ func TestInstanceHealthReportsWorkersVersionAndDueQueue(t *testing.T) {
 	seedEmail("em_sent", p.ID, "sent", at(-time.Second), nil, at(-4*time.Hour))
 	seedEmail("em_other", other.ID, "queued", at(-time.Second), nil, at(-5*time.Hour))
 
-	ep, err := d.Store.CreateWebhookEndpoint(ctx, p.ID, "https://example.com/hook", "", []string{"email.sent"}, []byte("secret"))
+	ep, err := d.Store.CreateWebhookEndpoint(ctx, p.ID, "https://example.com/hook", "", []string{"email.sent"}, nil, []byte("secret"))
 	if err != nil {
 		t.Fatal(err)
 	}
