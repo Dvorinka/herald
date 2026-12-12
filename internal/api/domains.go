@@ -127,13 +127,28 @@ func lookupTXTs(ctx context.Context, host string) ([]string, error) {
 	return values, nil
 }
 
-func checkRecords(ctx context.Context, d store.Domain, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) ([]gin.H, int) {
+// checkRecords runs the live TXT check per record. A not-found answer is
+// "missing"; any other lookup failure (resolver down, timeout, SERVFAIL) is
+// "error" — an instance problem (ui.md 3.1), never evidence a record is
+// absent. The third result reports whether a required record could not be
+// looked up at all, so verify never marks status from a failed lookup.
+func checkRecords(ctx context.Context, d store.Domain, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) ([]gin.H, int, bool) {
 	records := dnsRecords(d, instanceProvider)
 	foundCount := 0
+	lookupFailed := false
 	for i, r := range records {
 		values, err := lookupTXT(ctx, r["host"].(string))
 		state := "missing"
 		var found any
+		if err != nil {
+			var dnsErr *net.DNSError
+			if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+				state = "error"
+				if required, _ := r["required"].(bool); required {
+					lookupFailed = true
+				}
+			}
+		}
 		if err == nil {
 			for _, value := range values {
 				if value == r["value"].(string) {
@@ -153,7 +168,7 @@ func checkRecords(ctx context.Context, d store.Domain, instanceProvider string, 
 		r["found"] = found
 		records[i] = r
 	}
-	return records, foundCount
+	return records, foundCount, lookupFailed
 }
 
 func generateDKIM(key secret.Key) ([]byte, string, error) {
@@ -429,24 +444,34 @@ func (h *handlers) listDomains(c *gin.Context) {
 // domainWithRecords reads the domain and runs the live DNS check without
 // recording it — the read path behind GET /v1/domains/:id/records and
 // GET /resend/domains/:id.
-func (h *handlers) domainWithRecords(ctx context.Context, projectID, domainID string) (store.Domain, []gin.H, int, *requestError) {
+func (h *handlers) domainWithRecords(ctx context.Context, projectID, domainID string) (store.Domain, []gin.H, int, bool, *requestError) {
 	d, err := h.store.GetDomain(ctx, projectID, domainID)
 	if errors.Is(err, store.ErrNotFound) {
-		return store.Domain{}, nil, 0, &requestError{status: http.StatusNotFound, code: "not_found", msg: "There is no domain with that id in this project."}
+		return store.Domain{}, nil, 0, false, &requestError{status: http.StatusNotFound, code: "not_found", msg: "There is no domain with that id in this project."}
 	}
 	if err != nil {
-		return store.Domain{}, nil, 0, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the domain. Try again shortly."}
+		return store.Domain{}, nil, 0, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the domain. Try again shortly."}
 	}
-	records, found := checkRecords(ctx, d, h.outboundProvider, h.lookupTXT)
-	return d, records, found, nil
+	records, found, lookupFailed := checkRecords(ctx, d, h.outboundProvider, h.lookupTXT)
+	if lookupFailed {
+		// The live count is meaningless mid-outage; the stored status
+		// stands, so report the found count it implies.
+		found = h.domainFoundCount(d)
+	}
+	return d, records, found, lookupFailed, nil
 }
 
 // checkAndMarkDomain is the verify path: live DNS check, then the status is
-// persisted with its domain.* event.
+// persisted with its domain.* event. A failed lookup on a required record
+// persists nothing: a resolver outage must neither verify a domain nor
+// downgrade a verified one to failing.
 func (h *handlers) checkAndMarkDomain(ctx context.Context, projectID, domainID string) (store.Domain, []gin.H, int, *requestError) {
-	d, records, found, rerr := h.domainWithRecords(ctx, projectID, domainID)
+	d, records, found, lookupFailed, rerr := h.domainWithRecords(ctx, projectID, domainID)
 	if rerr != nil {
 		return store.Domain{}, nil, 0, rerr
+	}
+	if lookupFailed {
+		return d, records, found, nil
 	}
 	status := "failing"
 	if found == requiredRecordCount(records) {
@@ -462,7 +487,7 @@ func (h *handlers) checkAndMarkDomain(ctx context.Context, projectID, domainID s
 }
 
 func (h *handlers) domainRecords(c *gin.Context) {
-	d, records, found, rerr := h.domainWithRecords(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	d, records, found, _, rerr := h.domainWithRecords(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if rerr != nil {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return

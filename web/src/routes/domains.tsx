@@ -31,6 +31,13 @@ export interface VerifyCopy {
 
 /** The headline and explanation for where verification stands, in plain words. */
 export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
+  const failed = records.filter((r) => r.required && r.state === "error");
+  if (failed.length > 0) {
+    return {
+      title: "Herald can't check DNS right now",
+      text: `The lookup itself failed on this instance, so herald can't tell whether ${failed.length === 1 ? "the record is" : "the records are"} published yet. Nothing was marked missing or failing; check again shortly.`,
+    };
+  }
   const left = outstanding(records);
   const n = records.filter((r) => r.required).length;
   const goal = d.sending ? `herald starts sending from ${d.name}` : `Mail to ${d.name} reaches herald`;
