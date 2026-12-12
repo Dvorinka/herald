@@ -726,7 +726,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Stats
 
-### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag`
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider`
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -755,7 +755,11 @@ and `received`. `group_by=domain` keys email counts by sender domain and
 `received` by inbound envelope sender domain, like the `domain` filter.
 `group_by=tag` keys by exact tag pair `key=value`; an email with several
 tags counts in each of its groups — also when a `tag` filter narrows the
-subjects first — and `received` is zero in tag groups. An email whose sender
+subjects first — and `received` is zero in tag groups.
+`group_by=provider` keys by the provider kind the send was handed to
+(`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a
+provider (suppressed, test-mode, or still queued) counts in no group, and
+`received` is zero in provider groups. An email whose sender
 has no domain, or an inbound message with an empty envelope sender, counts
 in the totals but in no group. Any other `group_by` value is
 `400 invalid_filter`.
@@ -1192,9 +1196,11 @@ Differences an integrator should know:
   present values must agree or the create is `422 unsupported_option`, and
   domain reads report that switch in both fields.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: domain options (`tls: enforced`,
-  `custom_return_path`, `tracking_subdomain`) and
-  `domain_id` on key creation.
+  than silently ignored: a `template` given by alias only,
+  domain tracking options (`open_tracking`, `click_tracking`,
+  `tls: enforced`, `custom_return_path`, `tracking_subdomain`), and
+  `domain_id` on key creation, and `before` on
+  the paginated email list.
 - `attachments` map onto herald's send attachments: Resend's `content`
   (base64) is herald's `content`, and Resend's `path` (an http/https URL)
   is herald's fetched `url` — fetched once at acceptance, SSRF-guarded and
@@ -1320,6 +1326,17 @@ Sending with a template — `POST /v1/emails` gains three optional fields:
 
 The email stores the rendered subject/body plus `template_id`, the resolved
 `template_version` and the `variables`, visible on `GET /v1/emails/:id`.
+
+Sending to topic subscribers — `POST /v1/emails` gains an optional
+`topic_id` (a subscription topic in this project): recipients whose contact
+holds an explicit `unsubscribed` row for the topic are dropped at
+acceptance, like suppressions; non-contacts and contacts with no row or a
+`subscribed` row still receive. Dropping is acceptance-time only. If every
+recipient is dropped the email lands in the terminal `suppressed` status.
+An unknown topic is a `400 invalid_request`. `topic_id` is not supported in
+batch sends (per-item `400 invalid_request`); the Resend layer's `topic_id`
+maps onto the same field. The email stores `topic_id`, visible on
+`GET /v1/emails/:id`.
 Unknown template or version is a `404`; a variable value that puts a newline
 in the rendered subject is a `400 invalid_subject`. Idempotency hashes the
 client fields (`template_id`, `template_version`, `variables`) before
@@ -1380,4 +1397,4 @@ shown once), rename, open, and delete with the protections below.
 
 `GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
 
-`GET`/`PATCH /v1/settings/alert-thresholds` (`admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them.
+`GET`/`PATCH /v1/settings/alert-thresholds` (`admin` scope) read and change a project's dashboard alert levels as fractions (0.02 = 2%): `bounce_rate` (default 0.02) and `complaint_rate` (default 0.001), each greater than 0 and at most 1, at least one field per PATCH. `GET /v1/stats` reports the configured levels as `thresholds` and the overview gauges compare against them. The same object carries the v0.5 alert delivery targets — `alert_emails` (at most 20 plain addresses; stored lowercased, deduplicated; `[]` clears) and `alert_webhook_url` (an http(s) URL that must resolve only to public addresses, like a webhook endpoint URL; `""` clears). A background evaluator (every 5 minutes, in `serve` and `worker`) compares the trailing-24h `bounced / sent` and `complained / sent` rates — the same definitions as the overview gauges — against the levels; on a breach it mails every `alert_emails` address (from `alerts@` on the project's first sending domain, or the instance bounce domain) and POSTs a JSON notice (`kind`, `project_id`, `rate`, `threshold`, `fired_at`, plus a Slack-compatible `text`) to `alert_webhook_url`. One notice fires per breach episode (`alert_states` dedup): it does not repeat while the rate stays over its level, delivery failures are logged and not retried, and clearing sends no recovery notice.

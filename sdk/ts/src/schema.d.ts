@@ -1864,7 +1864,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template` and `topic_id` — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — a `template` with only an alias — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `topic_id` names a herald subscription topic: recipients explicitly unsubscribed from it are dropped at acceptance (unknown topic is `400 invalid_request`). `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -2266,7 +2266,7 @@ export interface paths {
         };
         /**
          * This project's stats alert thresholds
-         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001. `alert_emails` and `alert_webhook_url` (v0.5) are the delivery targets for threshold alerts: herald's alert evaluator compares each rate against its level over the trailing 24h (the same `bounced / sent` and `complained / sent` definitions as the overview gauges) and, on a breach, mails every `alert_emails` address and POSTs a JSON notice to `alert_webhook_url` when one is set. One alert fires per breach episode — it does not repeat while the rate stays over its level, and clearing sends no recovery notice.
          */
         get: operations["getAlertThresholds"];
         put?: never;
@@ -2276,7 +2276,7 @@ export interface paths {
         head?: never;
         /**
          * Change this project's stats alert thresholds
-         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         * @description Requires the `admin` scope. At least one field is required; each rate is a fraction greater than 0 and at most 1. `alert_emails` replaces the alert mail recipients (at most 20 plain addresses, stored lowercased and deduplicated) and `alert_webhook_url` replaces the alert webhook URL — an empty string clears it, and a non-empty value must be an http or https URL that resolves only to public addresses, like a webhook endpoint URL. Omitted fields keep their values.
          */
         patch: operations["updateAlertThresholds"];
         trace?: never;
@@ -2295,16 +2295,24 @@ export interface components {
             inbound_days?: number;
             outbound_days?: number;
         };
-        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%). */
+        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%), plus the v0.5 alert delivery targets. */
         AlertThresholds: {
             /** @description Bounce-rate alert level; default 0.02 */
             bounce_rate: number;
             /** @description Complaint-rate alert level; default 0.001 */
             complaint_rate: number;
+            /** @description Addresses mailed when a threshold breach fires (v0.5); empty means no mail delivery */
+            alert_emails: string[];
+            /** @description http(s) URL POSTed a JSON alert notice on a breach (v0.5), Slack-compatible; empty means no webhook delivery */
+            alert_webhook_url: string;
         };
         AlertThresholdsUpdate: {
             bounce_rate?: number;
             complaint_rate?: number;
+            /** @description Replacement alert recipients (v0.5); an empty array clears */
+            alert_emails?: string[];
+            /** @description Replacement alert webhook URL (v0.5); an empty string clears */
+            alert_webhook_url?: string;
         };
         Error: {
             error: {
@@ -2520,10 +2528,10 @@ export interface components {
             suppressed: number;
         };
         StatsGroup: {
-            /** @description Group key — a sender domain for `group_by=domain`, or an exact tag pair `key=value` for `group_by=tag`. */
+            /** @description Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`. */
             key: string;
             totals: components["schemas"]["StatsCounts"];
-            /** @description Inbound messages in the range for this group; zero in tag groups */
+            /** @description Inbound messages in the range for this group; zero in tag and provider groups */
             received: number;
         };
         Stats: {
@@ -2611,6 +2619,8 @@ export interface components {
             text?: string | null;
             /** @description Template this email was rendered from */
             template_id?: string | null;
+            /** @description Subscription topic this send belonged to */
+            topic_id?: string | null;
             /** @description Resolved template version used for this email */
             template_version?: number | null;
             variables?: components["schemas"]["TemplateVariables"];
@@ -2686,6 +2696,8 @@ export interface components {
             scheduled_at?: string | null;
             /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
             attachments?: components["schemas"]["SendAttachment"][];
+            /** @description A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Not supported in batch sends (`400 invalid_request` per item); single sends only. */
+            topic_id?: string;
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
             /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
@@ -3779,7 +3791,7 @@ export interface components {
             attachments?: components["schemas"]["ResendAttachment"][];
             /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
             tags?: components["schemas"]["ResendTag"][];
-            /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
+            /** @description A herald subscription topic in this project (`top_...`). Recipients whose contact explicitly unsubscribed from the topic are dropped at acceptance; an unknown topic is `400 invalid_request`. */
             topic_id?: string;
         };
         ResendAttachment: {
@@ -5097,8 +5109,8 @@ export interface operations {
                 domain?: string;
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
                 tag?: string;
-                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
-                group_by?: "domain" | "tag";
+                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. `provider` groups email counts by the provider kind the send was handed to (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a provider (suppressed, test-mode, or still queued) counts in no group, and `received` is zero in provider groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
+                group_by?: "domain" | "tag" | "provider";
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

@@ -193,7 +193,6 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 		mutate func(map[string]any)
 	}{
 		{"template alias", func(p map[string]any) { p["template"] = map[string]any{"alias": "invoice"} }},
-		{"topic_id", func(p map[string]any) { p["topic_id"] = "topic_1" }},
 	}
 	for _, tc := range cases {
 		payload := map[string]any{}

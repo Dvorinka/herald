@@ -274,6 +274,13 @@ func TestStatsGroupBy(t *testing.T) {
 	record("email.sent", "email", multi)
 	plain := makeEmail("Local Sender", nil)
 	record("email.sent", "email", plain)
+	// Only handoff outcomes set emails.provider; auth (suppressed) and plain
+	// stay null and must land in no provider group.
+	for id, provider := range map[string]string{receipt: "ses", other: "smtp", multi: "smtp"} {
+		if _, err := d.DB.Exec(ctx, `UPDATE emails SET provider = $2 WHERE id = $1`, id, provider); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	makeInbound := func(id, mailFrom string) {
 		t.Helper()
@@ -345,6 +352,17 @@ func TestStatsGroupBy(t *testing.T) {
 		{key: "other.example", sent: 2, bounced: 1},
 	})
 	checkGroups("/v1/stats?range=24h&group_by=domain&domain=absent.example", []wantGroup{})
+	checkGroups("/v1/stats?range=24h&group_by=provider", []wantGroup{
+		{key: "ses", sent: 1, delivered: 1},
+		{key: "smtp", sent: 2, bounced: 1},
+	})
+	checkGroups("/v1/stats?range=24h&group_by=provider&tag=kind=receipt", []wantGroup{
+		{key: "ses", sent: 1, delivered: 1},
+		{key: "smtp", sent: 2, bounced: 1},
+	})
+	checkGroups("/v1/stats?range=24h&group_by=provider&domain=mail.acme.test", []wantGroup{
+		{key: "ses", sent: 1, delivered: 1},
+	})
 
 	_, ungrouped := getStats(t, r, "/v1/stats?range=24h", key)
 	if ungrouped.Groups != nil {

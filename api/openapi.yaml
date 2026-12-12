@@ -845,10 +845,14 @@ paths:
             inbound envelope sender domain, like the `domain` filter. `tag`
             groups by exact tag pair `key=value`; an email with several tags
             counts in each of its groups, and `received` is zero in tag
-            groups. An email whose sender has no domain, or an inbound
+            groups. `provider` groups email counts by the provider kind the
+            send was handed to (`emails.provider`, e.g. `ses` or `smtp`);
+            an email never handed to a provider (suppressed, test-mode, or
+            still queued) counts in no group, and `received` is zero in
+            provider groups. An email whose sender has no domain, or an inbound
             message with an empty envelope sender, counts in the totals but
             in no group. Combines with `domain` and `tag` filters.
-          schema: { type: string, enum: [domain, tag] }
+          schema: { type: string, enum: [domain, tag, provider] }
       responses:
         "200":
           description: OK
@@ -3358,11 +3362,13 @@ paths:
         key; dashboard sessions are not accepted on `/resend/*`. At least one
         of `html` or `text` must be non-empty. `Idempotency-Key` follows
         herald's semantics (canonical payload compare, 24 h). Fields herald
-        cannot honor — `template` and `topic_id` — are rejected with
+        cannot honor — a `template` with only an alias — are rejected with
         `422 unsupported_option` rather than silently dropped.
         `reply_to` takes one address or a list; herald stores the joined
         RFC 5322 header value and returns the bare addresses on reads.
-        `attachments` map onto herald's
+        `topic_id` names a herald subscription topic: recipients
+        explicitly unsubscribed from it are dropped at acceptance (unknown
+        topic is `400 invalid_request`). `attachments` map onto herald's
         send attachments: Resend's `content` is herald's base64 `content`
         and Resend's `path` is herald's fetched `url`, under herald's
         per-email limits.
@@ -4067,7 +4073,14 @@ paths:
         Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
         levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
         `thresholds` and the dashboard overview gauges compare against.
-        Defaults are 0.02 and 0.001.
+        Defaults are 0.02 and 0.001. `alert_emails` and `alert_webhook_url`
+        (v0.5) are the delivery targets for threshold alerts: herald's alert
+        evaluator compares each rate against its level over the trailing 24h
+        (the same `bounced / sent` and `complained / sent` definitions as the
+        overview gauges) and, on a breach, mails every `alert_emails` address
+        and POSTs a JSON notice to `alert_webhook_url` when one is set. One
+        alert fires per breach episode — it does not repeat while the rate
+        stays over its level, and clearing sends no recovery notice.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4082,7 +4095,14 @@ paths:
       tags: [settings]
       operationId: updateAlertThresholds
       summary: Change this project's stats alert thresholds
-      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+      description: >-
+        Requires the `admin` scope. At least one field is required; each rate
+        is a fraction greater than 0 and at most 1. `alert_emails` replaces
+        the alert mail recipients (at most 20 plain addresses, stored
+        lowercased and deduplicated) and `alert_webhook_url` replaces the
+        alert webhook URL — an empty string clears it, and a non-empty value
+        must be an http or https URL that resolves only to public addresses,
+        like a webhook endpoint URL. Omitted fields keep their values.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4199,16 +4219,34 @@ components:
         outbound_days: { type: integer, minimum: 0, maximum: 36500 }
     AlertThresholds:
       type: object
-      required: [bounce_rate, complaint_rate]
-      description: Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%).
+      required: [bounce_rate, complaint_rate, alert_emails, alert_webhook_url]
+      description: Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%), plus the v0.5 alert delivery targets.
       properties:
         bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Bounce-rate alert level; default 0.02 }
         complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Complaint-rate alert level; default 0.001 }
+        alert_emails:
+          type: array
+          maxItems: 20
+          items: { type: string, format: email, maxLength: 320 }
+          description: Addresses mailed when a threshold breach fires (v0.5); empty means no mail delivery
+        alert_webhook_url:
+          type: string
+          maxLength: 2048
+          description: http(s) URL POSTed a JSON alert notice on a breach (v0.5), Slack-compatible; empty means no webhook delivery
     AlertThresholdsUpdate:
       type: object
       properties:
         bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
         complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        alert_emails:
+          type: array
+          maxItems: 20
+          items: { type: string, format: email, maxLength: 320 }
+          description: Replacement alert recipients (v0.5); an empty array clears
+        alert_webhook_url:
+          type: string
+          maxLength: 2048
+          description: Replacement alert webhook URL (v0.5); an empty string clears
     Error:
       type: object
       required: [error]
@@ -4506,9 +4544,9 @@ components:
       properties:
         key:
           type: string
-          description: Group key — a sender domain for `group_by=domain`, or an exact tag pair `key=value` for `group_by=tag`.
+          description: Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`.
         totals: { $ref: "#/components/schemas/StatsCounts" }
-        received: { type: integer, description: Inbound messages in the range for this group; zero in tag groups }
+        received: { type: integer, description: Inbound messages in the range for this group; zero in tag and provider groups }
 
     Stats:
       type: object
@@ -4633,6 +4671,7 @@ components:
             html: { type: [string, "null"] }
             text: { type: [string, "null"] }
             template_id: { type: [string, "null"], description: Template this email was rendered from, if any. Kept even if the template is later deleted." }
+            topic_id: { type: [string, "null"], description: Subscription topic this send belonged to, if it carried one. Kept even if the topic is later deleted." }
             template_version: { type: [integer, "null"], description: Resolved template version used for this email, if any." }
             variables: { $ref: "#/components/schemas/TemplateVariables" }
             attachments:
@@ -4766,6 +4805,7 @@ components:
             Each resolves to at most 5 MiB and all together to at most
             10 MiB.
           items: { $ref: "#/components/schemas/SendAttachment" }
+        topic_id: { type: string, description: "A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Not supported in batch sends (`400 invalid_request` per item); single sends only." }
         template_id: { type: string, description: "A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail." }
         template_version: { type: integer, minimum: 1, description: Template version to render. Omitted means the template's current version; the resolved version is stored on the email." }
         variables: { $ref: "#/components/schemas/TemplateVariables" }
@@ -6348,7 +6388,11 @@ components:
           description: Converted to herald's `key=value` tag map; duplicate names keep the last value.
         topic_id:
           type: string
-          description: Resend topics have no herald equivalent; rejected with `422 unsupported_option`.
+          description: >-
+            A herald subscription topic in this project (`top_...`).
+            Recipients whose contact explicitly unsubscribed from the
+            topic are dropped at acceptance; an unknown topic is
+            `400 invalid_request`.
 
     ResendAttachment:
       type: object

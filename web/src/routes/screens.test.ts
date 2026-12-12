@@ -25,6 +25,7 @@ import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
 import { actionSummary, conditionsFromForm, conditionsSummary, createRouteBody, emptyRouteForm, formFromRoute, swapAssignments, updateRouteBody } from "./routes";
 import { contactTimelineRow } from "./contacts";
+import { rateOf, rateSeries, ratesOf, thresholdState } from "./analytics";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -478,6 +479,38 @@ describe("inboundRoutes", () => {
     const eps = [{ id: "we_1", url: "https://hooks.example/x", description: "Ops hook", events: [], status: "enabled" as const, waiting: 0, created_at: "2026-12-01T10:00:00Z" }];
     expect(actionSummary(route(), eps)).toBe("Webhook → Ops hook");
     expect(actionSummary(route({ action: "drop", action_config: {} }), eps)).toBe("Drop — stored, no event");
+  });
+});
+
+describe("analytics rates", () => {
+  const counts = { sent: 200, delivered: 190, bounced: 6, complained: 1, failed: 2, suppressed: 1 };
+  const thresholds = { bounce_rate: 0.02, complaint_rate: 0.001 };
+
+  it("computes each rate against sent and guards a zero-sent bucket", () => {
+    expect(rateOf(6, 200)).toBeCloseTo(0.03);
+    expect(rateOf(6, 0)).toBe(0);
+    expect(ratesOf(counts)).toEqual({ delivered: 0.95, bounced: 0.03, complained: 0.005, failed: 0.01, suppressed: 0.005 });
+    expect(ratesOf({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 })).toEqual({
+      delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0,
+    });
+  });
+
+  it("shapes buckets into an ordered rate series", () => {
+    const series = rateSeries([
+      { start: "2026-12-11T00:00:00Z", ...counts },
+      { start: "2026-12-12T00:00:00Z", sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 },
+    ]);
+    expect(series.map((s) => s.start)).toEqual(["2026-12-11T00:00:00Z", "2026-12-12T00:00:00Z"]);
+    expect(series[0]?.bounced).toBeCloseTo(0.03);
+    expect(series[1]).toMatchObject({ delivered: 0, bounced: 0, complained: 0 });
+  });
+
+  it("flags a breach only when a rate crosses its threshold", () => {
+    expect(thresholdState(counts, thresholds)).toMatchObject({ bounceBreached: true, complaintBreached: true, breached: true });
+    expect(thresholdState({ ...counts, bounced: 4, complained: 0 }, thresholds)).toMatchObject({
+      bounceRate: 0.02, bounceBreached: false, complaintBreached: false, breached: false,
+    });
+    expect(thresholdState({ ...counts, sent: 0, bounced: 0, complained: 0 }, thresholds).breached).toBe(false);
   });
 });
 
