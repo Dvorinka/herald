@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -139,34 +140,66 @@ func (s *Store) ListTemplates(ctx context.Context, projectID string) ([]Template
 	return out, rows.Err()
 }
 
-// ListTemplateVersions returns every version newest first, with content.
-func (s *Store) ListTemplateVersions(ctx context.Context, projectID, templateID string) ([]TemplateVersion, error) {
+// ListTemplateVersions returns versions newest first, with content,
+// cursor-paginated by version number (the cursor is the last version seen).
+// Versions grow without bound as a template is edited, so the read never
+// returns them all at once.
+func (s *Store) ListTemplateVersions(ctx context.Context, projectID, templateID, cursor string, limit int) ([]TemplateVersion, string, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
 	var exists bool
 	if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM templates WHERE project_id = $1 AND id = $2)`, projectID, templateID).Scan(&exists); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if !exists {
-		return nil, ErrNotFound
+		return nil, "", ErrNotFound
 	}
+	args := []any{projectID, templateID}
+	where := "project_id = $1 AND template_id = $2"
+	if cursor != "" {
+		from, err := strconv.Atoi(cursor)
+		if err != nil || from < 1 {
+			return nil, "", ErrInvalidCursor
+		}
+		var seen bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM template_versions WHERE project_id = $1 AND template_id = $2 AND version = $3)`, projectID, templateID, from).Scan(&seen); err != nil {
+			return nil, "", err
+		}
+		if !seen {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, from)
+		where += fmt.Sprintf(" AND version < $%d", len(args))
+	}
+	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, `
 		SELECT template_id, version, subject, html, text, variables, created_at FROM template_versions
-		WHERE project_id = $1 AND template_id = $2 ORDER BY version DESC`, projectID, templateID)
+		WHERE `+where+` ORDER BY version DESC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
-		return nil, fmt.Errorf("list template versions: %w", err)
+		return nil, "", fmt.Errorf("list template versions: %w", err)
 	}
 	defer rows.Close()
 	var out []TemplateVersion
 	for rows.Next() {
 		var v TemplateVersion
 		if err := rows.Scan(&v.TemplateID, &v.Version, &v.Subject, &v.HTML, &v.Text, &v.Variables, &v.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan template version: %w", err)
+			return nil, "", fmt.Errorf("scan template version: %w", err)
 		}
 		if v.Variables == nil {
 			v.Variables = []string{}
 		}
 		out = append(out, v)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		next = strconv.Itoa(out[limit-1].Version)
+		out = out[:limit]
+	}
+	return out, next, nil
 }
 
 // UpdateTemplate appends a new version. A nil field keeps the current

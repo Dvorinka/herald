@@ -327,7 +327,7 @@ past v0.1 by decision (#39, see exit criteria below).
 - [x] Reference pushers in `examples/`: Cloudflare Email Worker (R2-first) and SES → Lambda, both using recipient-safe JSON pushes
 
 **Protect and notify**
-- [x] Suppressions: manual CRUD plus SMTP hard-bounce auto-suppression, enforced per §4.7 (complaint and soft-bounce automation are v0.2)
+- [x] Suppressions: manual CRUD plus SMTP hard-bounce auto-suppression, enforced per §4.7 (complaint and soft-bounce automation are v0.2); the list is cursor-paginated (newest first) with server-side per-type facet counts (`type_counts`, honouring `q`, ignoring the `type` filter)
 - [x] Event log (`events`) written for every transition
 - [x] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
 - [x] Webhook endpoint auto-disable after 5 days of continuous failure with `webhook.endpoint_disabled`
@@ -367,7 +367,7 @@ below are post-merge verification (docs-only operator run, Resend swap
 test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
-- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain)
+- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain; `GET /v1/me` carries user and per-project `created_at` and per-membership `joined_at`)
 - [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
 - [x] React app embedded in the Go binary, served at `/`
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
@@ -388,7 +388,7 @@ test, 14-day Invico run on the tagged release).
 **Content**
 - [x] `POST /v1/emails/batch` — up to 100 messages, one transaction
 - [x] Attachments: base64 or URL fetch on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row / object store
-- [x] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
+- [x] Templates: stored HTML+text with `{{variables}}`, versioned (version list cursor-paginated newest first), preview + test send,
       `template_id` + `variables` on send
 - [x] Per-message `List-Unsubscribe` header passthrough
 
@@ -398,7 +398,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Per-domain provider selection and provider credentials stored encrypted (AES-GCM, key from env)
 - [x] Scheduled sends (`scheduled_at`, cancel while scheduled)
 - [x] Rate limits per API key and per project (token bucket in Postgres)
-- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too)
+- [x] Retention settings + nightly sweeper per §4.8 (expired inbound objects are deleted from object storage too; orphaned objects swept by `herald storage-gc`)
 
 **Developer experience**
 - [x] OpenAPI 3.1 spec as the source of truth, served at `/openapi.json`
@@ -419,7 +419,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
 
 **Exit criteria**
-- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI
+- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI (walkthrough written and locally executed: `docs/first-send.md`; real-DNS step remains)
 - [ ] An existing Resend integration works against `/resend/*` with only base URL and key changed
 - [ ] Invico runs on the tagged release for 14 days
 

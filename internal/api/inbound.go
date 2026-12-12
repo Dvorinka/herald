@@ -36,7 +36,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 	if m.HeaderDate != nil {
 		date = m.HeaderDate.UTC()
 	}
-	return gin.H{"id": m.ID, "status": m.Status, "from": from, "to": m.To, "cc": m.Cc,
+	return gin.H{"id": m.ID, "status": m.Status, "source": m.Source, "from": from, "to": m.To, "cc": m.Cc,
 		"recipients": m.EnvelopeRecipients, "subject": subject, "date": date,
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
@@ -246,24 +246,11 @@ func (h *handlers) listInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
-	filter.From, filter.To = from, to
-	for _, param := range []string{"after", "before"} {
-		raw, present := c.GetQuery(param)
-		if !present {
-			continue
-		}
-		bound, err := parseCreatedBound(raw)
-		if err != nil {
-			fail(c, http.StatusBadRequest, "invalid_filter", param+" must be an RFC 3339 timestamp or YYYY-MM-DD.")
-			return
-		}
-		if param == "after" {
-			filter.After = &bound
-		} else {
-			filter.Before = &bound
-		}
+	domain, ok := queryDomain(c)
+	if !ok {
+		return
 	}
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, filter)
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), from, to, domain, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return
@@ -395,11 +382,6 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 	h.processDSN(c.Request.Context(), projectID, m.EnvelopeRecipients, raw)
 	c.JSON(http.StatusAccepted, inboundSummary(updated))
 }
-
-// processDSN applies delivery-status reports found in inbound raw through
-// any source. It is best-effort: the raw message is already committed, so a
-// failure is logged and never surfaced to the source — the stored raw stays
-// replayable through POST /v1/inbound/:id/reprocess.
 
 func (h *handlers) processDSN(ctx context.Context, projectID string, recipients []string, raw []byte) {
 	svc := feedback.NewService(h.store, h.log, h.softBounceThreshold, h.secretKey, h.bounceDomain)
