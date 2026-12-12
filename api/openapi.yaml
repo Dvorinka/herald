@@ -558,6 +558,34 @@ paths:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound/reprocess:
+    post:
+      tags: [inbound]
+      operationId: bulkReprocessInbound
+      summary: Reparse and route stored messages again, oldest first
+      description: >-
+        Bulk form of `POST /v1/inbound/{id}/reprocess` (ui.md section 7).
+        With no status, every stored message is eligible; otherwise only
+        messages in that status. At most 100 messages per call, oldest
+        first. Messages whose raw body was swept by retention are skipped
+        and counted in `skipped_raw_expired`; per-message parse failures
+        are counted in `failed` and do not abort the sweep.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
+      responses:
+        "202":
+          description: Accepted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BulkReprocessInboundResponse" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound/{id}:
     get:
       tags: [inbound]
@@ -1933,6 +1961,31 @@ components:
           type: array
           maxItems: 5
           items: { $ref: "#/components/schemas/Domain" }
+
+    BulkReprocessInboundRequest:
+      type: object
+      properties:
+        status: { $ref: "#/components/schemas/InboundStatus" }
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 100
+          description: Maximum messages to reprocess in this call, oldest first.
+
+    BulkReprocessInboundResponse:
+      type: object
+      required: [reprocessed, skipped_raw_expired, failed]
+      properties:
+        reprocessed:
+          type: array
+          items: { $ref: "#/components/schemas/InboundSummary" }
+        skipped_raw_expired:
+          type: integer
+          description: Messages skipped because retention swept their raw body.
+        failed:
+          type: integer
+          description: Messages whose reparse failed; the sweep continued past them.
 
     EmailStatus:
       type: string

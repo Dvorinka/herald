@@ -322,6 +322,91 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 	c.JSON(http.StatusAccepted, inboundSummary(m))
 }
 
+type bulkReprocessRequest struct {
+	Status *string `json:"status,omitempty"`
+	Limit  *int    `json:"limit,omitempty"`
+}
+
+var inboundStatuses = map[string]bool{"received": true, "parsed": true, "duplicate": true, "routed": true, "failed": true}
+
+// reprocessOne reparses one stored message. rawExpired reports a swept raw
+// body; other errors are per-message failures in a bulk sweep.
+func (h *handlers) reprocessOne(ctx context.Context, projectID string, m store.InboundMessage) (store.InboundMessage, bool, error) {
+	raw, err := h.store.GetInboundRaw(ctx, projectID, m.ID)
+	if errors.Is(err, store.ErrRawExpired) {
+		return m, true, nil
+	}
+	if err != nil {
+		return m, false, err
+	}
+	if m.Status == "duplicate" || m.DuplicateOf != nil {
+		err = h.store.CompleteDuplicateParse(ctx, m.ID, inbound.Parse(raw))
+	} else {
+		err = h.store.CompleteInboundParse(ctx, m.ID, inbound.Parse(raw))
+	}
+	if err != nil {
+		return m, false, err
+	}
+	h.processDSN(ctx, raw)
+	out, err := h.store.GetInbound(ctx, projectID, m.ID)
+	if err != nil {
+		return m, false, err
+	}
+	return out, false, nil
+}
+
+func (h *handlers) bulkReprocessInbound(c *gin.Context) {
+	var req bulkReprocessRequest
+	if c.Request.ContentLength > 0 {
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", "Request body must be a JSON object with optional status and limit.")
+			return
+		}
+	}
+	status := ""
+	if req.Status != nil {
+		if !inboundStatuses[*req.Status] {
+			fail(c, http.StatusBadRequest, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.")
+			return
+		}
+		status = *req.Status
+	}
+	limit := 100
+	if req.Limit != nil {
+		if *req.Limit < 1 || *req.Limit > 100 {
+			fail(c, http.StatusBadRequest, "invalid_request", "limit must be between 1 and 100.")
+			return
+		}
+		limit = *req.Limit
+	}
+	projectID := keyOf(c).ProjectID
+	ctx := c.Request.Context()
+	msgs, err := h.store.ListInboundOldest(ctx, projectID, status, limit)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Bulk reprocess failed. Try again shortly.")
+		return
+	}
+	out := []gin.H{}
+	skipped, failed := 0, 0
+	for _, m := range msgs {
+		updated, rawExpired, err := h.reprocessOne(ctx, projectID, m)
+		switch {
+		case rawExpired:
+			skipped++
+		case err != nil:
+			h.log.ErrorContext(ctx, "bulk reprocess inbound", "id", m.ID, "error", err)
+			failed++
+		default:
+			out = append(out, inboundSummary(updated))
+		}
+	}
+	c.JSON(http.StatusAccepted, gin.H{
+		"reprocessed":         out,
+		"skipped_raw_expired": skipped,
+		"failed":              failed,
+	})
+}
+
 // processDSN applies delivery-status reports found in inbound raw through
 // any source. It is best-effort: the raw message is already committed, so a
 // failure is logged and never surfaced to the source — the stored raw stays
@@ -339,5 +424,6 @@ func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
 	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)
 	v1.GET("/inbound/:id/attachments/:part", need(apikey.Read), h.getInboundAttachment)
+	v1.POST("/inbound/reprocess", need(apikey.Admin), h.bulkReprocessInbound)
 	v1.POST("/inbound/:id/reprocess", need(apikey.Admin), h.reprocessInbound)
 }

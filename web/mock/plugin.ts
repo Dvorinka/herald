@@ -453,6 +453,25 @@ const routes: Route[] = [
     if (!p?.filename) throw new HttpError(404, "not_found", "There is no attachment at that part path in this message.");
     return [200, `%PDF-mock-attachment-${p.filename}\n`, p.content_type];
   }],
+  ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req).catch(() => ({}));
+    const rawStatus = isObj(body) ? (body as Record<string, unknown>).status : undefined;
+    const status = typeof rawStatus === "string" ? rawStatus : undefined;
+    const rawLimit = isObj(body) ? (body as Record<string, unknown>).limit : undefined;
+    const limit = typeof rawLimit === "number" ? rawLimit : 100;
+    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
+    const eligible = s.inbound.filter((m) => status === undefined || m.status === status).slice(0, limit);
+    const reprocessed: S["InboundSummary"][] = [];
+    let skipped_raw_expired = 0;
+    for (const m of eligible) {
+      if (m.raw_present === false) { skipped_raw_expired++; continue; }
+      const out = reprocess(s, m);
+      reprocessed.push({ id: out.id, status: out.status, source: out.source, from: out.from, to: out.to, cc: out.cc, recipients: out.recipients, subject: out.subject, date: out.date, size_bytes: out.size_bytes, received_at: out.received_at });
+    }
+    return [202, { reprocessed, skipped_raw_expired, failed: 0 } satisfies S["BulkReprocessInboundResponse"]];
+  }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const m = reprocess(s, find(s.inbound, id, "inbound message"));
