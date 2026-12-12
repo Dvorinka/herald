@@ -61,6 +61,11 @@ type Email struct {
 	// pre-migration rows). APIKeyName is resolved on detail reads only.
 	APIKeyID   *string
 	APIKeyName *string
+	// BodyRetentionDays is the project's outbound retention window at read
+	// time and BodyPresent reports whether html/text are still stored (the
+	// sweeper nulls both). Detail reads only.
+	BodyRetentionDays int
+	BodyPresent       bool
 }
 
 type CreateEmailInput struct {
@@ -565,6 +570,12 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 			return Email{}, fmt.Errorf("read sending api key name: %w", err)
 		}
 	}
+	retention, err := s.GetRetention(ctx, projectID)
+	if err != nil {
+		return Email{}, fmt.Errorf("read retention: %w", err)
+	}
+	e.BodyRetentionDays = retention.OutboundDays
+	e.BodyPresent = e.HTML != nil || e.Text != nil
 	return e, nil
 }
 

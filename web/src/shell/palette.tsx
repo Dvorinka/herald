@@ -160,7 +160,7 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
             {suppressions.length > 0 && (
               <Command.Group heading="Suppressions" className="palette-group-wrap">
                 {suppressions.map((s) => (
-                  <Command.Item key={s.id} value={`suppression ${s.id}`} onSelect={() => go(`/p/${project}/emails?q=${encodeURIComponent(s.address ?? s.domain ?? term)}`)} className="palette-item" data-testid="palette-suppression">
+                  <Command.Item key={s.id} value={`suppression ${s.id}`} onSelect={() => go(`/p/${project}/suppressions?q=${encodeURIComponent(s.address ?? s.domain ?? term)}`)} className="palette-item" data-testid="palette-suppression">
                     <Mark status="suppressed" /> <span className="trunc">{s.address ?? s.domain}</span><span className="s trunc" title={s.reason}>{s.type} · {s.reason}</span>
                   </Command.Item>
                 ))}

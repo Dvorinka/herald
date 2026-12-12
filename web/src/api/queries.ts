@@ -382,6 +382,18 @@ export function useInboundRaw(id: string, enabled: boolean) {
   return useQuery({ ...inboundRawQuery(p, id), enabled });
 }
 
+/** One attachment part of the stored message, transfer-decoded. */
+export function inboundAttachmentQuery(project: string, id: string, part: string) {
+  return {
+    queryKey: [project, "inbound-attachment", id, part],
+    staleTime: Infinity,
+    queryFn: async (): Promise<ArrayBuffer> =>
+      unwrap(
+        api.GET("/v1/inbound/{id}/attachments/{part}", { params: { header: scoped(project), path: { id, part } }, parseAs: "arrayBuffer" }),
+      ),
+  };
+}
+
 export function useReprocessInbound() {
   const p = useProject();
   const qc = useQueryClient();
@@ -476,6 +488,19 @@ export function useCreateDomain() {
     mutationFn: (name: string) =>
       unwrap(api.POST("/v1/domains", { params: { header: scoped(p) }, body: { name } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "domains"] }),
+  });
+}
+
+export function useUpdateDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; body: Schemas["UpdateDomainRequest"] }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id: args.id } }, body: args.body })),
+    onSuccess: (_data, args) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", args.id] });
+    },
   });
 }
 
@@ -575,6 +600,14 @@ export function useRotateInboundSourceToken() {
     mutationFn: (id: string) =>
       unwrap(api.POST("/v1/inbound-sources/{id}/rotate-token", { params: { header: scoped(p), path: { id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: [p, "inbound-sources"] }),
+  });
+}
+
+export function useTestProviderConnection() {
+  const p = useProject();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/providers/{id}/test-connection", { params: { header: scoped(p), path: { id } } })),
   });
 }
 
@@ -710,6 +743,53 @@ export function useDeleteDomain() {
       qc.removeQueries({ queryKey: [p, "domain-records", id] });
       void qc.invalidateQueries({ queryKey: [p, "domains"] });
     },
+  });
+}
+
+export function useSuppressions(filter: { type?: Schemas["SuppressionType"] | undefined; q?: string | undefined } = {}) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "suppressions", filter.type ?? "", filter.q?.trim() ?? ""],
+    // SAFETY: never sends format=csv, so the response is always the JSON list
+    // shape (same cast as useSuppressionMatches).
+    queryFn: () =>
+      unwrap(
+        api.GET("/v1/suppressions", {
+          params: { header: scoped(p), query: { type: filter.type, q: filter.q?.trim() || undefined } },
+        }),
+      ) as Promise<{ data: Schemas["Suppression"][] }>,
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
+export function useCreateSuppression() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["CreateSuppressionRequest"]) =>
+      unwrap(api.POST("/v1/suppressions", { params: { header: scoped(p) }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
+  });
+}
+
+export function useDeleteSuppression() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.DELETE("/v1/suppressions/{id}", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
+  });
+}
+
+export function useImportSuppressions() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (entries: Schemas["CreateSuppressionRequest"][]) =>
+      unwrap(api.POST("/v1/suppressions/import", { params: { header: scoped(p) }, body: { entries } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "suppressions"] }),
   });
 }
 

@@ -56,6 +56,13 @@ export const formatHour = (iso: string) =>
 export const formatDateTime = (iso: string) =>
   new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone: displayTimeZone });
 
+/** "30 days" while the body is stored, "Removed" after the sweeper nulls it. */
+export function formatRetention(days: number | null | undefined, present: boolean | undefined): string {
+  if (present === false) return "Removed";
+  if (days == null) return "—";
+  return `${days} ${days === 1 ? "day" : "days"}`;
+}
+
 /** "Billing <billing@acme.test>" -> "billing@acme.test" */
 export function addressOf(s: string): string {
   const m = /<([^>]+)>/.exec(s);

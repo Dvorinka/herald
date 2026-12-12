@@ -304,6 +304,69 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   return { name: name.trim(), scopes: scopes.map(String) as S["CreateApiKeyRequest"]["scopes"], mode: (mode as S["Mode"] | undefined) ?? "live" };
 }
 
+/** Validate one suppression entry the way the Go handler does; throws HttpError. */
+function suppressionFields(v: unknown): S["CreateSuppressionRequest"] {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  const rawType = field(v, "type");
+  if (rawType !== undefined && rawType !== null && typeof rawType !== "string") {
+    throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  }
+  const type = typeof rawType === "string" && rawType !== "" ? rawType : "manual";
+  if (type !== "bounce" && type !== "complaint" && type !== "manual") {
+    throw new HttpError(400, "invalid_request", "type must be bounce, complaint or manual.");
+  }
+  const rawAddress = field(v, "address");
+  const rawDomain = field(v, "domain");
+  const rawReason = field(v, "reason");
+  const rawNotes = field(v, "notes");
+  if ((rawAddress == null) === (rawDomain == null) || typeof rawReason !== "string" || rawReason.trim() === "") {
+    throw new HttpError(400, "invalid_request", "Give exactly one of address or domain, plus a reason.");
+  }
+  if (rawNotes !== undefined && rawNotes !== null && typeof rawNotes !== "string") {
+    throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+  }
+  const out: S["CreateSuppressionRequest"] = {
+    type,
+    reason: rawReason.trim(),
+    ...(typeof rawNotes === "string" ? { notes: rawNotes } : {}),
+  };
+  if (rawAddress != null) {
+    if (typeof rawAddress !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+    const input = rawAddress.trim().toLowerCase();
+    if (input.length > 320) throw new HttpError(400, "invalid_request", "address must be at most 320 characters.");
+    const box = input.replace(/^.*<([^<>]+)>$/, "$1").trim();
+    if (!/^[^@\s]+@[^@\s]+$/.test(box)) throw new HttpError(400, "invalid_request", "address must be a valid email address.");
+    out.address = box;
+  } else {
+    if (typeof rawDomain !== "string") throw new HttpError(400, "invalid_json", "The request body is not valid suppression JSON.");
+    const domain = rawDomain.trim().toLowerCase();
+    if (domain.length > 253 || !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(domain)) {
+      throw new HttpError(400, "invalid_request", "domain must be a domain name, not an address or URL.");
+    }
+    out.domain = domain;
+  }
+  return out;
+}
+
+function addSuppression(store: ProjectStore, body: S["CreateSuppressionRequest"]): S["Suppression"] {
+  const sup: S["Suppression"] = {
+    id: newId("sup_"),
+    type: body.type ?? "manual",
+    address: body.address ?? null,
+    domain: body.domain ?? null,
+    reason: body.reason,
+    notes: body.notes ?? null,
+    created_at: iso(Date.now()),
+  };
+  store.suppressions.unshift(sup);
+  return sup;
+}
+
+const suppressionTarget = (s: { address?: string | null; domain?: string | null }) =>
+  s.address ? `a:${s.address}` : `d:${s.domain ?? ""}`;
+
+const suppressionCsvCell = (v: string) => (/[",\n]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+
 function validEventFilter(v: string) {
   if (v === "*" || v === "webhook.test" || v === "webhook.endpoint_disabled") return true;
   const parts = v.split(".");
@@ -1046,20 +1109,20 @@ const routes: Route[] = [
       .map(({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
-  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
-    const s = storeFor(req);
-    const type = url.searchParams.get("type");
-    const q = (url.searchParams.get("q") ?? "").toLowerCase();
-    const data = s.suppressions
-      .filter((x) => !type || x.type === type)
-      .filter((x) => !q || [x.address ?? "", x.domain ?? "", x.reason].some((v) => v.toLowerCase().includes(q)));
-    return [200, { data }];
-  }],
   ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    find(s.inbound, id, "inbound message");
+    const m = find(s.inbound, id, "inbound message");
+    if (m.raw_present === false) throw new HttpError(410, "raw_expired", "The raw message was removed by the retention sweeper.");
     return [200, s.raw.get(id) ?? "", "message/rfc822"];
+  }],
+  ["GET", /^\/v1\/inbound\/([\w-]+)\/attachments\/([\d.]+)$/, ([, id = "", part = ""], req) => {
+    const s = storeFor(req);
+    const m = find(s.inbound, id, "inbound message");
+    if (m.raw_present === false) throw new HttpError(410, "raw_expired", "The raw message was removed by the retention sweeper.");
+    const p = m.parts.find((x) => x.path === part && x.filename);
+    if (!p?.filename) throw new HttpError(404, "not_found", "There is no attachment at that part path in this message.");
+    return [200, `%PDF-mock-attachment-${p.filename}\n`, p.content_type];
   }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
@@ -1132,21 +1195,35 @@ const routes: Route[] = [
     const s = storeFor(req);
     const d = find(s.domains, id, "domain");
     const body = await readJson(req);
-    if (!isObj(body) || !("provider_id" in body)) throw new HttpError(400, "invalid_request", "provider_id is required (null clears the selection).");
-    const raw = field(body, "provider_id");
-    if (raw === null) {
-      d.provider_id = null;
-      d.provider = "ses";
-    } else {
-      if (typeof raw !== "string" || raw.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
-      const p = s.providers.find((x) => x.id === raw.trim());
-      if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
-      d.provider_id = p.id;
-      d.provider = p.type;
-      if (p.type === "ses") d.region = p.region ?? d.region;
+    if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const hasProvider = "provider_id" in body;
+    const sending = field(body, "sending");
+    const receiving = field(body, "receiving");
+    if (!hasProvider && sending === undefined && receiving === undefined) {
+      throw new HttpError(400, "invalid_request", "Send at least one of provider_id, sending or receiving.");
     }
-    d.status = "pending";
-    d.checked_at = iso(Date.now());
+    for (const [name, v] of [["sending", sending], ["receiving", receiving]] as const) {
+      if (v !== undefined && typeof v !== "boolean") throw new HttpError(400, "invalid_request", `${name} must be a boolean.`);
+    }
+    if (hasProvider) {
+      const raw = field(body, "provider_id");
+      if (raw === null) {
+        d.provider_id = null;
+        d.provider = "ses";
+      } else {
+        if (typeof raw !== "string" || raw.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
+        const p = s.providers.find((x) => x.id === raw.trim());
+        if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
+        d.provider_id = p.id;
+        d.provider = p.type;
+        if (p.type === "ses") d.region = p.region ?? d.region;
+      }
+      // Mirror the server: a provider switch returns the domain to pending.
+      d.status = "pending";
+      d.checked_at = iso(Date.now());
+    }
+    if (typeof sending === "boolean") d.sending = sending;
+    if (typeof receiving === "boolean") d.receiving = receiving;
     return [200, d];
   }],
   ["GET", /^\/v1\/providers$/, (_m, req) => {
@@ -1174,6 +1251,16 @@ const routes: Route[] = [
     s.providers.push(p);
     s.providerCreds.set(p.id, parsed.creds);
     return [201, providerOut(s, p)];
+  }],
+  ["POST", /^\/v1\/providers\/([\w-]+)\/test-connection$/, ([, id = ""], req) => {
+    // The mock cannot dial: ordinary hosts report a successful probe and a
+    // host named "unreachable" reports the ok:false dial-failure shape.
+    const s = storeFor(req);
+    const p = find(s.providers, id, "provider");
+    if (p.type === "smtp" && (p.host ?? "").includes("unreachable")) {
+      return [200, { provider_id: p.id, ok: false, latency_ms: 250, detail: `connect smtp: dial tcp ${p.host}:${p.port ?? 587}: connection refused` }];
+    }
+    return [200, { provider_id: p.id, ok: true, latency_ms: 25 }];
   }],
   ["GET", /^\/v1\/providers\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -1370,6 +1457,76 @@ const routes: Route[] = [
     s.domains = s.domains.filter((x) => x.id !== id);
     s.records.delete(id);
     s.dnsClock.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/suppressions$/, (_m, req, url) => {
+    const type = url.searchParams.get("type");
+    if (type !== null && type !== "bounce" && type !== "complaint" && type !== "manual") {
+      throw new HttpError(400, "invalid_request", "type must be bounce, complaint or manual.");
+    }
+    const format = url.searchParams.get("format");
+    if (format !== null && format !== "csv") {
+      throw new HttpError(400, "invalid_request", "format must be csv when given.");
+    }
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    if ([...q].length > 200) throw new HttpError(400, "invalid_filter", "q must be at most 200 characters.");
+    const list = storeFor(req).suppressions.filter(
+      (s) =>
+        (type === null || s.type === type) &&
+        (q === "" || [s.address ?? "", s.domain ?? "", s.reason].some((v) => v.toLowerCase().includes(q))),
+    );
+    if (format === "csv") {
+      const lines = ["address,domain,type,reason,notes,created_at"];
+      for (const s of list) {
+        lines.push([s.address ?? "", s.domain ?? "", s.type, s.reason, s.notes ?? "", s.created_at].map(suppressionCsvCell).join(","));
+      }
+      return [200, `${lines.join("\n")}\n`, "text/csv; charset=utf-8"];
+    }
+    return [200, { data: list }];
+  }],
+  ["POST", /^\/v1\/suppressions$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = suppressionFields(await readJson(req));
+    if (s.suppressions.some((x) => suppressionTarget(x) === suppressionTarget(body))) {
+      throw new HttpError(409, "suppression_exists", "That address or domain is already suppressed.");
+    }
+    return [201, addSuppression(s, body)];
+  }],
+  ["POST", /^\/v1\/suppressions\/import$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const entries = isObj(body) ? field(body, "entries") : undefined;
+    if (!Array.isArray(entries) || entries.length === 0 || entries.length > 1000) {
+      throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 suppressions.");
+    }
+    let created = 0;
+    let existing = 0;
+    const seen = new Set<string>();
+    const invalid: S["SuppressionImportError"][] = [];
+    entries.forEach((raw, index) => {
+      let parsed: S["CreateSuppressionRequest"];
+      try {
+        parsed = suppressionFields(raw);
+      } catch (e) {
+        if (e instanceof HttpError) invalid.push({ index, code: e.code, message: e.message });
+        else throw e;
+        return;
+      }
+      const target = suppressionTarget(parsed);
+      if (seen.has(target) || s.suppressions.some((x) => suppressionTarget(x) === target)) {
+        existing++;
+        return;
+      }
+      seen.add(target);
+      addSuppression(s, parsed);
+      created++;
+    });
+    return [200, { created, existing, invalid } satisfies S["SuppressionImportResult"]];
+  }],
+  ["DELETE", /^\/v1\/suppressions\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.suppressions, id, "suppression");
+    s.suppressions = s.suppressions.filter((x) => x.id !== id);
     return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
