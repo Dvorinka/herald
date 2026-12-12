@@ -534,7 +534,7 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | Area | Screens | From |
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
-| **Overview** | Volume and health at a glance (range, domain and tag filters), recent failures, setup checklist | v0.2 |
+| **Overview** | Volume and health at a glance (range, domain and tag filters and grouping), recent failures, setup checklist | v0.2 |
 | **Emails** | Searchable log, filters (status/tag/domain/date), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled, body-retention fact and swept-body notice | v0.2 |
 | **Inbound** | Log with live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched, raw-retention fact | v0.2 → v0.4 |
 | **Domains** | List, DNS records with copy buttons, verification state, provider per domain, sending/receiving switches, health | v0.2 → v0.5 |

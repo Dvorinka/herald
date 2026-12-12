@@ -233,6 +233,22 @@ test("an empty project shows the setup checklist and sidebar counter, a set-up o
   await expect(page.getByTestId("attn-card").first()).toBeVisible();
 });
 
+test("the sidebar counts domains that are not verified", async ({ page }) => {
+  // Northwind is seeded with one pending sending domain and one verified
+  // receiving-only domain, and no other test mutates it: exactly 1.
+  await page.goto("/p/northwind/overview");
+  await expect(page.getByTestId("nav-domains").getByTestId("domains-counter")).toHaveText("1");
+  await page.goto("/p/northwind/emails");
+  await expect(page.getByTestId("nav-domains").getByTestId("domains-counter")).toHaveText("1");
+  // Acme has a permanently pending domain (news.acme.test); other tests add
+  // domains there in parallel, so only its presence is pinned, not the count.
+  await page.goto(`${P}/overview`);
+  const acmeCounter = page.getByTestId("nav-domains").getByTestId("domains-counter");
+  await expect(acmeCounter).toBeVisible();
+  await expect.poll(async () => Number.parseInt((await acmeCounter.textContent()) ?? "0", 10)).toBeGreaterThanOrEqual(1);
+});
+
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
@@ -281,6 +297,33 @@ test("overview stats filter by domain and tag", async ({ page }) => {
   await page.getByTestId("stats-tag").fill("kind=absent");
   await page.getByTestId("stats-tag").press("Enter");
   expect(await settledHero()).toBe(0);
+
+  await page.getByTestId("stats-tag").fill("");
+  await page.getByTestId("stats-tag").press("Enter");
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  const groupSeg = page.getByRole("group", { name: "Group by" });
+  await groupSeg.getByRole("button", { name: "Domain", exact: true }).click();
+  await expect(page.getByTestId("stats-groups")).toBeVisible();
+  const domainRow = page.getByTestId("stats-group-row").filter({ hasText: "mail.acme.test" });
+  await expect(domainRow).toBeVisible();
+  await domainRow.getByRole("button").click();
+  await expect(page.getByTestId("stats-domain")).toHaveValue("mail.acme.test");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  await groupSeg.getByRole("button", { name: "Tag", exact: true }).click();
+  await expect(page.getByTestId("stats-groups")).toBeVisible();
+  const tagRow = page.getByTestId("stats-group-row").filter({ hasText: "kind=receipt" });
+  await expect(tagRow).toBeVisible();
+  await tagRow.getByRole("button").click();
+  await expect(page.getByTestId("stats-tag")).toHaveValue("kind=receipt");
+
+  await groupSeg.getByRole("button", { name: "No grouping" }).click();
+  await expect(page.getByTestId("stats-groups")).toBeHidden();
 });
 
 test("the palette searches emails and suppressions by address", async ({ page }) => {

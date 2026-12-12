@@ -25,6 +25,27 @@ type Stats struct {
 	Totals   StatsCounts
 	Received int
 	Buckets  []StatsBucket
+	// Groups holds the per-key range breakdown when Filter.GroupBy is set,
+	// sorted by key. It stays nil while no grouping is requested.
+	Groups []StatsGroup
+}
+
+// StatsGroup is one group's range totals. Under tag grouping Received is
+// always zero, mirroring the tag filter.
+type StatsGroup struct {
+	Key      string
+	Totals   StatsCounts
+	Received int
+}
+
+// StatsFilter narrows the aggregation. Domain is the exact sender domain
+// (already lowercased by the handler); TagKey/TagValue is one exact tag pair.
+// GroupBy is "" (no groups), "domain" or "tag".
+type StatsFilter struct {
+	Domain   string
+	TagKey   string
+	TagValue string
+	GroupBy  string
 }
 
 // StatsFilter narrows the aggregation. Domain is the exact sender domain
@@ -67,7 +88,9 @@ const statsSenderDomain = `lower(substring(coalesce(nullif(substring(%s from '<(
 // events for one message count once because the unit is the email subject.
 // A domain filter matches the sender domain of the email subject, and the
 // envelope sender domain of the inbound subject for `received`; a tag filter
-// matches the email subject's tags and excludes inbound events.
+// matches the email subject's tags and excludes inbound events. GroupBy
+// additionally breaks the range totals down per sender domain or tag pair
+// (see statsGroups); buckets always stay ungrouped.
 func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, filter StatsFilter, now time.Time) (Stats, error) {
 	start, end, bucketSeconds, bucketCount, ok := statsWindow(rangeName, now)
 	if !ok {
@@ -81,34 +104,10 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 		out.Buckets = append(out.Buckets, StatsBucket{Start: startAt})
 	}
 
-	args := []any{bucketSeconds, projectID, start, end}
-	where := `
-		WHERE project_id = $2
-		  AND created_at >= $3 AND created_at < $4
-		  AND type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'inbound.received')`
-	if filter.Domain != "" {
-		args = append(args, filter.Domain)
-		senderDomain := fmt.Sprintf(statsSenderDomain, "e.sender", "e.sender")
-		where += fmt.Sprintf(`
-		  AND (
-			(events.subject_type = 'email' AND EXISTS (
-				SELECT 1 FROM emails e WHERE e.id = events.subject_id AND e.project_id = $2
-				  AND %s = lower($%d::text)
-			))
-			OR (events.subject_type = 'inbound' AND EXISTS (
-				SELECT 1 FROM inbound_messages m WHERE m.id = events.subject_id AND m.project_id = $2
-				  AND lower(substring(m.mail_from from '@([^@]+)$')) = lower($%d::text)
-			))
-		  )`, senderDomain, len(args), len(args))
-	}
-	if filter.TagKey != "" {
-		args = append(args, filter.TagKey, filter.TagValue)
-		where += fmt.Sprintf(`
-		  AND events.subject_type = 'email' AND EXISTS (
-			SELECT 1 FROM emails e WHERE e.id = events.subject_id AND e.project_id = $2
-			  AND e.tags ->> $%d::text = $%d::text
-		  )`, len(args)-1, len(args))
-	}
+	// The bucket query keeps its bucket-seconds argument at $1, so the shared
+	// WHERE starts numbering at $2 there; the group queries number from $1.
+	where, filterArgs := statsWhere(projectID, start, end, filter, 2)
+	args := append([]any{bucketSeconds}, filterArgs...)
 	rows, err := s.db.Query(ctx, `
 		SELECT (floor(extract(epoch from created_at) / $1) * $1)::bigint, type, count(DISTINCT subject_id)
 		FROM events`+where+`
@@ -158,5 +157,133 @@ func (s *Store) EmailStats(ctx context.Context, projectID, rangeName string, fil
 		out.Totals.Failed += bucket.Failed
 		out.Totals.Suppressed += bucket.Suppressed
 	}
+	if filter.GroupBy != "" {
+		groupWhere, groupArgs := statsWhere(projectID, start, end, filter, 1)
+		groups, err := s.statsGroups(ctx, groupWhere, groupArgs, filter.GroupBy)
+		if err != nil {
+			return Stats{}, err
+		}
+		out.Groups = groups
+	}
 	return out, nil
+}
+
+// statsWhere builds the range predicate shared by the bucket and group
+// queries. base is the parameter index of the project id (2 for the bucket
+// query, which holds bucket seconds at $1; 1 for the group queries).
+// Columns stay qualified with `events.` because the group queries join
+// emails and inbound_messages, where the bare names would be ambiguous.
+func statsWhere(projectID string, start, end time.Time, filter StatsFilter, base int) (string, []any) {
+	args := []any{projectID, start, end}
+	where := fmt.Sprintf(`
+		WHERE events.project_id = $%d
+		  AND events.created_at >= $%d AND events.created_at < $%d
+		  AND events.type IN ('email.sent', 'email.delivered', 'email.bounced', 'email.complained', 'email.failed', 'email.suppressed', 'inbound.received')`, base, base+1, base+2)
+	if filter.Domain != "" {
+		args = append(args, filter.Domain)
+		senderDomain := fmt.Sprintf(statsSenderDomain, "e.sender", "e.sender")
+		where += fmt.Sprintf(`
+		  AND (
+			(events.subject_type = 'email' AND EXISTS (
+				SELECT 1 FROM emails e WHERE e.id = events.subject_id AND e.project_id = $%d
+				  AND %s = lower($%d::text)
+			))
+			OR (events.subject_type = 'inbound' AND EXISTS (
+				SELECT 1 FROM inbound_messages m WHERE m.id = events.subject_id AND m.project_id = $%d
+				  AND lower(substring(m.mail_from from '@([^@]+)$')) = lower($%d::text)
+			))
+		  )`, base, senderDomain, base+len(args)-1, base, base+len(args)-1)
+	}
+	if filter.TagKey != "" {
+		args = append(args, filter.TagKey, filter.TagValue)
+		where += fmt.Sprintf(`
+		  AND events.subject_type = 'email' AND EXISTS (
+			SELECT 1 FROM emails e WHERE e.id = events.subject_id AND e.project_id = $%d
+			  AND e.tags ->> $%d::text = $%d::text
+		  )`, base, base+len(args)-2, base+len(args)-1)
+	}
+	return where, args
+}
+
+// statsGroups breaks the same aggregation down per group key over the whole
+// range; buckets always stay ungrouped. Subjects whose key cannot be derived
+// (a sender with no domain, an empty envelope sender) count in the totals
+// but in no group. The query reuses the same WHERE as the bucket query,
+// renumbered so its arguments start at $1 (see statsWhere).
+func (s *Store) statsGroups(ctx context.Context, where string, args []any, groupBy string) ([]StatsGroup, error) {
+	var query string
+	switch groupBy {
+	case "domain":
+		senderDomain := fmt.Sprintf(statsSenderDomain, "e.sender", "e.sender")
+		query = `
+			SELECT grp.key, grp.typ, count(DISTINCT grp.subject_id)
+			FROM (
+				SELECT events.subject_id AS subject_id, events.type AS typ,
+					CASE events.subject_type
+						WHEN 'email' THEN ` + senderDomain + `
+						WHEN 'inbound' THEN lower(substring(m.mail_from from '@([^@]+)$'))
+					END AS key
+				FROM events
+				LEFT JOIN emails e ON events.subject_type = 'email' AND e.id = events.subject_id AND e.project_id = $1
+				LEFT JOIN inbound_messages m ON events.subject_type = 'inbound' AND m.id = events.subject_id AND m.project_id = $1` + where + `
+			) grp
+			WHERE grp.key IS NOT NULL AND grp.key <> ''
+			GROUP BY grp.key, grp.typ
+			ORDER BY grp.key`
+	case "tag":
+		query = `
+			SELECT pair.key, events.type, count(DISTINCT events.subject_id)
+			FROM events
+			JOIN emails e ON e.id = events.subject_id AND e.project_id = $1
+			CROSS JOIN LATERAL (
+				SELECT (t.key || '=' || t.value) AS key
+				FROM jsonb_each_text(coalesce(e.tags, '{}'::jsonb)) AS t(key, value)
+			) pair` + where + `
+			GROUP BY pair.key, events.type
+			ORDER BY pair.key`
+	default:
+		return nil, fmt.Errorf("unknown stats group_by %q", groupBy)
+	}
+	rows, err := s.db.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate stats groups: %w", err)
+	}
+	defer rows.Close()
+	groups := []StatsGroup{}
+	index := map[string]int{}
+	for rows.Next() {
+		var key, typ string
+		var count int
+		if err := rows.Scan(&key, &typ, &count); err != nil {
+			return nil, fmt.Errorf("scan stats groups: %w", err)
+		}
+		i, present := index[key]
+		if !present {
+			index[key] = len(groups)
+			i = len(groups)
+			groups = append(groups, StatsGroup{Key: key})
+		}
+		if typ == "inbound.received" {
+			groups[i].Received += count
+			continue
+		}
+		switch typ {
+		case "email.sent":
+			groups[i].Totals.Sent += count
+		case "email.delivered":
+			groups[i].Totals.Delivered += count
+		case "email.bounced":
+			groups[i].Totals.Bounced += count
+		case "email.complained":
+			groups[i].Totals.Complained += count
+		case "email.failed":
+			groups[i].Totals.Failed += count
+		case "email.suppressed":
+			groups[i].Totals.Suppressed += count
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return groups, nil
 }
