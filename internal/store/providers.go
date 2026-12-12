@@ -49,6 +49,15 @@ type ProviderCredentials struct {
 	MessageStream   string `json:"message_stream,omitempty"`
 	WebhookUsername string `json:"webhook_username,omitempty"`
 	WebhookPassword string `json:"webhook_password,omitempty"`
+	// Mailgun fields. APIKey is the API credential (HTTP Basic auth user
+	// "api"); Domain is the Mailgun sending domain used in the API path
+	// (empty derives it from the sender address); SigningKey is the
+	// optional webhook signing key (empty leaves the provider row id in
+	// the webhook path as the only credential, like Postmark without
+	// Basic Auth).
+	APIKey     string `json:"api_key,omitempty"`
+	SigningKey string `json:"signing_key,omitempty"`
+	Domain     string `json:"domain,omitempty"`
 }
 
 func (c ProviderCredentials) Marshal() ([]byte, error) {

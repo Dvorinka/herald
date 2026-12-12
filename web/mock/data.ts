@@ -46,7 +46,7 @@ export interface ProjectStore {
   deliveries: S["WebhookDelivery"][];
   providers: S["Provider"][];
   /** Mock-only credential store: the API never returns these, only credentials_set. */
-  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string }>;
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string }>;
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
   dmarc: S["DmarcReport"][];
