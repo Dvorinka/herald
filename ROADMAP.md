@@ -367,7 +367,7 @@ below are post-merge verification (docs-only operator run, Resend swap
 test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
-- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain)
+- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain; `GET /v1/me` carries user and per-project `created_at` and per-membership `joined_at`)
 - [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
 - [x] React app embedded in the Go binary, served at `/`
 - [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
@@ -388,7 +388,7 @@ test, 14-day Invico run on the tagged release).
 **Content**
 - [x] `POST /v1/emails/batch` — up to 100 messages, one transaction
 - [x] Attachments: base64 or URL fetch on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row / object store
-- [x] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
+- [x] Templates: stored HTML+text with `{{variables}}`, versioned (version list cursor-paginated newest first), preview + test send,
       `template_id` + `variables` on send
 - [x] Per-message `List-Unsubscribe` header passthrough
 

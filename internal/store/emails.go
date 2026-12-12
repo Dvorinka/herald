@@ -696,12 +696,12 @@ func (s *Store) ClearTestEmails(ctx context.Context, projectID string) (int64, e
 type EmailFilter struct {
 	Mode     string
 	Status   string
-	From     string
-	Domain   string
 	Q        string
 	TagKey   string
 	TagValue string
 	To       string
+	From     string
+	Domain   string
 	After    *time.Time
 	Before   *time.Time
 	Cursor   string
@@ -782,14 +782,6 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	if filter.TagKey != "" {
 		args = append(args, filter.TagKey, filter.TagValue)
 		where += fmt.Sprintf(" AND tags ->> $%d::text = $%d::text", len(args)-1, len(args))
-	}
-	if filter.From != "" {
-		args = append(args, filter.From)
-		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(sender from '<([^>]+)>'), ''), sender)) = lower($%d::text)", len(args))
-	}
-	if filter.Domain != "" {
-		args = append(args, filter.Domain)
-		where += fmt.Sprintf(" AND lower(substring(sender from '@([^>\\s]+)')) = lower($%d::text)", len(args))
 	}
 	if filter.To != "" {
 		args = append(args, filter.To)

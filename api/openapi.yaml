@@ -1422,6 +1422,10 @@ paths:
           in: query
           description: Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored.
           schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: domain
+          in: query
+          description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive.
+          schema: { type: string, minLength: 1, maxLength: 253 }
         - name: to
           in: query
           description: Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient.
@@ -1665,8 +1669,10 @@ paths:
       summary: Suppression list entries
       description: >-
         Without `format`, returns the project's suppressions as JSON,
-        newest first. With `format=csv`, returns the same entries (the
-        `type` filter still applies) as a `text/csv` download named
+        newest first, cursor-paginated (`limit`/`cursor`, `next_cursor`
+        in the response). With `format=csv`, returns the same entries (the
+        `type` and `q` filters still apply; `limit`/`cursor` are ignored)
+        as a `text/csv` download named
         `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`;
         the empty side of address/domain, a missing notes value and
         `created_at` (RFC 3339) are written as-is, and fields containing
@@ -1686,6 +1692,8 @@ paths:
           in: query
           description: Matches the suppressed address, domain or reason.
           schema: { type: string, maxLength: 200 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
           description: OK
@@ -3058,88 +3066,6 @@ paths:
         "204": { description: Revoked }
         default: { $ref: "#/components/responses/Error" }
 
-  /v1/settings/retention:
-    get:
-      tags: [settings]
-      operationId: getRetentionSettings
-      summary: This project's retention windows
-      description: >-
-        Requires the `admin` scope. Defaults are 90 days for raw inbound and
-        30 days for outbound bodies; a nightly sweeper nulls bodies older
-        than these windows and keeps metadata and events. `0` expires bodies
-        on the next sweep.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
-        default: { $ref: "#/components/responses/Error" }
-    patch:
-      tags: [settings]
-      operationId: updateRetentionSettings
-      summary: Change this project's retention windows
-      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RetentionSettings" }
-        default: { $ref: "#/components/responses/Error" }
-
-  /v1/settings/alert-thresholds:
-    get:
-      tags: [settings]
-      operationId: getAlertThresholds
-      summary: This project's stats alert thresholds
-      description: >-
-        Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
-        levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
-        `thresholds` and the dashboard overview gauges compare against.
-        Defaults are 0.02 and 0.001.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AlertThresholds" }
-        default: { $ref: "#/components/responses/Error" }
-    patch:
-      tags: [settings]
-      operationId: updateAlertThresholds
-      summary: Change this project's stats alert thresholds
-      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
-      x-herald-since: v0.2
-      parameters:
-        - $ref: "#/components/parameters/Project"
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/AlertThresholdsUpdate" }
-      responses:
-        "200":
-          description: OK
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/AlertThresholds" }
-        default: { $ref: "#/components/responses/Error" }
-
   /feedback/ses:
     post:
       tags: [feedback]
@@ -3801,6 +3727,88 @@ paths:
         "204": { description: Deleted }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/retention:
+    get:
+      tags: [settings]
+      operationId: getRetentionSettings
+      summary: This project's retention windows
+      description: >-
+        Requires the `admin` scope. Defaults are 90 days for raw inbound and
+        30 days for outbound bodies; a nightly sweeper nulls bodies older
+        than these windows and keeps metadata and events. `0` expires bodies
+        on the next sweep.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateRetentionSettings
+      summary: Change this project's retention windows
+      description: Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RetentionSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RetentionSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/alert-thresholds:
+    get:
+      tags: [settings]
+      operationId: getAlertThresholds
+      summary: This project's stats alert thresholds
+      description: >-
+        Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
+        levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
+        `thresholds` and the dashboard overview gauges compare against.
+        Defaults are 0.02 and 0.001.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateAlertThresholds
+      summary: Change this project's stats alert thresholds
+      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertThresholdsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     apiKey:
@@ -3991,6 +3999,7 @@ components:
             id: { type: string }
             name: { type: string }
             email: { type: string, format: email }
+            created_at: { type: string, format: date-time, description: When the account was created. }
             totp_enabled: { type: boolean, description: Whether authenticator-app TOTP is enabled for this user }
         projects:
           type: array

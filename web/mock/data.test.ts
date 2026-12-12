@@ -52,16 +52,3 @@ describe("mock alert thresholds", () => {
     acme.thresholds.bounce_rate = 0.02;
   });
 });
-
-describe("mock alert thresholds", () => {
-  it("carries the defaults into stats and keeps per-project edits", () => {
-    expect(acme.thresholds).toEqual({ bounce_rate: 0.02, complaint_rate: 0.001 });
-    expect(stats(acme, "24h").thresholds).toEqual(acme.thresholds);
-    const other = stores.get("northwind");
-    if (!other) throw new Error("mock store missing");
-    acme.thresholds.bounce_rate = 0.05;
-    expect(stats(acme, "7d").thresholds.bounce_rate).toBe(0.05);
-    expect(other.thresholds.bounce_rate).toBe(0.02);
-    acme.thresholds.bounce_rate = 0.02;
-  });
-});

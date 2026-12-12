@@ -95,24 +95,6 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 	return out
 }
 
-// inboundPartsJSON renders the MIME tree for the detail read. An empty
-// (non-nil) slice when the raw body is gone: the tree cannot be rebuilt
-// from metadata once the sweeper has nulled the raw bytes.
-func inboundPartsJSON(parts []inbound.Part) []gin.H {
-	out := []gin.H{}
-	for _, p := range parts {
-		var filename, errText any
-		if p.Filename != nil {
-			filename = *p.Filename
-		}
-		if p.Error != nil {
-			errText = *p.Error
-		}
-		out = append(out, gin.H{"path": p.Path, "content_type": p.ContentType, "size_bytes": p.SizeBytes, "depth": p.Depth, "filename": filename, "error": errText})
-	}
-	return out
-}
-
 func parseRecipientsHeader(v string) []string {
 	var out []string
 	for _, part := range strings.Split(v, ",") {
@@ -260,7 +242,11 @@ func (h *handlers) listInbound(c *gin.Context) {
 	if !ok {
 		return
 	}
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), from, to, c.Query("cursor"), pageLimit(c))
+	domain, ok := queryDomain(c)
+	if !ok {
+		return
+	}
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), from, to, domain, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return

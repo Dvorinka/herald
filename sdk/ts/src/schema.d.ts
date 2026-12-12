@@ -861,7 +861,7 @@ export interface paths {
         };
         /**
          * Suppression list entries
-         * @description Without `format`, returns the project's suppressions as JSON, newest first. With `format=csv`, returns the same entries (the `type` filter still applies) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
+         * @description Without `format`, returns the project's suppressions as JSON, newest first, cursor-paginated (`limit`/`cursor`, `next_cursor` in the response). With `format=csv`, returns the same entries (the `type` and `q` filters still apply; `limit`/`cursor` are ignored) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
          */
         get: operations["listSuppressions"];
         put?: never;
@@ -1725,54 +1725,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/settings/retention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * This project's retention windows
-         * @description Requires the `admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep.
-         */
-        get: operations["getRetentionSettings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Change this project's retention windows
-         * @description Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
-         */
-        patch: operations["updateRetentionSettings"];
-        trace?: never;
-    };
-    "/v1/settings/alert-thresholds": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * This project's stats alert thresholds
-         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
-         */
-        get: operations["getAlertThresholds"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Change this project's stats alert thresholds
-         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
-         */
-        patch: operations["updateAlertThresholds"];
-        trace?: never;
-    };
     "/feedback/ses": {
         parameters: {
             query?: never;
@@ -2166,6 +2118,54 @@ export interface paths {
         patch: operations["updateProject"];
         trace?: never;
     };
+    "/v1/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's retention windows
+         * @description Requires the `admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep.
+         */
+        get: operations["getRetentionSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's retention windows
+         * @description Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+         */
+        patch: operations["updateRetentionSettings"];
+        trace?: never;
+    };
+    "/v1/settings/alert-thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's stats alert thresholds
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         */
+        get: operations["getAlertThresholds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's stats alert thresholds
+         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         */
+        patch: operations["updateAlertThresholds"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2237,6 +2237,11 @@ export interface components {
                 name: string;
                 /** Format: email */
                 email: string;
+                /**
+                 * Format: date-time
+                 * @description When the account was created.
+                 */
+                created_at: string;
                 /** @description Whether authenticator-app TOTP is enabled for this user */
                 totp_enabled?: boolean;
             };
@@ -5447,6 +5452,8 @@ export interface operations {
                 q?: string;
                 /** @description Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored. */
                 from?: string;
+                /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. */
+                domain?: string;
                 /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
                 to?: string;
             };
@@ -5763,6 +5770,9 @@ export interface operations {
                 format?: "csv";
                 /** @description Matches the suppressed address, domain or reason. */
                 q?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -7592,110 +7602,6 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
-    getRetentionSettings: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionSettings"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    updateRetentionSettings: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RetentionSettingsUpdate"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionSettings"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getAlertThresholds: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AlertThresholds"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    updateAlertThresholds: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AlertThresholdsUpdate"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AlertThresholds"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
     postSesFeedback: {
         parameters: {
             query?: never;
@@ -8430,6 +8336,110 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertThresholdsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
                 };
             };
             default: components["responses"]["Error"];

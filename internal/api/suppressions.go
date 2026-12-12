@@ -50,6 +50,16 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "q must be at most 200 characters.")
 		return
 	}
+	if format == "csv" {
+		// CSV export is the full filtered list: cursor/limit do not apply.
+		items, err := h.store.ListAllSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export suppressions. Try again shortly.")
+			return
+		}
+		writeSuppressionsCSV(c, items)
+		return
+	}
 	items, next, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q, c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
@@ -57,10 +67,6 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
-		return
-	}
-	if format == "csv" {
-		writeSuppressionsCSV(c, items)
 		return
 	}
 	data := []gin.H{}

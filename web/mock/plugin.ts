@@ -1033,7 +1033,7 @@ const routes: Route[] = [
       throw new HttpError(400, "invalid_request", "name, a valid email and a password of 12 to 1024 characters are required.");
     }
     // The upgrade-guard admin key (Authorization header) is not checked by the mock.
-    return [201, authMe({ id: "usr_7Hq2", name, email, totp_enabled: false }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+    return [201, authMe({ id: "usr_7Hq2", name, email, created_at: "2026-05-20T12:00:00Z", totp_enabled: false }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
   ["POST", /^\/v1\/auth\/login$/, async (_m, req) => {
     const v = await readJson(req);
@@ -1142,18 +1142,6 @@ const routes: Route[] = [
   ["GET", /^\/v1\/me\/preferences$/, () => [200, myPreferences]],
   ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req))]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
-  ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
-  ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
-    const store = storeFor(req);
-    const raw: unknown = await readJson(req);
-    // SAFETY: fields are re-validated below; non-numeric values fall through to the 400s.
-    const body: Partial<S["AlertThresholds"]> = typeof raw === "object" && raw !== null ? (raw as Partial<S["AlertThresholds"]>) : {};
-    if (body.bounce_rate === undefined && body.complaint_rate === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
-    if (!validThreshold(body.bounce_rate) || !validThreshold(body.complaint_rate)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
-    if (body.bounce_rate !== undefined) store.thresholds.bounce_rate = body.bounce_rate;
-    if (body.complaint_rate !== undefined) store.thresholds.complaint_rate = body.complaint_rate;
-    return [200, store.thresholds];
-  }],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
     const range = r === "7d" || r === "30d" ? r : "24h";
@@ -1388,17 +1376,27 @@ const routes: Route[] = [
     const m = acceptInbound(s, raw, rcpt);
     return [202, { id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
+  ["GET", /^\/v1\/events\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    for (const list of s.events.values()) {
+      const ev = list.find((e) => e.id === id);
+      if (ev) return [200, ev];
+    }
+    throw new HttpError(404, "not_found", "There is no event with that id in this project.");
+  }],
   ["GET", /^\/v1\/inbound$/, (_m, req, url) => {
     const s = storeFor(req);
     const status = url.searchParams.get("status");
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     const fromFilter = mailboxFilter(url, "from");
     const toFilter = mailboxFilter(url, "to");
+    const domain = domainFilter(url);
     const list = s.inbound
       .filter((m) => !status || m.status === status)
       .filter((m) => !q || [m.id, m.from, m.subject, m.message_id, ...m.to, ...m.cc, ...m.recipients].some((x) => x.toLowerCase().includes(q)))
       .filter((m) => !fromFilter || mailboxOf(m.from) === fromFilter)
       .filter((m) => !toFilter || [...m.to, ...m.recipients].some((address) => address.toLowerCase() === toFilter))
+      .filter((m) => !domain || domainOf(m.from) === domain)
       .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],
@@ -1780,19 +1778,21 @@ const routes: Route[] = [
     }
     const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
     if ([...q].length > 200) throw new HttpError(400, "invalid_filter", "q must be at most 200 characters.");
-    const list = storeFor(req).suppressions.filter(
-      (s) =>
-        (type === null || s.type === type) &&
-        (q === "" || [s.address ?? "", s.domain ?? "", s.reason].some((v) => v.toLowerCase().includes(q))),
+    const scoped = storeFor(req).suppressions.filter(
+      (s) => q === "" || [s.address ?? "", s.domain ?? "", s.reason].some((v) => v.toLowerCase().includes(q)),
     );
+    const type_counts: Record<typeof scoped[number]["type"], number> = { bounce: 0, complaint: 0, manual: 0 };
+    for (const s of scoped) type_counts[s.type] += 1;
+    const list = scoped.filter((s) => type === null || s.type === type);
     if (format === "csv") {
+      // Full filtered list: cursor/limit do not apply to the export.
       const lines = ["address,domain,type,reason,notes,created_at"];
       for (const s of list) {
         lines.push([s.address ?? "", s.domain ?? "", s.type, s.reason, s.notes ?? "", s.created_at].map(suppressionCsvCell).join(","));
       }
       return [200, `${lines.join("\n")}\n`, "text/csv; charset=utf-8"];
     }
-    return [200, { data: list }];
+    return [200, { ...page(list, url), type_counts }];
   }],
   ["POST", /^\/v1\/suppressions$/, async (_m, req) => {
     const s = storeFor(req);
@@ -1832,6 +1832,11 @@ const routes: Route[] = [
       created++;
     });
     return [200, { created, existing, invalid } satisfies S["SuppressionImportResult"]];
+  }],
+  ["GET", /^\/v1\/suppressions\/([\w-]+)$/, ([, id = ""], req) => {
+    const sup = storeFor(req).suppressions.find((x) => x.id === id);
+    if (!sup) throw new HttpError(404, "not_found", "There is no suppression with that id in this project.");
+    return [200, sup];
   }],
   ["DELETE", /^\/v1\/suppressions\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);

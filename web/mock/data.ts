@@ -73,7 +73,7 @@ export interface ProjectStore {
 }
 
 export const me: S["Me"] = {
-  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com", totp_enabled: false },
+  user: { id: "usr_7Hq2", name: "Sam Ortiz", email: "sam.ortiz@example.com", created_at: "2026-05-20T12:00:00Z", totp_enabled: false },
   projects: [],
 };
 
@@ -515,6 +515,7 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
   const m: S["Inbound"] = {
     id,
     status: "routed",
+    source: "push",
     from: header("from"),
     to: addresses(header("to")).length > 0 ? addresses(header("to")) : [rcptTo],
     cc: addresses(header("cc")),

@@ -208,7 +208,7 @@ func meJSON(u store.User, projects []store.Membership, totpEnabled bool) gin.H {
 		})
 	}
 	return gin.H{
-		"user":     gin.H{"id": u.ID, "name": u.Name, "email": u.Email, "totp_enabled": totpEnabled},
+		"user":     gin.H{"id": u.ID, "name": u.Name, "email": u.Email, "created_at": u.CreatedAt, "totp_enabled": totpEnabled},
 		"projects": data,
 	}
 }

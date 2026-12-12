@@ -60,7 +60,6 @@ export function formatRetention(days: number | null | undefined, present: boolea
   return `${days} ${days === 1 ? "day" : "days"}`;
 }
 
-
 /** "Billing <billing@acme.test>" -> "billing@acme.test" */
 export function addressOf(s: string): string {
   const m = /<([^>]+)>/.exec(s);
