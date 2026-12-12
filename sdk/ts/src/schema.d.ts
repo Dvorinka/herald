@@ -1836,7 +1836,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain (Resend shape)
-         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`, and `capabilities.receiving` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). `capabilities.sending` and `capabilities.receiving` are honored onto herald's stored domain switches (omitted fields default to `enabled`; both `disabled` is `400 invalid_request`). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
          */
         post: operations["resendCreateDomain"];
         delete?: never;
@@ -1854,7 +1854,7 @@ export interface paths {
         };
         /**
          * Retrieve one domain with its DNS records (Resend shape)
-         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities.receiving` is always `disabled` in v0.2.
+         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities` reflects the domain's stored sending/receiving switches.
          */
         get: operations["resendGetDomain"];
         put?: never;
@@ -3660,7 +3660,7 @@ export interface components {
             /** @enum {string} */
             sending: "enabled" | "disabled";
             /**
-             * @description Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+             * @description Mirrors the domain's stored receiving switch.
              * @enum {string}
              */
             receiving: "enabled" | "disabled";

@@ -1124,8 +1124,8 @@ Differences an integrator should know:
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
   than silently ignored: `template`, `topic_id`, multi-value
   `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
-  `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
-  `capabilities.receiving`), and `domain_id` on key creation, and `before` on
+  `tls: enforced`, `custom_return_path`, `tracking_subdomain`), and
+  `domain_id` on key creation, and `before` on
   the paginated email list.
 - `attachments` map onto herald's send attachments: Resend's `content`
   (base64) is herald's `content`, and Resend's `path` (an http/https URL)
@@ -1142,8 +1142,10 @@ Differences an integrator should know:
   `clicked`/`opened` never occur without tracking).
 - Domain `records` follow Resend's record shape with one herald
   extension: `record: "DMARC"`, since Resend has no DMARC record type.
-  `capabilities.receiving` is always `disabled` — herald inbound is not
-  bound to domain verification in v0.2.
+  `capabilities.sending`/`capabilities.receiving` are honored onto herald's
+  stored domain switches at creation (omitted fields default to `enabled`;
+  both `disabled` is `400 invalid_request`) and domain reads report the
+  stored switches.
 - Timestamps are RFC 3339 (herald's convention), not Resend's
   `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
   SDKs.
