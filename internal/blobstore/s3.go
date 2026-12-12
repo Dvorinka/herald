@@ -6,10 +6,12 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -146,4 +148,104 @@ func (s *s3Store) Get(ctx context.Context, key string) ([]byte, error) {
 func (s *s3Store) Delete(ctx context.Context, key string) error {
 	_, err := s.do(ctx, http.MethodDelete, key, nil)
 	return err
+}
+
+type listPage struct {
+	XMLName               xml.Name `xml:"ListBucketResult"`
+	IsTruncated           bool     `xml:"IsTruncated"`
+	NextContinuationToken string   `xml:"NextContinuationToken"`
+	Contents              []struct {
+		Key          string    `xml:"Key"`
+		LastModified time.Time `xml:"LastModified"`
+		Size         int64     `xml:"Size"`
+	} `xml:"Contents"`
+}
+
+// List pages through ListObjectsV2 under prefix. Signing mirrors do, with
+// the canonical query string sorted by parameter name as SigV4 requires.
+func (s *s3Store) List(ctx context.Context, prefix string) ([]Object, error) {
+	fullPrefix := s.cfg.Prefix + prefix
+	var out []Object
+	token := ""
+	for {
+		query := url.Values{"list-type": {"2"}, "prefix": {fullPrefix}}
+		if token != "" {
+			query.Set("continuation-token", token)
+		}
+		rawURL, canonicalURI := s.bucketURL()
+		rawURL += "?" + query.Encode()
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		now := s.now().UTC()
+		emptyHash := sha256.Sum256(nil)
+		payloadHex := hex.EncodeToString(emptyHash[:])
+		req.Header.Set("x-amz-content-sha256", payloadHex)
+		req.Header.Set("x-amz-date", now.Format("20060102T150405Z"))
+		signedHeaders := "host;x-amz-content-sha256;x-amz-date"
+		canonicalHeaders := "host:" + req.URL.Host + "\n" +
+			"x-amz-content-sha256:" + payloadHex + "\n" +
+			"x-amz-date:" + req.Header.Get("x-amz-date") + "\n"
+		names := []string{"continuation-token", "list-type", "prefix"}
+		sort.Strings(names)
+		var pairs []string
+		for _, name := range names {
+			if v := query.Get(name); v != "" || name != "continuation-token" {
+				pairs = append(pairs, escapeQuery(name)+"="+escapeQuery(v))
+			}
+		}
+		canonicalRequest := strings.Join([]string{
+			http.MethodGet, canonicalURI, strings.Join(pairs, "&"), canonicalHeaders, signedHeaders, payloadHex,
+		}, "\n")
+		scope := now.Format("20060102") + "/" + s.cfg.Region + "/s3/aws4_request"
+		canonicalHash := sha256.Sum256([]byte(canonicalRequest))
+		stringToSign := "AWS4-HMAC-SHA256\n" + now.Format("20060102T150405Z") + "\n" + scope + "\n" + hex.EncodeToString(canonicalHash[:])
+		kDate := hmacSHA256([]byte("AWS4"+s.cfg.SecretKey), now.Format("20060102"))
+		kRegion := hmacSHA256(kDate, s.cfg.Region)
+		kService := hmacSHA256(kRegion, "s3")
+		kSigning := hmacSHA256(kService, "aws4_request")
+		signature := hex.EncodeToString(hmacSHA256(kSigning, stringToSign))
+		req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential="+s.cfg.AccessKey+"/"+scope+
+			", SignedHeaders="+signedHeaders+", Signature="+signature)
+
+		resp, err := s.client.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("blobstore list: %w", err)
+		}
+		data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<62))
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("blobstore list: status %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		}
+		var page listPage
+		if err := xml.Unmarshal(data, &page); err != nil {
+			return nil, fmt.Errorf("blobstore list: parse response: %w", err)
+		}
+		for _, c := range page.Contents {
+			out = append(out, Object{Key: strings.TrimPrefix(c.Key, s.cfg.Prefix), LastModified: c.LastModified, Size: c.Size})
+		}
+		if !page.IsTruncated {
+			return out, nil
+		}
+		if page.NextContinuationToken == "" {
+			return nil, fmt.Errorf("blobstore list: truncated page without continuation token")
+		}
+		token = page.NextContinuationToken
+	}
+}
+
+func (s *s3Store) bucketURL() (string, string) {
+	if s.cfg.Endpoint != "" {
+		return s.cfg.Endpoint + "/" + s.cfg.Bucket + "/", "/" + s.cfg.Bucket + "/"
+	}
+	host := s.cfg.Bucket + ".s3." + s.cfg.Region + ".amazonaws.com"
+	return "https://" + host + "/", "/"
+}
+
+func escapeQuery(v string) string {
+	return strings.ReplaceAll(url.QueryEscape(v), "+", "%20")
 }

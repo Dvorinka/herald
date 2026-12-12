@@ -4,7 +4,7 @@ import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from
 
 import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { verifyCopy } from "./domains";
-import { rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
+import { canManageMember, rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
@@ -20,6 +20,7 @@ import {
 } from "./providers";
 import { templateVariableNames } from "./templates";
 import { fuseDays, slots } from "./webhooks";
+import { acceptInviteBody } from "./invite-accept";
 import { eventTypeParam } from "./events";
 
 const acme = stores.get("acme-billing");
@@ -298,5 +299,34 @@ describe("eventTypeParam", () => {
     expect(eventTypeParam(null)).toBe("");
     expect(eventTypeParam("inbound.failed")).toBe("");
     expect(eventTypeParam("bogus")).toBe("");
+  });
+});
+
+describe("canManageMember", () => {
+  const me = { id: "usr_me", name: "Me", email: "me@example.com", role: "owner" as const, created_at: "2026-01-01T00:00:00Z" };
+  const otherOwner = { ...me, id: "usr_other", role: "owner" as const };
+  const admin = { ...me, id: "usr_admin", role: "admin" as const };
+  const dev = { ...me, id: "usr_dev", role: "developer" as const };
+  it("lets owners manage owners and admins manage everyone else", () => {
+    expect(canManageMember("owner", me.id, otherOwner)).toBe(true);
+    expect(canManageMember("owner", me.id, admin)).toBe(true);
+    expect(canManageMember("owner", me.id, dev)).toBe(true);
+    expect(canManageMember("admin", me.id, dev)).toBe(true);
+    expect(canManageMember("admin", me.id, otherOwner)).toBe(false);
+  });
+  it("never lets anyone manage themselves or lets non-admins manage anyone", () => {
+    expect(canManageMember("owner", me.id, me)).toBe(false);
+    expect(canManageMember("developer", me.id, dev)).toBe(false);
+    expect(canManageMember("viewer", me.id, dev)).toBe(false);
+    expect(canManageMember("", me.id, dev)).toBe(false);
+  });
+});
+
+describe("acceptInviteBody", () => {
+  it("sends the token alone when signed in", () => {
+    expect(acceptInviteBody("tok", "Ignored Name", "ignored-password", true)).toEqual({ token: "tok" });
+  });
+  it("adds the trimmed name and password when creating an account", () => {
+    expect(acceptInviteBody("tok", "  Sam Ortiz  ", "correct horse battery", false)).toEqual({ token: "tok", name: "Sam Ortiz", password: "correct horse battery" });
   });
 });

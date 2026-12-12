@@ -730,16 +730,22 @@ export function useDeleteDomain() {
 
 export function useSuppressions(filter: { type?: Schemas["SuppressionType"] | undefined; q?: string | undefined } = {}) {
   const p = useProject();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: [p, "suppressions", filter.type ?? "", filter.q?.trim() ?? ""],
     // SAFETY: never sends format=csv, so the response is always the JSON list
-    // shape (same cast as useSuppressionMatches).
-    queryFn: () =>
+    // shape; the cast selects that member of the JSON|CSV response union.
+    queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/v1/suppressions", {
-          params: { header: scoped(p), query: { type: filter.type, q: filter.q?.trim() || undefined } },
+          params: {
+            header: scoped(p),
+            query: { limit: 50, cursor: pageParam, type: filter.type, q: filter.q?.trim() || undefined },
+          },
         }),
-      ) as Promise<{ data: Schemas["Suppression"][] }>,
+      ) as Promise<Schemas["SuppressionList"]>,
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });
@@ -1565,3 +1571,18 @@ export function useRevokeInvite() {
   });
 }
 
+/**
+ * Accepting an invite needs no project scope: the token is the credential,
+ * and the project is the invite's. A signed-in caller still echoes the
+ * CSRF cookie; without a session the header is empty and the server
+ * ignores it. The spec declares no CSRF parameter on this op, so the
+ * header rides the request init like Herald-Project does above.
+ */
+export function useAcceptInvite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["AcceptInviteRequest"]) =>
+      unwrap(api.POST("/v1/invites/accept", { headers: { "X-Herald-CSRF": csrf() }, body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
