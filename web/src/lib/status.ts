@@ -17,6 +17,7 @@ const S = {
   failed: ["cross", "gules", "Failed"],
   suppressed: ["slash", "argent", "Suppressed"],
   canceled: ["slash", "argent", "Canceled"],
+  test: ["diamond", "azure", "Test"],
   received: ["ring-dot", "azure", "Received"],
   duplicate: ["ring-dashed", "argent", "Duplicate"],
   parsed: ["dot", "vert", "Parsed"],

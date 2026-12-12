@@ -2,6 +2,8 @@
 
 Clients generated from the contract in `api/openapi.yaml` — the same spec the
 dashboard and backend follow. No endpoint exists here that the spec lacks.
+When the spec changes, regenerate `sdk/ts/src/schema.d.ts` in the same PR; CI
+rejects a stale generated schema.
 
 ## TypeScript (`@herald/sdk`)
 

@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 
+import type { EventStreamState } from "@/api/queries";
 import { ApiError } from "@/api/client";
 import { QuietTrumpet } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
@@ -125,6 +126,16 @@ export function Loading({ rows = 3 }: { rows?: number }) {
   );
 }
 
+/** The SSE connection state for a live list (ui.md section 2.10): the list keeps working on its poll while the stream reconnects. */
+export function LiveIndicator({ state, testId }: { state: EventStreamState; testId: string }) {
+  const label = state === "live" ? "Live" : state === "connecting" ? "Connecting…" : state === "reconnecting" ? "Reconnecting…" : "Paused";
+  return (
+    <span className="live ms-auto" role="status" data-testid={testId} data-state={state}>
+      {label}
+    </span>
+  );
+}
+
 /** Copy as cURL: the API call behind what is on screen (ui.md section 2). */
 export function CurlButton({ method = "GET", path, body }: { method?: string; path: string; body?: unknown }) {
   const project = useProject();
@@ -137,6 +148,7 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
   ].join(" \\\n");
   return (
     <Button
+      type="button"
       variant="secondary"
       size="icon"
       className="hide-sm"

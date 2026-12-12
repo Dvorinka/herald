@@ -1,4 +1,4 @@
-import { Ban, Filter, Globe, Inbox, LayoutDashboard, Send, Share2, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -18,6 +18,9 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "emails", label: "Emails", path: "emails", icon: Send, hotkey: "e" },
       { key: "inbound", label: "Inbound", path: "inbound", icon: Inbox, hotkey: "i" },
+      { key: "templates", label: "Templates", path: "templates", icon: LayoutTemplate, hotkey: "t" },
+      // Test mode only (ui.md sections 1.1, 3.18); sidebar and palette hide it in Live.
+      { key: "sandbox", label: "Sandbox", path: "sandbox", icon: FlaskConical, hotkey: "" },
     ],
   },
   {
@@ -25,22 +28,33 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "segments", label: "Segments & topics", path: "segments", icon: Filter, hotkey: "a" },
       { key: "broadcasts", label: "Broadcasts", path: "broadcasts", icon: Share2, hotkey: "b" },
-      { key: "triggers", label: "Triggers", path: "triggers", icon: Zap, hotkey: "t" },
+      { key: "triggers", label: "Triggers", path: "triggers", icon: Zap, hotkey: "r" },
     ],
   },
   {
     label: "Deliverability",
     items: [
       { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
-      { key: "suppressions", label: "Suppressions", path: "suppressions", icon: Ban, hotkey: "s" },
+      { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "v" },
+      // G S in ui.md section 1.1 is Settings on main's nav; suppressions takes G U.
+      { key: "suppressions", label: "Suppressions", path: "suppressions", icon: Ban, hotkey: "u" },
     ],
   },
-  { label: "Developers", items: [{ key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" }] },
+  {
+    label: "Developers",
+    items: [
+      { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
+      { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
+      { key: "events", label: "Event log", path: "events", icon: ScrollText, hotkey: "l" },
+      { key: "settings", label: "Settings", path: "settings", icon: SettingsIcon, hotkey: "s" },
+    ],
+  },
+  { label: "Instance", items: [{ key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" }] },
 ];
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
 
-/** Ids open their detail page: em_ -> emails, in_ -> inbound, bc_ -> broadcasts, trg_ -> triggers, sg_ -> segments. */
+/** Ids open their detail page: em_ -> emails, in_ -> inbound, bc_ -> broadcasts, trg_ -> triggers, sg_ -> segments, src_ -> providers (Inbound tab). */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
@@ -50,5 +64,8 @@ export function routeForId(id: string): string | null {
   if (/^top_[A-Za-z0-9]{4,}$/.test(id)) return `segments?tab=topics`;
   if (/^we_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks/${id}`;
   if (/^dom_[A-Za-z0-9]{4,}$/.test(id)) return `domains/${id}`;
+  if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
+  if (/^src_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}?tab=inbound`;
+  if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
   return null;
 }

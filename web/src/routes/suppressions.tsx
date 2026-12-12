@@ -3,24 +3,25 @@ import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
-import { ApiError, type Schemas } from "@/api/client";
+import { ApiError, scoped, type Schemas } from "@/api/client";
 import {
   useCreateSuppression,
   useDeleteSuppression,
   useImportSuppressions,
   useSuppressions,
 } from "@/api/queries";
-import { Mark, Status } from "@/components/brand/marks";
+import { Kbd, Mark, Status } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRelative } from "@/lib/format";
+import { useListKeys } from "@/lib/keyboard";
+import { useProject } from "@/lib/project";
 import {
   parseSuppressionCsv,
   previewSuppressionImport,
-  suppressionsToCsv,
   type SuppressionType,
 } from "@/lib/suppression-import";
 
@@ -355,6 +356,34 @@ export default function Suppressions() {
 
   const allList = useMemo(() => all.data?.data ?? [], [all.data]);
   const rows = useMemo(() => filtered.data?.data ?? [], [filtered.data]);
+
+  // J/K selection mirrors the other lists (#119 hook); Enter opens the
+  // remove dialog, the only per-row action. Reset when the filters change,
+  // clamp when the selected row is removed - both adjusted during render.
+  const [sel, setSel] = useState(0);
+  const filterKey = `${filter ?? ""}|${q}`;
+  const [filterSeen, setFilterSeen] = useState(filterKey);
+  if (filterSeen !== filterKey) {
+    setFilterSeen(filterKey);
+    setSel(0);
+  }
+  if (sel >= rows.length && rows.length > 0) setSel(rows.length - 1);
+
+  useListKeys({
+    sel,
+    count: rows.length,
+    onSel: setSel,
+    onOpen: () => {
+      const row = rows[sel];
+      if (row) setRemoving(row);
+    },
+    onRefresh: () => {
+      void filtered.refetch();
+      void all.refetch();
+    },
+    searchRef: search,
+    copyId: rows[sel]?.id,
+  });
   const counts = useMemo(() => {
     const out: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0 };
     for (const s of allList) out[s.type] += 1;
@@ -372,14 +401,22 @@ export default function Suppressions() {
     ...(q ? { q } : {}),
   });
   const curled = query.toString();
-  const exportCsv = () => {
-    const blob = new Blob([suppressionsToCsv(rows)], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "suppressions.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+  // The server's CSV export (#104) carries the same type/q filters.
+  const project = useProject();
+  const exportCsv = async () => {
+    try {
+      const qs = new URLSearchParams({ format: "csv", ...(filter ? { type: filter } : {}), ...(q ? { q } : {}) });
+      const res = await fetch(`/v1/suppressions?${qs.toString()}`, { headers: scoped(project), credentials: "include" });
+      if (!res.ok) throw new Error(`export: ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "suppressions.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("CSV export failed. Try again.");
+    }
   };
 
   if (filtered.isError) return <ErrorState error={filtered.error} retry={() => void filtered.refetch()} />;
@@ -393,7 +430,7 @@ export default function Suppressions() {
         actions={
           <>
             <CurlButton path={`/v1/suppressions${curled ? `?${curled}` : ""}`} />
-            <Button variant="secondary" onClick={exportCsv} disabled={rows.length === 0} data-testid="export-suppressions">
+            <Button variant="secondary" onClick={() => void exportCsv()} disabled={rows.length === 0} data-testid="export-suppressions">
               <Download />Export
             </Button>
             <Button variant="secondary" onClick={() => setImporting(true)} data-testid="open-import-suppression">
@@ -486,8 +523,8 @@ export default function Suppressions() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((s) => (
-                <tr key={s.id} data-testid="suppression-row">
+              {rows.map((s, i) => (
+                <tr key={s.id} aria-selected={i === sel} onMouseEnter={() => setSel(i)} data-testid="suppression-row">
                   <td>
                     <Status status={TYPE_META[s.type].status}>{TYPE_META[s.type].label}</Status>
                   </td>
@@ -518,6 +555,12 @@ export default function Suppressions() {
           <div className="list-foot">
             <span>
               <Ban size={14} /> Suppressions are project-scoped. Exact addresses win over domain entries.
+            </span>
+            <span className="keys hide-sm">
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
+              <span><Kbd>Enter</Kbd> Remove</span>
+              <span><Kbd>R</Kbd> Refresh</span>
+              <span><Kbd>/</Kbd> Search</span>
             </span>
           </div>
         </section>
