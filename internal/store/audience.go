@@ -108,6 +108,34 @@ func (s *Store) GetTopic(ctx context.Context, projectID, topicID string) (Topic,
 	return t, nil
 }
 
+// TopicUnsubscribedAddresses returns the subset of addresses (lowercase
+// mailboxes) whose contact in this project holds an explicit unsubscribed
+// row for the topic. Addresses with no contact, or no subscription row,
+// are not in the set: a topic-scoped send drops only explicit opt-outs.
+func (s *Store) TopicUnsubscribedAddresses(ctx context.Context, projectID, topicID string, addresses []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(addresses) == 0 {
+		return out, nil
+	}
+	rows, err := s.db.Query(ctx, `
+		SELECT c.email_address FROM contacts c
+		JOIN subscriptions s ON s.contact_id = c.id
+		WHERE c.project_id = $1 AND s.topic_id = $2 AND s.status = 'unsubscribed'
+		  AND c.email_address = ANY($3)`, projectID, topicID, addresses)
+	if err != nil {
+		return nil, fmt.Errorf("read topic unsubscribes: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var addr string
+		if err := rows.Scan(&addr); err != nil {
+			return nil, fmt.Errorf("scan topic unsubscribe: %w", err)
+		}
+		out[addr] = true
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListTopics(ctx context.Context, projectID string) ([]Topic, error) {
 	rows, err := s.db.Query(ctx, `SELECT `+topicColumns+` FROM topics WHERE project_id = $1 ORDER BY name ASC, id ASC`, projectID)
 	if err != nil {

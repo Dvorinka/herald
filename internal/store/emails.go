@@ -53,7 +53,10 @@ type Email struct {
 	TemplateID        *string
 	TemplateVersion   *int
 	Variables         map[string]string
-	Attachments       []Attachment
+	// TopicID is the subscription topic the send belongs to, when it
+	// carried one. No FK by design (snapshot at acceptance).
+	TopicID     *string
+	Attachments []Attachment
 	// IdempotencyKey is the send key recorded for this email, when the
 	// send carried one and it has not expired. Detail reads only.
 	IdempotencyKey *string
@@ -102,6 +105,7 @@ type CreateEmailInput struct {
 	TemplateID      *string
 	TemplateVersion *int
 	Variables       map[string]string
+	TopicID         *string
 	// APIKeyID is the sending key's row id; empty stores NULL (session
 	// sends, store-level callers that carry no key identity).
 	APIKeyID string
@@ -118,7 +122,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 		&e.ID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
 		&headersRaw, &tagsRaw, &e.Provider, &e.ProviderMessageID, &e.Attempts, &e.NextAttemptAt,
 		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt,
-		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.APIKeyID, &e.Mode,
+		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.APIKeyID, &e.Mode, &e.TopicID,
 	)
 	if err != nil {
 		return Email{}, err
@@ -146,7 +150,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 
 const emailColumns = `id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
-	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id, mode`
+	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id, mode, topic_id`
 
 func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipient, error) {
 	rows, err := s.db.Query(ctx, `
@@ -283,6 +287,7 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 		e.Tags = map[string]string{}
 	}
 	e.TemplateID, e.TemplateVersion, e.Variables = in.TemplateID, in.TemplateVersion, in.Variables
+	e.TopicID = in.TopicID
 	if e.Variables == nil {
 		e.Variables = map[string]string{}
 	}
@@ -293,10 +298,10 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	tagsRaw, _ := json.Marshal(e.Tags)
 	varsRaw, _ := json.Marshal(e.Variables)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode,
+		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode, e.TopicID,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)

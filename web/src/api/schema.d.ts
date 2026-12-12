@@ -1844,7 +1844,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template` and `topic_id` — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — a `template` with only an alias — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `topic_id` names a herald subscription topic: recipients explicitly unsubscribed from it are dropped at acceptance (unknown topic is `400 invalid_request`). `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -2571,6 +2571,8 @@ export interface components {
             text?: string | null;
             /** @description Template this email was rendered from */
             template_id?: string | null;
+            /** @description Subscription topic this send belonged to */
+            topic_id?: string | null;
             /** @description Resolved template version used for this email */
             template_version?: number | null;
             variables?: components["schemas"]["TemplateVariables"];
@@ -2646,6 +2648,8 @@ export interface components {
             scheduled_at?: string | null;
             /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
             attachments?: components["schemas"]["SendAttachment"][];
+            /** @description A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Not supported in batch sends (`400 invalid_request` per item); single sends only. */
+            topic_id?: string;
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
             /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
@@ -3719,7 +3723,7 @@ export interface components {
             attachments?: components["schemas"]["ResendAttachment"][];
             /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
             tags?: components["schemas"]["ResendTag"][];
-            /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
+            /** @description A herald subscription topic in this project (`top_...`). Recipients whose contact explicitly unsubscribed from the topic are dropped at acceptance; an unknown topic is `400 invalid_request`. */
             topic_id?: string;
         };
         ResendAttachment: {

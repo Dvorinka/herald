@@ -104,9 +104,6 @@ func (r resendSendEmailRequest) unsupported() *requestError {
 	if r.Template != nil && strings.TrimSpace(r.Template.Alias) != "" && strings.TrimSpace(r.Template.ID) == "" {
 		return unsupportedOption("template alias is not supported; send the template id.")
 	}
-	if r.TopicID != nil && *r.TopicID != "" {
-		return unsupportedOption("topic_id is not supported; herald has no topics.")
-	}
 	return nil
 }
 
@@ -147,12 +144,16 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 			Content: a.Content, URL: a.Path,
 		})
 	}
+	topicID := ""
+	if r.TopicID != nil {
+		topicID = *r.TopicID
+	}
 	out := sendEmailRequest{
 		From: r.From, To: []string(r.To), Subject: r.Subject,
 		CC: []string(r.CC), BCC: []string(r.BCC),
 		HTML: r.HTML, Text: r.Text, ReplyTo: replyTo,
 		Headers: r.Headers, Tags: tags, ScheduledAt: r.ScheduledAt,
-		Attachments: attachments,
+		Attachments: attachments, TopicID: topicID,
 	}
 	if r.Template != nil {
 		id := strings.TrimSpace(r.Template.ID)

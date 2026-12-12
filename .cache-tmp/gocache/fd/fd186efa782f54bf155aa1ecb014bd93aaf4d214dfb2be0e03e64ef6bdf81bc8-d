@@ -1,0 +1,6 @@
+./canonical.go
+./dkim.go
+./header.go
+./query.go
+./sign.go
+./verify.go
