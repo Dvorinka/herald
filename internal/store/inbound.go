@@ -418,7 +418,7 @@ func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status s
 	return out, matched, nil
 }
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, q, cursor string, limit int) ([]InboundMessage, string, error) {
+func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to, cursor string, limit int) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -434,6 +434,15 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, q, cursor st
 		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
 			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
 			n, n, n, n, n, n, n)
+	}
+	if from != "" {
+		args = append(args, from)
+		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)) = lower($%d::text)", len(args))
+	}
+	if to != "" {
+		args = append(args, to)
+		n := len(args)
+		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
 	}
 	if cursor != "" {
 		var exists bool

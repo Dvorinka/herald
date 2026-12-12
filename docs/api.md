@@ -332,13 +332,17 @@ Status enum: `queued → sent → delivered | bounced | complained | failed`, pl
 only; terminal, never delivered). Every email also carries `mode`: `live` or
 `test`.
 
-### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
 - `status` — exact lifecycle status
 - `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
 - `to` — exact recipient mailbox in the To list, case-insensitive
+- `from` — exact sender mailbox, case-insensitive; a display name on the
+  stored From is ignored
+- `domain` — exact sender domain (the part after `@` in the sender mailbox),
+  case-insensitive
 - `after` / `before` — `created_at` bounds; `after` is inclusive, `before`
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
@@ -467,12 +471,17 @@ until it reports none left, then `herald migrate down` works as before.
 Both directions are rerun-safe and leave a half-migrated database readable
 by either storage mode.
 
-### `GET /v1/inbound?limit=&cursor=&status=&q=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&to=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
-`q` is a simple substring match over sender, any To or Cc address, envelope
-recipient, subject, herald id or the RFC 5322 Message-ID.
+Filters combine with AND: `status` — exact lifecycle status; `from` — exact
+sender mailbox from the parsed From header, case-insensitive (a display name
+is ignored); `to` — exact recipient mailbox, case-insensitive, matching the
+parsed To header or an envelope recipient. Malformed filters return `400`
+with code `invalid_filter`. `q` is a simple substring match over sender, any
+To or Cc address, envelope recipient, subject, herald id or the RFC 5322
+Message-ID.
 
 ### `POST /v1/inbound/:id/reprocess` and `POST /v1/inbound/reprocess`
 
@@ -719,19 +728,13 @@ event.
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
 
-Which provider delivers a domain's mail: the domain's selected provider row
-when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
-events for a handoff carry `data.provider` (the type) and, for a selected
-row, `data.provider_id`. A domain with neither selection nor instance
-provider fails its sends permanently with a "no usable outbound provider"
-failure event — configure a selection or the env default.
-
-Which provider delivers a domain's mail: the domain's selected provider row
-when it has one, otherwise this instance's `HERALD_OUTBOUND_PROVIDER`. The
-events for a handoff carry `data.provider` (the type) and, for a selected
-row, `data.provider_id`. A domain with neither selection nor instance
-provider fails its sends permanently with a "no usable outbound provider"
-failure event — configure a selection or the env default.
+Which provider delivers a domain's mail, in order: the domain's selected
+provider row, else the project's default provider row, else this
+instance's `HERALD_OUTBOUND_PROVIDER`. The events for a handoff carry
+`data.provider` (the type) and, for a provider row, `data.provider_id`.
+A domain with no selection, no project default and no instance provider
+fails its sends permanently with a "no usable outbound provider" failure
+event — configure a selection, a project default, or the env default.
 
 For `smtp`, herald generates an RSA DKIM key, stores the private key encrypted, and signs before handoff. For `ses`, SES owns domain identity verification and Easy DKIM: create the domain identity with Easy DKIM and publish the three CNAME records shown by the SES console or control-plane API. herald uses only the SES SMTP interface in v0.1, cannot know those tokens, stores no DKIM key for the domain, and does not add its own DKIM signature before the SES handoff. A `verified` herald status means the locally knowable required records resolve; it does not prove the SES identity or Easy DKIM setup is complete.
 
