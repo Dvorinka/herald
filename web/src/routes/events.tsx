@@ -212,8 +212,8 @@ export default function EventLog() {
                 <DialogTitle className="font-mono text-lg font-semibold">{picked.type}</DialogTitle>
                 <DialogDescription>
                   <span className="mono">{picked.subject_id}</span> · <time title={picked.created_at}>{formatRelative(picked.created_at)}</time>
-                  <span className="mono">{selected.subject_id}</span> · <time title={selected.created_at}>{formatRelative(selected.created_at)}</time>
-                  {actorLabel(selected) && <> · {actorLabel(selected)}</>}
+                  <span className="mono">{picked.subject_id}</span> · <time title={picked.created_at}>{formatRelative(picked.created_at)}</time>
+                  {actorLabel(picked) && <> · {actorLabel(picked)}</>}
                   {subjectRoute && (
                     <> · <Link className="link" to={`/p/${project}/${subjectRoute}`} onClick={closeInspector}>Open subject</Link></>
                   )}
