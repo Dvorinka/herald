@@ -808,7 +808,7 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	if filter.Q != "" {
 		args = append(args, likeContains(filter.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR (length($%d) > 5 AND id ILIKE $%d) OR EXISTS (
+		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR (length($%d) > 6 AND id ILIKE $%d) OR EXISTS (
 			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
 		) OR EXISTS (
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
