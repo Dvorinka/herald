@@ -656,14 +656,6 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 			results[i] = batchError(rerr.code, rerr.msg)
 			continue
 		}
-		if item.TemplateID != "" {
-			results[i] = batchError("invalid_request", "template_id is not supported in batch sends; use POST /v1/emails.")
-			continue
-		}
-		if item.TopicID != "" {
-			results[i] = batchError("invalid_request", "topic_id is not supported in batch sends; use POST /v1/emails.")
-			continue
-		}
 		if len(item.IdempotencyKey) > 255 {
 			results[i] = batchError("invalid_idempotency_key", "idempotency_key may be at most 255 characters.")
 			continue
@@ -685,6 +677,60 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 				continue
 			}
 		}
+		var templateIDPtr *string
+		var templateVersionPtr *int
+		var topicIDPtr *string
+		if item.TemplateID != "" {
+			src, rerr := h.templateSourceCtx(c.Request.Context(), projectID, item.TemplateID, item.TemplateVersion)
+			if rerr != nil {
+				results[i] = batchError(rerr.code, rerr.msg)
+				continue
+			}
+			subjectSrc := src.Subject
+			if strings.TrimSpace(item.Subject) != "" {
+				subjectSrc = item.Subject
+			}
+			rendered, err := render.Render(render.Input{Subject: subjectSrc, HTML: src.HTML, Text: src.Text}, item.Variables)
+			if rerr := h.renderRequestError(c.Request.Context(), err); rerr != nil {
+				results[i] = batchError(rerr.code, rerr.msg)
+				continue
+			}
+			if strings.ContainsAny(rendered.Subject, "\r\n") || len(rendered.Subject) > 998 {
+				results[i] = batchError("invalid_subject", "The rendered subject must be one line of at most 998 characters.")
+				continue
+			}
+			item.Subject, item.HTML, item.Text = rendered.Subject, rendered.HTML, rendered.Text
+			version := src.Version
+			templateIDPtr, templateVersionPtr = &item.TemplateID, &version
+		}
+		if item.TopicID != "" {
+			if _, err := h.store.GetTopic(c.Request.Context(), projectID, item.TopicID); errors.Is(err, store.ErrNotFound) {
+				results[i] = batchError("invalid_request", "topic_id does not exist in this project.")
+				continue
+			} else if err != nil {
+				h.log.ErrorContext(c.Request.Context(), "read topic", "error", err)
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the topic. Try again shortly.")
+				return
+			}
+			topicIDPtr = &item.TopicID
+			remaining := append(append(append([]string{}, item.To...), item.CC...), item.BCC...)
+			unsub, err := h.store.TopicUnsubscribedAddresses(c.Request.Context(), projectID, item.TopicID, remaining)
+			if err != nil {
+				h.log.ErrorContext(c.Request.Context(), "check topic subscriptions", "error", err)
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check topic subscriptions. Try again shortly.")
+				return
+			}
+			keep := func(values []string) []string {
+				out := []string{}
+				for _, v := range values {
+					if !unsub[v] {
+						out = append(out, v)
+					}
+				}
+				return out
+			}
+			item.To, item.CC, item.BCC = keep(item.To), keep(item.CC), keep(item.BCC)
+		}
 		pendingAtt, badCode, badMsg := prepareAttachments(item.Attachments)
 		if badCode != "" {
 			results[i] = batchError(badCode, badMsg)
@@ -699,7 +745,9 @@ func (h *handlers) sendEmailsBatch(c *gin.Context) {
 		inputs = append(inputs, store.CreateEmailInput{
 			ProjectID: projectID, Mode: keyOf(c).Mode, Sender: item.From, Subject: item.Subject, HTML: item.HTML, Text: item.Text,
 			ReplyTo: item.ReplyTo, Headers: item.Headers, Tags: item.Tags, To: item.To, CC: item.CC, BCC: item.BCC,
-			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:], APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
+			ScheduledAt: item.ScheduledAt, Attachments: attachments, IdempotencyKey: item.IdempotencyKey, BodyHash: hash[:],
+			TemplateID: templateIDPtr, TemplateVersion: templateVersionPtr, Variables: item.Variables, TopicID: topicIDPtr,
+			APIKeyID: sendingKeyID(c), ActorUserID: actorUserID(c),
 		})
 	}
 	if len(inputs) > 0 {

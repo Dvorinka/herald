@@ -129,7 +129,7 @@ func TestResendSendWithTopicID(t *testing.T) {
 	}
 }
 
-func TestBatchRejectsTopicIDPerItem(t *testing.T) {
+func TestBatchTopicIDPerItem(t *testing.T) {
 	d := deps(testdb.New(t))
 	ctx := context.Background()
 	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Send})
@@ -162,7 +162,27 @@ func TestBatchRejectsTopicIDPerItem(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.Data) != 2 || out.Data[0].ID == "" || out.Data[1].Error == nil || out.Data[1].Error.Code != "invalid_request" {
+	if len(out.Data) != 2 || out.Data[0].ID == "" || out.Data[1].ID == "" || out.Data[1].Error != nil {
 		t.Fatalf("batch data %+v", out.Data)
+	}
+	var storedTopic *string
+	if err := d.DB.QueryRow(ctx, `SELECT topic_id FROM emails WHERE id = $1`, out.Data[1].ID).Scan(&storedTopic); err != nil {
+		t.Fatal(err)
+	}
+	if storedTopic == nil || *storedTopic != topic.ID {
+		t.Fatalf("batch topic_id stored = %v, want %s", storedTopic, topic.ID)
+	}
+	// Unknown topic still fails per item without blocking neighbours.
+	rec = jsonRequest(t, r, "POST", "/v1/emails/batch", key, map[string]any{
+		"emails": []map[string]any{
+			{"from": "News <news@example.com>", "to": []string{"in@example.com"}, "subject": "C", "text": "body", "topic_id": "top_unknown"},
+			{"from": "News <news@example.com>", "to": []string{"in@example.com"}, "subject": "D", "text": "body"},
+		},
+	}, nil)
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Data) != 2 || out.Data[0].Error == nil || out.Data[0].Error.Code != "invalid_request" || out.Data[1].ID == "" {
+		t.Fatalf("batch unknown-topic data %+v", out.Data)
 	}
 }

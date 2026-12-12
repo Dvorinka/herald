@@ -525,7 +525,7 @@ export interface paths {
         put?: never;
         /**
          * Queue up to 100 emails in one transaction
-         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling. Valid items are created in one transaction; an item that fails validation, idempotency or suppression checks never blocks its neighbours. Results are returned in request order: a created (or idempotent-duplicate) item carries `id` and `status`; a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
+         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling, including per-item `template_id` rendering and `topic_id` unsubscribe filtering. Valid items are created in one transaction; an item that fails validation, idempotency or suppression checks never blocks its neighbours. Results are returned in request order: a created (or idempotent-duplicate) item carries `id` and `status`; a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
          */
         post: operations["sendEmailsBatch"];
         delete?: never;
@@ -2943,7 +2943,7 @@ export interface components {
             scheduled_at?: string | null;
             /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
             attachments?: components["schemas"]["SendAttachment"][];
-            /** @description A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Not supported in batch sends (`400 invalid_request` per item); single sends only. */
+            /** @description A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Batch items may carry `topic_id` with the same per-item rules. */
             topic_id?: string;
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
