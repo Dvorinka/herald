@@ -84,6 +84,287 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/me/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start authenticator-app enrollment for the signed-in user
+         * @description Generates a new base32 TOTP secret and stores it sealed as pending. The secret and its otpauth:// URL are returned once; TOTP is not enabled until `POST /v1/me/totp/confirm` proves the user can produce a code from it. Starting enrollment again replaces the pending secret. Returns `409 totp_enabled` when TOTP is already on.
+         */
+        post: operations["enrollTotp"];
+        /**
+         * Turn off authenticator-app TOTP for the signed-in user
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Clears the TOTP secret and every recovery code; the user must enroll again to turn TOTP back on.
+         */
+        delete: operations["disableTotp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/totp/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm enrollment and enable authenticator-app TOTP
+         * @description Verifies a current code from the pending secret, enables TOTP, and returns eight one-time recovery codes shown once. A wrong code is `400 invalid_totp_code` and leaves enrollment pending.
+         */
+        post: operations["confirmTotp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/totp/recovery-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace the signed-in user's TOTP recovery codes
+         * @description Requires a current authenticator code or one unused recovery code in the request body. Invalidates every previous recovery code and returns eight new ones shown once.
+         */
+        post: operations["regenerateTotpRecoveryCodes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's live dashboard sessions
+         * @description Returns every session for the signed-in user that has not expired or been revoked, newest first. The session making the request is marked `current`, and each row carries the provenance recorded when it signed in (peer IP and user agent; null for sessions created before provenance was recorded). Session tokens are never part of the response.
+         */
+        get: operations["listMySessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/sessions/{sessionId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke one of the signed-in user's sessions
+         * @description Revokes the named session when it belongs to the signed-in user; an unknown or other user's session is `404 not_found`. Revoking the current session also clears both cookies, like logout.
+         */
+        delete: operations["revokeMySession"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/sessions/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke every other session of the signed-in user
+         * @description Revokes every live session of the signed-in user except the current one, and answers how many were revoked.
+         */
+        post: operations["revokeOtherSessions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change the signed-in user's password
+         * @description Requires the current password (`401 invalid_current_password` when it does not match) and a new password of 12 to 1024 characters. Every other session of the user is revoked, so other devices must sign in again with the new password.
+         */
+        put: operations["changePassword"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/me/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The signed-in user's personal preferences
+         * @description Returns the session user's theme, density and time zone preferences, with defaults (`system`, `comfortable`, browser zone) for fields the user has never set. Session cookie only; API keys are not accepted.
+         */
+        get: operations["getMyPreferences"];
+        /**
+         * Update the signed-in user's personal preferences
+         * @description Merges the given fields into the user's preferences and returns the full resulting object. Omitted fields keep their current values. `timezone` is an IANA name such as `Europe/Prague`, or empty to mean the browser's zone. Session cookie plus CSRF header only; API keys are not accepted.
+         */
+        put: operations["updateMyPreferences"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the members of the caller's project
+         * @description Lists every user with a membership in the project the session is scoped to (the `Herald-Project` header, or the user's only membership), with their role. Any member role may read the list. These are dashboard-session calls: an API key is rejected even with the admin scope, because membership is a property of people, not of machine credentials.
+         */
+        get: operations["listMembers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/members/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a member from the project
+         * @description Removes a member's access to the project; their account and other memberships are untouched. Admins and owners may remove members; removing an owner is reserved to owners. A member cannot remove themselves (`400 cannot_remove_self` here; use another member to remove you), and the last owner cannot be removed (`409 last_owner`).
+         */
+        delete: operations["removeMember"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a member's role
+         * @description Changes the role of a project member. Admins and owners may do this; granting the `owner` role, or changing an owner's role, is reserved to owners. A member cannot change their own role (`400 cannot_change_own_role`), and the last owner cannot be demoted (`409 last_owner`).
+         */
+        patch: operations["updateMemberRole"];
+        trace?: never;
+    };
+    "/v1/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List pending invites for the caller's project
+         * @description Lists invites that can still be accepted: not accepted, not revoked and not expired. Tokens are never returned here. Admins and owners only.
+         */
+        get: operations["listInvites"];
+        put?: never;
+        /**
+         * Invite a person to the caller's project by email
+         * @description Creates a pending invite for the given email and role and returns the invite token once — only its SHA-256 hash is stored, so the token cannot be recovered later; deliver it to the invitee outside this API (a future mail transport will send it). Invites expire after 7 days. Granting the `owner` role is reserved to owners. Re-inviting an email that is already a member is `409 already_member`; a still-valid pending invite for the same email is `409 invite_exists` (revoke it first, or let it expire).
+         */
+        post: operations["createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke a pending invite
+         * @description Revokes a pending invite so its token no longer accepts. Unknown, already accepted, already revoked or expired invites are all `404 invite_not_found`. Admins and owners only.
+         */
+        delete: operations["revokeInvite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/invites/accept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Accept an invite with its token
+         * @description Accepts a pending invite. The token is the credential: unknown, accepted, revoked and expired tokens all answer the same `400 invalid_invite`, so the response is not an oracle. When the invite email has no account yet, `name` and `password` create one (password rules match bootstrap) and the caller is signed in with the usual session cookies (`201`). When the invite email already has an account, the caller must instead be signed in as that same user — a valid session plus CSRF joins the existing account to the project (`200`); without that session the answer is `409 email_taken`, telling the invitee to sign in first. A session for a different email is `403 invite_email_mismatch`.
+         */
+        post: operations["acceptInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/instance/health": {
         parameters: {
             query?: never;
@@ -91,7 +372,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Workers, queue depth and version of this herald instance */
+        /**
+         * Workers, queue depth and version of this herald instance
+         * @description `workers` and `version` describe this process: how many of the
+         *     background loops it started (outbox drain, webhook dispatcher) are
+         *     running out of how many, and the binary version. `queue_depth` and
+         *     `oldest_job_seconds` are scoped to the caller's project and count
+         *     only due work — queued or due-scheduled emails plus pending or
+         *     retrying webhook deliveries whose attempt time has arrived;
+         *     `oldest_job_seconds` is the age of the oldest due job, or 0 when
+         *     nothing is due. `status` follows the workers: `healthy` when all
+         *     are running, `degraded` when some are, `down` when none are.
+         */
         get: operations["getInstanceHealth"];
         put?: never;
         post?: never;
@@ -127,13 +419,13 @@ export interface paths {
         };
         /**
          * Sent and scheduled emails, newest first
-         * @description Filters combine with AND. `status`, `tag`, `to`, `after` and `before` are exact v0.1 filters; `q` remains a simple substring search.
+         * @description Filters combine with AND. `status`, `tag`, `to`, `from`, `domain`, `after` and `before` are exact filters; `q` remains a simple substring search. `mode` (v0.2) selects live or test-mode email; omitted means live email only, `mode=test` is the sandbox inbox, and `mode=live` is the same as omitted. Test-mode email is accepted and evented but never handed to a provider.
          */
         get: operations["listEmails"];
         put?: never;
         /**
          * Queue an email
-         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
+         * @description At least one of `html` or `text` must be non-empty. Empty `html`, `text` or `reply_to` values are treated as omitted. Since v0.2 a send may instead name `template_id` (with optional `template_version` and `variables`): the template provides the bodies and, unless `subject` overrides it, the subject. Custom headers may supplement but never replace herald-controlled fields (`From`, `To`, `Cc`, `Bcc`, `Subject`, `Date`, `Message-ID`, `Reply-To`, `MIME-Version`, `Content-Type`, `Content-Transfer-Encoding`, `DKIM-Signature`). With a test-mode key (`hk_test_...`, v0.2) the email is still validated, suppression-checked, persisted and evented (`email.test`), but it is never handed to a provider: the response status is `test` and the email appears only in the sandbox (`GET /v1/emails?mode=test`). With a live key, a send whose `from` domain is registered in this project with sending disabled (`sending: false`, v0.2) is refused with `422 domain_sending_disabled` and no email is created; senders on unregistered domains are unaffected. An attachment sent by `url` is fetched once at acceptance (10 second timeout, at most 5 redirects, http/https only, SSRF-guarded like webhook URLs); the fetched bytes are stored with the email, so later sends and idempotent replays never refetch. A blocked or invalid `url` fails with `400 invalid_attachment_url`; an origin error, timeout or non-2xx response fails with `502 attachment_fetch_failed` and creates no email. `DKIM-Signature`). `List-Unsubscribe` (RFC 2369: a comma-separated list of `<absolute-uri>` values) and `List-Unsubscribe-Post` (RFC 8058: exactly `List-Unsubscribe=One`) pass through verbatim to the provider handoff when well-formed and are rejected with `400 invalid_header` otherwise; herald never generates them.
          */
         post: operations["sendEmail"];
         delete?: never;
@@ -179,6 +471,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/emails/clear-sandbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete every test-mode email in the project (clear the sandbox)
+         * @description Hard-deletes the emails accepted with test-mode keys (`mode=test`, including fully suppressed test sends) and their recipients and idempotency records in this project; live email is untouched. Rows in the event log (such as `email.test`) are deliberately kept: events are the immutable audit log, and webhook deliveries already fanned out from them stay as delivered. Because an email's idempotency record goes with it, the same `Idempotency-Key` can be reused after a clear and creates a fresh sandbox email. Clearing an empty sandbox deletes nothing and answers `deleted: 0`. Requires the `admin` scope of a live key; a test-mode key answers `403 test_mode_forbidden`.
+         */
+        post: operations["clearSandbox"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails/{id}/cancel": {
         parameters: {
             query?: never;
@@ -209,7 +521,143 @@ export interface paths {
         /** Events, optionally for one email, inbound message or delivery */
         get: operations["listEvents"];
         put?: never;
+        /**
+         * Report an application event for a contact
+         * @description Records an app event (`user.signed_up`, `invoice.overdue`, …) on a contact's timeline and evaluates enabled triggers. Identify the contact by `contact_id` or by `email_address` (created on first sight, with `properties` merged in). Matching triggers queue their template send immediately, or after `delay_seconds` when set, and are counted in `triggered`. Event names are dotted lowercase identifiers and may not use herald's reserved system prefixes (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`, `domain.`).
+         */
+        post: operations["ingestEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/events/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Live stream of project events over Server-Sent Events
+         * @description Streams events created after the connection opens (or after `after`, on reconnect) as SSE frames, oldest first. Each frame carries the event id, the event type as its SSE event name, and one `data:` line holding the same JSON row `GET /v1/events` returns. `: heartbeat` comments keep idle connections visible. The stream closes when the client disconnects; resume with `after` set to the last frame's id.
+         */
+        get: operations["streamEvents"];
+        put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound sources in this project, without their secrets
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+         */
+        get: operations["listInboundSources"];
+        put?: never;
+        /**
+         * Create an inbound source
+         * @description Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         */
+        post: operations["createInboundSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/events/{id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Webhook deliveries one event caused, newest first
+         * @description Every webhook delivery fanned out for this event, across all endpoints in the project. An event id unknown to this project answers `404 not_found`.
+         */
+        get: operations["listEventDeliveries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One inbound source, without its secrets
+         * @description Requires the `read` scope. Unknown and foreign-project ids are `404`.
+         */
+        get: operations["getInboundSource"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an inbound source
+         * @description Requires the `admin` scope. Deleting a push source revokes its token immediately; already-stored messages are kept. Unknown and foreign-project ids are `404`.
+         */
+        delete: operations["deleteInboundSource"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an inbound source
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets; sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         */
+        patch: operations["updateInboundSource"];
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replace a push source's token
+         * @description Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+         */
+        post: operations["rotateInboundSourceToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-sources/{id}/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Push a raw message through one push source
+         * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
+         */
+        post: operations["pushToInboundSource"];
         delete?: never;
         options?: never;
         head?: never;
@@ -228,9 +676,29 @@ export interface paths {
         put?: never;
         /**
          * Accept a raw RFC 822 message pushed by an inbound source
-         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail.
+         * @description Raw bytes are committed before herald answers 202. `message/rfc822` takes the raw body and comma-separated envelope recipients in `X-Herald-Rcpt-To`; JSON takes base64 in `raw`. A byte-identical retry is deduplicated by SHA-256. A transport-shifted copy is stored as a duplicate only when its Message-ID and its end-to-end content fingerprint both match; distinct content under the same Message-ID is accepted as new mail. Requires a live key (v0.2); a test-mode key is refused with `403 test_mode_forbidden`, so sandbox credentials cannot inject mail into the live inbound log. When every envelope recipient domain is registered in this project with receiving disabled (`receiving: false`, v0.2) the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher retains the message and can retry it later; a message with at least one recipient outside a receiving-disabled domain is stored normally.
          */
         post: operations["acceptInbound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/reprocess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reprocess every message matching a status filter, oldest first, up to 100 per call
+         * @description The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+         */
+        post: operations["bulkReprocessInbound"];
         delete?: never;
         options?: never;
         head?: never;
@@ -308,6 +776,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound-addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List inbound addresses, newest first */
+        get: operations["listInboundAddresses"];
+        put?: never;
+        /**
+         * Register an inbound address
+         * @description Registers one of three address forms on a receiving domain of this project: a full email address (`invoices@example.com`), a plus-addressing base (`invoices@example.com`, which also matches `invoices+tag@example.com`), or a wildcard (`*@example.com`). The address is normalized to lowercase. A domain that is not a receiving domain in this project answers `400 invalid_request`; a duplicate in the project answers `409 inbound_address_exists`.
+         */
+        post: operations["createInboundAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound-addresses/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One inbound address */
+        get: operations["getInboundAddress"];
+        put?: never;
+        post?: never;
+        /** Remove an inbound address */
+        delete: operations["deleteInboundAddress"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/suppressions": {
         parameters: {
             query?: never;
@@ -315,7 +822,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Suppression list entries */
+        /**
+         * Suppression list entries
+         * @description Without `format`, returns the project's suppressions as JSON, newest first. With `format=csv`, returns the same entries (the `type` filter still applies) as a `text/csv` download named `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`; the empty side of address/domain, a missing notes value and `created_at` (RFC 3339) are written as-is, and fields containing commas, quotes or newlines are quoted. The CSV carries the same data as the JSON list, so it needs the same `read` scope.
+         */
         get: operations["listSuppressions"];
         put?: never;
         /**
@@ -366,6 +876,468 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List contacts, newest first
+         * @description Cursor-paged contacts for the project. `q` is a case-insensitive substring match over the email address. `format=csv` returns every matching contact as `text/csv` (header row plus one row per contact; `properties` is its compact JSON form) instead of the JSON page, for export; JSON paging parameters are ignored in that mode.
+         */
+        get: operations["listContacts"];
+        put?: never;
+        /**
+         * Add a contact
+         * @description Creates a contact with the given free-form `properties` object (default `{}`). The address is normalized to its lowercase mailbox, and a second contact with the same address in this project answers `409 contact_exists`.
+         */
+        post: operations["createContact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Bulk-import contacts
+         * @description Creates up to 1000 contacts in one call. Two body shapes are accepted: the JSON form (`entries` of `CreateContactRequest`) and a `text/csv` upload whose first row is a header containing an `email_address` column; every other column becomes a string entry in that row's `properties`. Entries already in the project are counted as `existing` and left unchanged; invalid entries are reported in `invalid` by their zero-based index (JSON position, or CSV data-row number). Valid new entries are committed even when others are invalid or already exist, so an import can be retried.
+         */
+        post: operations["importContacts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One contact */
+        get: operations["getContact"];
+        put?: never;
+        post?: never;
+        /** Delete a contact */
+        delete: operations["deleteContact"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a contact
+         * @description Merges `properties` shallowly: supplied keys overwrite, and a key whose value is `null` is removed. `email_address` may be changed to an address the project does not already have (`409 contact_exists` otherwise).
+         */
+        patch: operations["updateContact"];
+        trace?: never;
+    };
+    "/v1/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List subscription topics */
+        get: operations["listTopics"];
+        put?: never;
+        /**
+         * Create a subscription topic
+         * @description Topic names are unique per project; a duplicate answers `409 topic_exists`.
+         */
+        post: operations["createTopic"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/topics/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One subscription topic */
+        get: operations["getTopic"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a subscription topic
+         * @description Deleting a topic removes its subscription rows; contacts themselves are kept.
+         */
+        delete: operations["deleteTopic"];
+        options?: never;
+        head?: never;
+        /** Rename a subscription topic */
+        patch: operations["updateTopic"];
+        trace?: never;
+    };
+    "/v1/contacts/{id}/timeline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A contact's unified timeline
+         * @description Newest-first merged feed of the contact's own events (app events, subscription changes, contact lifecycle) and the emails sent to this contact's address. Email rows stand for their whole send story; open the email for its event-by-event timeline.
+         */
+        get: operations["getContactTimeline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/subscriptions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A contact's topic subscriptions
+         * @description One row per topic the contact has an explicit state for; topics with no row are unset.
+         */
+        get: operations["listContactSubscriptions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/subscriptions/{topic_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set a contact's state for one topic
+         * @description Sets the contact's subscription state for the topic. Idempotent: setting the state the contact already has changes nothing and emits no event; an actual change writes a `contact.subscribed` or `contact.unsubscribed` event in the same transaction.
+         */
+        put: operations["setContactSubscription"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/contacts/{id}/subscriptions/{topic_id}/optin-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start double opt-in for one contact and topic
+         * @description Marks the subscription `pending` and sends the contact a confirmation email rendered from the given template (variables: `email`, `topic`, `confirm_url`). Following the emailed link sets the subscription to `subscribed`. Requires `HERALD_PUBLIC_URL` on the instance to build the confirmation link (`422 public_url_not_configured` when unset). Re-requesting while pending re-sends; requesting when already subscribed answers `409 already_subscribed`. Public pages (confirmation, preference center, one-click unsubscribe) live outside `/v1` — see docs/api.md.
+         */
+        post: operations["requestContactOptIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/segments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List segments */
+        get: operations["listSegments"];
+        put?: never;
+        /**
+         * Create a segment
+         * @description Segment names are unique per project; a duplicate answers `409 segment_exists`. The definition is validated exactly like a preview.
+         */
+        post: operations["createSegment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/segments/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview a segment definition
+         * @description Evaluates an unsaved definition against the project's contacts and returns the match count plus the first page (newest first). This is the live count a filter builder shows while editing.
+         */
+        post: operations["previewSegment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/segments/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One segment, with its current match count */
+        get: operations["getSegment"];
+        put?: never;
+        post?: never;
+        /** Delete a segment */
+        delete: operations["deleteSegment"];
+        options?: never;
+        head?: never;
+        /** Update a segment's name and/or definition */
+        patch: operations["updateSegment"];
+        trace?: never;
+    };
+    "/v1/segments/{id}/contacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Contacts matching a segment
+         * @description Cursor-paged (same shape as `GET /v1/contacts`) over the contacts the segment currently matches.
+         */
+        get: operations["listSegmentContacts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List broadcasts with live stats */
+        get: operations["listBroadcasts"];
+        put?: never;
+        /**
+         * Create a broadcast (draft or scheduled)
+         * @description A broadcast is a template plus an audience (a segment and/or a topic whose subscribed contacts receive it) plus an optional schedule. The `from` domain must be a verified sending domain in this project (`422 domain_not_verified` otherwise — verification means its SPF/DKIM/DMARC records were found, the bulk-sender alignment guardrail). With a future `scheduled_at` the broadcast starts on its own when due; without one it stays a draft until started. Starting, pausing, resuming, and canceling are the `/v1/broadcasts/{id}/<action>` calls.
+         */
+        post: operations["createBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One broadcast with live stats */
+        get: operations["getBroadcast"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a draft or scheduled broadcast now */
+        post: operations["startBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a sending broadcast
+         * @description Fan-out stops between batches; already-queued emails still send.
+         */
+        post: operations["pauseBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume a paused broadcast */
+        post: operations["resumeBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/broadcasts/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a broadcast before completion
+         * @description Fan-out stops; emails already queued still send.
+         */
+        post: operations["cancelBroadcast"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List event triggers */
+        get: operations["listTriggers"];
+        put?: never;
+        /**
+         * Create an event trigger
+         * @description When an ingested event's name matches and every `filter` entry equals the event's property, the template is sent to that contact (after `delay_seconds`). With `topic_id` set, only contacts explicitly subscribed to the topic receive it. Trigger names are unique per project (`409 trigger_exists`).
+         */
+        post: operations["createTrigger"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/triggers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One trigger */
+        get: operations["getTrigger"];
+        put?: never;
+        post?: never;
+        /** Delete a trigger */
+        delete: operations["deleteTrigger"];
+        options?: never;
+        head?: never;
+        /** Update a trigger */
+        patch: operations["updateTrigger"];
+        trace?: never;
+    };
+    "/v1/triggers/{id}/firings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Emails a trigger has sent
+         * @description Newest first, cursor-paged like the email list.
+         */
+        get: operations["listTriggerFirings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/settings/tracking": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Tracking settings for this project
+         * @description Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+         */
+        get: operations["getTrackingSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Enable or disable tracking for this project */
+        patch: operations["patchTrackingSettings"];
+        trace?: never;
+    };
     "/v1/domains": {
         parameters: {
             query?: never;
@@ -378,7 +1350,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain
-         * @description `provider` and `region` describe the instance's single v0.1 outbound provider. A request naming another provider is a 422 `provider_mismatch`; per-domain providers arrive in v0.2. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
+         * @description `provider_id` selects a provider row in this project (v0.2); its type becomes the domain's provider and its credentials deliver the domain's mail, whatever the instance default is. Without it, a `provider` naming anything but the instance's configured outbound provider is a 422 `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no provider in this project is a 400 `invalid_provider_id`. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
          */
         post: operations["createDomain"];
         delete?: never;
@@ -402,6 +1374,82 @@ export interface paths {
          * @description Removes the domain, its DNS verification state and its herald DKIM key material. Past emails and events keep their history; the name can be registered again afterwards with a fresh key. While mail from this domain is still scheduled, queued or sending, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature; wait for those messages to finish or cancel them.
          */
         delete: operations["deleteDomain"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a domain's provider selection, sending or receiving
+         * @description Requires the `admin` scope. Partial update: omitted fields keep their values, and at least one of `provider_id`, `sending` or `receiving` must be present. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked. `sending: false` stops this domain sending live mail: a live-key `POST /v1/emails` whose `from` domain is registered with sending disabled is refused with `422 domain_sending_disabled`, and mail already queued or scheduled for that domain fails permanently at provider handoff instead of being sent. Test-mode keys are exempt: their mail is recorded in the sandbox and never handed to a provider. `receiving: false` stops pushed inbound for this domain: when every envelope recipient domain is registered with receiving disabled the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry; a message with at least one recipient outside a receiving-disabled domain is stored normally. The domain `name` cannot be changed (it is the DNS and DKIM identity).
+         */
+        patch: operations["updateDomain"];
+        trace?: never;
+    };
+    "/v1/providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Outbound providers configured in this project, without credentials
+         * @description Requires the `read` scope. Credentials are write-only and never returned.
+         */
+        get: operations["listProviders"];
+        put?: never;
+        /**
+         * Configure an outbound provider with encrypted credentials
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         */
+        post: operations["createProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One provider, without credentials
+         * @description Requires the `read` scope.
+         */
+        get: operations["getProvider"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a provider no domain selects
+         * @description Requires the `admin` scope. A provider still selected by a domain cannot be deleted (`409 provider_in_use`).
+         */
+        delete: operations["deleteProvider"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a provider's name, routing fields or credentials
+         * @description Requires the `admin` scope. Partial update: omitted fields keep their values. Credential fields are write-only; an explicitly empty `password` clears it. The provider `type` cannot be changed.
+         */
+        patch: operations["updateProvider"];
+        trace?: never;
+    };
+    "/v1/providers/{id}/test-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a provider's connection and credentials without sending mail
+         * @description Requires the `admin` scope. Connects to the provider the same way a send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the provider's security setting, and AUTH PLAIN when credentials are stored; SES providers use the SES SMTP interface with the SigV4-derived password), then quits without MAIL, RCPT or DATA. The probe outcome is a normal result, like domain verification: `200` with `ok: false` and a `detail` naming the failure (dial, TLS, greeting or credentials) instead of an error envelope. Unknown and foreign-project ids are still `404`.
+         */
+        post: operations["testProviderConnection"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -538,6 +1586,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/webhook-endpoints/{id}/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Replay matching deliveries to one endpoint, in bulk
+         * @description Resets every delivery to this endpoint that matches the filter to `pending` due now, oldest first, at most 100 per call, so a broken stretch can be re-sent after the endpoint is fixed. `after` is inclusive and `before` exclusive, both on the delivery's `created_at`. With `dry_run` set, nothing is replayed and the response only previews how many deliveries match. Requires the `admin` scope. An endpoint id unknown to this project answers `404 not_found`.
+         */
+        post: operations["replayWebhookEndpointDeliveries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/webhook-deliveries/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One webhook delivery by id
+         * @description The delivery with this id in the caller's project, with its attempt ladder, request body and last response. An id unknown to this project answers `404 not_found`.
+         */
+        get: operations["getWebhookDelivery"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhook-deliveries/{id}/replay": {
         parameters: {
             query?: never;
@@ -570,7 +1658,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key
-         * @description Requires the `admin` scope. The plaintext key is returned only in this response; herald stores only its SHA-256 hash.
+         * @description Requires the `admin` scope of a live key. The plaintext key is returned only in this response; herald stores only its SHA-256 hash. `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends with it are accepted, evented and kept in the sandbox (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage API keys or push inbound mail (`403 test_mode_forbidden`). Omitting `mode` mints a live key.
          */
         post: operations["createApiKey"];
         delete?: never;
@@ -597,54 +1685,6 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
-        trace?: never;
-    };
-    "/v1/settings/retention": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * This project's retention windows
-         * @description Requires the `admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep.
-         */
-        get: operations["getRetentionSettings"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Change this project's retention windows
-         * @description Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
-         */
-        patch: operations["updateRetentionSettings"];
-        trace?: never;
-    };
-    "/v1/settings/alert-thresholds": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * This project's stats alert thresholds
-         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
-         */
-        get: operations["getAlertThresholds"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        /**
-         * Change this project's stats alert thresholds
-         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
-         */
-        patch: operations["updateAlertThresholds"];
         trace?: never;
     };
     "/feedback/ses": {
@@ -691,7 +1731,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `attachments`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -964,6 +2004,130 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/projects/{slug}/rate-limits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project's rate-limit overrides
+         * @description Requires the `admin` scope. Returns the project's stored overrides: `null` means the instance default from `HERALD_RATE_LIMIT_KEY_PER_MINUTE` or `HERALD_RATE_LIMIT_PROJECT_PER_MINUTE` applies; `0` disables that bucket for the project; a positive value replaces the instance default.
+         */
+        get: operations["getProjectRateLimits"];
+        /**
+         * Replace a project's rate-limit overrides
+         * @description Requires the `admin` scope. Full replace: an absent or `null` field clears that override back to the instance default, `0` disables that bucket for the project, and a positive value sets it. Takes effect on the next request; tokens already spent stay spent.
+         */
+        put: operations["setProjectRateLimits"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Every project on this instance
+         * @description Requires the `admin` scope. An admin key manages instance projects; other keys see only their own project through their scoped routes.
+         */
+        get: operations["listProjects"];
+        put?: never;
+        /**
+         * Create a project with its first API key
+         * @description Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
+         */
+        post: operations["createProject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/projects/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One project by slug
+         * @description Requires the `admin` scope.
+         */
+        get: operations["getProject"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a project and everything in it
+         * @description Requires the `admin` scope. Cascade-deletes the project's keys, domains, emails, events and suppressions. The caller's own project (`400 cannot_delete_current_project`) and the instance's last project (`400 cannot_delete_last_project`) are refused; unknown slugs are `404`.
+         */
+        delete: operations["deleteProject"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a project
+         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. At least one of `name` or `default_provider_id` must be present.
+         */
+        patch: operations["updateProject"];
+        trace?: never;
+    };
+    "/v1/settings/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's retention windows
+         * @description Requires the `admin` scope. Defaults are 90 days for raw inbound and 30 days for outbound bodies; a nightly sweeper nulls bodies older than these windows and keeps metadata and events. `0` expires bodies on the next sweep.
+         */
+        get: operations["getRetentionSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's retention windows
+         * @description Requires the `admin` scope. At least one field is required; each value is an integer day count from 0 to 36500.
+         */
+        patch: operations["updateRetentionSettings"];
+        trace?: never;
+    };
+    "/v1/settings/alert-thresholds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * This project's stats alert thresholds
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         */
+        get: operations["getAlertThresholds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change this project's stats alert thresholds
+         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         */
+        patch: operations["updateAlertThresholds"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1026,7 +2190,7 @@ export interface components {
             email: string;
             /** Format: password */
             password: string;
-            /** @description Current six-digit authenticator code, required when the account has TOTP enabled. */
+            /** @description Current six-digit authenticator code, or one unused recovery code, required when the account has TOTP enabled. */
             totp_code?: string;
         };
         Me: {
@@ -1035,8 +2199,70 @@ export interface components {
                 name: string;
                 /** Format: email */
                 email: string;
+                /** @description Whether authenticator-app TOTP is enabled for this user */
+                totp_enabled?: boolean;
             };
             projects: components["schemas"]["Project"][];
+        };
+        Preferences: {
+            /** @enum {string} */
+            theme: "system" | "light" | "dark";
+            /** @enum {string} */
+            density: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone: string;
+        };
+        PreferencesUpdate: {
+            /** @enum {string} */
+            theme?: "system" | "light" | "dark";
+            /** @enum {string} */
+            density?: "comfortable" | "compact";
+            /** @description IANA time zone name, or empty for the browser's zone */
+            timezone?: string;
+        };
+        TotpEnrollResponse: {
+            /** @description Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand. */
+            secret: string;
+            /** @description otpauth:// URL carrying the same secret for QR-code enrollment. */
+            otpauth_url: string;
+        };
+        TotpCodeRequest: {
+            /** @description Current six-digit authenticator code, or one unused recovery code. */
+            code: string;
+        };
+        TotpConfirmResponse: {
+            /** @description One-time recovery codes, shown once when TOTP is enabled or regenerated; herald stores only their hashes. */
+            recovery_codes: string[];
+        };
+        SessionInfo: {
+            /** @description Session id (`ses_...`); never a session token */
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description Last authenticated request
+             */
+            last_seen_at?: string | null;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description True for the session making the request */
+            current: boolean;
+            /** @description TCP peer IP the session signed in from (a proxy's address when herald sits behind one); null for sessions created before provenance was recorded or with an unparseable peer address */
+            ip_address?: string | null;
+            /** @description User-Agent header recorded at sign-in */
+            user_agent?: string | null;
+        };
+        SessionListResponse: {
+            sessions: components["schemas"]["SessionInfo"][];
+        };
+        RevokeOtherSessionsResponse: {
+            /** @description How many sessions were revoked */
+            revoked: number;
+        };
+        PasswordChangeRequest: {
+            current_password: string;
+            new_password: string;
         };
         Project: {
             id: string;
@@ -1045,6 +2271,57 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+        };
+        Member: {
+            /** @description User id (`usr_...`) */
+            id: string;
+            name: string;
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+            /** Format: date-time */
+            created_at: string;
+        };
+        MemberList: {
+            data: components["schemas"]["Member"][];
+        };
+        Invite: {
+            /** @description Invite id (`inv_...`) */
+            id: string;
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description The invite token. Returned only by invite creation, shown once; only its SHA-256 hash is stored. */
+            token?: string;
+        };
+        InviteList: {
+            data: components["schemas"]["Invite"][];
+        };
+        CreateInviteRequest: {
+            /** Format: email */
+            email: string;
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+        };
+        UpdateMemberRoleRequest: {
+            /** @enum {string} */
+            role: "owner" | "admin" | "developer" | "viewer";
+        };
+        AcceptInviteRequest: {
+            token: string;
+            /** @description Required when the invite email has no account yet; ignored when accepting as a signed-in user. */
+            name?: string;
+            /**
+             * Format: password
+             * @description Required when the invite email has no account yet; ignored when accepting as a signed-in user.
+             */
+            password?: string;
         };
         InstanceHealth: {
             /** @enum {string} */
@@ -1086,12 +2363,18 @@ export interface components {
                 start: string;
             })[];
         };
+        /**
+         * @description `live` is real mail. `test` (v0.2) is accepted and evented but never delivered; sends keep it in the sandbox, keys carry it as the `hk_test_` prefix.
+         * @enum {string}
+         */
+        Mode: "live" | "test";
         /** @enum {string} */
-        EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled";
+        EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled" | "test";
         EmailSummary: {
             /** @example em_01JE6X2M8Q */
             id: string;
             status: components["schemas"]["EmailStatus"];
+            mode: components["schemas"]["Mode"];
             from: string;
             to: string[];
             subject: string;
@@ -1110,6 +2393,13 @@ export interface components {
             /** @example ses */
             provider?: string | null;
             provider_message_id?: string | null;
+            /**
+             * Format: date-time
+             * @description When the worker next attempts (or last scheduled) this email's provider handoff; the stored outbox due time, refreshed on each retryable failure.
+             */
+            next_attempt_at?: string;
+            /** @description The stored provider handoff error: set when the most recent attempt failed (retryable or terminal), cleared on a successful handoff. Null until the worker first claims the email, and after a successful send. */
+            last_error?: string | null;
             /** @description Headers as sent, in order. */
             headers?: components["schemas"]["Header"][];
             html?: string | null;
@@ -1185,15 +2475,41 @@ export interface components {
             bcc?: string[];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
+            attachments?: components["schemas"]["SendAttachment"][];
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
             /** @description Template version to render. Omitted means the template's current version; the resolved version is stored on the email." */
             template_version?: number;
             variables?: components["schemas"]["TemplateVariables"];
         };
+        SendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type. For `url` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes. Exactly one of `content` or `url` must be sent
+             */
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `url` must be sent */
+            url?: string;
+        };
+        AttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
+        };
         SendEmailResponse: {
             id: string;
             status: components["schemas"]["EmailStatus"];
+            mode: components["schemas"]["Mode"];
+        };
+        ClearSandboxResponse: {
+            /** @description Test-mode emails deleted from this project */
+            deleted: number;
         };
         BatchEmailItem: components["schemas"]["SendEmailRequest"] & {
             /** @description Per-item equivalent of the `Idempotency-Key` header on single sends. Unique per project for 24 hours; the same effective payload returns the original email, a changed payload rejects only this item with `idempotency_conflict`. */
@@ -1234,8 +2550,348 @@ export interface components {
             /** @description The canonical inbound message id, present when this response describes a stored shifted duplicate copy */
             duplicate_of?: string;
         };
+        Contact: {
+            id: string;
+            /** Format: email */
+            email_address: string;
+            /** @description Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH. */
+            properties: Record<string, never>;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ContactList: {
+            data: components["schemas"]["Contact"][];
+            next_cursor?: string | null;
+        };
+        CreateContactRequest: {
+            /** @description Contact email address. Display-name forms are accepted and normalized to the lowercase mailbox. */
+            email_address: string;
+            /** @description Optional free-form properties object; omitted means `{}`. */
+            properties?: Record<string, never>;
+        };
+        UpdateContactRequest: {
+            /** @description Replacement address, normalized like on create. */
+            email_address?: string;
+            /** @description Keys to set; a key with value null is removed. */
+            properties?: Record<string, never>;
+        };
+        ImportContactsRequest: {
+            entries: components["schemas"]["CreateContactRequest"][];
+        };
+        ContactImportResult: {
+            /** @description Entries newly created. */
+            created: number;
+            /** @description Entries already contacts in this project; unchanged. */
+            existing: number;
+            invalid: components["schemas"]["ContactImportError"][];
+        };
+        ContactImportError: {
+            /** @description Position of the entry in the request (JSON position */
+            index: number;
+            /** @description Stable validation error code. */
+            code: string;
+            message: string;
+        };
+        Topic: {
+            id: string;
+            name: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        TopicList: {
+            data: components["schemas"]["Topic"][];
+        };
+        CreateTopicRequest: {
+            name: string;
+        };
+        UpdateTopicRequest: {
+            name: string;
+        };
+        /** @enum {string} */
+        SubscriptionStatus: "subscribed" | "unsubscribed";
+        Subscription: {
+            contact_id: string;
+            topic_id: string;
+            status: components["schemas"]["SubscriptionStatus"];
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SubscriptionList: {
+            data: components["schemas"]["Subscription"][];
+        };
+        TimelineItem: {
+            /** @enum {string} */
+            kind: "event" | "email";
+            id: string;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description Event type */
+            type?: string;
+            /** @description Event payload, for kind=event. */
+            data?: Record<string, never>;
+            /**
+             * Format: email
+             * @description For kind=email.
+             */
+            sender?: string;
+            /** @description For kind=email. */
+            subject?: string;
+            /** @description Current email status */
+            status?: string;
+        };
+        TimelinePage: {
+            data: components["schemas"]["TimelineItem"][];
+            next_cursor?: string | null;
+        };
+        SetSubscriptionRequest: {
+            status: components["schemas"]["SubscriptionStatus"];
+        };
+        OptInRequest: {
+            template_id: string;
+            /** Format: email */
+            from: string;
+        };
+        /** @description How a segment matches contacts. All present conditions must hold. `email_contains` is a case-insensitive substring of the address. `properties` maps a property key to either `{"equals": <value>}` (the stored value equals it) or `{"exists": true|false}`. `topic` requires a subscription row for that topic with the given status (`unsubscribed` matches only contacts with an explicit unsubscribe row, never contacts that simply have no row). */
+        SegmentDefinition: {
+            email_contains?: string;
+            properties?: {
+                [key: string]: {
+                    equals?: unknown;
+                    exists?: boolean;
+                };
+            };
+            topic?: {
+                topic_id: string;
+                status: components["schemas"]["SubscriptionStatus"];
+            };
+            /** @description The contact has at least one event of this type: directly on the contact (app events), or on an email sent to this address (for example `email.opened`). Bot-flagged opens and clicks do not count. `within_days` bounds recency when given. */
+            event?: {
+                type: string;
+                within_days?: number;
+            };
+        };
+        Segment: {
+            id: string;
+            name: string;
+            definition: components["schemas"]["SegmentDefinition"];
+            /** @description Contacts currently matching the definition. */
+            contact_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SegmentList: {
+            data: components["schemas"]["Segment"][];
+        };
+        CreateSegmentRequest: {
+            name: string;
+            definition: components["schemas"]["SegmentDefinition"];
+        };
+        UpdateSegmentRequest: {
+            name?: string;
+            definition?: components["schemas"]["SegmentDefinition"];
+        };
+        SegmentPreviewRequest: {
+            definition: components["schemas"]["SegmentDefinition"];
+            /** @default 50 */
+            limit: number;
+        };
+        SegmentPreview: {
+            count: number;
+            contacts: components["schemas"]["Contact"][];
+        };
+        /** @enum {string} */
+        BroadcastStatus: "draft" | "scheduled" | "sending" | "paused" | "completed" | "canceled";
+        Broadcast: {
+            id: string;
+            name: string;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            segment_id?: string | null;
+            topic_id?: string | null;
+            status: components["schemas"]["BroadcastStatus"];
+            /** @description Creation-time guardrail note, currently set when the segment's current match count is more than twice the largest previous broadcast audience for the same segment. Null when nothing fired. */
+            warning?: string | null;
+            /** Format: date-time */
+            scheduled_at?: string | null;
+            /** @description Contacts reached by fan-out so far (queued */
+            recipient_count: number;
+            suppressed_count: number;
+            /** @description Contacts whose send could not be prepared (for example a missing template variable). */
+            failed_count: number;
+            /** @description Queued emails not yet at a terminal provider state. */
+            pending_count: number;
+            sent_count: number;
+            delivered_count: number;
+            bounced_count: number;
+            complained_count: number;
+            /** @description Recipients who now hold an explicit unsubscribed row for any topic. */
+            unsubscribed_count: number;
+            /** @description Human (non-bot) email.opened events across this broadcast's sends. */
+            opened_count: number;
+            /** @description Human (non-bot) email.clicked events across this broadcast's sends. */
+            clicked_count: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        BroadcastList: {
+            data: components["schemas"]["Broadcast"][];
+        };
+        CreateBroadcastRequest: {
+            name: string;
+            template_id: string;
+            /** @description Sender address; its domain must be verified and sending-enabled in this project. */
+            from: string;
+            /** @description Optional segment filter. At least one of segment_id/topic_id is required. */
+            segment_id?: string;
+            /** @description Optional topic; only contacts explicitly subscribed to it receive the broadcast. */
+            topic_id?: string;
+            /**
+             * Format: date-time
+             * @description Optional future start. Omit for a draft that waits for the start call.
+             */
+            scheduled_at?: string;
+        };
+        TrackingSettings: {
+            tracking_enabled: boolean;
+        };
+        IngestEventRequest: {
+            /** @description Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected. */
+            name: string;
+            /** @description Known contact. Give exactly one of contact_id/email_address. */
+            contact_id?: string;
+            /**
+             * Format: email
+             * @description Contact address; the contact is created on first sight.
+             */
+            email_address?: string;
+            /** @description Event properties; merged into the contact when identifying by email_address, and matched against trigger filters. } */
+            properties?: Record<string, never>;
+        };
+        IngestEventResult: {
+            /** @description The stored event id. */
+            id: string;
+            contact_id: string;
+            /** @description Trigger sends queued by this event. */
+            triggered: number;
+        };
+        Trigger: {
+            id: string;
+            name: string;
+            event_name: string;
+            /** @description Event properties that must all equal these values for the trigger to fire (empty object matches every such event). } */
+            filter?: Record<string, never>;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            /** @description When set */
+            topic_id?: string | null;
+            delay_seconds: number;
+            enabled: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        TriggerList: {
+            data: components["schemas"]["Trigger"][];
+        };
+        CreateTriggerRequest: {
+            name: string;
+            event_name: string;
+            /** @description Optional event-property equality filter; omitted or empty matches all. */
+            filter?: Record<string, never>;
+            template_id: string;
+            /** Format: email */
+            from: string;
+            topic_id?: string;
+            /** @default 0 */
+            delay_seconds: number;
+            /** @default true */
+            enabled: boolean;
+        };
+        UpdateTriggerRequest: {
+            name?: string;
+            event_name?: string;
+            filter?: Record<string, never>;
+            template_id?: string;
+            /** Format: email */
+            from?: string;
+            /** @description Set to null to send regardless of topic. */
+            topic_id?: string | null;
+            delay_seconds?: number;
+            enabled?: boolean;
+        };
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
+        /** @enum {string} */
+        InboundSourceType: "push" | "smtp" | "provider" | "imap";
+        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned. */
+        InboundSourceCredentials: {
+            password?: string;
+            api_key?: string;
+            signing_secret?: string;
+        };
+        InboundSource: {
+            id: string;
+            name: string;
+            type: components["schemas"]["InboundSourceType"];
+            domain_id?: string | null;
+            enabled: boolean;
+            host?: string | null;
+            port?: number | null;
+            username?: string | null;
+            credentials_set: boolean;
+            /** @description Display prefix of a push source's token; the token itself is never returned after creation or rotation */
+            token_prefix?: string | null;
+            /** @description The transport's resume position */
+            cursor: string;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        InboundSourceList: {
+            data: components["schemas"]["InboundSource"][];
+        };
+        CreateInboundSourceRequest: {
+            name: string;
+            type: components["schemas"]["InboundSourceType"];
+            domain_id?: string;
+            enabled?: boolean;
+            host?: string;
+            port?: number;
+            username?: string;
+            credentials?: components["schemas"]["InboundSourceCredentials"];
+        };
+        CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
+            /** @description A push source's token */
+            token: string | null;
+        };
+        UpdateInboundSourceRequest: {
+            name?: string;
+            type?: components["schemas"]["InboundSourceType"];
+            /** @description Empty string unbinds the source from its domain */
+            domain_id?: string;
+            enabled?: boolean;
+            host?: string;
+            port?: number;
+            username?: string;
+            credentials?: components["schemas"]["InboundSourceCredentials"];
+        };
+        InboundSourceTokenResponse: {
+            /** @description Shown once */
+            token: string;
+            token_prefix: string;
+        };
         Suppression: {
             id: string;
             type: components["schemas"]["SuppressionType"];
@@ -1305,6 +2961,7 @@ export interface components {
             id: string;
             name: string;
             prefix: string;
+            mode: components["schemas"]["Mode"];
             scopes: ("send" | "read" | "inbound" | "admin")[];
             /** Format: date-time */
             created_at: string;
@@ -1319,13 +2976,45 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             scopes: ("send" | "read" | "inbound" | "admin")[];
+            /**
+             * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
+             * @default live
+             */
+            mode: components["schemas"]["Mode"];
         };
         CreateApiKeyResponse: components["schemas"]["ApiKey"] & {
             /** @description Shown once */
             key: string;
         };
+        ProjectRecord: {
+            id: string;
+            slug: string;
+            name: string;
+            /** @description The project's default provider row */
+            default_provider_id?: string | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ProjectList: {
+            data: components["schemas"]["ProjectRecord"][];
+        };
+        CreateProjectRequest: {
+            slug: string;
+            name: string;
+            /** @description Scopes for the first key. Defaults to `[admin]`. */
+            scopes?: ("send" | "read" | "inbound" | "admin")[];
+        };
+        CreateProjectResponse: {
+            project: components["schemas"]["ProjectRecord"];
+            api_key: components["schemas"]["CreateApiKeyResponse"];
+        };
+        UpdateProjectRequest: {
+            name?: string;
+            /** @description Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged. */
+            default_provider_id?: string | null;
+        };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -1379,19 +3068,38 @@ export interface components {
             /** @example 1.2 */
             path: string;
             content_type: string;
+            /** @description Transfer-decoded byte count for leaf parts; a multipart's size is the sum of its leaves */
             size_bytes: number;
             depth: number;
             filename?: string | null;
+            /** @description The charset parameter of the part's Content-Type */
+            charset?: string | null;
             /** @description Why this part failed to parse */
             error?: string | null;
         };
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
             in_reply_to: string;
+            /**
+             * Format: date-time
+             * @description When the parser finished structuring this message (header and MIME extraction). Null until processed; duplicates are never processed.
+             */
+            processed_at?: string | null;
             /** @description The canonical inbound message when this row is a stored shifted duplicate copy */
             duplicate_of?: string | null;
             /** @description Of the stored raw message */
             sha256: string;
+            /**
+             * @description The inbound source that accepted the message (push for the HTTPS push transport)
+             * @example push
+             */
+            source?: string;
+            /** @description Id of the API key that pushed this message, or null when the push carried no API-key identity (a dashboard session, a transport without a key, or a row stored before this field existed). A byte-identical retry returns the existing row, so the first pusher stands. */
+            pusher_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time. Keys are revoked, never deleted, so the name stays available after revocation. Null whenever pusher_api_key_id is null. */
+            pusher_api_key_name?: string | null;
+            /** @description IP address of the TCP peer that pushed this message, as seen by herald. Null for non-HTTP transports and rows stored before this field existed. Behind a proxy this is the proxy's address, not the original client's. */
+            pusher_ip?: string | null;
             /** @description SPF/DKIM/DMARC verdicts derived at read time from the stored message's `Authentication-Results` header(s) (first verdict per method). `none` when a method is absent, its verdict is outside `pass|fail|softfail`, or the raw body was swept. */
             auth: {
                 spf: components["schemas"]["AuthResult"];
@@ -1421,6 +3129,32 @@ export interface components {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
         };
+        BulkReprocessInboundRequest: {
+            /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
+            status?: components["schemas"]["InboundStatus"];
+        };
+        BulkReprocessInboundResponse: {
+            /** @description Messages in this project matching the filter when the call started */
+            matched: number;
+            /** @description Messages reparsed by this call (at most 100 */
+            reprocessed: number;
+            results: components["schemas"]["InboundSummary"][];
+        };
+        InboundAddress: {
+            /** @example in_a_01JE6Y0B2K */
+            id: string;
+            /** @description Lowercase registered form: a full address, a plus-addressing base, or a wildcard (`*@domain`). */
+            address: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        InboundAddressList: {
+            data: components["schemas"]["InboundAddress"][];
+        };
+        CreateInboundAddressRequest: {
+            /** @description Full email address, plus-addressing base, or wildcard (`*@domain`). Display-name forms and bare domains are rejected. The domain must be a receiving domain in this project. */
+            address: string;
+        };
         /** @enum {string} */
         DomainStatus: "pending" | "verified" | "failing";
         Domain: {
@@ -1432,6 +3166,8 @@ export interface components {
             receiving: boolean;
             /** @example ses */
             provider?: string | null;
+            /** @description The selected provider row */
+            provider_id?: string | null;
             /** @example eu-west-1 */
             region?: string | null;
             records_required: number;
@@ -1447,12 +3183,110 @@ export interface components {
         CreateDomainRequest: {
             name: string;
             /**
-             * @description Must match the instance's configured outbound provider in v0.1. Omit it to use the instance provider.
+             * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
             provider?: "ses" | "smtp";
+            /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
+            provider_id?: string;
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
+        };
+        /** @description Partial update: at least one field must be present; omitted fields keep their values. */
+        UpdateDomainRequest: {
+            /** @description Provider row to select, or null to fall back to the instance provider. Omit to keep the current selection. */
+            provider_id?: string | null;
+            /** @description Whether this domain may send live mail. `false` refuses live-key sends from this domain (`422 domain_sending_disabled`) and fails already-queued mail at provider handoff; test-mode sends are exempt. */
+            sending?: boolean;
+            /** @description Whether pushed inbound for this domain is stored. `false` refuses a push whose envelope recipients are all on receiving-disabled domains (`403 domain_receiving_disabled`) before anything is stored. */
+            receiving?: boolean;
+        };
+        /** @enum {string} */
+        ProviderType: "ses" | "smtp";
+        Provider: {
+            /** @example pv_01JE6Z */
+            id: string;
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            /**
+             * @description SES region
+             * @example eu-west-1
+             */
+            region?: string | null;
+            /** @description SMTP relay host */
+            host?: string | null;
+            port?: number | null;
+            /**
+             * @description SMTP transport security
+             * @enum {string|null}
+             */
+            security?: "starttls" | "tls" | "none" | null;
+            helo?: string | null;
+            /** @description Whether secret credentials are stored. The credentials themselves are write-only and never returned. */
+            credentials_set: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ProviderTestResult: {
+            /** @description Whether the connection (and credential check */
+            ok: boolean;
+            /** @description Round-trip time of the connection test in milliseconds */
+            latency_ms: number;
+            /** @description Failure detail when `ok` is false (for example the SMTP reply or dial error); never contains credentials */
+            detail?: string;
+        };
+        ProviderList: {
+            data: components["schemas"]["Provider"][];
+        };
+        CreateProviderRequest: {
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            /** @description Required for `ses` (the AWS region). Ignored for `smtp`. */
+            region?: string;
+            /** @description Required for `ses`. Write-only; stored encrypted, never returned. */
+            access_key_id?: string;
+            /** @description Required for `ses`. Write-only; stored encrypted, never returned. */
+            secret_access_key?: string;
+            /** @description Required for `smtp` (the relay host). Ignored for `ses`. */
+            host?: string;
+            /**
+             * @description SMTP only.
+             * @default 587
+             */
+            port: number;
+            /** @description SMTP only. Write-only; stored encrypted, never returned. */
+            username?: string;
+            /** @description SMTP only. Write-only; stored encrypted, never returned. */
+            password?: string;
+            /**
+             * @description SMTP only.
+             * @default starttls
+             * @enum {string}
+             */
+            security: "starttls" | "tls" | "none";
+            /** @description SMTP only. */
+            helo?: string;
+        };
+        UpdateProviderRequest: {
+            name?: string;
+            /** @description Must equal the existing type; a provider's type cannot be changed */
+            type?: components["schemas"]["ProviderType"];
+            region?: string;
+            /** @description Write-only replacement */
+            access_key_id?: string;
+            /** @description Write-only replacement */
+            secret_access_key?: string;
+            host?: string;
+            port?: number;
+            /** @description Write-only replacement; an empty value clears it */
+            username?: string;
+            /** @description Write-only replacement; an empty value clears it */
+            password?: string;
+            /** @enum {string} */
+            security?: "starttls" | "tls" | "none";
+            helo?: string;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -1535,6 +3369,36 @@ export interface components {
             data: components["schemas"]["WebhookDelivery"][];
             next_cursor: string | null;
         };
+        BulkWebhookReplayRequest: {
+            /**
+             * Format: date-time
+             * @description Only deliveries created at or after this instant
+             */
+            after?: string;
+            /**
+             * Format: date-time
+             * @description Only deliveries created before this instant
+             */
+            before?: string;
+            /**
+             * @description Only deliveries in this status; omit to match every status
+             * @enum {string}
+             */
+            status?: "delivered" | "retrying" | "failed" | "pending";
+            /**
+             * @description Preview the match count without replaying anything
+             * @default false
+             */
+            dry_run: boolean;
+        };
+        BulkWebhookReplayResult: {
+            /** @description Deliveries matching the filter */
+            matched: number;
+            /** @description Deliveries reset to pending by this call (0 for a dry run) */
+            replayed: number;
+            /** @description More deliveries matched than one call replays; repeat the call to drain the rest */
+            truncated: boolean;
+        };
         ResendError: {
             /** @description Mirrors the HTTP status */
             statusCode: number;
@@ -1567,12 +3431,31 @@ export interface components {
              * @description ISO 8601 instant; maps to herald's `scheduled_at`.
              */
             scheduled_at?: string;
-            /** @description Rejected with `422 unsupported_option` when non-empty; attachments are a later v0.2 slice. */
-            attachments?: Record<string, never>[];
+            /** @description Resend attachment shapes. Each item sends exactly one of `content` (base64 bytes, stored as-is) or `path` (an http/https URL herald fetches once at acceptance and then stores; the origin is SSRF-guarded exactly like herald's own `url` attachments). At most 10 attachments, 5 MiB each and 10 MiB combined after decoding or fetching. */
+            attachments?: components["schemas"]["ResendAttachment"][];
             /** @description Converted to herald's `key=value` tag map; duplicate names keep the last value. */
             tags?: components["schemas"]["ResendTag"][];
             /** @description Resend topics have no herald equivalent; rejected with `422 unsupported_option`. */
             topic_id?: string;
+        };
+        ResendAttachment: {
+            /** @description Display name only; path separators are rejected */
+            filename: string;
+            /** @description MIME type, defaults to application/octet-stream. For `path` attachments, defaults to the origin response Content-Type when it is a valid media type, otherwise application/octet-stream */
+            content_type?: string;
+            /**
+             * Format: byte
+             * @description Base64-encoded file bytes. Exactly one of `content` or `path` must be sent; maps onto herald's `content`.
+             */
+            content?: string;
+            /** @description http/https URL fetched once at acceptance; the bytes are then stored with the email and never refetched. Exactly one of `content` or `path` must be sent; maps onto herald's `url`. Private, loopback, link-local and metadata-service addresses are blocked unless the operator explicitly allowlists them. */
+            path?: string;
+        };
+        ResendAttachmentInfo: {
+            filename: string;
+            content_type: string;
+            /** Format: int64 */
+            size_bytes: number;
         };
         ResendSendEmailResponse: {
             id: string;
@@ -1606,6 +3489,8 @@ export interface components {
             last_event: components["schemas"]["ResendLastEvent"];
             /** Format: date-time */
             scheduled_at?: string | null;
+            /** @description Attachment metadata only; bytes are never returned here. */
+            attachments?: components["schemas"]["ResendAttachmentInfo"][];
             tags?: components["schemas"]["ResendTag"][];
         };
         ResendListEmailsItem: {
@@ -1777,23 +3662,6 @@ export interface components {
             /** @enum {boolean} */
             deleted: true;
         };
-        SendAttachment: {
-            /** @description Display name only; path separators are rejected */
-            filename: string;
-            /** @description MIME type */
-            content_type?: string;
-            /**
-             * Format: byte
-             * @description Base64-encoded file bytes
-             */
-            content: string;
-        };
-        AttachmentInfo: {
-            filename: string;
-            content_type: string;
-            /** Format: int64 */
-            size_bytes: number;
-        };
         /** @description Flat string values for `{{variable}}` placeholders. Names match `[A-Za-z_][A-Za-z0-9_]*`; at most 100 entries. In HTML bodies `{{name}}` HTML-escapes the value and `{{{name}}}` inserts it raw; in the subject and text body both forms insert the raw value. There are no loops, conditionals or nested lookups. */
         TemplateVariables: {
             [key: string]: string;
@@ -1872,6 +3740,18 @@ export interface components {
             attachments?: components["schemas"]["SendAttachment"][];
             version?: number;
         };
+        ProjectRateLimits: {
+            slug: string;
+            /** @description Stored per-key override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            key_per_minute: number | null;
+            /** @description Stored per-project override in requests per minute: null = instance default, 0 = bucket disabled for this project. */
+            project_per_minute: number | null;
+        };
+        /** @description Full replace of a project's overrides. An absent or null field clears that override back to the instance default. */
+        ProjectRateLimitsUpdate: {
+            key_per_minute?: number | null;
+            project_per_minute?: number | null;
+        };
     };
     responses: {
         /** @description Error. Any authenticated operation may also return 429 with code `rate_limited` and a `Retry-After` header (seconds) when the API key's or project's token bucket is empty; see docs/api.md. */
@@ -1898,7 +3778,9 @@ export interface components {
         Project: string;
         /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
         CSRF: string;
+        ProjectSlug: string;
         Id: string;
+        Slug: string;
         Limit: number;
         /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
         Cursor: string;
@@ -2070,6 +3952,777 @@ export interface operations {
             };
         };
     };
+    enrollTotp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending secret created; confirm it to enable TOTP */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpEnrollResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description TOTP is already enabled (`totp_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    disableTotp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description TOTP disabled */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The supplied code is not valid (`invalid_totp_code`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description TOTP is not enabled (`totp_not_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    confirmTotp: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description TOTP enabled; recovery codes shown once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResponse"];
+                };
+            };
+            /** @description The supplied code is not valid (`invalid_totp_code`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No enrollment is pending (`totp_not_enrolling`), or TOTP is already enabled (`totp_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    regenerateTotpRecoveryCodes: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TotpCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Recovery codes replaced; new codes shown once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TotpConfirmResponse"];
+                };
+            };
+            /** @description The supplied code is not valid (`invalid_totp_code`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description TOTP is not enabled (`totp_not_enabled`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listMySessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionListResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    revokeMySession: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Session revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["Error"];
+        };
+    };
+    revokeOtherSessions: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Other sessions revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeOtherSessionsResponse"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    changePassword: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordChangeRequest"];
+            };
+        };
+        responses: {
+            /** @description Password changed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The new password is not 12 to 1024 characters (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The current password does not match (`invalid_current_password`) */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getMyPreferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            401: components["responses"]["Error"];
+        };
+    };
+    updateMyPreferences: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferencesUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description Unknown theme or density, or timezone is not an IANA name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The CSRF token is absent or does not match this session */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listMembers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not a signed-in member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    removeMember: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Member removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller tried to remove themselves (`cannot_remove_self`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller lacks the admin or owner role this removal needs (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such member in this project (`member_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The removal would leave the project without an owner (`last_owner`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    updateMemberRole: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                /** @description The member's user id (`usr_...`). */
+                userId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemberRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Member"];
+                };
+            };
+            /** @description Unknown role (`invalid_request`), or the caller tried to change their own role (`cannot_change_own_role`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller lacks the admin or owner role this change needs (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such member in this project (`member_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The change would leave the project without an owner (`last_owner`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listInvites: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InviteList"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    createInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Invite created; the `token` field is shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Invite"];
+                };
+            };
+            /** @description Invalid email or role (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The email is already a member (`already_member`) or already has a pending invite (`invite_exists`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    revokeInvite: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Value of the `herald_csrf` cookie, required on mutating session-authenticated calls. */
+                "X-Herald-CSRF": components["parameters"]["CSRF"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Invite revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Error"];
+            /** @description The caller is not an admin or owner member, or an API key was used (`forbidden`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No pending invite with this id in this project (`invite_not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    acceptInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AcceptInviteRequest"];
+            };
+        };
+        responses: {
+            /** @description Existing account joined the project; the `Me` shape */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description Account created, membership granted and session started; the `Me` shape */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
+                };
+            };
+            /** @description The token is not a pending, unexpired invite (`invalid_invite`), or the new-account fields are missing or invalid (`invalid_request`) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The signed-in user is not the invitee (`invite_email_mismatch`), or the CSRF token does not match this session (`invalid_csrf`) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description An account with the invite email already exists; sign in as that account and accept again (`email_taken`) */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many invite-accept attempts from this client; wait and retry */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     getInstanceHealth: {
         parameters: {
             query?: never;
@@ -2128,12 +4781,18 @@ export interface operations {
                 tag?: string;
                 /** @description Exact recipient mailbox in the To list, case-insensitive. Cc and Bcc recipients do not match. */
                 to?: string;
+                /** @description Exact sender mailbox, case-insensitive. A display name on the stored From is ignored, so `billing@mail.acme.test` matches `Acme Billing <billing@mail.acme.test>`. */
+                from?: string;
+                /** @description Exact sender domain (the part after `@` in the sender mailbox), case-insensitive. */
+                domain?: string;
                 /** @description Only emails created at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
                 after?: string;
                 /** @description Only emails created before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
                 before?: string;
-                /** @description Matches recipient, sender, subject or tag value. */
+                /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
+                /** @description `live` (the default when omitted) lists only email sent with live keys. `test` lists the sandbox: email accepted with a test-mode key (`hk_test_...`), recorded and evented but never delivered. */
+                mode?: components["schemas"]["Mode"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -2267,6 +4926,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    clearSandbox: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearSandboxResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     cancelEmail: {
         parameters: {
             query?: never;
@@ -2309,6 +4992,8 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`) */
+                type?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -2331,6 +5016,280 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    ingestEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IngestEventRequest"];
+            };
+        };
+        responses: {
+            /** @description Event recorded */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IngestEventResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    streamEvents: {
+        parameters: {
+            query?: {
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like `GET /v1/events` */
+                type?: string;
+                subject_id?: string;
+                /** @description Resume after this event id (exclusive, oldest first). Omit to stream only events created after connecting. An id unknown to this project answers `400 invalid_cursor` before the stream starts. */
+                after?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, a never-ending `text/event-stream` of event frames */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listInboundSources: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSourceList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; a push source's `token` is shown only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateInboundSourceResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listEventDeliveries: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDeliveryList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSource"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateInboundSource: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInboundSourceRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSource"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rotateInboundSourceToken: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundSourceTokenResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pushToInboundSource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "message/rfc822": string;
+                "application/json": components["schemas"]["AcceptInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AcceptInboundResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listInbound: {
         parameters: {
             query?: {
@@ -2339,6 +5298,12 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Proposed filter. */
                 status?: components["schemas"]["InboundStatus"];
+                /** @description Matches sender, any To or Cc address, envelope recipient, subject, herald id or the RFC 5322 Message-ID. */
+                q?: string;
+                /** @description Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored. */
+                from?: string;
+                /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
+                to?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -2386,6 +5351,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AcceptInboundResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    bulkReprocessInbound: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkReprocessInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkReprocessInboundResponse"];
                 };
             };
             default: components["responses"]["Error"];
@@ -2515,11 +5508,115 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listInboundAddresses: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddressList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInboundAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundAddress"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteInboundAddress: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listSuppressions: {
         parameters: {
             query?: {
                 type?: components["schemas"]["SuppressionType"];
-                /** @description Case-insensitive substring match over the address or domain. */
+                /** @description `csv` returns the list as a CSV download; omit it for JSON. */
+                format?: "csv";
+                /** @description Matches the suppressed address, domain or reason. */
                 q?: string;
             };
             header?: {
@@ -2538,6 +5635,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuppressionList"];
+                    "text/csv": string;
                 };
             };
             default: components["responses"]["Error"];
@@ -2623,6 +5721,1009 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listContacts: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Case-insensitive substring match over the email address. */
+                q?: string;
+                format?: "json" | "csv";
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactList"];
+                    "text/csv": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    importContacts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportContactsRequest"];
+                "text/csv": string;
+            };
+        };
+        responses: {
+            /** @description Import processed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactImportResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateContact: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateContactRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Contact"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTopics: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TopicList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTopicRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateTopic: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTopicRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Topic"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getContactTimeline: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TimelinePage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listContactSubscriptions: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setContactSubscription: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetSubscriptionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Subscription"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestContactOptIn: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+                topic_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OptInRequest"];
+            };
+        };
+        responses: {
+            /** @description Confirmation email queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSegments: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSegmentRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    previewSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SegmentPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SegmentPreview"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSegment: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSegmentRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Segment"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSegmentContacts: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContactList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listBroadcasts: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BroadcastList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateBroadcastRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pauseBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resumeBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelBroadcast: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Broadcast"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTriggers: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateTrigger: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Trigger"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTriggerFirings: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    patchTrackingSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrackingSettings"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listDomains: {
         parameters: {
             query?: never;
@@ -2695,6 +6796,194 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Domain"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProviders: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProvider: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProviderRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testProviderConnection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Connection test result (see `ok` and `detail`) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderTestResult"];
+                };
             };
             default: components["responses"]["Error"];
         };
@@ -2965,6 +7254,71 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    replayWebhookEndpointDeliveries: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BulkWebhookReplayRequest"];
+            };
+        };
+        responses: {
+            /** @description Dry-run preview; nothing was replayed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkWebhookReplayResult"];
+                };
+            };
+            /** @description Accepted; the matched deliveries are pending again */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkWebhookReplayResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getWebhookDelivery: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebhookDelivery"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     replayWebhookDelivery: {
         parameters: {
             query?: never;
@@ -3063,110 +7417,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getRetentionSettings: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionSettings"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    updateRetentionSettings: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RetentionSettingsUpdate"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RetentionSettings"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    getAlertThresholds: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AlertThresholds"];
-                };
-            };
-            default: components["responses"]["Error"];
-        };
-    };
-    updateAlertThresholds: {
-        parameters: {
-            query?: never;
-            header?: {
-                /** @description Project slug, for sessions that can open several projects. */
-                "Herald-Project"?: components["parameters"]["Project"];
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["AlertThresholdsUpdate"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AlertThresholds"];
-                };
             };
             default: components["responses"]["Error"];
         };
@@ -3728,6 +7978,283 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    setProjectRateLimits: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                slug: components["parameters"]["Slug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProjectRateLimitsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRateLimits"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProjects: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; `api_key.key` is shown only in this response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateProjectResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateProject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                slug: components["parameters"]["ProjectSlug"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectRecord"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateRetentionSettings: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateAlertThresholds: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AlertThresholdsUpdate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertThresholds"];
                 };
             };
             default: components["responses"]["Error"];

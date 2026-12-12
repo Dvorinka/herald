@@ -377,6 +377,63 @@ func TestSMTPAuthRejectionIsPermanent(t *testing.T) {
 	}
 }
 
+func TestSMTPTestConnectionAuthenticatesWithoutSendingMail(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{username: "mail-user", password: "mail-pass"})
+	p := smtpClient(t, srv, "none", "mail-user", "mail-pass")
+	if err := p.TestConnection(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case identity := <-srv.auths:
+		if identity != "\x00mail-user\x00mail-pass" {
+			t.Fatalf("PLAIN identity %q", identity)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("server saw no PLAIN auth")
+	}
+	commands := commandsSeen(srv)
+	if countPrefix(commands, "MAIL FROM:") != 0 || countPrefix(commands, "RCPT TO:") != 0 || countPrefix(commands, "DATA") != 0 {
+		t.Fatalf("connection test sent mail commands: %#v", commands)
+	}
+}
+
+func TestSMTPTestConnectionRejectsBadCredentials(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{username: "mail-user", password: "right-pass"})
+	p := smtpClient(t, srv, "none", "mail-user", "wrong-pass")
+	err := p.TestConnection(context.Background())
+	if err == nil {
+		t.Fatal("bad PLAIN credentials accepted by connection test")
+	} else if !IsPermanent(err) {
+		t.Fatalf("535 auth rejection should be permanent: %v", err)
+	}
+	if countPrefix(commandsSeen(srv), "MAIL FROM:") != 0 {
+		t.Fatal("connection test handed off mail after auth rejection")
+	}
+}
+
+func TestSMTPTestConnectionUnreachable(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, portText, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = ln.Close()
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := NewSMTP("smtp", SMTPConfig{Host: "127.0.0.1", Port: port, Security: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.TestConnection(context.Background()); err == nil {
+		t.Fatal("connection test to a closed port succeeded")
+	}
+}
+
 func TestAcceptanceID(t *testing.T) {
 	tests := []struct {
 		response string
