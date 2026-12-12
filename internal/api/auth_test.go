@@ -225,7 +225,7 @@ func TestBootstrapWithProjectsNeedsAdminKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, readerKey, err := d.Store.CreateAPIKey(ctx, proj.ID, "reader", []apikey.Scope{apikey.Read})
+	_, readerKey, err := d.Store.CreateAPIKey(ctx, proj.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

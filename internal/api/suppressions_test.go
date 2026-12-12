@@ -355,7 +355,7 @@ func TestSuppressionCSVExport(t *testing.T) {
 
 	// The CSV is the same data as the JSON list, so it takes the read
 	// scope the list takes — and no less.
-	_, readKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "reader", []apikey.Scope{apikey.Read})
+	_, readKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestSuppressionCSVExport(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("csv export with read key: %d %s", rec.Code, rec.Body)
 	}
-	_, sendKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "sender", []apikey.Scope{apikey.Send})
+	_, sendKey, err := d.Store.CreateAPIKey(context.Background(), project.ID, "sender", []apikey.Scope{apikey.Send}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,5 +387,69 @@ func TestSuppressionCSVExport(t *testing.T) {
 	rec = jsonRequest(t, r, "GET", "/v1/suppressions", key, nil, nil)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Type"), "application/json") {
 		t.Fatalf("default list stays JSON: %d %s", rec.Code, rec.Header().Get("Content-Type"))
+	}
+}
+
+func TestSuppressionSearchMatchesAddressAndDomain(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	for _, body := range []map[string]any{
+		{"address": "Jordan.Lee@Example.com", "reason": "hard bounce"},
+		{"type": "bounce", "domain": "Inactive.Example", "reason": "dead domain"},
+		{"type": "complaint", "address": "casey@example.net", "reason": "spam report"},
+	} {
+		rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, body, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("seed suppression %+v: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+
+	cases := []struct {
+		path string
+		want []string
+	}{
+		{"/v1/suppressions?q=jordan", []string{"address:jordan.lee@example.com"}},
+		{"/v1/suppressions?q=INACTIVE", []string{"domain:inactive.example"}},
+		{"/v1/suppressions?q=example.com&type=manual", []string{"address:jordan.lee@example.com"}},
+		{"/v1/suppressions?q=example.com&type=complaint", nil},
+		{"/v1/suppressions?q=nomatch", nil},
+	}
+	for _, tc := range cases {
+		rec := jsonRequest(t, r, "GET", tc.path, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", tc.path, rec.Code, rec.Body)
+		}
+		var list struct {
+			Data []struct {
+				Address *string `json:"address"`
+				Domain  *string `json:"domain"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &list); err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		var got []string
+		for _, s := range list.Data {
+			if s.Address != nil {
+				got = append(got, "address:"+*s.Address)
+			} else {
+				got = append(got, "domain:"+*s.Domain)
+			}
+		}
+		if len(got) != len(tc.want) {
+			t.Fatalf("%s: got %v, want %v", tc.path, got, tc.want)
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Fatalf("%s: got %v, want %v", tc.path, got, tc.want)
+			}
+		}
+	}
+
+	rec := jsonRequest(t, r, "GET", "/v1/suppressions?q="+strings.Repeat("a", 201), key, nil, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("long q: %d %s, want 400", rec.Code, rec.Body)
 	}
 }

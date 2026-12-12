@@ -45,9 +45,9 @@ func (s *Store) ProjectBySlug(ctx context.Context, slug string) (Project, error)
 // a project never exists without a way in. It returns the key once; only
 // its hash is stored.
 func (s *Store) CreateProject(ctx context.Context, slug, name string, scopes []apikey.Scope) (Project, APIKey, string, error) {
-	key, prefix, hash := apikey.New()
+	key, prefix, hash := apikey.New(apikey.Live)
 	p := Project{ID: id.New("prj"), Slug: slug, Name: name}
-	k := APIKey{ID: id.New("key"), ProjectID: p.ID, ProjectSlug: slug, Name: "First key", Prefix: prefix}
+	k := APIKey{ID: id.New("key"), ProjectID: p.ID, ProjectSlug: slug, Name: "First key", Prefix: prefix, Mode: string(apikey.Live)}
 	for _, sc := range scopes {
 		k.Scopes = append(k.Scopes, string(sc))
 	}
@@ -56,10 +56,10 @@ func (s *Store) CreateProject(ctx context.Context, slug, name string, scopes []a
 			INSERT INTO projects (id, slug, name) VALUES ($1, $2, $3)
 			RETURNING id, created_at
 		)
-		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes)
-		SELECT $4, p.id, $5, $6, $7, $8 FROM p
+		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode)
+		SELECT $4, p.id, $5, $6, $7, $8, $9 FROM p
 		RETURNING (SELECT created_at FROM p)`,
-		p.ID, p.Slug, p.Name, k.ID, k.Name, k.Prefix, hash, k.Scopes,
+		p.ID, p.Slug, p.Name, k.ID, k.Name, k.Prefix, hash, k.Scopes, k.Mode,
 	).Scan(&p.CreatedAt)
 	if isUniqueViolation(err) {
 		return Project{}, APIKey{}, "", fmt.Errorf("project %s: %w", slug, ErrExists)

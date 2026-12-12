@@ -22,15 +22,26 @@ export class ApiError extends Error {
 // /v1 from the mock (web/mock) or proxies it to HERALD_API_URL.
 export const api = createClient<paths>({ baseUrl: "", credentials: "include" });
 
+/** The herald_csrf cookie's value: the double-submit token for session calls. */
+export function csrfToken(): string | undefined {
+  if (typeof document === "undefined") return undefined;
+  for (const part of document.cookie.split(";")) {
+    const [name, ...rest] = part.trim().split("=");
+    if (name === "herald_csrf") return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
 // Session mutations must echo the herald_csrf cookie as X-Herald-CSRF (the
 // contract's double-submit rule); API-key calls never carry the header
 // because the cookie is absent outside a dashboard session.
 api.use({
   onRequest({ request }) {
-    if (request.method !== "GET" && request.method !== "HEAD" && typeof document !== "undefined") {
-      const csrf = /(?:^|;\s*)herald_csrf=([^;]*)/.exec(document.cookie)?.[1];
-      if (csrf) request.headers.set("X-Herald-CSRF", decodeURIComponent(csrf));
+    if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "OPTIONS") {
+      const csrf = csrfToken();
+      if (csrf) request.headers.set("X-Herald-CSRF", csrf);
     }
+
     return request;
   },
 });

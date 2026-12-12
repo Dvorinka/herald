@@ -66,6 +66,18 @@ func (s *SMTP) Send(ctx context.Context, msg Message) (string, error) {
 	return c.data(msg.Raw)
 }
 
+// TestConnection runs the same connect path Send uses (dial, greeting,
+// EHLO, TLS per security, AUTH PLAIN when a username is set) and then
+// quits without MAIL, RCPT or DATA: no mail is sent.
+func (s *SMTP) TestConnection(ctx context.Context) error {
+	c, err := s.connect(ctx)
+	if err != nil {
+		return err
+	}
+	c.close()
+	return nil
+}
+
 type smtpConn struct {
 	conn net.Conn
 	tp   *textproto.Conn
