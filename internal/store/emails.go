@@ -61,6 +61,22 @@ type Email struct {
 	// pre-migration rows). APIKeyName is resolved on detail reads only.
 	APIKeyID   *string
 	APIKeyName *string
+	// BodyRetentionDays is the project's outbound retention window at read
+	// time and BodyPresent reports whether html/text are still stored (the
+	// sweeper nulls both). Detail reads only.
+	BodyRetentionDays int
+	BodyPresent       bool
+	// Bounce is the latest email.bounced feedback fact, derived at read
+	// from the event log. Detail reads only; nil when never bounced.
+	Bounce *Bounce
+}
+
+// Bounce is the classified bounce fact carried on the email detail read.
+type Bounce struct {
+	Type       string // hard | soft
+	SMTPCode   string
+	Diagnostic string
+	Suppressed bool
 }
 
 type CreateEmailInput struct {
@@ -565,7 +581,74 @@ func (s *Store) GetEmail(ctx context.Context, projectID, emailID string) (Email,
 			return Email{}, fmt.Errorf("read sending api key name: %w", err)
 		}
 	}
+	retention, err := s.GetRetention(ctx, projectID)
+	if err != nil {
+		return Email{}, fmt.Errorf("read retention: %w", err)
+	}
+	e.BodyRetentionDays = retention.OutboundDays
+	e.BodyPresent = e.HTML != nil || e.Text != nil
+	e.Bounce, err = s.latestBounce(ctx, projectID, emailID)
+	if err != nil {
+		return Email{}, err
+	}
 	return e, nil
+}
+
+// latestBounce derives the bounce fact from the newest email.bounced event.
+// Type follows the recorded bounce_class (block counts as hard); an unknown
+// class falls back to the SMTP status prefix, and is omitted when neither
+// says. Suppressed reports a live bounce suppression for the recipient the
+// feedback named.
+func (s *Store) latestBounce(ctx context.Context, projectID, emailID string) (*Bounce, error) {
+	var raw []byte
+	err := s.db.QueryRow(ctx, `SELECT data FROM events WHERE project_id = $1 AND subject_type = 'email' AND subject_id = $2 AND type = 'email.bounced' ORDER BY created_at DESC, id DESC LIMIT 1`, projectID, emailID).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read latest bounce: %w", err)
+	}
+	var data map[string]any
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, fmt.Errorf("read latest bounce data: %w", err)
+	}
+	str := func(k string) string {
+		if v, ok := data[k].(string); ok {
+			return v
+		}
+		return ""
+	}
+	code := str("smtp_status")
+	if code == "" {
+		code = str("dsn_status")
+	}
+	var typ string
+	switch str("bounce_class") {
+	case "hard", "block":
+		typ = "hard"
+	case "soft":
+		typ = "soft"
+	default:
+		switch {
+		case len(code) > 0 && code[0] == '4':
+			typ = "soft"
+		case len(code) > 0 && code[0] == '5':
+			typ = "hard"
+		}
+	}
+	if typ == "" {
+		return nil, nil
+	}
+	b := &Bounce{Type: typ, SMTPCode: code, Diagnostic: str("diagnostic")}
+	if recipient := str("recipient"); recipient != "" {
+		var n int
+		err := s.db.QueryRow(ctx, `SELECT count(*) FROM suppressions WHERE project_id = $1 AND type = 'bounce' AND lower(address) = lower($2)`, projectID, recipient).Scan(&n)
+		if err != nil {
+			return nil, fmt.Errorf("read bounce suppression: %w", err)
+		}
+		b.Suppressed = n > 0
+	}
+	return b, nil
 }
 
 // ClearTestEmails hard-deletes every test-mode email in the project (the

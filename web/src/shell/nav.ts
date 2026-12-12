@@ -1,4 +1,4 @@
-import { Ban, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
+import { Ban, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -21,6 +21,15 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
       { key: "templates", label: "Templates", path: "templates", icon: LayoutTemplate, hotkey: "t" },
       // Test mode only (ui.md sections 1.1, 3.18); sidebar and palette hide it in Live.
       { key: "sandbox", label: "Sandbox", path: "sandbox", icon: FlaskConical, hotkey: "" },
+    ],
+  },
+  {
+    label: "Audience",
+    items: [
+      { key: "contacts", label: "Contacts", path: "contacts", icon: Users, hotkey: "c" },
+      { key: "segments", label: "Segments & topics", path: "segments", icon: Filter, hotkey: "a" },
+      { key: "broadcasts", label: "Broadcasts", path: "broadcasts", icon: Share2, hotkey: "b" },
+      { key: "triggers", label: "Triggers", path: "triggers", icon: Zap, hotkey: "r" },
     ],
   },
   {
@@ -54,17 +63,21 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
 export const ALL_NAV = NAV.flatMap((g) => g.items);
 
 /** Ids open their detail page (or the screen whose inspector shows them): em_ -> emails, in_ -> inbound, we_ -> webhooks, dom_ -> domains, pv_ -> providers, ev_ -> the event inspector, wd_ -> the delivery inspector. */
-/** Ids open their detail page: em_ -> emails, in_ -> inbound, src_ -> providers (Inbound tab). */
+/** Ids open their detail page: em_ -> emails, in_ -> inbound, bc_ -> broadcasts, trg_ -> triggers, sg_ -> segments, src_ -> providers (Inbound tab). Contacts have no detail page; ct_ opens the list. */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
+  if (/^bc_[A-Za-z0-9]{4,}$/.test(id)) return `broadcasts/${id}`;
+  if (/^trg_[A-Za-z0-9]{4,}$/.test(id)) return `triggers/${id}`;
+  if (/^sg_[A-Za-z0-9]{4,}$/.test(id)) return `segments/${id}`;
+  if (/^top_[A-Za-z0-9]{4,}$/.test(id)) return `segments?tab=topics`;
   if (/^we_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks/${id}`;
   if (/^dom_[A-Za-z0-9]{4,}$/.test(id)) return `domains/${id}`;
   if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
   if (/^src_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}?tab=inbound`;
   if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
-  if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
   if (/^ev_[A-Za-z0-9]{4,}$/.test(id)) return `events?sel=${id}`;
   if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
+  if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
   return null;
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -13,8 +14,46 @@ import (
 	"github.com/Dvorinka/herald/internal/store"
 )
 
+var eventTypes = map[string]bool{
+	"email.scheduled": true, "email.queued": true, "email.attempted": true,
+	"email.suppression_checked": true, "email.sent": true, "email.delayed": true,
+	"email.delivered": true, "email.bounced": true, "email.complained": true,
+	"email.failed": true, "email.suppressed": true, "email.test": true, "email.canceled": true,
+	"inbound.received": true, "inbound.stored": true, "inbound.duplicate": true,
+	"inbound.failed": true, "inbound.routed": true, "inbound.route_failed": true,
+	"domain.verified": true, "domain.failed": true, "domain.degraded": true,
+	"webhook.test": true, "webhook.endpoint_disabled": true,
+	"contact.created": true, "contact.updated": true, "contact.deleted": true,
+	"broadcast.started": true, "broadcast.completed": true,
+	"member.invited": true, "member.invite_revoked": true, "member.joined": true,
+	"member.role_changed": true, "member.removed": true,
+}
+
+// eventTypeNamespaces are the catalog-closed system prefixes: an exact type
+// under one must be in eventTypes. Custom app event types (user.*, invoice.*)
+// stay open, and a prefix.* filter passes for any namespace, matching the
+// store's starts_with semantics; only an unknown exact system type is a 400.
+var eventTypeNamespaces = map[string]bool{
+	"email": true, "inbound": true, "domain": true, "webhook": true,
+	"contact": true, "broadcast": true, "member": true,
+}
+
+func validEventTypeFilter(t string) bool {
+	if t == "" {
+		return true
+	}
+	if strings.HasSuffix(t, ".*") {
+		return !strings.Contains(strings.TrimSuffix(t, ".*"), ".")
+	}
+	if eventTypes[t] {
+		return true
+	}
+	ns, _, found := strings.Cut(t, ".")
+	return found && !eventTypeNamespaces[ns]
+}
+
 func eventJSON(e store.Event) gin.H {
-	out := gin.H{"id": e.ID, "type": e.Type, "subject_id": e.SubjectID, "created_at": e.CreatedAt}
+	out := gin.H{"id": e.ID, "type": e.Type, "subject_type": e.SubjectType, "subject_id": e.SubjectID, "created_at": e.CreatedAt}
 	if v, ok := e.Data["detail"].(string); ok {
 		out["detail"] = v
 	} else {
@@ -33,6 +72,10 @@ func eventJSON(e store.Event) gin.H {
 }
 
 func (h *handlers) listEvents(c *gin.Context) {
+	if !validEventTypeFilter(c.Query("type")) {
+		fail(c, http.StatusBadRequest, "invalid_filter", "That event type is not in the catalog.")
+		return
+	}
 	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
@@ -63,6 +106,10 @@ func (h *handlers) streamEvents(c *gin.Context) {
 	ctx := c.Request.Context()
 	projectID := keyOf(c).ProjectID
 	subjectID, typ := c.Query("subject_id"), c.Query("type")
+	if !validEventTypeFilter(typ) {
+		fail(c, http.StatusBadRequest, "invalid_filter", "That event type is not in the catalog.")
+		return
+	}
 	after := c.Query("after")
 	if after != "" {
 		// Validate before any header is sent, so a bogus resume cursor is
