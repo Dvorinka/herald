@@ -716,7 +716,7 @@ export default function Contacts() {
         onOpenChange={(open) => { if (!open) setEditing(null); }}
       />
       <ContactDetailDialog
-        contact={detail}
+        contact={detail ? (rows.find((r) => r.id === detail.id) ?? detail) : null}
         onClose={() => setDetail(null)}
         onEdit={(c) => { setDetail(null); setEditing(c); }}
         onDelete={(c) => { setDetail(null); setDeleting(c); }}
