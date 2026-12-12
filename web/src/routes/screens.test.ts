@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
 import { verifyCopy } from "./domains";
-import { createProviderBody, emptyProviderForm, routingSummary, updateProviderBody } from "./providers";
 import { rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
