@@ -13,6 +13,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["providers inbound", `${P}/providers?tab=inbound`, "inbound-sources-table"],
   ["api keys", `${P}/api-keys`, "api-keys-table"],
   ["suppressions", `${P}/suppressions`, "suppressions-table"],
+  ["contacts", `${P}/contacts`, "contacts-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["settings", `${P}/settings`, "project-info"],
   ["event log", `${P}/events`, "event-table"],

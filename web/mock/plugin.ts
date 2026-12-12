@@ -10,6 +10,8 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
+import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
+
 import { acceptInbound, addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
@@ -360,6 +362,121 @@ function addSuppression(store: ProjectStore, body: S["CreateSuppressionRequest"]
   };
   store.suppressions.unshift(sup);
   return sup;
+}
+
+/** Split CSV text into records, honouring quoted fields, "" escapes and CRLF. */
+function csvRecords(text: string): string[][] {
+  const records: string[][] = [];
+  let record: string[] = [];
+  let cell = "";
+  let quoted = false;
+  let touched = false;
+  const endField = () => {
+    record.push(cell);
+    cell = "";
+  };
+  const endRecord = () => {
+    endField();
+    records.push(record);
+    record = [];
+    touched = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += ch;
+      touched = true;
+    } else if (ch === '"' && cell === "") {
+      quoted = true;
+      touched = true;
+    } else if (ch === ",") {
+      endField();
+      touched = true;
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      endRecord();
+    } else {
+      cell += ch;
+      touched = true;
+    }
+  }
+  if (touched || record.length > 0 || cell !== "") endRecord();
+  return records;
+}
+
+const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+
+/** Normalize one contact address the way the Go handler does; null when invalid. */
+function contactMailbox(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "" || [...v].length > 320) return null;
+  const box = v.replace(/^.*<([^<>]+)>$/, "$1").trim();
+  return /^[^@\s]+@[^@\s]+$/.test(box) ? box : null;
+}
+
+function contactProperties(v: unknown): ContactProperties {
+  if (v === undefined || v === null) return {};
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "properties must be a JSON object.");
+  return asJsonObject(v);
+}
+
+/** Validate one contact entry the way the Go handler does; throws HttpError. */
+function contactFields(v: unknown) {
+  if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+  const email = contactMailbox(field(v, "email_address"));
+  if (!email) throw new HttpError(400, "invalid_request", "email_address must be a valid email address.");
+  return { email_address: email, properties: contactProperties(field(v, "properties")) };
+}
+
+// SAFETY: the generated schema types free-form properties as Record<string, never>; at runtime p is that JSON object.
+const asProps = (p: ContactProperties): S["Contact"]["properties"] => p as S["Contact"]["properties"];
+
+function addContact(store: ProjectStore, email: string, properties: ContactProperties): S["Contact"] {
+  const now = iso(Date.now());
+  const c: S["Contact"] = { id: newId("ct_"), email_address: email, properties: asProps(properties), created_at: now, updated_at: now };
+  store.contacts.unshift(c);
+  const evs = store.events.get(c.id) ?? [];
+  evs.push({
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: "contact.created" as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: now,
+    detail: "Contact created",
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  });
+  store.events.set(c.id, evs);
+  return c;
+}
+
+function contactEvent(store: ProjectStore, c: S["Contact"], type: string, detail: string) {
+  const evs = store.events.get(c.id) ?? [];
+  evs.push({
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: type as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: iso(Date.now()),
+    detail,
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  });
+  store.events.set(c.id, evs);
 }
 
 const suppressionTarget = (s: { address?: string | null; domain?: string | null }) =>
@@ -1532,6 +1649,117 @@ const routes: Route[] = [
     const s = storeFor(req);
     find(s.suppressions, id, "suppression");
     s.suppressions = s.suppressions.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/contacts$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const format = url.searchParams.get("format") ?? "json";
+    if (format !== "json" && format !== "csv") throw new HttpError(400, "invalid_request", "format must be json or csv.");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    if ([...q].length > 200) throw new HttpError(400, "invalid_filter", "q must be at most 200 characters.");
+    const matching = s.contacts.filter((c) => q === "" || c.email_address.toLowerCase().includes(q));
+    if (format === "csv") {
+      const lines = ["id,email_address,properties,created_at,updated_at"];
+      for (const c of matching.toReversed()) {
+        lines.push([c.id, c.email_address, JSON.stringify(c.properties), c.created_at, c.updated_at].map(csvCell).join(","));
+      }
+      return [200, `${lines.join("\n")}\n`, "text/csv"];
+    }
+    return [200, page(matching, url)];
+  }],
+  ["POST", /^\/v1\/contacts$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = contactFields(await readJson(req));
+    if (s.contacts.some((c) => c.email_address === body.email_address)) {
+      throw new HttpError(409, "contact_exists", "That email address is already a contact in this project.");
+    }
+    return [201, addContact(s, body.email_address, body.properties)];
+  }],
+  ["POST", /^\/v1\/contacts\/import$/, async (_m, req) => {
+    const s = storeFor(req);
+    let raws: unknown[];
+    if ((req.headers["content-type"] ?? "").includes("text/csv")) {
+      const records = csvRecords(await readText(req)).filter((r) => r.some((c) => c.trim() !== ""));
+      if (records.length < 2) throw new HttpError(400, "invalid_request", "The CSV must have a header row and at least one data row.");
+      const header = records[0] ?? [];
+      const emailCol = header.findIndex((h) => h.trim().toLowerCase() === "email_address");
+      if (emailCol < 0) throw new HttpError(400, "invalid_request", "The CSV header must contain an email_address column.");
+      raws = (records.slice(1) ?? []).map((rec) => {
+        const properties: ContactProperties = {};
+        header.forEach((name, i) => {
+          const key = name.trim();
+          if (i === emailCol || key === "" || rec[i] === "" || rec[i] === undefined) return;
+          properties[key] = rec[i];
+        });
+        return { email_address: rec[emailCol] ?? "", properties };
+      });
+    } else {
+      const body = await readJson(req);
+      const entries = isObj(body) ? field(body, "entries") : undefined;
+      if (!Array.isArray(entries)) throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 contacts.");
+      raws = entries;
+    }
+    if (raws.length === 0 || raws.length > 1000) {
+      throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 contacts.");
+    }
+    let created = 0;
+    let existing = 0;
+    const seen = new Set<string>();
+    const invalid: S["ContactImportError"][] = [];
+    raws.forEach((raw, index) => {
+      try {
+        const parsed = contactFields(raw);
+        if (seen.has(parsed.email_address) || s.contacts.some((c) => c.email_address === parsed.email_address)) {
+          existing++;
+          return;
+        }
+        seen.add(parsed.email_address);
+        addContact(s, parsed.email_address, parsed.properties);
+        created++;
+      } catch (e) {
+        if (e instanceof HttpError) invalid.push({ index, code: e.code, message: e.message });
+        else throw e;
+      }
+    });
+    return [200, { created, existing, invalid } satisfies S["ContactImportResult"]];
+  }],
+  ["GET", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).contacts, id, "contact")]],
+  ["PATCH", /^\/v1\/contacts\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const c = find(s.contacts, id, "contact");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawEmail = field(body, "email_address");
+    const rawProps = field(body, "properties");
+    if (rawEmail === undefined && rawProps === undefined) {
+      throw new HttpError(400, "invalid_request", "Give email_address and/or properties to update.");
+    }
+    if (rawEmail !== undefined) {
+      const email = contactMailbox(rawEmail);
+      if (!email) throw new HttpError(400, "invalid_request", "email_address must be a valid email address.");
+      if (email !== c.email_address && s.contacts.some((x) => x.id !== c.id && x.email_address === email)) {
+        throw new HttpError(409, "contact_exists", "That email address is already a contact in this project.");
+      }
+      c.email_address = email;
+    }
+    if (rawProps !== undefined) {
+      if (!isObj(rawProps) || Array.isArray(rawProps)) throw new HttpError(400, "invalid_request", "properties must be a JSON object.");
+      const merged = asJsonObject(c.properties);
+      for (const [k, v] of Object.entries(rawProps)) {
+        if (v === null) delete merged[k];
+        else merged[k] = asJsonValue(v);
+      }
+      c.properties = asProps(merged);
+    }
+    c.updated_at = iso(Date.now());
+    contactEvent(s, c, "contact.updated", "Contact updated");
+    return [200, c];
+  }],
+  ["DELETE", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const c = find(s.contacts, id, "contact");
+    contactEvent(s, c, "contact.deleted", "Contact deleted");
+    s.contacts = s.contacts.filter((x) => x.id !== id);
     return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],

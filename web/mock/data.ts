@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 
 import type { components } from "../src/api/schema";
+import type { ContactProperties } from "../src/lib/contacts";
 
 type S = components["schemas"];
 
@@ -51,6 +52,7 @@ export interface ProjectStore {
   inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
+  contacts: S["Contact"][];
   apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
@@ -1114,6 +1116,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     inboundSourceCreds: new Map(),
     templates: [],
     suppressions: [],
+    contacts: [],
     apiKeys: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
@@ -1166,6 +1169,51 @@ function seedSuppressions(store: ProjectStore) {
   );
 }
 
+// ---------- Contacts ----------
+// SAFETY: the generated schema types free-form properties as Record<string, never>; at runtime p is that JSON object.
+const contactProps = (p: ContactProperties): S["Contact"]["properties"] => p as S["Contact"]["properties"];
+
+function contactCreatedEvent(c: S["Contact"]): S["Event"] {
+  return {
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: "contact.created" as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: c.created_at,
+    detail: "Contact created",
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  };
+}
+
+function seedContacts(store: ProjectStore) {
+  const seeded: [string, ContactProperties, number][] = [
+    ["jordan.lee@example.com", { name: "Jordan Lee", plan: "pro", company: "Example Co", customer: "cus_8812" }, 20 * DAY],
+    ["morgan.diaz@example.net", { name: "Morgan Diaz", plan: "free", company: "Diaz Studio" }, 9 * DAY],
+    ["alex.kim@example.org", { name: "Alex Kim", plan: "pro", locale: "en" }, 4 * DAY],
+    ["riley.chen@example.org", { name: "Riley Chen", company: "Chen Labs" }, 26 * HOUR],
+    ["casey.nguyen@example.net", { name: "Casey Nguyen", plan: "trial", locale: "vi" }, 3 * HOUR],
+    ["jamie.patel@example.com", {}, 40 * MIN],
+  ];
+  for (const [email, properties, ago] of seeded) {
+    const at = T0 - ago;
+    const c: S["Contact"] = {
+      id: newId("ct_"),
+      email_address: email,
+      properties: contactProps(properties),
+      created_at: iso(at),
+      updated_at: iso(at),
+    };
+    store.contacts.push(c);
+    store.events.set(c.id, [contactCreatedEvent(c)]);
+  }
+  store.contacts.sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -1177,6 +1225,7 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
   seedSuppressions(s);
+  seedContacts(s);
   seedWebhooks(s);
   s.rateLimits = { slug: s.project.slug, key_per_minute: 120, project_per_minute: null };
   s.apiKeys.push(

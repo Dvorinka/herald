@@ -1,4 +1,4 @@
-import { Ban, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Webhook, type LucideIcon } from "lucide-react";
+import { Ban, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, ScrollText, Send, Server, Settings as SettingsIcon, Users, Webhook, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -24,6 +24,10 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
+    label: "Audience",
+    items: [{ key: "contacts", label: "Contacts", path: "contacts", icon: Users, hotkey: "c" }],
+  },
+  {
     label: "Deliverability",
     items: [
       { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
@@ -46,7 +50,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
 
-/** Ids open their detail page: em_ -> emails, in_ -> inbound, src_ -> providers (Inbound tab). */
+/** Ids open their detail page: em_ -> emails, in_ -> inbound, src_ -> providers (Inbound tab). Contacts have no detail page; ct_ opens the list. */
 export function routeForId(id: string): string | null {
   if (/^em_[A-Za-z0-9]{4,}$/.test(id)) return `emails/${id}`;
   if (/^in_[A-Za-z0-9]{4,}$/.test(id)) return `inbound/${id}`;
@@ -55,5 +59,6 @@ export function routeForId(id: string): string | null {
   if (/^pv_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}`;
   if (/^src_[A-Za-z0-9]{4,}$/.test(id)) return `providers/${id}?tab=inbound`;
   if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
+  if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
   return null;
 }

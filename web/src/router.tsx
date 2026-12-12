@@ -14,6 +14,7 @@ const InboundMessage = lazy(() => import("@/routes/inbound-message"));
 const Sandbox = lazy(() => import("@/routes/sandbox"));
 const Domains = lazy(() => import("@/routes/domains"));
 const Suppressions = lazy(() => import("@/routes/suppressions"));
+const Contacts = lazy(() => import("@/routes/contacts"));
 const Providers = lazy(() => import("@/routes/providers"));
 const Projects = lazy(() => import("@/routes/projects"));
 const ApiKeys = lazy(() => import("@/routes/api-keys"));
@@ -81,6 +82,7 @@ export const router = createBrowserRouter([
           { path: "domains", element: <Domains /> },
           { path: "domains/:id", element: <Domains /> },
           { path: "suppressions", element: <Suppressions /> },
+          { path: "contacts", element: <Contacts /> },
           { path: "providers", element: <Providers /> },
           { path: "providers/:id", element: <Providers /> },
           { path: "api-keys", element: <ApiKeys /> },
