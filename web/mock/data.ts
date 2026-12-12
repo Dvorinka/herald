@@ -1630,6 +1630,17 @@ function seedNorthwind(): ProjectStore {
   return s;
 }
 
+// Northwind stays otherwise empty (setup checklist 0 of 4): one pending
+// sending domain and one verified receiving-only domain, so the sidebar
+// domains counter is exactly 1 on a fixture no other test mutates.
+function seedNorthwind(): ProjectStore {
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 }, iso(T0 - 30 * DAY));
+  makeDomain(s, "mail.northwind.test", T0 - DAY, { missing: [0] });
+  makeDomain(s, "in.northwind.test", T0 - DAY, { receiving: true });
+  return s;
+}
+
+
 export const stores = new Map<string, ProjectStore>();
 for (const s of [seedAcme(), seedNorthwind()]) {
   stores.set(s.project.slug, s);

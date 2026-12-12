@@ -233,6 +233,22 @@ test("an empty project shows the setup checklist and sidebar counter, a set-up o
   await expect(page.getByTestId("attn-card").first()).toBeVisible();
 });
 
+test("the sidebar counts domains that are not verified", async ({ page }) => {
+  // Northwind is seeded with one pending sending domain and one verified
+  // receiving-only domain, and no other test mutates it: exactly 1.
+  await page.goto("/p/northwind/overview");
+  await expect(page.getByTestId("nav-domains").getByTestId("domains-counter")).toHaveText("1");
+  await page.goto("/p/northwind/emails");
+  await expect(page.getByTestId("nav-domains").getByTestId("domains-counter")).toHaveText("1");
+  // Acme has a permanently pending domain (news.acme.test); other tests add
+  // domains there in parallel, so only its presence is pinned, not the count.
+  await page.goto(`${P}/overview`);
+  const acmeCounter = page.getByTestId("nav-domains").getByTestId("domains-counter");
+  await expect(acmeCounter).toBeVisible();
+  await expect.poll(async () => Number.parseInt((await acmeCounter.textContent()) ?? "0", 10)).toBeGreaterThanOrEqual(1);
+});
+
+
 test("the palette opens an id", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
