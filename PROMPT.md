@@ -87,13 +87,11 @@ it in the PR description, and keep moving.
 - Dashboard/site: React, Vite, strict TypeScript, Tailwind, shadcn/ui on Base
   UI, Motion. Dashboard calls only the public API; `web/mock/` exists for dev.
 
-## Current release: v0.2 operator experience
+## Current release: v0.3 audience
 
-v0.1 is shipped on `main` (all tracks below are implemented; the 14-day
-Invico dogfood is deferred past v0.1). v0.2 implementation is in the open
-PR stack (#42–#115); check it and `ROADMAP.md` for what is already
-covered before starting new work — the remaining v0.2 lane is the SMTP
-MX listener (recipient-routing contract: issue #110).
+v0.1 and v0.2 are shipped on `main` (v0.2 tagged `v0.2.0`; the 14-day
+Invico dogfood is deferred past v0.1). Check `ROADMAP.md` for what the
+current release already covers before starting new work.
 
 The v0.1 tracks, for reference, were implemented in this order, each as
 its own small PR or PR stack:
