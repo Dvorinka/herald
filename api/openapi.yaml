@@ -4178,6 +4178,13 @@ components:
             sent_at: { type: [string, "null"], format: date-time }
             provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
+            last_error:
+              type: [string, "null"]
+              description: >-
+                The stored provider handoff error: set when the most recent
+                attempt failed (retryable or terminal), cleared on a
+                successful handoff. Null until the worker first claims the
+                email, and after a successful send.
             headers:
               type: array
               description: Headers as sent, in order.
