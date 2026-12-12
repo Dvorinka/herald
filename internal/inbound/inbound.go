@@ -173,8 +173,16 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 		return store.InboundMessage{}, false, fmt.Errorf("at least one envelope recipient is required")
 	}
 	parsed := Parse(raw)
+	// Match routing rules before the raw commit so the inbound.stored
+	// fan-out is narrowed from the start; CompleteInboundParse
+	// re-evaluates inside its transaction and stays authoritative for
+	// the inbound.received outcome.
+	route, err := st.MatchInboundRoute(ctx, projectID, recipients, parsed)
+	if err != nil {
+		return store.InboundMessage{}, false, err
+	}
 	sha := sha256.Sum256(raw)
-	m, dup, err := st.StoreInboundRaw(ctx, projectID, source, recipients, raw, sha[:], DedupeHash(raw), parsed.MessageID, pusherAPIKeyID, pusherIP)
+	m, dup, err := st.StoreInboundRawRouted(ctx, projectID, source, recipients, raw, sha[:], DedupeHash(raw), parsed.MessageID, pusherAPIKeyID, pusherIP, route)
 	if err != nil {
 		return m, dup, err
 	}
@@ -194,10 +202,9 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 				if err := st.CompleteInboundParse(ctx, m.ID, parsed); err != nil {
 					return m, true, err
 				}
-				if parsed.ParseError != nil {
-					m.Status = "failed"
-				} else {
-					m.Status = "parsed"
+				m.Status = routedStatus(parsed, route)
+				if route != nil {
+					m.RouteRuleID = &route.ID
 				}
 			}
 			applyParsed()
@@ -207,11 +214,20 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 	if err := st.CompleteInboundParse(ctx, m.ID, parsed); err != nil {
 		return m, false, err
 	}
-	if parsed.ParseError != nil {
-		m.Status = "failed"
-	} else {
-		m.Status = "parsed"
+	m.Status = routedStatus(parsed, route)
+	if route != nil {
+		m.RouteRuleID = &route.ID
 	}
 	applyParsed()
 	return m, false, nil
+}
+
+func routedStatus(parsed store.InboundParsed, route *store.InboundRoute) string {
+	if parsed.ParseError != nil {
+		return "failed"
+	}
+	if route != nil && route.Action == "drop" {
+		return "dropped"
+	}
+	return "parsed"
 }

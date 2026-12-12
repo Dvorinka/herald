@@ -656,6 +656,99 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   return out;
 }
 
+interface ParsedInboundRoute {
+  name?: string; position?: number; enabled?: boolean;
+  conditions?: S["InboundRouteConditions"]; action?: S["InboundRouteAction"]; actionConfig?: S["InboundRouteActionConfig"];
+}
+
+const ROUTE_CONDITION_KEYS = ["recipient", "sender", "sender_domain", "subject_contains", "header"];
+
+/** Validates a create (existing undefined) or partial update the way the Go handler does. */
+function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRoute"] | undefined): ParsedInboundRoute {
+  if (!isObj(v)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound route JSON.");
+  const partial = existing !== undefined;
+  const out: ParsedInboundRoute = {};
+  const nameRaw = field(v, "name");
+  if (nameRaw !== undefined) {
+    if (typeof nameRaw !== "string" || nameRaw.trim() === "" || [...nameRaw.trim()].length > 120) throw new HttpError(400, "invalid_request", "name must be between 1 and 120 characters.");
+    out.name = nameRaw.trim();
+  }
+  const posRaw = field(v, "position");
+  if (posRaw !== undefined) {
+    if (typeof posRaw !== "number" || !Number.isInteger(posRaw)) throw new HttpError(400, "invalid_request", "position must be an integer.");
+    out.position = posRaw;
+  }
+  const enabledRaw = field(v, "enabled");
+  if (enabledRaw !== undefined) {
+    if (typeof enabledRaw !== "boolean") throw new HttpError(400, "invalid_request", "enabled must be a boolean.");
+    out.enabled = enabledRaw;
+  }
+  const condRaw = field(v, "conditions");
+  if (condRaw !== undefined) {
+    if (!isObj(condRaw)) throw new HttpError(400, "invalid_request", "conditions must be a JSON object.");
+    for (const k of Object.keys(condRaw)) {
+      if (!ROUTE_CONDITION_KEYS.includes(k)) throw new HttpError(400, "invalid_request", `conditions has an unknown condition: ${k}.`);
+    }
+    const cond: S["InboundRouteConditions"] = {};
+    for (const k of ["recipient", "sender"] as const) {
+      const x = field(condRaw, k);
+      if (x !== undefined) {
+        if (typeof x !== "string" || !MAILBOX_RE.test(x.trim())) throw new HttpError(400, "invalid_request", `conditions.${k} must be an email address.`);
+        cond[k] = x.trim().toLowerCase();
+      }
+    }
+    const dom = field(condRaw, "sender_domain");
+    if (dom !== undefined) {
+      if (typeof dom !== "string" || !/^[a-z0-9.-]+$/i.test(dom.trim()) || dom.includes("@")) throw new HttpError(400, "invalid_request", "conditions.sender_domain must be a domain name.");
+      cond.sender_domain = dom.trim().toLowerCase();
+    }
+    const subj = field(condRaw, "subject_contains");
+    if (subj !== undefined) {
+      if (typeof subj !== "string" || [...subj].length > 200) throw new HttpError(400, "invalid_request", "conditions.subject_contains must be at most 200 characters.");
+      cond.subject_contains = subj;
+    }
+    const hdr = field(condRaw, "header");
+    if (hdr !== undefined) {
+      if (!isObj(hdr)) throw new HttpError(400, "invalid_request", "conditions.header must be an object.");
+      for (const k of Object.keys(hdr)) {
+        if (k !== "name" && k !== "value_contains") throw new HttpError(400, "invalid_request", `conditions.header has an unknown field: ${k}.`);
+      }
+      const hn = field(hdr, "name");
+      const hv = field(hdr, "value_contains");
+      if (typeof hn !== "string" || hn.trim() === "" || /[\s:]/.test(hn)) throw new HttpError(400, "invalid_request", "conditions.header.name is required.");
+      if (hv !== undefined && typeof hv !== "string") throw new HttpError(400, "invalid_request", "conditions.header.value_contains must be a string.");
+      cond.header = hv === undefined ? { name: hn.trim() } : { name: hn.trim(), value_contains: hv };
+    }
+    out.conditions = cond;
+  }
+  const actionRaw = field(v, "action");
+  if (actionRaw !== undefined) {
+    if (actionRaw !== "webhook" && actionRaw !== "store" && actionRaw !== "drop") throw new HttpError(400, "invalid_request", "action must be webhook, store or drop.");
+    out.action = actionRaw;
+  }
+  const cfgRaw = field(v, "action_config");
+  if (cfgRaw !== undefined) {
+    if (!isObj(cfgRaw)) throw new HttpError(400, "invalid_request", "action_config must be a JSON object.");
+    for (const k of Object.keys(cfgRaw)) {
+      if (k !== "endpoint_id") throw new HttpError(400, "invalid_request", `action_config has an unknown field: ${k}.`);
+    }
+    const eid = field(cfgRaw, "endpoint_id");
+    if (eid !== undefined && typeof eid !== "string") throw new HttpError(400, "invalid_request", "action_config.endpoint_id must be a string.");
+    out.actionConfig = typeof eid === "string" && eid.trim() !== "" ? { endpoint_id: eid.trim() } : {};
+  }
+  const action = out.action ?? existing?.action;
+  const cfg = out.actionConfig ?? existing?.action_config ?? {};
+  if (!partial && action === undefined) throw new HttpError(400, "invalid_request", "action must be webhook, store or drop.");
+  if (!partial && out.name === undefined) throw new HttpError(400, "invalid_request", "name must be between 1 and 120 characters.");
+  if (action === "webhook") {
+    if (!cfg.endpoint_id) throw new HttpError(400, "invalid_request", "action_config.endpoint_id is required for the webhook action.");
+    if (!s.endpoints.some((e) => e.id === cfg.endpoint_id)) throw new HttpError(400, "invalid_request", "action_config.endpoint_id must be a webhook endpoint in this project.");
+  } else if (action !== undefined && cfg.endpoint_id) {
+    throw new HttpError(400, "invalid_request", "action_config.endpoint_id is only valid for the webhook action.");
+  }
+  return out;
+}
+
 type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
@@ -1572,7 +1665,7 @@ const routes: Route[] = [
     const limit = typeof rawLimit === "number" ? rawLimit : 100;
     const rawAfter = isObj(body) ? field(body, "after") : undefined;
     const after = typeof rawAfter === "string" ? rawAfter : undefined;
-    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
+    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed", "dropped"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed, dropped.");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
     if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That cursor is unknown or belongs to another project.");
     const matching = s.inbound.filter((m) => (status === undefined || m.status === status) && (after === undefined || m.id > after));
@@ -1746,6 +1839,54 @@ const routes: Route[] = [
     if (s.domains.some((d) => d.provider_id === id)) throw new HttpError(409, "provider_in_use", "A domain still selects this provider; change the domain's provider selection first.");
     s.providers = s.providers.filter((p) => p.id !== id);
     s.providerCreds.delete(id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/inbound-routes$/, (_m, req) => {
+    const s = storeFor(req);
+    const data = [...s.inboundRoutes].sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    return [200, { data }];
+  }],
+  ["POST", /^\/v1\/inbound-routes$/, async (_m, req) => {
+    const s = storeFor(req);
+    const parsed = parseInboundRoute(s, await readJson(req), undefined);
+    const now = iso(Date.now());
+    const route: S["InboundRoute"] = {
+      id: newId("inr_"),
+      position: parsed.position ?? (s.inboundRoutes.reduce((max, r) => Math.max(max, r.position), 0) + (s.inboundRoutes.length > 0 ? 1 : 0)),
+      enabled: parsed.enabled ?? true,
+      name: parsed.name ?? "",
+      conditions: parsed.conditions ?? {},
+      action: parsed.action ?? "store",
+      action_config: parsed.actionConfig ?? {},
+      created_at: now,
+      updated_at: now,
+    };
+    s.inboundRoutes.push(route);
+    return [201, route];
+  }],
+  ["GET", /^\/v1\/inbound-routes\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inboundRoutes, id, "inbound route")]],
+  ["PATCH", /^\/v1\/inbound-routes\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const route = find(s.inboundRoutes, id, "inbound route");
+    const parsed = parseInboundRoute(s, await readJson(req), route);
+    if (parsed.name === undefined && parsed.position === undefined && parsed.enabled === undefined && parsed.conditions === undefined && parsed.action === undefined && parsed.actionConfig === undefined) {
+      throw new HttpError(400, "invalid_request", "Give at least one field to update.");
+    }
+    Object.assign(route, {
+      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+      ...(parsed.position !== undefined ? { position: parsed.position } : {}),
+      ...(parsed.enabled !== undefined ? { enabled: parsed.enabled } : {}),
+      ...(parsed.conditions !== undefined ? { conditions: parsed.conditions } : {}),
+      ...(parsed.action !== undefined ? { action: parsed.action } : {}),
+      ...(parsed.actionConfig !== undefined ? { action_config: parsed.actionConfig } : {}),
+      updated_at: iso(Date.now()),
+    });
+    return [200, route];
+  }],
+  ["DELETE", /^\/v1\/inbound-routes\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.inboundRoutes, id, "inbound route");
+    s.inboundRoutes = s.inboundRoutes.filter((x) => x.id !== id);
     return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/inbound-sources$/, (_m, req) => {

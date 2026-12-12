@@ -812,7 +812,39 @@ lowercase:
 
 Recipient matching resolves exact address first, then plus-addressing base,
 then wildcard. Reads need the `read` scope; creates and deletes need
-`admin`. Routing rules that act on a match arrive in a later v0.4 slice.
+`admin`.
+
+## Inbound routing rules (v0.4)
+
+Ordered rules evaluated at ingest, after the raw message is stored and
+parsed; the first enabled match wins. All present conditions must match
+(AND): `recipient` (exact mailbox, case-insensitive, against the envelope
+recipients and the To header), `sender` (exact mailbox), `sender_domain`,
+`subject_contains` (case-insensitive substring) and `header`
+(`{ "name", "value_contains"? }`, name case-insensitive, value a
+case-insensitive substring). An empty `conditions` object matches every
+message. Unknown condition or config keys are rejected with
+`400 invalid_request`.
+
+Actions: `webhook` delivers the standard `inbound.received` payload to
+`action_config.endpoint_id` only (the endpoint must belong to this
+project; the message is still stored, `inbound.received` is still emitted,
+and the detail read carries `route_rule_id`); `store` stores the message,
+emits `inbound.received` and queues no webhook delivery; `drop` stores
+the raw message with status `dropped` and emits no `inbound.received`
+event or webhook (the raw bytes stay until the retention sweep). With no
+matching rule the default fan-out applies. Forwarding is a later slice.
+
+- `GET /v1/inbound-routes` — every rule in evaluation order (`position`,
+  then `created_at`, then `id`); needs `admin`
+- `POST /v1/inbound-routes` — `{ "name", "position"?, "enabled"?, "conditions"?, "action", "action_config"? }`;
+  `position` defaults to one past the project maximum, `enabled` to
+  `true`; `webhook` requires `action_config.endpoint_id` in this project
+- `GET /v1/inbound-routes/:id`
+- `PATCH /v1/inbound-routes/:id` — partial update; the merged rule is
+  re-validated
+- `DELETE /v1/inbound-routes/:id` — `204` on success; messages already
+  routed keep their recorded `route_rule_id` value cleared to null
 
 ## Contacts (v0.3)
 
