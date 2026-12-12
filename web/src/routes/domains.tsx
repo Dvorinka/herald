@@ -72,6 +72,9 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
         </div>
         <h2>{copy.title}</h2>
         <p>{copy.text}</p>
+        {d.dkim_public_key && d.dkim_selector ? (
+          <p className="subtle text-sm">DKIM: {d.dkim_selector}._domainkey.{d.name}</p>
+        ) : null}
         <div className="mt-6">
           <DnsActions id={d.id} records={records} checkedAt={d.checked_at} every={done ? null : 60_000} />
         </div>

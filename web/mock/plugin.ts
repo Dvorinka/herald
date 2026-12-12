@@ -10,7 +10,9 @@ import type { Connect, Plugin } from "vite";
 
 import type { components } from "../src/api/schema";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, bulkReprocess, checkDns, domainInstructions, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
+
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, bulkReprocess, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -360,6 +362,121 @@ function addSuppression(store: ProjectStore, body: S["CreateSuppressionRequest"]
   };
   store.suppressions.unshift(sup);
   return sup;
+}
+
+/** Split CSV text into records, honouring quoted fields, "" escapes and CRLF. */
+function csvRecords(text: string): string[][] {
+  const records: string[][] = [];
+  let record: string[] = [];
+  let cell = "";
+  let quoted = false;
+  let touched = false;
+  const endField = () => {
+    record.push(cell);
+    cell = "";
+  };
+  const endRecord = () => {
+    endField();
+    records.push(record);
+    record = [];
+    touched = false;
+  };
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else quoted = false;
+      } else cell += ch;
+      touched = true;
+    } else if (ch === '"' && cell === "") {
+      quoted = true;
+      touched = true;
+    } else if (ch === ",") {
+      endField();
+      touched = true;
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      endRecord();
+    } else {
+      cell += ch;
+      touched = true;
+    }
+  }
+  if (touched || record.length > 0 || cell !== "") endRecord();
+  return records;
+}
+
+const csvCell = (v: string) => (/[",\n\r]/.test(v) ? `"${v.replaceAll('"', '""')}"` : v);
+
+/** Normalize one contact address the way the Go handler does; null when invalid. */
+function contactMailbox(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const v = raw.trim().toLowerCase();
+  if (v === "" || [...v].length > 320) return null;
+  const box = v.replace(/^.*<([^<>]+)>$/, "$1").trim();
+  return /^[^@\s]+@[^@\s]+$/.test(box) ? box : null;
+}
+
+function contactProperties(v: unknown): ContactProperties {
+  if (v === undefined || v === null) return {};
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "properties must be a JSON object.");
+  return asJsonObject(v);
+}
+
+/** Validate one contact entry the way the Go handler does; throws HttpError. */
+function contactFields(v: unknown) {
+  if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+  const email = contactMailbox(field(v, "email_address"));
+  if (!email) throw new HttpError(400, "invalid_request", "email_address must be a valid email address.");
+  return { email_address: email, properties: contactProperties(field(v, "properties")) };
+}
+
+// SAFETY: the generated schema types free-form properties as Record<string, never>; at runtime p is that JSON object.
+const asProps = (p: ContactProperties): S["Contact"]["properties"] => p as S["Contact"]["properties"];
+
+function addContact(store: ProjectStore, email: string, properties: ContactProperties): S["Contact"] {
+  const now = iso(Date.now());
+  const c: S["Contact"] = { id: newId("ct_"), email_address: email, properties: asProps(properties), created_at: now, updated_at: now };
+  store.contacts.unshift(c);
+  const evs = store.events.get(c.id) ?? [];
+  evs.push({
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: "contact.created" as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: now,
+    detail: "Contact created",
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  });
+  store.events.set(c.id, evs);
+  return c;
+}
+
+function contactEvent(store: ProjectStore, c: S["Contact"], type: string, detail: string) {
+  const evs = store.events.get(c.id) ?? [];
+  evs.push({
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: type as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: iso(Date.now()),
+    detail,
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  });
+  store.events.set(c.id, evs);
 }
 
 const suppressionTarget = (s: { address?: string | null; domain?: string | null }) =>
@@ -733,6 +850,7 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
 const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
@@ -777,6 +895,115 @@ const mockRequireSignedIn = (req: IncomingMessage) => {
   if (state === "bootstrap") throw new HttpError(401, "bootstrap_required", "This instance has no users yet; create the first account.");
   if (state === "out" || state === "totpout") throw new HttpError(401, "unauthorized", "Sign in to continue.");
 };
+
+/** validTopicName in internal/api/audience.go, messages included. */
+function namedField(v: unknown, key: string): string {
+  const raw = isObj(v) ? field(v, key) : undefined;
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if ([...name].length === 0 || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be between 1 and 120 characters.");
+  return name;
+}
+
+/** parseSegmentDefinition in internal/api/audience.go. */
+function segmentDefinition(v: unknown): S["SegmentDefinition"] {
+  if (v === undefined || v === null) throw new HttpError(400, "invalid_request", "definition is required.");
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "definition must be a JSON object.");
+  for (const key of Object.keys(v)) {
+    if (key !== "email_contains" && key !== "properties" && key !== "topic" && key !== "event") {
+      throw new HttpError(400, "invalid_request", `definition has an unknown condition: ${key}.`);
+    }
+  }
+  const emailContains = field(v, "email_contains");
+  if (emailContains !== undefined && emailContains !== null && typeof emailContains !== "string") {
+    throw new HttpError(400, "invalid_request", "definition is not valid.");
+  }
+  if (typeof emailContains === "string" && [...emailContains].length > 200) {
+    throw new HttpError(400, "invalid_request", "definition.email_contains must be at most 200 characters.");
+  }
+  const properties: S["SegmentDefinition"]["properties"] = {};
+  const rawProps = field(v, "properties");
+  if (rawProps !== undefined && rawProps !== null) {
+    if (!isObj(rawProps) || Array.isArray(rawProps)) throw new HttpError(400, "invalid_request", "definition.properties must be an object of conditions.");
+    for (const [key, cond] of Object.entries(rawProps)) {
+      if (!isObj(cond) || Array.isArray(cond)) throw new HttpError(400, "invalid_request", `definition.properties.${key} needs exactly one of equals or exists.`);
+      let hasEquals = false;
+      let hasExists = false;
+      const out: NonNullable<NonNullable<S["SegmentDefinition"]["properties"]>[string]> = {};
+      for (const [op, val] of Object.entries(cond)) {
+        if (op === "equals") {
+          hasEquals = true;
+          if (val === null) throw new HttpError(400, "invalid_request", `definition.properties.${key}.equals must not be null.`);
+          out.equals = val;
+        } else if (op === "exists") {
+          hasExists = true;
+          if (typeof val !== "boolean") throw new HttpError(400, "invalid_request", `definition.properties.${key}.exists must be true or false.`);
+          out.exists = val;
+        } else {
+          throw new HttpError(400, "invalid_request", `definition.properties.${key} has an unknown operator: ${op}.`);
+        }
+      }
+      if (hasEquals === hasExists) throw new HttpError(400, "invalid_request", `definition.properties.${key} needs exactly one of equals or exists.`);
+      properties[key] = out;
+    }
+  }
+  let topic: S["SegmentDefinition"]["topic"];
+  const rawTopic = field(v, "topic");
+  if (rawTopic !== undefined && rawTopic !== null) {
+    if (!isObj(rawTopic)) throw new HttpError(400, "invalid_request", "definition.topic.topic_id is required.");
+    const topicId = field(rawTopic, "topic_id");
+    if (typeof topicId !== "string" || topicId.trim() === "") throw new HttpError(400, "invalid_request", "definition.topic.topic_id is required.");
+    const status = field(rawTopic, "status");
+    if (status !== "subscribed" && status !== "unsubscribed") {
+      throw new HttpError(400, "invalid_request", "definition.topic.status must be subscribed or unsubscribed.");
+    }
+    topic = { topic_id: topicId, status };
+  }
+  let event: NonNullable<S["SegmentDefinition"]["event"]> | undefined;
+  const rawEvent = field(v, "event");
+  if (rawEvent !== undefined && rawEvent !== null) {
+    if (!isObj(rawEvent)) throw new HttpError(400, "invalid_request", "definition.event.type is required (at most 100 characters).");
+    const eventType = field(rawEvent, "type");
+    if (typeof eventType !== "string" || eventType.trim() === "" || [...eventType].length > 100) {
+      throw new HttpError(400, "invalid_request", "definition.event.type is required (at most 100 characters).");
+    }
+    const withinDays = field(rawEvent, "within_days");
+    if (withinDays !== undefined && withinDays !== null) {
+      if (typeof withinDays !== "number" || !Number.isInteger(withinDays) || withinDays < 1 || withinDays > 3650) {
+        throw new HttpError(400, "invalid_request", "definition.event.within_days must be between 1 and 3650.");
+      }
+      event = { type: eventType, within_days: withinDays };
+    } else {
+      event = { type: eventType };
+    }
+  }
+  return {
+    ...(typeof emailContains === "string" && emailContains !== "" ? { email_contains: emailContains } : {}),
+    ...(Object.keys(properties).length > 0 ? { properties } : {}),
+    ...(topic ? { topic } : {}),
+    ...(event ? { event } : {}),
+  };
+}
+
+const appEventName = /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/;
+function validAppEventName(name: string): boolean {
+  if ([...name].length < 3 || [...name].length > 100 || !appEventName.test(name)) return false;
+  return !["email.", "inbound.", "contact.", "broadcast.", "webhook.", "domain."].some((p) => name.startsWith(p));
+}
+
+function mailbox(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  const box = v.trim().toLowerCase();
+  if (box === "" || [...box].length > 320) return null;
+  const inner = box.replace(/^.*<([^<>]+)>$/, "$1").trim();
+  return /^[^@\s]+@[^@\s]+$/.test(inner) ? inner : null;
+}
+
+function triggerFilter(v: unknown) {
+  if (v === undefined || v === null) return {};
+  if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "filter must be a JSON object.");
+  return v;
+}
+
 
 const routes: Route[] = [
   // Dev-mock auth state rides in a cookie so parallel e2e workers stay isolated:
@@ -1008,7 +1235,7 @@ const routes: Route[] = [
     e.status = "canceled";
     const now = new Date().toISOString();
     const evs = s.events.get(e.id) ?? [];
-    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_type: "email", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
     return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
@@ -1021,6 +1248,10 @@ const routes: Route[] = [
     const s = storeFor(req);
     const subject = url.searchParams.get("subject_id") ?? "";
     const type = url.searchParams.get("type") ?? "";
+    const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+    const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+    const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+    if (!validType) throw new HttpError(400, "invalid_filter", "That event type is not in the catalog.");
     const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
     if (subject) {
       const email = s.emails.find((e) => e.id === subject);
@@ -1052,6 +1283,18 @@ const routes: Route[] = [
     if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
     s.retention = next;
     return [200, s.retention];
+  }],
+  ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
+  ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const bounce = isObj(body) ? field(body, "bounce_rate") : undefined;
+    const complaint = isObj(body) ? field(body, "complaint_rate") : undefined;
+    if (bounce === undefined && complaint === undefined) throw new HttpError(400, "invalid_request", "bounce_rate and/or complaint_rate (fractions, greater than 0 and at most 1) are required.");
+    if (!validRate(bounce) || !validRate(complaint)) throw new HttpError(400, "invalid_request", "Alert rates must be greater than 0 and at most 1.");
+    if (typeof bounce === "number") s.thresholds.bounce_rate = bounce;
+    if (typeof complaint === "number") s.thresholds.complaint_rate = complaint;
+    return [200, s.thresholds];
   }],
   ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
     const s = stores.get(slug);
@@ -1516,6 +1759,117 @@ const routes: Route[] = [
     s.suppressions = s.suppressions.filter((x) => x.id !== id);
     return [204, "", "text/plain"];
   }],
+  ["GET", /^\/v1\/contacts$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const format = url.searchParams.get("format") ?? "json";
+    if (format !== "json" && format !== "csv") throw new HttpError(400, "invalid_request", "format must be json or csv.");
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
+    if ([...q].length > 200) throw new HttpError(400, "invalid_filter", "q must be at most 200 characters.");
+    const matching = s.contacts.filter((c) => q === "" || c.email_address.toLowerCase().includes(q));
+    if (format === "csv") {
+      const lines = ["id,email_address,properties,created_at,updated_at"];
+      for (const c of matching.toReversed()) {
+        lines.push([c.id, c.email_address, JSON.stringify(c.properties), c.created_at, c.updated_at].map(csvCell).join(","));
+      }
+      return [200, `${lines.join("\n")}\n`, "text/csv"];
+    }
+    return [200, page(matching, url)];
+  }],
+  ["POST", /^\/v1\/contacts$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = contactFields(await readJson(req));
+    if (s.contacts.some((c) => c.email_address === body.email_address)) {
+      throw new HttpError(409, "contact_exists", "That email address is already a contact in this project.");
+    }
+    return [201, addContact(s, body.email_address, body.properties)];
+  }],
+  ["POST", /^\/v1\/contacts\/import$/, async (_m, req) => {
+    const s = storeFor(req);
+    let raws: unknown[];
+    if ((req.headers["content-type"] ?? "").includes("text/csv")) {
+      const records = csvRecords(await readText(req)).filter((r) => r.some((c) => c.trim() !== ""));
+      if (records.length < 2) throw new HttpError(400, "invalid_request", "The CSV must have a header row and at least one data row.");
+      const header = records[0] ?? [];
+      const emailCol = header.findIndex((h) => h.trim().toLowerCase() === "email_address");
+      if (emailCol < 0) throw new HttpError(400, "invalid_request", "The CSV header must contain an email_address column.");
+      raws = (records.slice(1) ?? []).map((rec) => {
+        const properties: ContactProperties = {};
+        header.forEach((name, i) => {
+          const key = name.trim();
+          if (i === emailCol || key === "" || rec[i] === "" || rec[i] === undefined) return;
+          properties[key] = rec[i];
+        });
+        return { email_address: rec[emailCol] ?? "", properties };
+      });
+    } else {
+      const body = await readJson(req);
+      const entries = isObj(body) ? field(body, "entries") : undefined;
+      if (!Array.isArray(entries)) throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 contacts.");
+      raws = entries;
+    }
+    if (raws.length === 0 || raws.length > 1000) {
+      throw new HttpError(400, "invalid_request", "entries must contain between 1 and 1000 contacts.");
+    }
+    let created = 0;
+    let existing = 0;
+    const seen = new Set<string>();
+    const invalid: S["ContactImportError"][] = [];
+    raws.forEach((raw, index) => {
+      try {
+        const parsed = contactFields(raw);
+        if (seen.has(parsed.email_address) || s.contacts.some((c) => c.email_address === parsed.email_address)) {
+          existing++;
+          return;
+        }
+        seen.add(parsed.email_address);
+        addContact(s, parsed.email_address, parsed.properties);
+        created++;
+      } catch (e) {
+        if (e instanceof HttpError) invalid.push({ index, code: e.code, message: e.message });
+        else throw e;
+      }
+    });
+    return [200, { created, existing, invalid } satisfies S["ContactImportResult"]];
+  }],
+  ["GET", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).contacts, id, "contact")]],
+  ["PATCH", /^\/v1\/contacts\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const c = find(s.contacts, id, "contact");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const rawEmail = field(body, "email_address");
+    const rawProps = field(body, "properties");
+    if (rawEmail === undefined && rawProps === undefined) {
+      throw new HttpError(400, "invalid_request", "Give email_address and/or properties to update.");
+    }
+    if (rawEmail !== undefined) {
+      const email = contactMailbox(rawEmail);
+      if (!email) throw new HttpError(400, "invalid_request", "email_address must be a valid email address.");
+      if (email !== c.email_address && s.contacts.some((x) => x.id !== c.id && x.email_address === email)) {
+        throw new HttpError(409, "contact_exists", "That email address is already a contact in this project.");
+      }
+      c.email_address = email;
+    }
+    if (rawProps !== undefined) {
+      if (!isObj(rawProps) || Array.isArray(rawProps)) throw new HttpError(400, "invalid_request", "properties must be a JSON object.");
+      const merged = asJsonObject(c.properties);
+      for (const [k, v] of Object.entries(rawProps)) {
+        if (v === null) delete merged[k];
+        else merged[k] = asJsonValue(v);
+      }
+      c.properties = asProps(merged);
+    }
+    c.updated_at = iso(Date.now());
+    contactEvent(s, c, "contact.updated", "Contact updated");
+    return [200, c];
+  }],
+  ["DELETE", /^\/v1\/contacts\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const c = find(s.contacts, id, "contact");
+    contactEvent(s, c, "contact.deleted", "Contact deleted");
+    s.contacts = s.contacts.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
   ["GET", /^\/v1\/webhook-endpoints$/, (_m, req) => [200, { data: storeFor(req).endpoints.map(endpointOut) }]],
   ["POST", /^\/v1\/webhook-endpoints$/, async (_m, req) => {
     const s = storeFor(req);
@@ -1589,6 +1943,306 @@ const routes: Route[] = [
   ["POST", /^\/v1\/webhook-deliveries\/([\w-]+)\/replay$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [202, attempt(s, find(s.deliveries, id, "delivery"))];
+  }],
+  ["GET", /^\/v1\/topics$/, (_m, req) => {
+    const list = storeFor(req).topics.toSorted((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    return [200, { data: list }];
+  }],
+  ["POST", /^\/v1\/topics$/, async (_m, req) => {
+    const s = storeFor(req);
+    const name = namedField(await readJson(req), "name");
+    if (s.topics.some((t) => t.name === name)) throw new HttpError(409, "topic_exists", "A topic with that name already exists in this project.");
+    const t: S["Topic"] = { id: newId("top_"), name, created_at: iso(Date.now()) };
+    s.topics.push(t);
+    return [201, t];
+  }],
+  ["GET", /^\/v1\/topics\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).topics, id, "topic")]],
+  ["PATCH", /^\/v1\/topics\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const t = find(s.topics, id, "topic");
+    const name = namedField(await readJson(req), "name");
+    if (s.topics.some((x) => x.id !== id && x.name === name)) throw new HttpError(409, "topic_exists", "A topic with that name already exists in this project.");
+    t.name = name;
+    return [200, t];
+  }],
+  ["DELETE", /^\/v1\/topics\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.topics, id, "topic");
+    s.topics = s.topics.filter((t) => t.id !== id);
+    s.subscriptions = s.subscriptions.filter((x) => x.topic_id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/segments$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.segments.map((seg) => segmentOut(s, seg)) }];
+  }],
+  ["POST", /^\/v1\/segments\/preview$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const def = segmentDefinition(isObj(body) ? field(body, "definition") : undefined);
+    const rawLimit = isObj(body) ? field(body, "limit") : undefined;
+    const limit = typeof rawLimit === "number" && rawLimit > 0 ? Math.min(200, rawLimit) : 50;
+    const matched = segmentMatches(s, def);
+    return [200, { count: matched.length, contacts: matched.slice(0, limit) } satisfies S["SegmentPreview"]];
+  }],
+  ["POST", /^\/v1\/segments$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const name = namedField(body, "name");
+    const definition = segmentDefinition(isObj(body) ? field(body, "definition") : undefined);
+    if (s.segments.some((x) => x.name === name)) throw new HttpError(409, "segment_exists", "A segment with that name already exists in this project.");
+    const seg: S["Segment"] = { id: newId("sg_"), name, definition, contact_count: 0, created_at: iso(Date.now()), updated_at: iso(Date.now()) };
+    s.segments.unshift(seg);
+    return [201, segmentOut(s, seg)];
+  }],
+  ["GET", /^\/v1\/segments\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, segmentOut(s, find(s.segments, id, "segment"))];
+  }],
+  ["PATCH", /^\/v1\/segments\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const seg = find(s.segments, id, "segment");
+    const body = await readJson(req);
+    const bodyObj = isObj(body) ? body : null;
+    const hasName = bodyObj !== null && field(bodyObj, "name") !== undefined;
+    const hasDef = bodyObj !== null && field(bodyObj, "definition") !== undefined;
+    if (!hasName && !hasDef) throw new HttpError(400, "invalid_request", "Give name and/or definition to update.");
+    const name = hasName ? namedField(body, "name") : undefined;
+    const definition = hasDef && bodyObj ? segmentDefinition(field(bodyObj, "definition")) : undefined;
+    if (name !== undefined && s.segments.some((x) => x.id !== id && x.name === name)) {
+      throw new HttpError(409, "segment_exists", "A segment with that name already exists in this project.");
+    }
+    if (name !== undefined) seg.name = name;
+    if (definition !== undefined) seg.definition = definition;
+    seg.updated_at = iso(Date.now());
+    return [200, segmentOut(s, seg)];
+  }],
+  ["DELETE", /^\/v1\/segments\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.segments, id, "segment");
+    s.segments = s.segments.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/segments\/([\w-]+)\/contacts$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    const seg = find(s.segments, id, "segment");
+    return [200, page(segmentMatches(s, seg.definition), url)];
+  }],
+  ["GET", /^\/v1\/broadcasts$/, (_m, req) => {
+    const s = storeFor(req);
+    return [200, { data: s.broadcasts.map((b) => broadcastOut(s, b)) }];
+  }],
+  ["POST", /^\/v1\/broadcasts$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const name = namedField(body, "name");
+    const segmentId = isObj(body) ? field(body, "segment_id") : undefined;
+    const topicId = isObj(body) ? field(body, "topic_id") : undefined;
+    if ((segmentId === undefined || segmentId === null) && (topicId === undefined || topicId === null)) {
+      throw new HttpError(400, "invalid_request", "Give a segment_id and/or topic_id audience.");
+    }
+    const templateId = isObj(body) ? field(body, "template_id") : undefined;
+    if (typeof templateId !== "string" || !s.templates.some((t) => t.id === templateId)) {
+      throw new HttpError(400, "invalid_request", "template_id does not exist in this project.");
+    }
+    if (segmentId != null && (typeof segmentId !== "string" || !s.segments.some((x) => x.id === segmentId))) {
+      throw new HttpError(400, "invalid_request", "segment_id does not exist in this project.");
+    }
+    if (topicId != null && (typeof topicId !== "string" || !s.topics.some((x) => x.id === topicId))) {
+      throw new HttpError(400, "invalid_request", "topic_id does not exist in this project.");
+    }
+    const from = mailbox(isObj(body) ? field(body, "from") : undefined);
+    if (!from) throw new HttpError(400, "invalid_request", "from must be a valid email address.");
+    const dom = s.domains.find((d) => d.name === (from.split("@")[1] ?? ""));
+    if (!dom || dom.status !== "verified" || !dom.sending) {
+      throw new HttpError(422, "domain_not_verified", "The from domain must be a verified, sending-enabled domain in this project.");
+    }
+    const rawScheduled = isObj(body) ? field(body, "scheduled_at") : undefined;
+    let scheduledAt: string | null = null;
+    if (rawScheduled !== undefined && rawScheduled !== null) {
+      if (typeof rawScheduled !== "string" || !Number.isFinite(Date.parse(rawScheduled))) {
+        throw new HttpError(400, "invalid_request", "scheduled_at must be a valid date-time.");
+      }
+      scheduledAt = new Date(rawScheduled).toISOString();
+    }
+    // Spike guardrail, mirroring internal/api/broadcasts.go: warn when the
+    // segment now matches more than twice the largest previous audience.
+    let warning: string | null = null;
+    if (typeof segmentId === "string") {
+      const seg = s.segments.find((x) => x.id === segmentId);
+      if (seg) {
+        const prev = Math.max(0, ...s.broadcasts.filter((x) => x.segment_id === segmentId).map((x) => broadcastOut(s, x).recipient_count));
+        const count = segmentMatches(s, seg.definition).length;
+        if (prev > 0 && count > 2 * prev) {
+          warning = `Segment audience grew sharply: ${prev} recipients on the largest previous broadcast, ${count} contacts match now.`;
+        }
+      }
+    }
+    const b: S["Broadcast"] = {
+      id: newId("bc_"),
+      name,
+      template_id: templateId,
+      from,
+      segment_id: typeof segmentId === "string" ? segmentId : null,
+      topic_id: typeof topicId === "string" ? topicId : null,
+      status: scheduledAt !== null && Date.parse(scheduledAt) > Date.now() ? "scheduled" : "draft",
+      warning,
+      scheduled_at: scheduledAt,
+      recipient_count: 0,
+      suppressed_count: 0,
+      failed_count: 0,
+      pending_count: 0,
+      sent_count: 0,
+      delivered_count: 0,
+      bounced_count: 0,
+      complained_count: 0,
+      unsubscribed_count: 0,
+      opened_count: 0,
+      clicked_count: 0,
+      created_at: iso(Date.now()),
+      updated_at: iso(Date.now()),
+    };
+    s.broadcasts.unshift(b);
+    return [201, broadcastOut(s, b)];
+  }],
+  ["GET", /^\/v1\/broadcasts\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, broadcastOut(s, find(s.broadcasts, id, "broadcast"))];
+  }],
+  ...(["start", "pause", "resume", "cancel"] as const).map(
+    (action): Route => [
+      "POST",
+      new RegExp(`^\\/v1\\/broadcasts\\/([\\w-]+)\\/${action}$`),
+      ([, id = ""], req) => {
+        const s = storeFor(req);
+        const b = find(s.broadcasts, id, "broadcast");
+        const to: S["BroadcastStatus"] | undefined =
+          action === "start"
+            ? b.status === "draft" || b.status === "scheduled"
+              ? "sending"
+              : undefined
+            : action === "pause"
+              ? b.status === "sending"
+                ? "paused"
+                : undefined
+              : action === "resume"
+                ? b.status === "paused"
+                  ? "sending"
+                  : undefined
+                : ["draft", "scheduled", "sending", "paused"].includes(b.status)
+                  ? "canceled"
+                  : undefined;
+        if (!to) throw new HttpError(409, "broadcast_state_conflict", "That action does not fit the broadcast's current status.");
+        b.status = to;
+        b.updated_at = iso(Date.now());
+        if (action === "start") fanOut(s, b);
+        return [200, broadcastOut(s, b)];
+      },
+    ],
+  ),
+  ["GET", /^\/v1\/triggers$/, (_m, req) => [200, { data: storeFor(req).triggers }]],
+  ["POST", /^\/v1\/triggers$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const filter = triggerFilter(isObj(body) ? field(body, "filter") : undefined);
+    const name = namedField(body, "name");
+    const eventName = isObj(body) ? field(body, "event_name") : undefined;
+    if (typeof eventName !== "string" || !validAppEventName(eventName)) {
+      throw new HttpError(400, "invalid_request", "event_name must be a dotted lowercase event name like user.signed_up without a reserved system prefix.");
+    }
+    const templateId = isObj(body) ? field(body, "template_id") : undefined;
+    if (typeof templateId !== "string" || !s.templates.some((t) => t.id === templateId)) {
+      throw new HttpError(400, "invalid_request", "template_id does not exist in this project.");
+    }
+    const from = mailbox(isObj(body) ? field(body, "from") : undefined);
+    if (!from) throw new HttpError(400, "invalid_request", "from must be a valid email address.");
+    const topicId = isObj(body) ? field(body, "topic_id") : undefined;
+    if (topicId !== undefined && topicId !== null && (typeof topicId !== "string" || !s.topics.some((t) => t.id === topicId))) {
+      throw new HttpError(400, "invalid_request", "topic_id does not exist in this project.");
+    }
+    const delay = isObj(body) ? field(body, "delay_seconds") : undefined;
+    if (delay !== undefined && (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0 || delay > 2_592_000)) {
+      throw new HttpError(400, "invalid_request", "delay_seconds must be between 0 and 2592000.");
+    }
+    if (s.triggers.some((t) => t.name === name)) throw new HttpError(409, "trigger_exists", "A trigger with that name already exists in this project.");
+    const enabledRaw = isObj(body) ? field(body, "enabled") : undefined;
+    // SAFETY: the generated filter type is Record<string, never> for a free-form object; triggerFilter just validated a plain object.
+    const trg: S["Trigger"] = {
+      id: newId("trg_"),
+      name,
+      event_name: eventName,
+      filter: filter as S["Trigger"]["filter"],
+      template_id: templateId,
+      from,
+      topic_id: typeof topicId === "string" ? topicId : null,
+      delay_seconds: typeof delay === "number" ? delay : 0,
+      enabled: typeof enabledRaw === "boolean" ? enabledRaw : true,
+      created_at: iso(Date.now()),
+      updated_at: iso(Date.now()),
+    };
+    s.triggers.unshift(trg);
+    return [201, trg];
+  }],
+  ["GET", /^\/v1\/triggers\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).triggers, id, "trigger")]],
+  ["PATCH", /^\/v1\/triggers\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const trg = find(s.triggers, id, "trigger");
+    const body = await readJson(req);
+    const templateId = isObj(body) ? field(body, "template_id") : undefined;
+    if (templateId !== undefined && (typeof templateId !== "string" || !s.templates.some((t) => t.id === templateId))) {
+      throw new HttpError(400, "invalid_request", "template_id does not exist in this project.");
+    }
+    const topicId = isObj(body) ? field(body, "topic_id") : undefined;
+    if (topicId !== undefined && topicId !== null && (typeof topicId !== "string" || !s.topics.some((t) => t.id === topicId))) {
+      throw new HttpError(400, "invalid_request", "topic_id does not exist in this project.");
+    }
+    const nameRaw = isObj(body) ? field(body, "name") : undefined;
+    const name = nameRaw !== undefined ? namedField(body, "name") : undefined;
+    const eventName = isObj(body) ? field(body, "event_name") : undefined;
+    if (eventName !== undefined && (typeof eventName !== "string" || !validAppEventName(eventName))) {
+      throw new HttpError(400, "invalid_request", "event_name must be a dotted lowercase event name like user.signed_up without a reserved system prefix.");
+    }
+    const filterRaw = isObj(body) ? field(body, "filter") : undefined;
+    const filter = filterRaw !== undefined ? triggerFilter(filterRaw) : undefined;
+    const fromRaw = isObj(body) ? field(body, "from") : undefined;
+    const from = fromRaw !== undefined ? mailbox(fromRaw) : undefined;
+    if (fromRaw !== undefined && !from) throw new HttpError(400, "invalid_request", "from must be a valid email address.");
+    const delay = isObj(body) ? field(body, "delay_seconds") : undefined;
+    if (delay !== undefined && (typeof delay !== "number" || !Number.isInteger(delay) || delay < 0 || delay > 2_592_000)) {
+      throw new HttpError(400, "invalid_request", "delay_seconds must be between 0 and 2592000.");
+    }
+    if (name !== undefined && s.triggers.some((x) => x.id !== id && x.name === name)) {
+      throw new HttpError(409, "trigger_exists", "A trigger with that name already exists in this project.");
+    }
+    if (name !== undefined) trg.name = name;
+    if (typeof eventName === "string") trg.event_name = eventName;
+    if (filter !== undefined) {
+      // SAFETY: same generated free-form filter type; triggerFilter just validated a plain object.
+      trg.filter = filter as S["Trigger"]["filter"];
+    }
+    if (typeof templateId === "string") trg.template_id = templateId;
+    if (from) trg.from = from;
+    if (topicId !== undefined) trg.topic_id = typeof topicId === "string" ? topicId : null;
+    if (typeof delay === "number") trg.delay_seconds = delay;
+    const enabledRaw = isObj(body) ? field(body, "enabled") : undefined;
+    if (typeof enabledRaw === "boolean") trg.enabled = enabledRaw;
+    trg.updated_at = iso(Date.now());
+    return [200, trg];
+  }],
+  ["DELETE", /^\/v1\/triggers\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.triggers, id, "trigger");
+    s.triggers = s.triggers.filter((t) => t.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/triggers\/([\w-]+)\/firings$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    find(s.triggers, id, "trigger");
+    const list = s.emails
+      .filter((e) => e.tags["trigger"] === id)
+      .map((e) => settle(s, e))
+      .map(({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id: eid, status: st, mode, from, to, subject, tags, created_at, last_event_at }));
+    return [200, page(list, url)];
   }],
   ["GET", /^\/v1\/projects$/, () => [200, { data: [...stores.values()].map(projectRecord) }]],
   ["POST", /^\/v1\/projects$/, async (_m, req) => {
@@ -1666,6 +2320,13 @@ function streamEvents(req: IncomingMessage, res: ServerResponse, url: URL) {
   };
   const subject = url.searchParams.get("subject_id") ?? "";
   const type = url.searchParams.get("type") ?? "";
+  const catalog = ["email.scheduled","email.queued","email.attempted","email.suppression_checked","email.sent","email.delayed","email.delivered","email.bounced","email.complained","email.failed","email.suppressed","email.test","email.canceled","inbound.received","inbound.stored","inbound.duplicate","inbound.failed","inbound.routed","inbound.route_failed","domain.verified","domain.failed","domain.degraded","webhook.test","webhook.endpoint_disabled","contact.created","contact.updated","contact.deleted","broadcast.started","broadcast.completed","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed"];
+  const reserved = ["email", "inbound", "domain", "webhook", "contact", "broadcast", "member"];
+  const validType = type === "" || type.endsWith(".*") ? type === "" || !type.slice(0, -2).includes(".") : catalog.includes(type) || (type.includes(".") && !reserved.includes(type.split(".")[0] ?? ""));
+  if (!validType) {
+    send(res, 400, { error: { code: "invalid_filter", message: "That event type is not in the catalog." } });
+    return;
+  }
   const matches = (e: S["Event"]) =>
     (subject === "" || e.subject_id === subject) && (type === "" || (type.endsWith(".*") ? e.type.startsWith(type.slice(0, -1)) : e.type === type));
   // Mock events are regenerated (new ids) as an email settles, and parallel

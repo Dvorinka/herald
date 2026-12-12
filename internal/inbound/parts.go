@@ -49,6 +49,81 @@ func Parts(raw []byte) []Part {
 	return out
 }
 
+// maxBodyBytes bounds one parsed body carried on the detail read; a part
+// larger than this is omitted (the raw message stays downloadable).
+const maxBodyBytes = 2 << 20
+
+// Bodies returns the first text/plain and first text/html leaf bodies,
+// transfer-decoded. Empty when the message has no such part (or it is over
+// maxBodyBytes). A part over the cap is skipped, never truncated.
+func Bodies(raw []byte) (text, html string) {
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return "", ""
+	}
+	body, err := io.ReadAll(msg.Body)
+	if err != nil {
+		return "", ""
+	}
+	var out []Part
+	walkPart(textproto.MIMEHeader(msg.Header), body, "", 0, "*", &out)
+	for _, p := range out {
+		if p.Body == nil || len(p.Body) > maxBodyBytes {
+			continue
+		}
+		switch p.ContentType {
+		case "text/plain":
+			if text == "" {
+				text = string(p.Body)
+			}
+		case "text/html":
+			if html == "" {
+				html = string(p.Body)
+			}
+		}
+	}
+	return text, html
+}
+
+// AuthResults reads the SPF/DKIM/DMARC verdicts from the message's
+// Authentication-Results header(s), first verdict per method wins. Methods
+// absent from the header, or with a verdict outside the AuthResult enum
+// (neutral, policy, temperror, …), read "none".
+func AuthResults(raw []byte) (spf, dkim, dmarc string) {
+	spf, dkim, dmarc = "none", "none", "none"
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	seen := map[string]bool{}
+	for _, v := range msg.Header["Authentication-Results"] {
+		for _, tok := range strings.FieldsFunc(v, func(r rune) bool { return r == ';' || r == ' ' || r == '\t' }) {
+			k, val, ok := strings.Cut(tok, "=")
+			if !ok {
+				continue
+			}
+			k = strings.ToLower(k)
+			if seen[k] || (k != "spf" && k != "dkim" && k != "dmarc") {
+				continue
+			}
+			seen[k] = true
+			val = strings.ToLower(val)
+			if val != "pass" && val != "fail" && val != "softfail" {
+				val = "none"
+			}
+			switch k {
+			case "spf":
+				spf = val
+			case "dkim":
+				dkim = val
+			case "dmarc":
+				dmarc = val
+			}
+		}
+	}
+	return
+}
+
 // PartBody returns the part at path with its transfer-decoded bytes in
 // Body. ok is false when no part carries that path or the part has no
 // filename — only attachments are downloadable.
@@ -130,6 +205,9 @@ func walkPart(header textproto.MIMEHeader, body []byte, path string, depth int, 
 	decoded, decErr := decodeBody(header, body)
 	part.SizeBytes = len(decoded)
 	if collect != "" && path == collect {
+		part.Body = decoded
+	}
+	if collect == "*" && part.Filename == nil && (mediaType == "text/plain" || mediaType == "text/html") {
 		part.Body = decoded
 	}
 	if decErr != "" {

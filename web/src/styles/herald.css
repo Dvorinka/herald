@@ -719,3 +719,9 @@ details.api .code { margin-top: var(--space-3); }
   .ob-foot .why { width: 100%; text-align: left; order: -1; margin: 0 0 var(--space-2); }
 }
 button.health { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: default; }
+
+/* ---------- Contacts ---------- */
+/* Rows lead with the address, so a phone row is address + actions, not a mark column. */
+@media (max-width: 760px) {
+  .table-stack.contacts tr { grid-template-columns: minmax(0, 1fr) auto; }
+}

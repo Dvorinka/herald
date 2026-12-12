@@ -42,6 +42,7 @@ tags:
   - name: providers
   - name: webhooks
   - name: suppressions
+  - name: contacts
   - name: api keys
   - name: resend
 
@@ -1133,7 +1134,7 @@ paths:
           schema: { type: string }
         - name: type
           in: query
-          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`)
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`.
           schema: { type: string }
       responses:
         "200":
@@ -1142,6 +1143,36 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/EventList" }
         default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [events]
+      operationId: ingestEvent
+      summary: Report an application event for a contact
+      description: >-
+        Records an app event (`user.signed_up`, `invoice.overdue`, …) on a
+        contact's timeline and evaluates enabled triggers. Identify the
+        contact by `contact_id` or by `email_address` (created on first
+        sight, with `properties` merged in). Matching triggers queue their
+        template send immediately, or after `delay_seconds` when set, and
+        are counted in `triggered`. Event names are dotted lowercase
+        identifiers and may not use herald's reserved system prefixes
+        (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`,
+        `domain.`).
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IngestEventRequest" }
+      responses:
+        "202":
+          description: Event recorded
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IngestEventResult" }
+        default: { $ref: "#/components/responses/Error" }
+
 
   /v1/events/stream:
     get:
@@ -1517,6 +1548,77 @@ paths:
               schema: { $ref: "#/components/schemas/InboundSummary" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/inbound-addresses:
+    get:
+      tags: [inbound]
+      operationId: listInboundAddresses
+      summary: List inbound addresses, newest first
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddressList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [inbound]
+      operationId: createInboundAddress
+      summary: Register an inbound address
+      description: >-
+        Registers one of three address forms on a receiving domain of this
+        project: a full email address (`invoices@example.com`), a plus-addressing
+        base (`invoices@example.com`, which also matches
+        `invoices+tag@example.com`), or a wildcard (`*@example.com`). The
+        address is normalized to lowercase. A domain that is not a receiving
+        domain in this project answers `400 invalid_request`; a duplicate
+        in the project answers `409 inbound_address_exists`.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateInboundAddressRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddress" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/inbound-addresses/{id}:
+    get:
+      tags: [inbound]
+      operationId: getInboundAddress
+      summary: One inbound address
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundAddress" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [inbound]
+      operationId: deleteInboundAddress
+      summary: Remove an inbound address
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/suppressions:
     get:
       tags: [suppressions]
@@ -1614,6 +1716,746 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts:
+    get:
+      tags: [contacts]
+      operationId: listContacts
+      summary: List contacts, newest first
+      description: >-
+        Cursor-paged contacts for the project. `q` is a case-insensitive
+        substring match over the email address. `format=csv` returns every
+        matching contact as `text/csv` (header row plus one row per contact;
+        `properties` is its compact JSON form) instead of the JSON page, for
+        export; JSON paging parameters are ignored in that mode.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: q
+          in: query
+          description: Case-insensitive substring match over the email address.
+          schema: { type: string, maxLength: 200 }
+        - name: format
+          in: query
+          schema: { type: string, enum: [json, csv], default: json }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactList" }
+            text/csv:
+              schema: { type: string, format: binary }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createContact
+      summary: Add a contact
+      description: >-
+        Creates a contact with the given free-form `properties` object
+        (default `{}`). The address is normalized to its lowercase mailbox,
+        and a second contact with the same address in this project answers
+        `409 contact_exists`.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateContactRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/import:
+    post:
+      tags: [contacts]
+      operationId: importContacts
+      summary: Bulk-import contacts
+      description: >-
+        Creates up to 1000 contacts in one call. Two body shapes are
+        accepted: the JSON form (`entries` of `CreateContactRequest`) and a
+        `text/csv` upload whose first row is a header containing an
+        `email_address` column; every other column becomes a string entry
+        in that row's `properties`. Entries already in the project are
+        counted as `existing` and left unchanged; invalid entries are
+        reported in `invalid` by their zero-based index (JSON position, or
+        CSV data-row number). Valid new entries are committed even when
+        others are invalid or already exist, so an import can be retried.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ImportContactsRequest" }
+          text/csv:
+            schema: { type: string, format: binary }
+      responses:
+        "200":
+          description: Import processed
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactImportResult" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}:
+    get:
+      tags: [contacts]
+      operationId: getContact
+      summary: One contact
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateContact
+      summary: Update a contact
+      description: >-
+        Merges `properties` shallowly: supplied keys overwrite, and a key
+        whose value is `null` is removed. `email_address` may be changed to
+        an address the project does not already have (`409
+        contact_exists` otherwise).
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateContactRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Contact" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [contacts]
+      operationId: deleteContact
+      summary: Delete a contact
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/topics:
+    get:
+      tags: [contacts]
+      operationId: listTopics
+      summary: List subscription topics
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TopicList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createTopic
+      summary: Create a subscription topic
+      description: Topic names are unique per project; a duplicate answers `409 topic_exists`.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTopicRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Topic" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/topics/{id}:
+    get:
+      tags: [contacts]
+      operationId: getTopic
+      summary: One subscription topic
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Topic" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateTopic
+      summary: Rename a subscription topic
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTopicRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Topic" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [contacts]
+      operationId: deleteTopic
+      summary: Delete a subscription topic
+      description: Deleting a topic removes its subscription rows; contacts themselves are kept.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}/timeline:
+    get:
+      tags: [contacts]
+      operationId: getContactTimeline
+      summary: A contact's unified timeline
+      description: >-
+        Newest-first merged feed of the contact's own events (app events,
+        subscription changes, contact lifecycle) and the emails sent to
+        this contact's address. Email rows stand for their whole send
+        story; open the email for its event-by-event timeline.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimelinePage" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}/subscriptions:
+    get:
+      tags: [contacts]
+      operationId: listContactSubscriptions
+      summary: A contact's topic subscriptions
+      description: One row per topic the contact has an explicit state for; topics with no row are unset.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SubscriptionList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}/subscriptions/{topic_id}:
+    put:
+      tags: [contacts]
+      operationId: setContactSubscription
+      summary: Set a contact's state for one topic
+      description: >-
+        Sets the contact's subscription state for the topic. Idempotent:
+        setting the state the contact already has changes nothing and emits
+        no event; an actual change writes a `contact.subscribed` or
+        `contact.unsubscribed` event in the same transaction.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - name: topic_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SetSubscriptionRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Subscription" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}/subscriptions/{topic_id}/optin-request:
+    post:
+      tags: [contacts]
+      operationId: requestContactOptIn
+      summary: Start double opt-in for one contact and topic
+      description: >-
+        Marks the subscription `pending` and sends the contact a
+        confirmation email rendered from the given template (variables:
+        `email`, `topic`, `confirm_url`). Following the emailed link sets
+        the subscription to `subscribed`. Requires `HERALD_PUBLIC_URL` on
+        the instance to build the confirmation link (`422
+        public_url_not_configured` when unset). Re-requesting while
+        pending re-sends; requesting when already subscribed answers
+        `409 already_subscribed`. Public pages (confirmation, preference
+        center, one-click unsubscribe) live outside `/v1` — see
+        docs/api.md.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - name: topic_id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OptInRequest" }
+      responses:
+        "202": { description: Confirmation email queued }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/segments:
+    get:
+      tags: [contacts]
+      operationId: listSegments
+      summary: List segments
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createSegment
+      summary: Create a segment
+      description: Segment names are unique per project; a duplicate answers `409 segment_exists`. The definition is validated exactly like a preview.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateSegmentRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Segment" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/segments/preview:
+    post:
+      tags: [contacts]
+      operationId: previewSegment
+      summary: Preview a segment definition
+      description: >-
+        Evaluates an unsaved definition against the project's contacts and
+        returns the match count plus the first page (newest first). This is
+        the live count a filter builder shows while editing.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SegmentPreviewRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SegmentPreview" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/segments/{id}:
+    get:
+      tags: [contacts]
+      operationId: getSegment
+      summary: One segment, with its current match count
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Segment" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateSegment
+      summary: Update a segment's name and/or definition
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateSegmentRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Segment" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [contacts]
+      operationId: deleteSegment
+      summary: Delete a segment
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/segments/{id}/contacts:
+    get:
+      tags: [contacts]
+      operationId: listSegmentContacts
+      summary: Contacts matching a segment
+      description: Cursor-paged (same shape as `GET /v1/contacts`) over the contacts the segment currently matches.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContactList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts:
+    get:
+      tags: [contacts]
+      operationId: listBroadcasts
+      summary: List broadcasts with live stats
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/BroadcastList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createBroadcast
+      summary: Create a broadcast (draft or scheduled)
+      description: >-
+        A broadcast is a template plus an audience (a segment and/or a
+        topic whose subscribed contacts receive it) plus an optional
+        schedule. The `from` domain must be a verified sending domain in
+        this project (`422 domain_not_verified` otherwise — verification
+        means its SPF/DKIM/DMARC records were found, the bulk-sender
+        alignment guardrail). With a future `scheduled_at` the broadcast
+        starts on its own when due; without one it stays a draft until
+        started. Starting, pausing, resuming, and canceling are the
+        `/v1/broadcasts/{id}/<action>` calls.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateBroadcastRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}:
+    get:
+      tags: [contacts]
+      operationId: getBroadcast
+      summary: One broadcast with live stats
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/start:
+    post:
+      tags: [contacts]
+      operationId: startBroadcast
+      summary: Start a draft or scheduled broadcast now
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/pause:
+    post:
+      tags: [contacts]
+      operationId: pauseBroadcast
+      summary: Pause a sending broadcast
+      description: Fan-out stops between batches; already-queued emails still send.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/resume:
+    post:
+      tags: [contacts]
+      operationId: resumeBroadcast
+      summary: Resume a paused broadcast
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/broadcasts/{id}/cancel:
+    post:
+      tags: [contacts]
+      operationId: cancelBroadcast
+      summary: Cancel a broadcast before completion
+      description: Fan-out stops; emails already queued still send.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Broadcast" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/triggers:
+    get:
+      tags: [contacts]
+      operationId: listTriggers
+      summary: List event triggers
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TriggerList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [contacts]
+      operationId: createTrigger
+      summary: Create an event trigger
+      description: >-
+        When an ingested event's name matches and every `filter` entry
+        equals the event's property, the template is sent to that contact
+        (after `delay_seconds`). With `topic_id` set, only contacts
+        explicitly subscribed to the topic receive it. Trigger names are
+        unique per project (`409 trigger_exists`).
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateTriggerRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trigger" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/triggers/{id}:
+    get:
+      tags: [contacts]
+      operationId: getTrigger
+      summary: One trigger
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trigger" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [contacts]
+      operationId: updateTrigger
+      summary: Update a trigger
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UpdateTriggerRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Trigger" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [contacts]
+      operationId: deleteTrigger
+      summary: Delete a trigger
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/triggers/{id}/firings:
+    get:
+      tags: [contacts]
+      operationId: listTriggerFirings
+      summary: Emails a trigger has sent
+      description: Newest first, cursor-paged like the email list.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/EmailList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/tracking:
+    get:
+      tags: [session]
+      operationId: getTrackingSettings
+      summary: Tracking settings for this project
+      description: Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [session]
+      operationId: patchTrackingSettings
+      summary: Enable or disable tracking for this project
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TrackingSettings" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackingSettings" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains:
@@ -2859,6 +3701,47 @@ paths:
               schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/alert-thresholds:
+    get:
+      tags: [settings]
+      operationId: getAlertThresholds
+      summary: This project's stats alert thresholds
+      description: >-
+        Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
+        levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
+        `thresholds` and the dashboard overview gauges compare against.
+        Defaults are 0.02 and 0.001.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateAlertThresholds
+      summary: Change this project's stats alert thresholds
+      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertThresholdsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     apiKey:
@@ -2957,6 +3840,18 @@ components:
       properties:
         inbound_days: { type: integer, minimum: 0, maximum: 36500 }
         outbound_days: { type: integer, minimum: 0, maximum: 36500 }
+    AlertThresholds:
+      type: object
+      required: [bounce_rate, complaint_rate]
+      description: Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%).
+      properties:
+        bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Bounce-rate alert level; default 0.02 }
+        complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Complaint-rate alert level; default 0.001 }
+    AlertThresholdsUpdate:
+      type: object
+      properties:
+        bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
     Error:
       type: object
       required: [error]
@@ -3267,7 +4162,7 @@ components:
         thresholds:
           type: object
           required: [bounce_rate, complaint_rate]
-          description: Alert levels, as fractions (0.02 = 2%).
+          description: This project's alert levels, as fractions (0.02 = 2%); see `GET /v1/settings/alert-thresholds`.
           properties:
             bounce_rate: { type: number }
             complaint_rate: { type: number }
@@ -3318,6 +4213,26 @@ components:
             sent_at: { type: [string, "null"], format: date-time }
             provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
+            updated_at:
+              type: string
+              format: date-time
+              description: >-
+                When this email row last changed (status, attempts, provider
+                handoff, or event bookkeeping); the stored updated_at.
+            next_attempt_at:
+              type: string
+              format: date-time
+              description: >-
+                When the worker next attempts (or last scheduled) this email's
+                provider handoff; the stored outbox due time, refreshed on each
+                retryable failure.
+            last_error:
+              type: [string, "null"]
+              description: >-
+                The stored provider handoff error: set when the most recent
+                attempt failed (retryable or terminal), cleared on a
+                successful handoff. Null until the worker first claims the
+                email, and after a successful send.
             headers:
               type: array
               description: Headers as sent, in order.
@@ -3332,6 +4247,11 @@ components:
               description: Attachment metadata (content is never returned).
               items: { $ref: "#/components/schemas/AttachmentInfo" }
             bounce:
+              description: >-
+                The most recent bounce fact for this email, derived at read
+                time from the latest `email.bounced` event. Null when the
+                email never bounced (or the event class and SMTP status say
+                neither hard nor soft).
               oneOf:
                 - $ref: "#/components/schemas/Bounce"
                 - type: "null"
@@ -3558,6 +4478,373 @@ components:
           type: string
           description: The canonical inbound message id, present when this response describes a stored shifted duplicate copy
 
+    Contact:
+      type: object
+      required: [id, email_address, properties, created_at, updated_at]
+      properties:
+        id: { type: string }
+        email_address: { type: string, format: email }
+        properties:
+          description: Free-form contact properties. Always a JSON object; keys are merged shallowly by PATCH.
+          type: object
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    ContactList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+        next_cursor: { type: [string, "null"] }
+
+    CreateContactRequest:
+      type: object
+      required: [email_address]
+      properties:
+        email_address:
+          type: string
+          maxLength: 320
+          description: Contact email address. Display-name forms are accepted and normalized to the lowercase mailbox.
+        properties:
+          type: object
+          description: Optional free-form properties object; omitted means `{}`.
+
+    UpdateContactRequest:
+      type: object
+      minProperties: 1
+      properties:
+        email_address:
+          type: string
+          maxLength: 320
+          description: Replacement address, normalized like on create.
+        properties:
+          type: object
+          description: Keys to set; a key with value null is removed.
+
+    ImportContactsRequest:
+      type: object
+      required: [entries]
+      properties:
+        entries:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items: { $ref: "#/components/schemas/CreateContactRequest" }
+
+    ContactImportResult:
+      type: object
+      required: [created, existing, invalid]
+      properties:
+        created: { type: integer, minimum: 0, description: Entries newly created. }
+        existing: { type: integer, minimum: 0, description: Entries already contacts in this project; unchanged. }
+        invalid:
+          type: array
+          items: { $ref: "#/components/schemas/ContactImportError" }
+
+    ContactImportError:
+      type: object
+      required: [index, code, message]
+      properties:
+        index: { type: integer, minimum: 0, description: Position of the entry in the request (JSON position, or CSV data-row number). }
+        code: { type: string, description: Stable validation error code. }
+        message: { type: string }
+
+    Topic:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+
+    TopicList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Topic" } }
+
+    CreateTopicRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+
+    UpdateTopicRequest:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+
+    SubscriptionStatus:
+      type: string
+      enum: [subscribed, unsubscribed]
+
+    Subscription:
+      type: object
+      required: [contact_id, topic_id, status, updated_at]
+      properties:
+        contact_id: { type: string }
+        topic_id: { type: string }
+        status: { $ref: "#/components/schemas/SubscriptionStatus" }
+        updated_at: { type: string, format: date-time }
+
+    SubscriptionList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Subscription" } }
+
+    TimelineItem:
+      type: object
+      required: [kind, id, occurred_at]
+      properties:
+        kind: { type: string, enum: [event, email] }
+        id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        type: { type: string, description: Event type, for kind=event. }
+        data:
+          description: Event payload, for kind=event.
+          type: object
+        sender: { type: string, format: email, description: For kind=email. }
+        subject: { type: string, description: For kind=email. }
+        status: { type: string, description: Current email status, for kind=email. }
+
+    TimelinePage:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TimelineItem" } }
+        next_cursor: { type: [string, "null"] }
+
+    SetSubscriptionRequest:
+      type: object
+      required: [status]
+      properties:
+        status: { $ref: "#/components/schemas/SubscriptionStatus" }
+
+    OptInRequest:
+      type: object
+      required: [template_id, from]
+      properties:
+        template_id: { type: string }
+        from: { type: string, format: email }
+
+    SegmentDefinition:
+      type: object
+      description: >-
+        How a segment matches contacts. All present conditions must hold.
+        `email_contains` is a case-insensitive substring of the address.
+        `properties` maps a property key to either `{"equals": <value>}`
+        (the stored value equals it) or `{"exists": true|false}`. `topic`
+        requires a subscription row for that topic with the given status
+        (`unsubscribed` matches only contacts with an explicit unsubscribe
+        row, never contacts that simply have no row).
+      properties:
+        email_contains: { type: string, maxLength: 200 }
+        properties:
+          type: object
+          additionalProperties:
+            type: object
+            properties:
+              equals: true
+              exists: { type: boolean }
+        topic:
+          type: object
+          required: [topic_id, status]
+          properties:
+            topic_id: { type: string }
+            status: { $ref: "#/components/schemas/SubscriptionStatus" }
+        event:
+          type: object
+          required: [type]
+          description: >-
+            The contact has at least one event of this type: directly on
+            the contact (app events), or on an email sent to this address
+            (for example `email.opened`). Bot-flagged opens and clicks do
+            not count. `within_days` bounds recency when given.
+          properties:
+            type: { type: string, maxLength: 100 }
+            within_days: { type: integer, minimum: 1, maximum: 3650 }
+
+    Segment:
+      type: object
+      required: [id, name, definition, contact_count, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        definition: { $ref: "#/components/schemas/SegmentDefinition" }
+        contact_count: { type: integer, minimum: 0, description: Contacts currently matching the definition. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SegmentList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Segment" } }
+
+    CreateSegmentRequest:
+      type: object
+      required: [name, definition]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        definition: { $ref: "#/components/schemas/SegmentDefinition" }
+
+    UpdateSegmentRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        definition: { $ref: "#/components/schemas/SegmentDefinition" }
+
+    SegmentPreviewRequest:
+      type: object
+      required: [definition]
+      properties:
+        definition: { $ref: "#/components/schemas/SegmentDefinition" }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+
+    SegmentPreview:
+      type: object
+      required: [count, contacts]
+      properties:
+        count: { type: integer, minimum: 0 }
+        contacts: { type: array, items: { $ref: "#/components/schemas/Contact" } }
+
+    BroadcastStatus:
+      type: string
+      enum: [draft, scheduled, sending, paused, completed, canceled]
+
+    Broadcast:
+      type: object
+      required: [id, name, template_id, from, status, recipient_count, suppressed_count, failed_count, pending_count, sent_count, delivered_count, bounced_count, complained_count, unsubscribed_count, opened_count, clicked_count, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        segment_id: { type: [string, "null"] }
+        topic_id: { type: [string, "null"] }
+        status: { $ref: "#/components/schemas/BroadcastStatus" }
+        warning:
+          type: ["string", "null"]
+          description: Creation-time guardrail note, currently set when the segment's current match count is more than twice the largest previous broadcast audience for the same segment. Null when nothing fired.
+        scheduled_at: { type: [string, "null"], format: date-time }
+        recipient_count: { type: integer, minimum: 0, description: Contacts reached by fan-out so far (queued, suppressed, or failed to render). }
+        suppressed_count: { type: integer, minimum: 0 }
+        failed_count: { type: integer, minimum: 0, description: Contacts whose send could not be prepared (for example a missing template variable). }
+        pending_count: { type: integer, minimum: 0, description: Queued emails not yet at a terminal provider state. }
+        sent_count: { type: integer, minimum: 0 }
+        delivered_count: { type: integer, minimum: 0 }
+        bounced_count: { type: integer, minimum: 0 }
+        complained_count: { type: integer, minimum: 0 }
+        unsubscribed_count: { type: integer, minimum: 0, description: Recipients who now hold an explicit unsubscribed row for any topic. }
+        opened_count: { type: integer, minimum: 0, description: Human (non-bot) email.opened events across this broadcast's sends. }
+        clicked_count: { type: integer, minimum: 0, description: Human (non-bot) email.clicked events across this broadcast's sends. }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    BroadcastList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Broadcast" } }
+
+    CreateBroadcastRequest:
+      type: object
+      required: [name, template_id, from]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        template_id: { type: string }
+        from:
+          type: string
+          maxLength: 320
+          description: Sender address; its domain must be verified and sending-enabled in this project.
+        segment_id: { type: string, description: Optional segment filter. At least one of segment_id/topic_id is required. }
+        topic_id: { type: string, description: Optional topic; only contacts explicitly subscribed to it receive the broadcast. }
+        scheduled_at:
+          type: string
+          format: date-time
+          description: Optional future start. Omit for a draft that waits for the start call.
+
+    TrackingSettings:
+      type: object
+      required: [tracking_enabled]
+      properties:
+        tracking_enabled: { type: boolean }
+
+    IngestEventRequest:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          minLength: 3
+          maxLength: 100
+          description: Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected.
+        contact_id: { type: string, description: Known contact. Give exactly one of contact_id/email_address. }
+        email_address: { type: string, format: email, description: Contact address; the contact is created on first sight. }
+        properties:
+          type: object
+          description: Event properties; merged into the contact when identifying by email_address, and matched against trigger filters. }
+
+    IngestEventResult:
+      type: object
+      required: [id, contact_id, triggered]
+      properties:
+        id: { type: string, description: The stored event id. }
+        contact_id: { type: string }
+        triggered: { type: integer, minimum: 0, description: Trigger sends queued by this event. }
+
+    Trigger:
+      type: object
+      required: [id, name, event_name, template_id, from, delay_seconds, enabled, created_at, updated_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        event_name: { type: string }
+        filter:
+          type: object
+          description: Event properties that must all equal these values for the trigger to fire (empty object matches every such event). }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        topic_id: { type: [string, "null"], description: When set, only contacts subscribed to this topic receive the send. }
+        delay_seconds: { type: integer, minimum: 0, maximum: 2592000 }
+        enabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    TriggerList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/Trigger" } }
+
+    CreateTriggerRequest:
+      type: object
+      required: [name, event_name, template_id, from]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        event_name: { type: string, minLength: 3, maxLength: 100 }
+        filter: { type: object, description: Optional event-property equality filter; omitted or empty matches all. }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        topic_id: { type: string }
+        delay_seconds: { type: integer, minimum: 0, maximum: 2592000, default: 0 }
+        enabled: { type: boolean, default: true }
+
+    UpdateTriggerRequest:
+      type: object
+      minProperties: 1
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        event_name: { type: string, minLength: 3, maxLength: 100 }
+        filter: { type: object }
+        template_id: { type: string }
+        from: { type: string, format: email }
+        topic_id: { type: ["string", "null"], description: Set to null to send regardless of topic. }
+        delay_seconds: { type: integer, minimum: 0, maximum: 2592000 }
+        enabled: { type: boolean }
     SuppressionType:
       type: string
       enum: [bounce, complaint, manual]
@@ -3850,10 +5137,13 @@ components:
 
     Event:
       type: object
-      required: [id, type, subject_id, created_at]
+      required: [id, type, subject_type, subject_id, created_at]
       properties:
         id: { type: string }
         type: { $ref: "#/components/schemas/EventType" }
+        subject_type:
+          type: string
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
@@ -3941,10 +5231,17 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present]
+          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present, text, html]
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
+            processed_at:
+              type: [string, "null"]
+              format: date-time
+              description: >-
+                When the parser finished structuring this message (header and
+                MIME extraction). Null until processed; duplicates are never
+                processed.
             duplicate_of:
               type: [string, "null"]
               description: The canonical inbound message when this row is a stored shifted duplicate copy
@@ -3973,12 +5270,30 @@ components:
                 proxy's address, not the original client's.
             auth:
               type: object
+              description: >-
+                SPF/DKIM/DMARC verdicts derived at read time from the stored
+                message's `Authentication-Results` header(s) (first verdict
+                per method). `none` when a method is absent, its verdict is
+                outside `pass|fail|softfail`, or the raw body was swept.
               required: [spf, dkim, dmarc]
               properties:
                 spf: { $ref: "#/components/schemas/AuthResult" }
                 dkim: { $ref: "#/components/schemas/AuthResult" }
                 dmarc: { $ref: "#/components/schemas/AuthResult" }
             parts: { type: array, items: { $ref: "#/components/schemas/MimePart" } }
+            text:
+              type: string
+              description: >-
+                First text/plain leaf body, transfer-decoded, derived from
+                the stored raw message at read time. Empty when the message
+                has no such part, the part is over 2 MiB, or the sweeper has
+                nulled the raw body (`raw_present` false).
+            html:
+              type: string
+              description: >-
+                First text/html leaf body, transfer-decoded, derived from
+                the stored raw message at read time. Empty under the same
+                conditions as `text`.
             headers: { type: array, items: { $ref: "#/components/schemas/Header" } }
             route: { type: [string, "null"], description: The route that took the message, if any }
             raw_retention_days:
@@ -3999,7 +5314,12 @@ components:
               properties:
                 code: { type: string }
                 message: { type: string }
-                part: { type: [string, "null"] }
+                part:
+                  type: [string, "null"]
+                  description: >-
+                    The MIME part path (from `parts`) of the first part that
+                    failed to decode, derived at read time; null when no part
+                    carries an error or the raw MIME is gone.
 
     InboundList:
       type: object
@@ -4023,6 +5343,37 @@ components:
         reprocessed: { type: integer, description: Messages reparsed by this call (at most 100, oldest first) }
         results: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
 
+    InboundAddress:
+      type: object
+      required: [id, address, created_at]
+      properties:
+        id: { type: string, examples: [in_a_01JE6Y0B2K] }
+        address:
+          type: string
+          maxLength: 320
+          description: >-
+            Lowercase registered form: a full address, a plus-addressing
+            base, or a wildcard (`*@domain`).
+        created_at: { type: string, format: date-time }
+
+    InboundAddressList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundAddress" } }
+
+    CreateInboundAddressRequest:
+      type: object
+      required: [address]
+      properties:
+        address:
+          type: string
+          maxLength: 320
+          description: >-
+            Full email address, plus-addressing base, or wildcard
+            (`*@domain`). Display-name forms and bare domains are rejected.
+            The domain must be a receiving domain in this project.
+
     DomainStatus:
       type: string
       enum: [pending, verified, failing]
@@ -4041,6 +5392,18 @@ components:
         region: { type: [string, "null"], examples: [eu-west-1] }
         records_required: { type: integer }
         records_found: { type: integer }
+        dkim_selector:
+          type: [string, "null"]
+          description: >-
+            Stored DKIM selector for domains herald signs itself (for example
+            `herald`); null for provider-managed signing such as SES.
+        dkim_public_key:
+          type: [string, "null"]
+          description: >-
+            Stored base64 PKIX public key matching `dkim_selector` when
+            herald holds the private key; null for SES/provider-managed
+            signing and for rows created before a key was generated. The
+            private key is never exposed.
         checked_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
 
@@ -4256,7 +5619,7 @@ components:
 
     WebhookDelivery:
       type: object
-      required: [id, endpoint_id, event_id, event_type, status, attempts, created_at, request_body]
+      required: [id, endpoint_id, event_id, event_type, status, attempts, created_at, updated_at, request_body]
       properties:
         id: { type: string, examples: [wd_01JE71] }
         endpoint_id: { type: string }
@@ -4267,6 +5630,12 @@ components:
         max_attempts: { type: integer, default: 8 }
         next_attempt_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
+        updated_at:
+          type: string
+          format: date-time
+          description: >-
+            When this delivery row last changed (attempt recorded, retry
+            scheduled, or replay); the stored updated_at.
         request_body: { type: string, description: The JSON body as signed and sent }
         response_body: { type: [string, "null"], description: The last response, truncated to 4 KB }
 
