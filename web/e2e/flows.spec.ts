@@ -413,6 +413,26 @@ test("check DNS now refreshes the domain", async ({ page }) => {
   await expect(page.getByTestId("provider-instructions")).toContainText("Easy DKIM");
 });
 
+test("edit sending turns a domain's sending off and back on", async ({ page }) => {
+  const name = `gate-${Date.now().toString(36)}.example.com`;
+  await page.goto(`${P}/setup`);
+  await page.getByTestId("domain-input").fill(name);
+  await page.getByTestId("add-domain").click();
+  await expect(page.getByTestId("dns-records")).toBeVisible();
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").filter({ hasText: name }).click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
+  await page.getByTestId("edit-sending").click();
+  await expect(page.getByTestId("domain-edit-dialog")).toBeVisible();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "Off" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending off");
+  await page.getByTestId("edit-sending").click();
+  await page.getByRole("group", { name: "Sending" }).getByRole("button", { name: "On" }).click();
+  await page.getByTestId("domain-edit-save").click();
+  await expect(page.getByTestId("sending-settings")).toContainText("Sending on");
+});
+
 test("setup: add a domain, watch DNS verify, send the first email", async ({ page }) => {
   test.setTimeout(90_000);
   const name = `mail-${Date.now().toString(36)}.example.com`;

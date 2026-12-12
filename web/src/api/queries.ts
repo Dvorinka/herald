@@ -459,6 +459,19 @@ export function useCreateDomain() {
   });
 }
 
+export function useUpdateDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (args: { id: string; body: Schemas["UpdateDomainRequest"] }) =>
+      unwrap(api.PATCH("/v1/domains/{id}", { params: { header: scoped(p), path: { id: args.id } }, body: args.body })),
+    onSuccess: (_data, args) => {
+      void qc.invalidateQueries({ queryKey: [p, "domains"] });
+      void qc.invalidateQueries({ queryKey: [p, "domain-records", args.id] });
+    },
+  });
+}
+
 export function useVerifyDomain() {
   const p = useProject();
   const qc = useQueryClient();
