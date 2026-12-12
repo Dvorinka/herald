@@ -1,14 +1,18 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -361,10 +365,89 @@ func (h *handlers) deleteProvider(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// providerTransport builds the outbound transport for a stored row the
+// same way the outbox worker does (internal/outbox buildProvider).
+func providerTransport(p store.Provider, creds store.ProviderCredentials) (*provider.SMTP, error) {
+	switch p.Type {
+	case "ses":
+		region := ""
+		if p.Region != nil {
+			region = *p.Region
+		}
+		return provider.NewSES(region, creds.AccessKeyID, creds.SecretAccessKey)
+	case "smtp":
+		host := ""
+		if p.Host != nil {
+			host = *p.Host
+		}
+		port := 587
+		if p.Port != nil {
+			port = *p.Port
+		}
+		security := "starttls"
+		if p.Security != nil && *p.Security != "" {
+			security = *p.Security
+		}
+		helo := "localhost"
+		if p.HELO != nil && *p.HELO != "" {
+			helo = *p.HELO
+		}
+		return provider.NewSMTP("smtp", provider.SMTPConfig{
+			Host: host, Port: port, Username: creds.Username, Password: creds.Password, Security: security, HELO: helo,
+		})
+	default:
+		return nil, fmt.Errorf("unknown provider type %q", p.Type)
+	}
+}
+
+func (h *handlers) testProviderConnection(c *gin.Context) {
+	start := time.Now()
+	p, err := h.store.GetProvider(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no provider with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the provider. Try again shortly.")
+		return
+	}
+	// A failed probe is a normal 200 result (ok:false), like domain
+	// verification; only routing errors above use the error envelope.
+	result := func(ok bool, detail string) {
+		body := gin.H{"provider_id": p.ID, "ok": ok, "latency_ms": time.Since(start).Milliseconds()}
+		if detail != "" {
+			runes := []rune(detail)
+			if len(runes) > 512 {
+				detail = string(runes[:512])
+			}
+			body["detail"] = detail
+		}
+		c.JSON(http.StatusOK, body)
+	}
+	creds, err := h.openCredentials(p)
+	if err != nil {
+		result(false, "Provider credentials cannot be read with this instance key.")
+		return
+	}
+	transport, err := providerTransport(p, creds)
+	if err != nil {
+		result(false, err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 40*time.Second)
+	defer cancel()
+	if err := transport.TestConnection(ctx); err != nil {
+		result(false, err.Error())
+		return
+	}
+	result(true, "")
+}
+
 func (h *handlers) registerProviderRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/providers", need(apikey.Admin), h.createProvider)
 	v1.GET("/providers", need(apikey.Read), h.listProviders)
 	v1.GET("/providers/:id", need(apikey.Read), h.getProvider)
 	v1.PATCH("/providers/:id", need(apikey.Admin), h.updateProvider)
 	v1.DELETE("/providers/:id", need(apikey.Admin), h.deleteProvider)
+	v1.POST("/providers/:id/test-connection", need(apikey.Admin), h.testProviderConnection)
 }

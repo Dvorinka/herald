@@ -79,6 +79,7 @@ test("clearing the sandbox deletes its test mail and leaves live mail alone", as
   expect(list.data.map((e) => e.id)).not.toContain(testBody.id);
 });
 
+
 test("create, edit and delete a provider; an in-use provider refuses to delete", async ({ page }) => {
   const name = `E2E relay ${Date.now().toString(36)}`;
   await page.goto(`${P}/providers`);
@@ -106,6 +107,34 @@ test("create, edit and delete a provider; an in-use provider refuses to delete",
   await page.getByTestId("provider-host").fill("relay-e2e2.example.net");
   await page.getByTestId("save-provider-submit").click();
   await expect(row).toContainText("relay-e2e2.example.net:2525");
+
+  await row.getByRole("button", { name: "Delete" }).click();
+  await page.getByTestId("confirm-delete-provider").click();
+  await expect(page.getByTestId("provider-row").filter({ hasText: name })).toHaveCount(0);
+});
+
+test("test a provider connection from its row", async ({ page }) => {
+  await page.goto(`${P}/providers`);
+  const row = page.getByTestId("provider-row").filter({ hasText: "Local relay" });
+  await page.getByTestId("test-connection-pv_3SmtpRelay9Qw").click();
+  await expect(page.getByText("Connection succeeded")).toBeVisible();
+  await expect(row).toBeVisible();
+});
+
+test("a failed provider connection test reports the failure detail", async ({ page }) => {
+  const name = `E2E unreachable ${Date.now().toString(36)}`;
+  await page.goto(`${P}/providers`);
+  await page.getByTestId("open-create-provider").click();
+  await page.getByTestId("provider-name").fill(name);
+  await page.getByRole("button", { name: "SMTP", exact: true }).click();
+  await page.getByTestId("provider-host").fill("unreachable-e2e.example.net");
+  await page.getByTestId("create-provider-submit").click();
+  const row = page.getByTestId("provider-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  // SAFETY: the row's own test button is the only match inside this row.
+  await row.getByRole("button", { name: "Test" }).click();
+  await expect(page.getByText("Connection failed")).toBeVisible();
+  await expect(page.getByText(/connection refused/)).toBeVisible();
 
   await row.getByRole("button", { name: "Delete" }).click();
   await page.getByTestId("confirm-delete-provider").click();
@@ -303,6 +332,59 @@ test("create, edit, rotate and delete a webhook endpoint", async ({ page }) => {
   await expect(page.getByText("Endpoint created")).toBeVisible();
 });
 
+test("add and remove a suppression", async ({ page }) => {
+  const address = `flow-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/suppressions`);
+  await expect(page.getByTestId("suppressions-table")).toBeVisible();
+  await page.getByTestId("open-add-suppression").click();
+  await page.getByTestId("suppression-target").fill(address);
+  await page.getByTestId("suppression-reason").fill("Playwright imported bounce");
+  await page.getByTestId("create-suppression-submit").click();
+  const row = page.getByTestId("suppression-row").filter({ hasText: address });
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByTestId("remove-suppression-dialog")).toBeVisible();
+  await page.getByTestId("confirm-remove-suppression").click();
+  await expect(row).toHaveCount(0);
+});
+
+test("import CSV previews add, skip and reject, then imports the new rows", async ({ page }) => {
+  const fresh = `imp-${Date.now().toString(36)}@example.com`;
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("open-import-suppression").click();
+  await page.getByTestId("import-csv").fill(
+    ["address,type,reason", "jordan.lee@example.com,bounce,already suppressed", `${fresh},manual,imported bounce`, "not-an-address,manual,broken row"].join("\n"),
+  );
+  await expect(page.getByTestId("import-preview")).toContainText("1 to add");
+  await expect(page.getByTestId("import-preview")).toContainText("1 already suppressed");
+  await expect(page.getByTestId("import-preview")).toContainText("1 to reject");
+  await page.getByTestId("import-submit").click();
+  await expect(page.getByTestId("import-result")).toContainText("Imported 1 new suppression");
+  await page.getByTestId("close-import").click();
+  await expect(page.getByTestId("suppression-row").filter({ hasText: fresh })).toBeVisible();
+});
+
+test("suppression search and type facets filter the list", async ({ page }) => {
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("suppression-search").fill("casey");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/q=casey/);
+  await expect(page.getByTestId("suppression-row")).toHaveCount(1);
+  await expect(page.getByText("casey.nguyen@example.net")).toBeVisible();
+  await expect(page.getByText("jordan.lee@example.com")).toHaveCount(0);
+  await page.goto(`${P}/suppressions`);
+  await page.getByTestId("filter-complaint").click();
+  await expect(page).toHaveURL(/type=complaint/);
+  await expect(page.getByTestId("suppression-row")).toHaveCount(1);
+});
+
+test("a bounced email notice links to its suppression", async ({ page }) => {
+  await page.goto(`${P}/emails/em_2xK9fQ7mRw4k`);
+  await page.getByTestId("view-suppression").click();
+  await expect(page).toHaveURL(/suppressions\?q=jordan\.lee%40example\.com/);
+  await expect(page.getByTestId("suppression-row").filter({ hasText: "jordan.lee@example.com" })).toBeVisible();
+});
+
 test("check DNS now refreshes the domain", async ({ page }) => {
   await page.goto(`${P}/domains`);
   await page.getByTestId("check-dns").click();
@@ -347,6 +429,36 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await page.getByTestId("continue").click();
   await page.getByTestId("send-test-email").click();
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
+});
+
+test("emails filter by sender domain and exact from", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await page.getByTestId("email-domain").fill("absent.example");
+  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByText(/at domain “absent.example”/)).toBeVisible();
+  await page.getByTestId("email-domain").fill("MAIL.ACME.TEST");
+  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByTestId("email-from").fill("billing@mail.acme.tes");
+  await page.getByTestId("email-from").press("Enter");
+  await expect(page.getByText(/from “billing@mail.acme.tes”/)).toBeVisible();
+  await page.getByTestId("email-from").fill("BILLING@MAIL.ACME.TEST");
+  await page.getByTestId("email-from").press("Enter");
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+});
+
+test("inbound filters by exact from and to", async ({ page }) => {
+  await page.goto(`${P}/inbound`);
+  await page.getByTestId("inbound-from").fill("morgan.diaz@example.net");
+  await page.getByTestId("inbound-from").press("Enter");
+  await expect(page.getByTestId("inbound-table")).toBeVisible();
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
+  await page.getByTestId("inbound-to").fill("absent@in.acme.test");
+  await page.getByTestId("inbound-to").press("Enter");
+  await expect(page.getByText(/to “absent@in.acme.test”/)).toBeVisible();
+  await page.getByTestId("inbound-to").fill("billing@in.acme.test");
+  await page.getByTestId("inbound-to").press("Enter");
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
 });
 
 test("templates: preview renders variables and test send queues the rendered email", async ({ page }) => {

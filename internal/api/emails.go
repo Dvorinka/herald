@@ -760,6 +760,22 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 		}
 		filter.To = addresses[0]
 	}
+	if raw, present := c.GetQuery("from"); present {
+		addresses, err := parseAddressList([]string{raw})
+		if err != nil || len(addresses) != 1 {
+			fail(c, http.StatusBadRequest, "invalid_filter", "from must be one valid email address.")
+			return filter, false
+		}
+		filter.From = addresses[0]
+	}
+	if raw, present := c.GetQuery("domain"); present {
+		domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " @/\\<>") {
+			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a plain domain name like mail.example.com.")
+			return filter, false
+		}
+		filter.Domain = domain
+	}
 	for _, param := range []string{"after", "before"} {
 		raw, present := c.GetQuery(param)
 		if !present {
@@ -777,6 +793,21 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 		}
 	}
 	return filter, true
+}
+
+// queryMailbox reads one exact-mailbox query filter (from/to) already
+// validated the same way as the email list `to` filter. Absent means ("", true).
+func queryMailbox(c *gin.Context, param string) (string, bool) {
+	raw, present := c.GetQuery(param)
+	if !present {
+		return "", true
+	}
+	addresses, err := parseAddressList([]string{raw})
+	if err != nil || len(addresses) != 1 {
+		fail(c, http.StatusBadRequest, "invalid_filter", param+" must be one valid email address.")
+		return "", false
+	}
+	return addresses[0], true
 }
 
 func (h *handlers) listEmails(c *gin.Context) {

@@ -332,13 +332,17 @@ Status enum: `queued → sent → delivered | bounced | complained | failed`, pl
 only; terminal, never delivered). Every email also carries `mode`: `live` or
 `test`.
 
-### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&after=&before=&q=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
 - `status` — exact lifecycle status
 - `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
 - `to` — exact recipient mailbox in the To list, case-insensitive
+- `from` — exact sender mailbox, case-insensitive; a display name on the
+  stored From is ignored
+- `domain` — exact sender domain (the part after `@` in the sender mailbox),
+  case-insensitive
 - `after` / `before` — `created_at` bounds; `after` is inclusive, `before`
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
@@ -383,8 +387,6 @@ confirmation. It requires the `admin` scope of a live key.
 
 Test-mode keys keep their scopes for sending and reading, but they cannot
 manage API keys, push inbound mail or clear the sandbox: all answer
-Test-mode keys keep their scopes for sending and reading, but they cannot
-manage API keys or push inbound mail: both answer
 `403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
 inject mail into the live inbound log.
 
@@ -474,12 +476,17 @@ until it reports none left, then `herald migrate down` works as before.
 Both directions are rerun-safe and leave a half-migrated database readable
 by either storage mode.
 
-### `GET /v1/inbound?limit=&cursor=&status=&q=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&to=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
-`q` is a simple substring match over sender, any To or Cc address, envelope
-recipient, subject, herald id or the RFC 5322 Message-ID.
+Filters combine with AND: `status` — exact lifecycle status; `from` — exact
+sender mailbox from the parsed From header, case-insensitive (a display name
+is ignored); `to` — exact recipient mailbox, case-insensitive, matching the
+parsed To header or an envelope recipient. Malformed filters return `400`
+with code `invalid_filter`. `q` is a simple substring match over sender, any
+To or Cc address, envelope recipient, subject, herald id or the RFC 5322
+Message-ID.
 
 ### `POST /v1/inbound/:id/reprocess` and `POST /v1/inbound/reprocess`
 
@@ -628,7 +635,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
   quotes or newlines are quoted, and a missing notes value is an empty
   field. Any other `format` value is `400 invalid_request`. The CSV needs
   the same `read` scope as the JSON list — it is the same data.
-- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason, case-insensitively, and combines with `type`; over 200 characters is `400 invalid_filter`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
@@ -747,11 +754,18 @@ routing fields plus `credentials_set`, never the secrets.
   `username` clears it. The `type` cannot be changed
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects, or that is its project's default, is `409 provider_in_use`
+- `POST /v1/providers/:id/test-connection` (admin) — connects with the
+  stored credentials (dial, greeting, EHLO, TLS per `security`, AUTH when
+  credentials are set; SES uses its SMTP interface) and quits without
+  sending mail. Answers `200 { "ok", "latency_ms", "detail"? }`: a failed
+  dial, TLS handshake or credential check is `ok: false` with the failure
+  in `detail` (never credential material), like domain verification.
+  Unknown ids are `404`
 
 Dashboard: Deliverability → Providers is a plain client of these endpoints —
 it creates and edits provider rows (blank credential fields on edit keep the
-stored ones), shows which domains select each row, and refuses deletes the
-API refuses. A domain's selection itself is changed on its Domains screen,
+stored ones), shows which domains select each row, tests connections from
+each row, and refuses deletes the API refuses. A domain's selection itself is changed on its Domains screen,
 which PATCHes `provider_id` (or `null` for the instance provider).
 
 An `smtp` provider may point at an internal relay (for example a local MTA

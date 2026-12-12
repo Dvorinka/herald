@@ -64,18 +64,22 @@ export default function Emails() {
   const statusParam = params.get("status");
   const status = isStatus(statusParam) ? statusParam : undefined;
   const q = params.get("q") ?? "";
+  const from = params.get("from") ?? "";
+  const domain = params.get("domain") ?? "";
   const mode = useMode();
   const isTest = mode === "test";
   const [draft, setDraft] = useState(q);
+  const [fromDraft, setFromDraft] = useState(from);
+  const [domainDraft, setDomainDraft] = useState(domain);
   const search = useRef<HTMLInputElement>(null);
-  const emails = useEmails({ status, q, mode });
+  const emails = useEmails({ status, q, from: from || undefined, domain: domain || undefined, mode });
   const streamState = useLiveArrivals("emails");
   const now = useNow(60_000);
   const rows = useMemo(() => emails.data?.pages.flatMap((p) => p.data) ?? [], [emails.data]);
 
   // New arrivals wait behind a button so rows never move under the cursor.
   // Both reset when the filter changes (adjusted during render, not in an effect).
-  const filterKey = `${status ?? ""}|${q}|${mode}`;
+  const filterKey = `${status ?? ""}|${q}|${from}|${domain}|${mode}`;
   const [seen, setSeen] = useState(filterKey);
   const [since, setSince] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
@@ -112,7 +116,14 @@ export default function Emails() {
     setParams(next, { replace: true });
   };
 
-  const query = new URLSearchParams({ limit: "50", ...(status ? { status } : {}), ...(q ? { q } : {}), ...(isTest ? { mode: "test" } : {}) });
+  const query = new URLSearchParams({
+    limit: "50",
+    ...(status ? { status } : {}),
+    ...(q ? { q } : {}),
+    ...(from ? { from } : {}),
+    ...(domain ? { domain } : {}),
+    ...(isTest ? { mode: "test" } : {}),
+  });
 
   return (
     <>
@@ -149,7 +160,45 @@ export default function Emails() {
           />
           <Kbd>/</Kbd>
         </form>
-        <div className="facets" role="group" aria-label="Status">
+        <form
+          className="input"
+          style={{ width: 250 }}
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter("from", fromDraft.trim());
+          }}
+        >
+          <input
+            value={fromDraft}
+            onChange={(e) => setFromDraft(e.target.value)}
+            onBlur={() => fromDraft.trim() !== from && setFilter("from", fromDraft.trim())}
+            placeholder="From billing@mail.acme.test"
+            aria-label="From address"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="email-from"
+          />
+        </form>
+        <form
+          className="input"
+          style={{ width: 230 }}
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter("domain", domainDraft.trim());
+          }}
+        >
+          <input
+            value={domainDraft}
+            onChange={(e) => setDomainDraft(e.target.value)}
+            onBlur={() => domainDraft.trim() !== domain && setFilter("domain", domainDraft.trim())}
+            placeholder="Sender domain mail.acme.test"
+            aria-label="Sender domain"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="email-domain"
+          />
+        </form>
+        <div className="facets basis-full" role="group" aria-label="Status">
           {FACETS.map((f) => (
             <button key={f.label} type="button" className="chip" aria-pressed={(status ?? "") === f.value} onClick={() => setFilter("status", f.value)}>
               {f.value && <Mark status={f.value} label="" />}
@@ -174,9 +223,9 @@ export default function Emails() {
       ) : !emails.data ? (
         <Loading rows={6} />
       ) : shown.length === 0 ? (
-        status || q ? (
+        status || q || from || domain ? (
           <Empty title="No emails match" action={<Button variant="secondary" onClick={() => setParams(isTest ? { mode: "test" } : {}, { replace: true })}>Clear filters</Button>}>
-            Nothing {status ? `with status ${status}` : ""} {q ? `matching “${q}”` : ""}. {isTest ? "herald keeps every test-mode send it recorded, so widen the filter to see more." : "herald keeps every email it sent, so widen the filter to see more."}
+            Nothing {status ? `with status ${status}` : ""} {q ? `matching “${q}”` : ""} {from ? `from “${from}”` : ""} {domain ? `at domain “${domain}”` : ""}. {isTest ? "herald keeps every test-mode send it recorded, so widen the filter to see more." : "herald keeps every email it sent, so widen the filter to see more."}
           </Empty>
         ) : isTest ? (
           <Empty title="Nothing in the sandbox yet">
@@ -224,7 +273,7 @@ export default function Emails() {
                       <td><Mark status={e.status} /></td>
                       <td>
                         <a className="two" href={`/p/${project}/emails/${e.id}${isTest ? "?mode=test" : ""}`} onClick={(ev) => ev.preventDefault()} tabIndex={-1}>
-                          <span>{e.to.join(", ")}</span>
+                          <span>{e.to[0]}{e.to.length > 1 ? ` +${e.to.length - 1}` : ""}</span>
                           <span className="s">{e.subject}</span>
                         </a>
                       </td>
