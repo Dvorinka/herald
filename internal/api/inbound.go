@@ -234,19 +234,42 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
+	filter := store.InboundFilter{
+		Status: c.Query("status"), Subject: c.Query("subject"), Q: c.Query("q"),
+		Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
 	from, ok := queryMailbox(c, "from")
 	if !ok {
 		return
 	}
+	filter.From = from
 	to, ok := queryMailbox(c, "to")
 	if !ok {
 		return
 	}
+	filter.To = to
 	domain, ok := queryDomain(c)
 	if !ok {
 		return
 	}
-	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, c.Query("status"), c.Query("q"), from, to, domain, c.Query("cursor"), pageLimit(c))
+	filter.Domain = domain
+	for _, param := range []string{"after", "before"} {
+		raw, present := c.GetQuery(param)
+		if !present {
+			continue
+		}
+		bound, err := parseCreatedBound(raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_filter", param+" must be an RFC 3339 timestamp or YYYY-MM-DD.")
+			return
+		}
+		if param == "after" {
+			filter.After = &bound
+		} else {
+			filter.Before = &bound
+		}
+	}
+	msgs, next, err := h.store.ListInbound(c.Request.Context(), keyOf(c).ProjectID, filter)
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return
@@ -256,11 +279,17 @@ func (h *handlers) listInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list inbound mail. Try again shortly.")
 		return
 	}
+	counts, err := h.store.CountInboundByStatus(c.Request.Context(), keyOf(c).ProjectID, filter)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "count inbound by status", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not count inbound mail. Try again shortly.")
+		return
+	}
 	data := []gin.H{}
 	for _, m := range msgs {
 		data = append(data, inboundSummary(m))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next), "status_counts": counts})
 }
 
 func (h *handlers) getInbound(c *gin.Context) {

@@ -2546,6 +2546,10 @@ export interface components {
         EmailList: {
             data: components["schemas"]["EmailSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         /** @description `subject` is required unless `template_id` names a template whose subject is used. With `template_id`, `html` and `text` must be omitted (the template provides them, rendered with `variables`); a `subject` given alongside `template_id` is itself rendered with `variables` and overrides the template subject. `variables` without `template_id` is a `400 invalid_request`. */
         SendEmailRequest: {
@@ -3228,6 +3232,10 @@ export interface components {
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
+            /** @description Per-status counts for the status facets, respecting every filter except `status` and `cursor`. Counts are exact up to 10,000; 10001 means "10,000 or more". */
+            status_counts?: {
+                [key: string]: number;
+            };
         };
         SearchResults: {
             emails: components["schemas"]["EmailSummary"][];
@@ -4938,6 +4946,12 @@ export interface operations {
                 before?: string;
                 /** @description Matches recipient, sender, subject, tag value, herald id or provider message id. */
                 q?: string;
+                /** @description Exact provider recorded when the message was handed off (for example `ses` or `smtp`), case-insensitive. Queued and scheduled emails have no provider yet and do not match. */
+                provider?: string;
+                /** @description Case-insensitive substring match on the subject. */
+                subject?: string;
+                /** @description Exact email id. */
+                id?: string;
                 /** @description `live` (the default when omitted) lists only email sent with live keys. `test` lists the sandbox: email accepted with a test-mode key (`hk_test_...`), recorded and evented but never delivered. */
                 mode?: components["schemas"]["Mode"];
             };
@@ -5479,6 +5493,12 @@ export interface operations {
                 domain?: string;
                 /** @description Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient. */
                 to?: string;
+                /** @description Case-insensitive substring match on the parsed subject. */
+                subject?: string;
+                /** @description Only messages received at or after this instant. Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                after?: string;
+                /** @description Only messages received before this instant (exclusive). Accepts an RFC 3339 timestamp, or a calendar date interpreted as UTC midnight. */
+                before?: string;
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
