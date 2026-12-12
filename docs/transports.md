@@ -80,6 +80,35 @@ the `inbound` scope. See [docs/api.md](api.md#inbound).
   else. Both reference pushers keep an independent object copy before calling
   herald, so herald being down means a delay, not a loss.
 
+#### Packaged pushers (v0.4)
+
+Two ready-made pushers live in [`examples/`](../examples/), copy-pasteable
+and tested against a local herald. Both follow the same contract, and both
+keep their own durable copy (R2, S3) before pushing, so a herald outage is
+a delay, never a loss:
+
+| Template | Trigger | Durable copy first |
+|---|---|---|
+| [Cloudflare Worker](../examples/cloudflare-email-worker/README.md) | Email Routing invokes the Worker once per envelope recipient | R2 object, then SMTP tempfail on any failure |
+| [SES Lambda](../examples/ses-s3-lambda/README.md) | SNS `Received` notification (primary) or S3 `ObjectCreated` | The S3 object SES already wrote; Lambda retry on any failure |
+
+The contract they implement:
+
+| Rule | Detail |
+|---|---|
+| Auth | Either an `hk_` API key with only the `inbound` scope pushing JSON/base64 (`{"raw": ..., "recipients": [...]}`) to `POST /v1/inbound`, or a managed `push` source's per-source `ins_` token (shown once, stored as a hash, rotating revokes the old one at once) pushing the raw MIME (`Content-Type: message/rfc822`, envelope recipients in `X-Herald-Rcpt-To`) to `POST /v1/inbound-sources/{id}/push`. Credentials live in the platform secret store (`wrangler secret`, Lambda env encryption), never in the template source. |
+| Acknowledge | `202` only after herald commits the raw bytes. A packaged pusher returns normally only then; anything else throws, which the platform turns into a temporary SMTP failure (Cloudflare) or a Lambda retry (SES), so the sender tries again. Never permanently reject for a herald-side failure — the sender would give up and the mail would be lost. |
+| Duplicates | Byte-identical retries dedupe on SHA-256 and return the original inbound id; a shifted copy is a duplicate row only when `Message-ID` and the content fingerprint match. Replaying a backup object is always safe. |
+| Size | The one inbound limit (40 MB by default) applies to pushers too; an over-size message is refused and stores nothing, so the pusher's own copy is the only one left. |
+
+Two selection notes. The Cloudflare Worker is invoked once per envelope
+recipient, and the raw shape's `X-Herald-Rcpt-To` header is split on
+commas by herald — a quoted-comma localpart therefore needs the JSON
+shape (API-key mode). And for SES, if you need no Lambda at all, use the
+native `ses` source below: SNS posts straight to herald, which reads the
+S3 object itself. The Lambda templates are for operators who already
+have mail landing in S3 or a function in the path.
+
 ### `smtp`: herald is your MX (v0.2)
 
 Herald listens for SMTP itself, so the sending server talks to herald
@@ -151,18 +180,29 @@ Herald logs in to an existing mailbox and takes in what arrives there.
 - **Pick it when** you can't touch the domain's MX, such as a corporate
   mailbox or a shared support inbox, or you want a mailbox's history in
   herald.
-- **How:** IMAP over TLS, using IDLE where the server supports it and polling
-  otherwise. Herald fetches with `BODY.PEEK[]` so nothing is marked read
-  early.
-- **Acknowledges by** acting only after the commit: it sets a flag, moves the
-  message to a folder, or deletes it, whichever the operator chooses.
-  `UIDVALIDITY` plus UID is the cursor, so a restart resumes where it
-  stopped.
-- **Envelope:** IMAP has none, so the recipient comes from `Delivered-To` or
-  `X-Original-To`, or is fixed per source.
-- **Sign-in:** a password or app password, or OAuth2 (`XOAUTH2`) for Gmail
-  and Microsoft 365. Microsoft 365 no longer allows passwords over IMAP.
-  Credentials are encrypted at rest and write-only.
+- **How (shipped):** polling. The worker connects over TLS (port 993 by
+  default), signs in, selects `INBOX`, and every 60 seconds searches
+  `UNSEEN` UIDs, taking at most 50 per source per pass, oldest first.
+  Herald fetches with `BODY.PEEK[]` so nothing is marked read early.
+  IDLE is a follow-up.
+- **Acknowledges by** flagging only after the commit: once the raw bytes
+  are stored (including a duplicate the store already had), herald sets
+  `\Seen` with `UID STORE`. Mail stays in the mailbox; moving or
+  deleting after commit is a follow-up configuration. A failed fetch or
+  store leaves the message unseen and the next poll retries it. The
+  source's cursor holds `UIDVALIDITY:lastUID` as an informational resume
+  position; the unseen search stays authoritative, so a restart never
+  skips mail.
+- **Envelope:** IMAP has none, so recipients come from `Delivered-To` or
+  `X-Original-To` when present, else the parsed `To` addresses, else the
+  mailbox username when it is an email address. A message with none of
+  these is left unseen and logged, never flagged.
+- **Sign-in (shipped):** a mailbox or app password (`credentials.password`,
+  sealed at rest, write-only, merged on PATCH so a host-only update keeps
+  it). OAuth2 (`XOAUTH2`) for Gmail and Microsoft 365 — Microsoft 365 no
+  longer allows passwords over IMAP — is a follow-up, not faked here.
+  Plaintext is never used off-loopback; the loopback-plaintext escape
+  hatch exists only for tests and local development servers.
 
 ## Outbound providers
 
@@ -319,7 +359,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   ROADMAP §4.3 step 3) for domains that select none; only domains with no
   selection and no project default fall back to the env instance provider.
   Inbound sources beyond push arrived with the v0.4 adapters; the SES S3+SNS
-  adapter is the first.
+  adapter is the first, and the polling `imap` source (worker loop, `\Seen`
+  acknowledgement, password sign-in) followed it.
 
 ## Building a transport
 

@@ -768,8 +768,6 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     dkim_selector: null,
     dkim_public_key: null,
     checked_at: iso(T0 - 40_000),
-    dns_drift: false,
-    dns_checked_at: iso(T0 - DAY),
     created_at: iso(created),
   };
   store.domains.push(d);

@@ -205,6 +205,36 @@ func (s *Store) RotateInboundSourceToken(ctx context.Context, projectID, sourceI
 	return nil
 }
 
+// ListEnabledInboundSourcesByType returns every enabled source of one type
+// across projects, for a transport that polls on its own schedule (imap).
+func (s *Store) ListEnabledInboundSourcesByType(ctx context.Context, typ string) ([]InboundSource, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+inboundSourceColumns+` FROM inbound_sources WHERE type = $1 AND enabled ORDER BY project_id, name`, typ)
+	if err != nil {
+		return nil, fmt.Errorf("list enabled inbound sources: %w", err)
+	}
+	defer rows.Close()
+	var out []InboundSource
+	for rows.Next() {
+		src, err := scanInboundSource(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan inbound source: %w", err)
+		}
+		out = append(out, src)
+	}
+	return out, rows.Err()
+}
+
+// UpdateInboundSourceCursor records a transport's resume position (for
+// imap, "UIDVALIDITY:lastUID"). It is informational: the poller's unseen
+// search stays authoritative, so a stale cursor can never skip mail.
+func (s *Store) UpdateInboundSourceCursor(ctx context.Context, sourceID, cursor string) error {
+	_, err := s.db.Exec(ctx, `UPDATE inbound_sources SET cursor = $2 WHERE id = $1`, sourceID, cursor)
+	if err != nil {
+		return fmt.Errorf("update inbound source cursor: %w", err)
+	}
+	return nil
+}
+
 // TouchInboundSource records a successful push through the source.
 func (s *Store) TouchInboundSource(ctx context.Context, sourceID string) error {
 	_, err := s.db.Exec(ctx, `UPDATE inbound_sources SET last_used_at = now() WHERE id = $1`, sourceID)

@@ -36,7 +36,7 @@ import (
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/blobstore"
 	"github.com/Dvorinka/herald/internal/broadcast"
-	"github.com/Dvorinka/herald/internal/domainhealth"
+	imapSource "github.com/Dvorinka/herald/internal/imap"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
@@ -304,12 +304,13 @@ func warnPending(ctx context.Context, log *slog.Logger, pool *pgxpool.Pool) {
 // `serve` and `worker` build it the same way, so a split deployment behaves
 // exactly like the all-in-one one.
 type background struct {
-	store        *store.Store
-	secret       secret.Key
-	provider     mailprovider.Provider
-	guard        *netguard.Guard
-	bounceDomain string
-	publicURL    string
+	store           *store.Store
+	secret          secret.Key
+	provider        mailprovider.Provider
+	guard           *netguard.Guard
+	bounceDomain    string
+	publicURL       string
+	inboundMaxBytes int64
 }
 
 func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
@@ -329,13 +330,13 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL}, nil
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, inboundMaxBytes: cfg.inboundMaxBytes}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
 // outbox, webhook dispatcher, retention sweeper, broadcast fan-out,
-// the threshold alert evaluator and the daily domain health checker.
-// The instance health endpoint reports it.
+// the threshold alert evaluator and the IMAP mailbox poller. The
+// instance health endpoint reports it.
 const backgroundLoops = 6
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
@@ -344,11 +345,9 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	go retention.New(b.store, log).Run(ctx)
 	go broadcast.New(b.store, log, store.FanOutOptions{PublicURL: b.publicURL, TokenKey: func() []byte { k := b.secret; return k[:] }()}).Run(ctx)
 	go alerts.New(b.store, log, b.guard, b.bounceDomain).Run(ctx)
-	providerName := ""
-	if b.provider != nil {
-		providerName = b.provider.Name()
-	}
-	go domainhealth.New(b.store, log, providerName, nil).Run(ctx)
+	poller := imapSource.New(b.store, b.secret, log)
+	poller.MaxMessageBytes = b.inboundMaxBytes
+	go poller.Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -365,7 +364,7 @@ func worker(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Poo
 		log.Warn("no instance outbound provider configured (HERALD_OUTBOUND_PROVIDER); domains must select a provider row")
 	}
 	b.start(ctx, log)
-	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + alerts + domain health", "http", "disabled")
+	log.Info("worker running", "jobs", "outbox + webhook dispatcher + retention sweeper + alerts + imap poller", "http", "disabled")
 	<-ctx.Done()
 	log.Info("worker shutting down")
 	return nil
