@@ -3,6 +3,7 @@ import { expect, test, type Page } from "@playwright/test";
 const P = "/p/acme-billing";
 const SCREENS: [name: string, path: string, ready: string][] = [
   ["overview", `${P}/overview`, "attn-card"],
+  ["analytics", `${P}/analytics`, "analytics-totals"],
   ["emails", `${P}/emails`, "emails-table"],
   ["email", `${P}/emails/em_2xK9fQ7mRw4k`, "timeline"],
   ["sandbox", `${P}/sandbox?mode=test`, "sandbox-list"],

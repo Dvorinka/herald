@@ -180,7 +180,7 @@ function Attention() {
   );
 }
 
-function Health({ stats }: { stats: Schemas["Stats"] }) {
+export function Health({ stats }: { stats: Schemas["Stats"] }) {
   const t = stats.totals;
   const stopped = t.failed + t.suppressed;
   const rate = (n: number) => (t.sent > 0 ? n / t.sent : 0);

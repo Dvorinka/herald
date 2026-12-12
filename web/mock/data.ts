@@ -425,10 +425,14 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
         if (bucket) for (const key of keys) groupFor(key).totals[field] += 1;
       }
     }
+    // Like the server, a tag filter zeroes received, a domain filter narrows
+    // it to that sender domain, and group_by alone leaves the total in place.
     received =
-      tag !== undefined || domain === undefined
+      tag !== undefined
         ? 0
-        : store.inbound.filter((m) => domainOf(m.from) === domain && new Date(m.received_at).getTime() >= windowStart && new Date(m.received_at).getTime() < windowEnd).length;
+        : store.inbound.filter(
+            (m) => (domain === undefined || domainOf(m.from) === domain) && new Date(m.received_at).getTime() >= windowStart && new Date(m.received_at).getTime() < windowEnd,
+          ).length;
     // Received groups follow the envelope sender domain, like the server;
     // the mock keeps only the header From, as its domain filter already does.
     if (groupBy === "domain" && tag === undefined) {
