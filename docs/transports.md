@@ -80,6 +80,35 @@ the `inbound` scope. See [docs/api.md](api.md#inbound).
   else. Both reference pushers keep an independent object copy before calling
   herald, so herald being down means a delay, not a loss.
 
+#### Packaged pushers (v0.4)
+
+Two ready-made pushers live in [`examples/`](../examples/), copy-pasteable
+and tested against a local herald. Both follow the same contract, and both
+keep their own durable copy (R2, S3) before pushing, so a herald outage is
+a delay, never a loss:
+
+| Template | Trigger | Durable copy first |
+|---|---|---|
+| [Cloudflare Worker](../examples/cloudflare-email-worker/README.md) | Email Routing invokes the Worker once per envelope recipient | R2 object, then SMTP tempfail on any failure |
+| [SES Lambda](../examples/ses-s3-lambda/README.md) | SNS `Received` notification (primary) or S3 `ObjectCreated` | The S3 object SES already wrote; Lambda retry on any failure |
+
+The contract they implement:
+
+| Rule | Detail |
+|---|---|
+| Auth | Either an `hk_` API key with only the `inbound` scope pushing JSON/base64 (`{"raw": ..., "recipients": [...]}`) to `POST /v1/inbound`, or a managed `push` source's per-source `ins_` token (shown once, stored as a hash, rotating revokes the old one at once) pushing the raw MIME (`Content-Type: message/rfc822`, envelope recipients in `X-Herald-Rcpt-To`) to `POST /v1/inbound-sources/{id}/push`. Credentials live in the platform secret store (`wrangler secret`, Lambda env encryption), never in the template source. |
+| Acknowledge | `202` only after herald commits the raw bytes. A packaged pusher returns normally only then; anything else throws, which the platform turns into a temporary SMTP failure (Cloudflare) or a Lambda retry (SES), so the sender tries again. Never permanently reject for a herald-side failure — the sender would give up and the mail would be lost. |
+| Duplicates | Byte-identical retries dedupe on SHA-256 and return the original inbound id; a shifted copy is a duplicate row only when `Message-ID` and the content fingerprint match. Replaying a backup object is always safe. |
+| Size | The one inbound limit (40 MB by default) applies to pushers too; an over-size message is refused and stores nothing, so the pusher's own copy is the only one left. |
+
+Two selection notes. The Cloudflare Worker is invoked once per envelope
+recipient, and the raw shape's `X-Herald-Rcpt-To` header is split on
+commas by herald — a quoted-comma localpart therefore needs the JSON
+shape (API-key mode). And for SES, if you need no Lambda at all, use the
+native `ses` source below: SNS posts straight to herald, which reads the
+S3 object itself. The Lambda templates are for operators who already
+have mail landing in S3 or a function in the path.
+
 ### `smtp`: herald is your MX (v0.2)
 
 Herald listens for SMTP itself, so the sending server talks to herald
