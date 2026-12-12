@@ -4,6 +4,7 @@
 import { createHash } from "node:crypto";
 
 import type { components } from "../src/api/schema";
+import type { ContactProperties } from "../src/lib/contacts";
 
 type S = components["schemas"];
 
@@ -51,13 +52,23 @@ export interface ProjectStore {
   inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
+  contacts: S["Contact"][];
   apiKeys: S["ApiKey"][];
   idempotency: Map<string, { body: string; response: S["SendEmailResponse"]; expiresAt: number }>;
   extraRecipients: Map<string, { cc: string[]; bcc: string[] }>;
   /** For emails sent at runtime: the status they settle on, and when. */
   outcomes: Map<string, { at: number }>;
+  subscriptions: S["Subscription"][];
+  topics: S["Topic"][];
+  segments: S["Segment"][];
+  broadcasts: S["Broadcast"][];
+  /** One row per contact a broadcast has reached; email_id is null for suppressed/failed sends. */
+  broadcastSends: { broadcast_id: string; contact_id: string; email_id: string | null; status: "suppressed" | "failed" | "queued" }[];
+  triggers: S["Trigger"][];
   thresholds: S["AlertThresholds"];
   retention: S["RetentionSettings"];
+  members: S["Member"][];
+  invites: S["Invite"][];
   rateLimits: S["ProjectRateLimits"];
 }
 
@@ -326,29 +337,105 @@ const H_BOUNCED = [2, 1, 1, 1, 0, 0, 0, 0, 1, 1, 2, 3, 5, 7, 8, 7, 6, 7, 6, 22, 
 const H_FAILED = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 2, 1, 0, 1, 0];
 const H_SUPPRESSED = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 2, 0, 1, 0, 1];
 
-export function stats(store: ProjectStore, range: S["StatsRange"]): S["Stats"] {
+/** The mailbox inside a stored From value: "Acme <billing@mail.acme.test>" -> "billing@mail.acme.test". */
+const mailboxOf = (from: string): string => /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim().toLowerCase() ?? from.trim().toLowerCase();
+
+const domainOf = (from: string): string => {
+  const m = mailboxOf(from);
+  return m.slice(m.lastIndexOf("@") + 1);
+};
+
+const STAT_FIELDS: Partial<Record<S["EventType"], "sent" | "delivered" | "bounced" | "complained" | "failed" | "suppressed">> = {
+  "email.sent": "sent",
+  "email.delivered": "delivered",
+  "email.bounced": "bounced",
+  "email.complained": "complained",
+  "email.failed": "failed",
+  "email.suppressed": "suppressed",
+};
+
+const emptyCounts = () => ({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
+
+export function stats(store: ProjectStore, range: S["StatsRange"], domain?: string, tag?: string, groupBy?: "domain" | "tag"): S["Stats"] {
   const empty = store.emails.length === 0;
   const buckets: S["Stats"]["buckets"] = [];
   const thisHour = Math.floor(T0 / HOUR) * HOUR;
-  if (range === "24h") {
-    for (let i = 0; i < 24; i++) {
-      const c = empty
-        ? { delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 }
-        : { delivered: H_DELIVERED[i] ?? 0, bounced: H_BOUNCED[i] ?? 0, complained: H_COMPLAINED[i] ?? 0, failed: H_FAILED[i] ?? 0, suppressed: H_SUPPRESSED[i] ?? 0 };
-      buckets.push({ start: iso(thisHour - (23 - i) * HOUR), sent: c.delivered + c.bounced + c.complained + c.failed + c.suppressed, ...c });
+  const today = Math.floor(T0 / DAY) * DAY;
+  const bucketMs = range === "24h" ? HOUR : DAY;
+  const count = range === "24h" ? 24 : range === "7d" ? 7 : 30;
+  const starts = Array.from({ length: count }, (_, i) => (range === "24h" ? thisHour - (23 - i) * HOUR : today - (count - 1 - i) * DAY));
+  let received: number;
+  const groupsByKey = new Map<string, S["StatsGroup"]>();
+  const groupFor = (key: string): S["StatsGroup"] => {
+    let g = groupsByKey.get(key);
+    if (!g) {
+      g = { key, totals: emptyCounts(), received: 0 };
+      groupsByKey.set(key, g);
     }
+    return g;
+  };
+  if (domain === undefined && tag === undefined && groupBy === undefined) {
+    // Unfiltered mock volume is synthetic set dressing, as before; a domain/tag
+    // filter instead aggregates the seeded emails exactly like the server.
+    if (range === "24h") {
+      for (const [i, start] of starts.entries()) {
+        const c = empty
+          ? { delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 }
+          : { delivered: H_DELIVERED[i] ?? 0, bounced: H_BOUNCED[i] ?? 0, complained: H_COMPLAINED[i] ?? 0, failed: H_FAILED[i] ?? 0, suppressed: H_SUPPRESSED[i] ?? 0 };
+        buckets.push({ start: iso(start), sent: c.delivered + c.bounced + c.complained + c.failed + c.suppressed, ...c });
+      }
+    } else {
+      const r = rng(count);
+      for (const start of starts) {
+        const weekend = new Date(start).getUTCDay() % 6 === 0;
+        const base = empty ? 0 : Math.round((weekend ? 6200 : 11800) * (0.85 + r() * 0.3));
+        const bounced = empty ? 0 : Math.round(base * (0.008 + r() * 0.01));
+        const complained = empty ? 0 : Math.round(base * r() * 0.0004);
+        const failed = empty ? 0 : Math.round(base * 0.0012);
+        const suppressed = empty ? 0 : Math.round(base * 0.0015);
+        buckets.push({ start: iso(start), sent: base + bounced + complained + failed + suppressed, delivered: base, bounced, complained, failed, suppressed });
+      }
+    }
+    received = empty ? 0 : range === "24h" ? 1204 : range === "7d" ? 8231 : 33870;
   } else {
-    const days = range === "7d" ? 7 : 30;
-    const r = rng(days);
-    const today = Math.floor(T0 / DAY) * DAY;
-    for (let i = 0; i < days; i++) {
-      const weekend = new Date(today - (days - 1 - i) * DAY).getUTCDay() % 6 === 0;
-      const base = empty ? 0 : Math.round((weekend ? 6200 : 11800) * (0.85 + r() * 0.3));
-      const bounced = empty ? 0 : Math.round(base * (0.008 + r() * 0.01));
-      const complained = empty ? 0 : Math.round(base * r() * 0.0004);
-      const failed = empty ? 0 : Math.round(base * 0.0012);
-      const suppressed = empty ? 0 : Math.round(base * 0.0015);
-      buckets.push({ start: iso(today - (days - 1 - i) * DAY), sent: base + bounced + complained + failed + suppressed, delivered: base, bounced, complained, failed, suppressed });
+    for (const start of starts) buckets.push({ start: iso(start), sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
+    const windowStart = starts[0] ?? 0;
+    const windowEnd = windowStart + starts.length * bucketMs;
+    const sep = tag?.indexOf("=") ?? -1;
+    const tagKey = sep >= 0 ? (tag ?? "").slice(0, sep) : "";
+    const tagValue = sep >= 0 ? (tag ?? "").slice(sep + 1) : "";
+    for (const e of store.emails) {
+      if (domain !== undefined && domainOf(e.from) !== domain) continue;
+      if (tag !== undefined && e.tags[tagKey] !== tagValue) continue;
+      settle(store, e);
+      // Group keys mirror the server: sender domain, or one group per tag
+      // pair an email carries. Domain-less senders land in no domain group.
+      const keys: string[] = [];
+      if (groupBy === "domain" && mailboxOf(e.from).includes("@")) keys.push(domainOf(e.from));
+      if (groupBy === "tag") for (const [k, v] of Object.entries(e.tags)) keys.push(`${k}=${v}`);
+      for (const ev of store.events.get(e.id) ?? []) {
+        const field = STAT_FIELDS[ev.type];
+        if (!field) continue;
+        const idx = Math.floor((new Date(ev.created_at).getTime() - windowStart) / bucketMs);
+        const bucket = buckets[idx];
+        if (bucket) bucket[field] += 1;
+        if (bucket) for (const key of keys) groupFor(key).totals[field] += 1;
+      }
+    }
+    received =
+      tag !== undefined || domain === undefined
+        ? 0
+        : store.inbound.filter((m) => domainOf(m.from) === domain && new Date(m.received_at).getTime() >= windowStart && new Date(m.received_at).getTime() < windowEnd).length;
+    // Received groups follow the envelope sender domain, like the server;
+    // the mock keeps only the header From, as its domain filter already does.
+    if (groupBy === "domain" && tag === undefined) {
+      for (const m of store.inbound) {
+        const at = new Date(m.received_at).getTime();
+        if (at < windowStart || at >= windowEnd) continue;
+        if (domain !== undefined && domainOf(m.from) !== domain) continue;
+        if (!mailboxOf(m.from).includes("@")) continue;
+        groupFor(domainOf(m.from)).received += 1;
+      }
     }
   }
   const totals = { sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 };
@@ -363,9 +450,10 @@ export function stats(store: ProjectStore, range: S["StatsRange"]): S["Stats"] {
   return {
     range,
     totals,
-    received: empty ? 0 : range === "24h" ? 1204 : range === "7d" ? 8231 : 33870,
+    received,
     thresholds: store.thresholds,
     buckets,
+    ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].sort((a, b) => a.key.localeCompare(b.key)) }),
   };
 }
 
@@ -1114,13 +1202,22 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     inboundSourceCreds: new Map(),
     templates: [],
     suppressions: [],
+    contacts: [],
     apiKeys: [],
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
     thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
     retention: { inbound_days: 90, outbound_days: 30 },
+    members: [],
+    invites: [],
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
+    subscriptions: [],
+    topics: [],
+    segments: [],
+    broadcasts: [],
+    broadcastSends: [],
+    triggers: [],
   };
 }
 
@@ -1166,17 +1263,421 @@ function seedSuppressions(store: ProjectStore) {
   );
 }
 
+// ---------- Audience (v0.3) ----------
+
+function deepEq(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => deepEq(v, b[i]));
+  }
+  const ak = Object.keys(a).sort();
+  const bk = Object.keys(b).sort();
+  return ak.length === bk.length && ak.every((k, i) => k === bk[i] && deepEq(Reflect.get(a, k), Reflect.get(b, k)));
+}
+
+/** Segment matching, mirroring segmentWhere in internal/store/audience.go. */
+export function matchesSegment(store: ProjectStore, contact: S["Contact"], def: S["SegmentDefinition"]): boolean {
+  if (def.email_contains && !contact.email_address.toLowerCase().includes(def.email_contains.toLowerCase())) return false;
+  for (const [key, cond] of Object.entries(def.properties ?? {})) {
+    const has = key in contact.properties;
+    if ("equals" in cond && cond.equals !== undefined) {
+      if (!has || !deepEq(contact.properties[key], cond.equals)) return false;
+    } else if (cond.exists !== undefined) {
+      if (cond.exists !== has) return false;
+    }
+  }
+  if (def.topic) {
+    const sub = store.subscriptions.find((s) => s.contact_id === contact.id && s.topic_id === def.topic?.topic_id);
+    if (!sub || sub.status !== def.topic.status) return false;
+  }
+  if (def.event) {
+    // Mirrors segmentWhere's event EXISTS: directly on the contact, or on an
+    // email sent to this address; bot-flagged opens/clicks never count.
+    const type = def.event.type;
+    const cutoff = def.event.within_days !== undefined ? Date.now() - def.event.within_days * DAY : null;
+    const emailIds = store.emails.filter((e) => e.to.some((t) => t.toLowerCase() === contact.email_address.toLowerCase())).map((e) => e.id);
+    const evs = [...(store.events.get(contact.id) ?? []), ...emailIds.flatMap((id) => store.events.get(id) ?? [])];
+    const isEngagement = type === "email.opened" || type === "email.clicked";
+    const ok = evs.some((ev) => {
+      if (ev.type !== type) return false;
+      if (cutoff !== null && new Date(ev.created_at).getTime() <= cutoff) return false;
+      if (isEngagement) {
+        // SAFETY: mock events may carry a bot flag in data, which the generated Event type does not model.
+        const data = (ev as { data?: { bot?: unknown } }).data;
+        if (data?.bot === true || data?.bot === "true") return false;
+      }
+      return true;
+    });
+    if (!ok) return false;
+  }
+  return true;
+}
+
+export function segmentMatches(store: ProjectStore, def: S["SegmentDefinition"]): S["Contact"][] {
+  return store.contacts.filter((c) => matchesSegment(store, c, def)).sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+}
+
+export function segmentOut(store: ProjectStore, seg: S["Segment"]): S["Segment"] {
+  return { ...seg, contact_count: segmentMatches(store, seg.definition).length };
+}
+
+export interface BroadcastStats {
+  recipient_count: number;
+  suppressed_count: number;
+  failed_count: number;
+  pending_count: number;
+  sent_count: number;
+  delivered_count: number;
+  bounced_count: number;
+  complained_count: number;
+  unsubscribed_count: number;
+  opened_count: number;
+  clicked_count: number;
+}
+
+/** Live stats derived from the broadcast's sends and their emails, as in broadcastStats. */
+export function broadcastStatsOf(store: ProjectStore, broadcastId: string): BroadcastStats {
+  const st: BroadcastStats = { recipient_count: 0, suppressed_count: 0, failed_count: 0, pending_count: 0, sent_count: 0, delivered_count: 0, bounced_count: 0, complained_count: 0, unsubscribed_count: 0, opened_count: 0, clicked_count: 0 };
+  const sends = store.broadcastSends.filter((s) => s.broadcast_id === broadcastId);
+  const unsubscribedIds = new Set(
+    sends.map((s) => s.contact_id).filter((cid) => store.subscriptions.some((sub) => sub.contact_id === cid && sub.status === "unsubscribed")),
+  );
+  st.unsubscribed_count = unsubscribedIds.size;
+  for (const send of sends) {
+    if (send.email_id) {
+      for (const ev of store.events.get(send.email_id) ?? []) {
+        const evType: string = ev.type;
+        if (evType !== "email.opened" && evType !== "email.clicked") continue;
+        // SAFETY: mock events may carry a bot flag in data, which the generated Event type does not model.
+        const data = (ev as { data?: { bot?: unknown } }).data;
+        if (data?.bot === true || data?.bot === "true") continue;
+        if (evType === "email.opened") st.opened_count += 1;
+        else st.clicked_count += 1;
+      }
+    }
+  }
+  for (const send of sends) {
+    st.recipient_count += 1;
+    if (send.status === "suppressed") st.suppressed_count += 1;
+    else if (send.status === "failed") st.failed_count += 1;
+    else {
+      const e = send.email_id ? store.emails.find((x) => x.id === send.email_id) : undefined;
+      const status = e ? settle(store, e).status : "queued";
+      if (status === "sent") st.sent_count += 1;
+      else if (status === "delivered") st.delivered_count += 1;
+      else if (status === "bounced") st.bounced_count += 1;
+      else if (status === "complained") st.complained_count += 1;
+      else st.pending_count += 1;
+    }
+  }
+  return st;
+}
+
+export function broadcastOut(store: ProjectStore, b: S["Broadcast"]): S["Broadcast"] {
+  return { ...b, ...broadcastStatsOf(store, b.id) };
+}
+
+/** Segment conditions intersected with an explicit topic subscription. */
+export function broadcastAudience(store: ProjectStore, segmentId: string | null | undefined, topicId: string | null | undefined): S["Contact"][] {
+  const seg = segmentId ? store.segments.find((s) => s.id === segmentId) : undefined;
+  return store.contacts.filter((c) => {
+    if (seg && !matchesSegment(store, c, seg.definition)) return false;
+    if (topicId && !store.subscriptions.some((s) => s.contact_id === c.id && s.topic_id === topicId && s.status === "subscribed")) return false;
+    return true;
+  });
+}
+
+function isSuppressed(store: ProjectStore, email: string): boolean {
+  const domain = email.split("@")[1] ?? "";
+  return store.suppressions.some((s) => s.address === email || s.domain === domain);
+}
+
+/** Fan-out on start: suppressed and unrenderable contacts are recorded without an email; the rest get a queued send. */
+export function fanOut(store: ProjectStore, b: S["Broadcast"]) {
+  const tplRec = store.templates.find((t) => t.id === b.template_id);
+  const tpl = tplRec ? templateSummary(tplRec) : undefined;
+  for (const c of broadcastAudience(store, b.segment_id, b.topic_id)) {
+    if (store.broadcastSends.some((s) => s.broadcast_id === b.id && s.contact_id === c.id)) continue;
+    if (isSuppressed(store, c.email_address)) {
+      store.broadcastSends.push({ broadcast_id: b.id, contact_id: c.id, email_id: null, status: "suppressed" });
+      continue;
+    }
+    const vars = Object.fromEntries([...Object.entries(c.properties), ["email", c.email_address] as const]);
+    if (!tpl || tpl.variables.some((v) => !(v in vars))) {
+      store.broadcastSends.push({ broadcast_id: b.id, contact_id: c.id, email_id: null, status: "failed" });
+      continue;
+    }
+    const e = addEmail(store, {
+      from: b.from,
+      to: [c.email_address],
+      subject: tpl.subject,
+      text: `${tpl.subject}\n\nHello ${String(vars["first_name"] ?? "")}, one from Acme.`,
+      html: `<p>${tpl.subject}</p>`,
+      template_id: tpl.id,
+      variables: Object.fromEntries(Object.entries(vars).map(([k, v]) => [k, typeof v === "string" ? v : JSON.stringify(v)])),
+      tags: { broadcast: b.id },
+    });
+    store.broadcastSends.push({ broadcast_id: b.id, contact_id: c.id, email_id: e.id, status: "queued" });
+  }
+}
+
+/** The audience fixtures' templates, as versioned records alongside the seeded dashboard templates. */
+function seedAudienceTemplates(store: ProjectStore) {
+  const rec = (id: string, name: string, version: number, subject: string, variables: string[], created: number, updated: number): TemplateRecord => ({
+    id,
+    name,
+    created_at: iso(created),
+    versions: [{ version, subject, html: `<p>${subject}</p>`, text: subject, variables, created_at: iso(updated) }],
+  });
+  store.templates.push(
+    rec("tp_2xK9fQ7mRw4k", "Welcome email", 2, "Welcome to Acme", ["first_name"], T0 - 200 * DAY, T0 - 30 * DAY),
+    rec("tp_2xK9fQ7mRw4l", "Invoice reminder", 1, "Your invoice is overdue", ["first_name", "invoice"], T0 - 90 * DAY, T0 - 90 * DAY),
+    rec("tp_2xK9fQ7mRw4m", "Product news", 3, "What is new this month", ["first_name"], T0 - 60 * DAY, T0 - 6 * DAY),
+  );
+}
+
+function seedAudience(store: ProjectStore) {
+  seedAudienceTemplates(store);
+  const productNews: S["Topic"] = { id: "top_2xK9fQ7mRw4k", name: "Product news", created_at: iso(T0 - 200 * DAY) };
+  const billingUpdates: S["Topic"] = { id: "top_2xK9fQ7mRw4l", name: "Billing updates", created_at: iso(T0 - 150 * DAY) };
+  store.topics.push(productNews, billingUpdates);
+
+  // [email, properties, days ago, {topic suffix: status}] — rowan.price has no first_name, so renders for the welcome/product templates fail for him.
+  const rows: [string, Record<string, string>, number, Record<string, S["SubscriptionStatus"]>][] = [
+    ["jordan.lee@example.com", { first_name: "Jordan", plan: "pro", region: "eu" }, 120, { k: "subscribed", l: "subscribed" }],
+    ["morgan.diaz@example.net", { first_name: "Morgan", plan: "free", region: "us" }, 110, { k: "subscribed" }],
+    ["alex.kim@example.org", { first_name: "Alex", plan: "pro", region: "us" }, 100, { k: "unsubscribed" }],
+    ["riley.chen@example.com", { first_name: "Riley", plan: "team", region: "eu" }, 95, { l: "subscribed" }],
+    ["casey.nguyen@example.net", { first_name: "Casey", plan: "free", region: "us" }, 90, { k: "subscribed" }],
+    ["jamie.patel@example.com", { first_name: "Jamie", plan: "pro", region: "eu" }, 80, { k: "subscribed" }],
+    ["taylor.brooks@example.org", { first_name: "Taylor", plan: "free", region: "eu" }, 70, {}],
+    ["drew.santos@example.com", { first_name: "Drew", plan: "team", region: "us" }, 60, { l: "unsubscribed" }],
+    ["quinn.harper@example.net", { first_name: "Quinn", plan: "pro", region: "apac" }, 50, { k: "subscribed" }],
+    ["avery.cole@example.com", { first_name: "Avery", plan: "free", region: "eu" }, 40, { k: "unsubscribed" }],
+    ["rowan.price@example.org", { plan: "free", company: "Example Ltd" }, 30, { k: "subscribed" }],
+    ["sky.martin@example.com", { first_name: "Sky", plan: "pro", region: "us" }, 20, { k: "subscribed", l: "subscribed" }],
+  ];
+  for (const [email, properties, days, subs] of rows) {
+    // seedContacts (contacts screen) already seeded some of these addresses:
+    // merge onto that contact instead of duplicating the email, keeping its
+    // id, timestamps and properties where both sides carry a value.
+    const existing = store.contacts.find((x) => x.email_address === email);
+    // SAFETY: the generated Contact.properties type is Record<string, never> for a free-form object; the seed values are scalars.
+    const merged = { ...properties, ...(existing ? (existing.properties as Record<string, string>) : {}) };
+    // SAFETY: the generated Contact.properties type is Record<string, never> for a free-form object; the seed values are scalars.
+    const c: S["Contact"] = existing ?? { id: newId("con_"), email_address: email, properties: merged as S["Contact"]["properties"], created_at: iso(T0 - days * DAY), updated_at: iso(T0 - days * DAY) };
+    if (existing) {
+      // SAFETY: same generated free-form properties type as above; merged holds the scalar seed values.
+      existing.properties = merged as S["Contact"]["properties"];
+    } else store.contacts.push(c);
+    for (const [suffix, status] of Object.entries(subs)) {
+      store.subscriptions.push({ contact_id: c.id, topic_id: suffix === "k" ? productNews.id : billingUpdates.id, status, updated_at: c.created_at });
+    }
+  }
+  store.contacts.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  const seg = (name: string, definition: S["SegmentDefinition"], days: number): S["Segment"] => ({
+    id: newId("sg_"),
+    name,
+    definition,
+    contact_count: 0,
+    created_at: iso(T0 - days * DAY),
+    updated_at: iso(T0 - days * DAY),
+  });
+  store.segments.push(
+    seg("Everyone", {}, 100),
+    seg("Pro plan", { properties: { plan: { equals: "pro" } } }, 80),
+    seg("example.com addresses", { email_contains: "example.com" }, 60),
+    seg("Product news subscribers", { topic: { topic_id: productNews.id, status: "subscribed" } }, 40),
+  );
+  store.segments.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  // SAFETY: the generated Trigger.filter type is Record<string, never> for a free-form object; the seed filter is a plain object.
+  const welcome: S["Trigger"] = {
+    id: "trg_2xK9fQ7mRw4k",
+    name: "Welcome new signups",
+    event_name: "user.signed_up",
+    filter: {} as S["Trigger"]["filter"],
+    template_id: "tp_2xK9fQ7mRw4k",
+    from: "billing@mail.acme.test",
+    topic_id: null,
+    delay_seconds: 0,
+    enabled: true,
+    created_at: iso(T0 - 45 * DAY),
+    updated_at: iso(T0 - 45 * DAY),
+  };
+  // SAFETY: same generated free-form filter type as above.
+  const overdue: S["Trigger"] = {
+    id: newId("trg_"),
+    name: "Overdue invoice reminder",
+    event_name: "invoice.overdue",
+    filter: Object.fromEntries([["plan", "pro"]]) as S["Trigger"]["filter"],
+    template_id: "tp_2xK9fQ7mRw4l",
+    from: "billing@mail.acme.test",
+    topic_id: billingUpdates.id,
+    delay_seconds: 86_400,
+    enabled: false,
+    created_at: iso(T0 - 20 * DAY),
+    updated_at: iso(T0 - 20 * DAY),
+  };
+  store.triggers.push(welcome, overdue);
+
+  // Firings of the welcome trigger: real emails carrying the trigger tag.
+  const fired = (contactEmail: string, status: S["EmailStatus"], daysAgo: number, subject: string) => {
+    const at = T0 - daysAgo * DAY;
+    const e = makeEmail(newId("em_"), status, at, contactEmail, subject, { trigger: welcome.id });
+    e.from = welcome.from;
+    e.template_id = welcome.template_id;
+    e.template_version = 2;
+    e.variables = { first_name: contactEmail.split("@")[0] ?? "" };
+    e.html = `<p>${subject}</p>`;
+    e.text = subject;
+    store.outcomes.delete(e.id);
+    store.emails.push(e);
+    store.events.set(e.id, emailEvents(e, at));
+    e.last_event_at = store.events.get(e.id)?.at(-1)?.created_at ?? null;
+  };
+  fired("sky.martin@example.com", "delivered", 2, "Welcome to Acme");
+  fired("rowan.price@example.org", "delivered", 9, "Welcome to Acme");
+  fired("avery.cole@example.com", "sent", 16, "Welcome to Acme");
+  store.emails.sort((a, b) => b.created_at.localeCompare(a.created_at));
+
+  // A completed broadcast with a spread of outcomes, and a draft waiting on its segment.
+  const done: S["Broadcast"] = {
+    id: "bc_2xK9fQ7mRw4k",
+    name: "December product news",
+    template_id: "tp_2xK9fQ7mRw4m",
+    from: "billing@mail.acme.test",
+    segment_id: null,
+    topic_id: productNews.id,
+    status: "completed",
+    warning: null,
+    scheduled_at: null,
+    recipient_count: 0,
+    suppressed_count: 0,
+    failed_count: 0,
+    pending_count: 0,
+    sent_count: 0,
+    delivered_count: 0,
+    bounced_count: 0,
+    complained_count: 0,
+    unsubscribed_count: 0,
+    opened_count: 0,
+    clicked_count: 0,
+    created_at: iso(T0 - 3 * DAY),
+    updated_at: iso(T0 - 3 * DAY),
+  };
+  store.broadcasts.push(done);
+  fanOut(store, done);
+  // Give the completed send a realistic outcome spread instead of all-delivered.
+  const sent = store.broadcastSends.filter((s) => s.broadcast_id === done.id && s.email_id);
+  const flip = (send: { email_id: string | null }, status: S["EmailStatus"]) => {
+    const e = store.emails.find((x) => x.id === send.email_id);
+    if (!e) return;
+    e.status = status;
+    store.outcomes.delete(e.id);
+    store.events.set(e.id, emailEvents(e, new Date(e.created_at).getTime()));
+    e.last_event_at = store.events.get(e.id)?.at(-1)?.created_at ?? null;
+    for (const r of e.recipients ?? []) r.status = recipientStatus(status);
+  };
+  if (sent[0]) flip(sent[0], "bounced");
+  if (sent[1]) flip(sent[1], "complained");
+  if (sent[2]) flip(sent[2], "sent");
+
+  store.broadcasts.push({
+    id: newId("bc_"),
+    name: "January billing update",
+    template_id: "tp_2xK9fQ7mRw4l",
+    from: "billing@mail.acme.test",
+    segment_id: store.segments.find((s) => s.name === "Pro plan")?.id ?? null,
+    topic_id: null,
+    status: "draft",
+    warning: null,
+    scheduled_at: null,
+    recipient_count: 0,
+    suppressed_count: 0,
+    failed_count: 0,
+    pending_count: 0,
+    sent_count: 0,
+    delivered_count: 0,
+    bounced_count: 0,
+    complained_count: 0,
+    unsubscribed_count: 0,
+    opened_count: 0,
+    clicked_count: 0,
+    created_at: iso(T0 - 1 * DAY),
+    updated_at: iso(T0 - 1 * DAY),
+  });
+}
+
+// ---------- Projects ----------
+// ---------- Contacts ----------
+// SAFETY: the generated schema types free-form properties as Record<string, never>; at runtime p is that JSON object.
+const contactProps = (p: ContactProperties): S["Contact"]["properties"] => p as S["Contact"]["properties"];
+
+function contactCreatedEvent(c: S["Contact"]): S["Event"] {
+  return {
+    id: newId("ev_"),
+    // SAFETY: contact.* events exist in the API but are not in the generated EventType enum yet.
+    type: "contact.created" as S["Event"]["type"],
+    subject_type: "contact",
+    subject_id: c.id,
+    created_at: c.created_at,
+    detail: "Contact created",
+    response: null,
+    actor_api_key_id: null,
+    actor_api_key_name: null,
+    actor_user_id: null,
+    actor_user_name: null,
+  };
+}
+
+function seedContacts(store: ProjectStore) {
+  const seeded: [string, ContactProperties, number][] = [
+    ["jordan.lee@example.com", { name: "Jordan Lee", plan: "pro", company: "Example Co", customer: "cus_8812" }, 20 * DAY],
+    ["morgan.diaz@example.net", { name: "Morgan Diaz", plan: "free", company: "Diaz Studio" }, 9 * DAY],
+    ["alex.kim@example.org", { name: "Alex Kim", plan: "pro", locale: "en" }, 4 * DAY],
+    ["riley.chen@example.org", { name: "Riley Chen", company: "Chen Labs" }, 26 * HOUR],
+    ["casey.nguyen@example.net", { name: "Casey Nguyen", plan: "trial", locale: "vi" }, 3 * HOUR],
+    ["jamie.patel@example.com", {}, 40 * MIN],
+  ];
+  for (const [email, properties, ago] of seeded) {
+    const at = T0 - ago;
+    const c: S["Contact"] = {
+      id: newId("ct_"),
+      email_address: email,
+      properties: contactProps(properties),
+      created_at: iso(at),
+      updated_at: iso(at),
+    };
+    store.contacts.push(c);
+    store.events.set(c.id, [contactCreatedEvent(c)]);
+  }
+  store.contacts.sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
   seedInbound(s);
   seedProviders(s);
   seedInboundSources(s);
+  s.members = [
+    { ...member("Sam Ortiz", "sam.ortiz@example.com", "owner", 200), id: me.user.id },
+    member("Priya Nair", "priya.nair@example.com", "admin", 180),
+    member("Tom Becker", "tom.becker@example.net", "developer", 90),
+    member("Ana Ruiz", "ana.ruiz@example.org", "viewer", 12),
+  ];
+  s.invites = [
+    { id: newId("inv_"), email: "jordan.lee@example.com", role: "developer", expires_at: iso(T0 + 5 * DAY), created_at: iso(T0 - 2 * DAY) },
+  ];
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
   seedSuppressions(s);
+  seedContacts(s);
   seedWebhooks(s);
   s.rateLimits = { slug: s.project.slug, key_per_minute: 120, project_per_minute: null };
   s.apiKeys.push(
@@ -1185,11 +1686,41 @@ function seedAcme(): ProjectStore {
   );
   seedTemplates(s);
   seedApiKeys(s);
+  seedAudience(s);
   return s;
 }
 
+const member = (name: string, email: string, role: S["Member"]["role"], joinedDaysAgo: number): S["Member"] => ({
+  id: newId("usr_"),
+  name,
+  email,
+  role,
+  created_at: iso(T0 - joinedDaysAgo * DAY),
+});
+
+
+function seedNorthwind(): ProjectStore {
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 }, iso(T0 - 30 * DAY));
+  s.members = [
+    member("Marta Kowal", "marta.kowal@example.com", "owner", 150),
+    { ...member("Sam Ortiz", "sam.ortiz@example.com", "developer", 140), id: me.user.id },
+  ];
+  return s;
+}
+
+// Northwind stays otherwise empty (setup checklist 0 of 4): one pending
+// sending domain and one verified receiving-only domain, so the sidebar
+// domains counter is exactly 1 on a fixture no other test mutates.
+function seedNorthwind(): ProjectStore {
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 }, iso(T0 - 30 * DAY));
+  makeDomain(s, "mail.northwind.test", T0 - DAY, { missing: [0] });
+  makeDomain(s, "in.northwind.test", T0 - DAY, { receiving: true });
+  return s;
+}
+
+
 export const stores = new Map<string, ProjectStore>();
-for (const s of [seedAcme(), emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 0 }, iso(T0 - 30 * DAY))]) {
+for (const s of [seedAcme(), seedNorthwind()]) {
   stores.set(s.project.slug, s);
   me.projects.push(s.project);
 }
