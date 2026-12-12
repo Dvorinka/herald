@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -56,9 +57,8 @@ type bootstrapRequest struct {
 type loginRequest struct {
 	Email    string `json:"email"`
 	Password string `json:"password"`
-	// totp_code is reserved by the contract for accounts with TOTP enabled;
-	// TOTP enrollment is a later v0.2 slice, so the field is accepted and
-	// ignored until then.
+	// totp_code carries a current authenticator code or one unused recovery
+	// code for accounts with TOTP enabled; see totp.go.
 	TotpCode string `json:"totp_code"`
 }
 
@@ -154,14 +154,18 @@ func newToken() (token string, hash []byte, err error) {
 	return token, sum[:], nil
 }
 
-func setSessionCookie(c *gin.Context, token string, maxAge int) {
+func (h *handlers) useSecureCookies(c *gin.Context) bool {
+	return h.secureCookies || c.Request.TLS != nil
+}
+
+func setSessionCookie(c *gin.Context, token string, maxAge int, secure bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     sessionCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: true,
-		Secure:   c.Request.TLS != nil,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	})
 }
@@ -169,19 +173,19 @@ func setSessionCookie(c *gin.Context, token string, maxAge int) {
 // setCSRFCookie plants the double-submit token. It is deliberately not
 // HttpOnly: the same-origin dashboard reads it and echoes it in
 // X-Herald-CSRF, and SameSite=Strict keeps it off cross-site requests.
-func setCSRFCookie(c *gin.Context, token string, maxAge int) {
+func setCSRFCookie(c *gin.Context, token string, maxAge int, secure bool) {
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     csrfCookieName,
 		Value:    token,
 		Path:     "/",
 		MaxAge:   maxAge,
 		HttpOnly: false,
-		Secure:   c.Request.TLS != nil,
+		Secure:   secure,
 		SameSite: http.SameSiteStrictMode,
 	})
 }
 
-func clearSessionCookie(c *gin.Context) {
+func clearSessionCookie(c *gin.Context, secure bool) {
 	for _, name := range []string{sessionCookieName, csrfCookieName} {
 		http.SetCookie(c.Writer, &http.Cookie{
 			Name:     name,
@@ -189,13 +193,13 @@ func clearSessionCookie(c *gin.Context) {
 			Path:     "/",
 			MaxAge:   -1,
 			HttpOnly: name == sessionCookieName,
-			Secure:   c.Request.TLS != nil,
+			Secure:   secure,
 			SameSite: http.SameSiteLaxMode,
 		})
 	}
 }
 
-func meJSON(u store.User, projects []store.Membership) gin.H {
+func meJSON(u store.User, projects []store.Membership, totpEnabled bool) gin.H {
 	data := []gin.H{}
 	for _, m := range projects {
 		data = append(data, gin.H{
@@ -204,9 +208,29 @@ func meJSON(u store.User, projects []store.Membership) gin.H {
 		})
 	}
 	return gin.H{
-		"user":     gin.H{"id": u.ID, "name": u.Name, "email": u.Email, "created_at": u.CreatedAt},
+		"user":     gin.H{"id": u.ID, "name": u.Name, "email": u.Email, "created_at": u.CreatedAt, "totp_enabled": totpEnabled},
 		"projects": data,
 	}
+}
+
+// peerIP is the TCP peer this sign-in arrived from. RemoteAddr is the
+// address herald accepted the connection from; forwarded headers are
+// never trusted for this fact, so behind a proxy it names the proxy.
+func peerIP(c *gin.Context) string {
+	host, _, err := net.SplitHostPort(c.Request.RemoteAddr)
+	if err != nil || net.ParseIP(host) == nil {
+		return ""
+	}
+	return host
+}
+
+// sessionUserAgent is the capped User-Agent recorded with a new session.
+func sessionUserAgent(c *gin.Context) string {
+	ua := strings.TrimSpace(c.GetHeader("User-Agent"))
+	if r := []rune(ua); len(r) > 512 {
+		ua = string(r[:512])
+	}
+	return ua
 }
 
 // openSession creates a session row and sets its cookies. The tokens are
@@ -220,13 +244,14 @@ func (h *handlers) openSession(c *gin.Context, userID string) (store.Session, st
 	if err != nil {
 		return store.Session{}, "", err
 	}
-	sess, err := h.store.CreateSession(c.Request.Context(), userID, tokenHash, csrfHash, time.Now().Add(sessionTTL))
+	sess, err := h.store.CreateSession(c.Request.Context(), userID, tokenHash, csrfHash, time.Now().Add(sessionTTL), peerIP(c), sessionUserAgent(c))
 	if err != nil {
 		return store.Session{}, "", err
 	}
 	maxAge := int(sessionTTL.Seconds())
-	setSessionCookie(c, token, maxAge)
-	setCSRFCookie(c, csrf, maxAge)
+	secure := h.useSecureCookies(c)
+	setSessionCookie(c, token, maxAge, secure)
+	setCSRFCookie(c, csrf, maxAge, secure)
 	return sess, token, nil
 }
 
@@ -236,7 +261,12 @@ func (h *handlers) meFor(c *gin.Context, u store.User) (gin.H, bool) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your projects. Try again shortly.")
 		return nil, false
 	}
-	return meJSON(u, projects), true
+	st, err := h.store.TotpForUser(c.Request.Context(), u.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not load your account. Try again shortly.")
+		return nil, false
+	}
+	return meJSON(u, projects, st.Enabled), true
 }
 
 // bootstrapKey enforces the upgrade guard: once the instance has projects,
@@ -402,6 +432,26 @@ func (h *handlers) login(c *gin.Context) {
 		fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
 		return
 	}
+	// Accounts with TOTP enabled must also present a current authenticator
+	// code or one unused recovery code. The failure is the same
+	// invalid_credentials as a wrong password, so the response is not an
+	// oracle for which factor failed.
+	st, err := h.store.TotpForUser(c.Request.Context(), u.ID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you in. Try again shortly.")
+		return
+	}
+	if st.Enabled {
+		verified, verr := h.verifyEnabledTotp(c.Request.Context(), u.ID, st, req.TotpCode)
+		if verr != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not sign you in. Try again shortly.")
+			return
+		}
+		if !verified {
+			fail(c, http.StatusUnauthorized, "invalid_credentials", "That email or password is not right.")
+			return
+		}
+	}
 	if _, _, err := h.openSession(c, u.ID); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not start a session. Try again shortly.")
 		return
@@ -420,7 +470,7 @@ func (h *handlers) logout(c *gin.Context) {
 			return
 		}
 	}
-	clearSessionCookie(c)
+	clearSessionCookie(c, h.useSecureCookies(c))
 	c.Status(http.StatusNoContent)
 }
 
@@ -439,4 +489,14 @@ func (h *handlers) registerAuthRoutes(r *gin.Engine) {
 	r.POST("/v1/auth/login", h.login)
 	r.POST("/v1/auth/logout", session, h.logout)
 	r.GET("/v1/me", sessionMe, h.me)
+	r.GET("/v1/me/preferences", session, h.getPreferences)
+	r.PUT("/v1/me/preferences", session, h.updatePreferences)
+	r.POST("/v1/me/totp", session, h.enrollTotp)
+	r.POST("/v1/me/totp/confirm", session, h.confirmTotp)
+	r.DELETE("/v1/me/totp", session, h.disableTotp)
+	r.POST("/v1/me/totp/recovery-codes", session, h.regenerateTotpRecoveryCodes)
+	r.GET("/v1/me/sessions", session, h.listMySessions)
+	r.DELETE("/v1/me/sessions/:sessionId", session, h.revokeMySession)
+	r.POST("/v1/me/sessions/revoke-others", session, h.revokeOtherSessions)
+	r.PUT("/v1/me/password", session, h.changePassword)
 }

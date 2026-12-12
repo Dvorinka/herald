@@ -57,7 +57,7 @@ func TestDetailReadsCarryStoredScheduleFacts(t *testing.T) {
 	// Inbound: push raw, processed_at set first by processing path; assert field present after UPDATE.
 	raw := []byte("From: a@example.com\r\nTo: b@example.com\r\nSubject: hi\r\n\r\nbody\r\n")
 	sha := sha256.Sum256(raw)
-	m, _, err := d.Store.StoreInboundRaw(ctx, projectID, "rest", []string{"b@example.com"}, raw, sha[:], sha[:], nil)
+	m, _, err := d.Store.StoreInboundRaw(ctx, projectID, "rest", []string{"b@example.com"}, raw, sha[:], sha[:], nil, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
