@@ -107,6 +107,49 @@ func TestResendSendGetAndListEmail(t *testing.T) {
 	}
 }
 
+func TestResendSendMultiReplyTo(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "sender@example.com", "to": "customer@example.com",
+		"subject": "hi", "text": "hi",
+		"reply_to": []string{"a@x.com", "Team <b@x.com>"},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend multi reply_to send: %d %s", rec.Code, rec.Body)
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sent); err != nil || sent.ID == "" {
+		t.Fatalf("send response %q", rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/resend/emails/"+sent.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend get: %d %s", rec.Code, rec.Body)
+	}
+	var email struct {
+		ReplyTo []string `json:"reply_to"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &email); err != nil {
+		t.Fatal(err)
+	}
+	if len(email.ReplyTo) != 2 || email.ReplyTo[0] != "a@x.com" || email.ReplyTo[1] != "b@x.com" {
+		t.Fatalf("reply_to %+v", email.ReplyTo)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "sender@example.com", "to": "customer@example.com",
+		"subject": "hi", "text": "hi", "reply_to": []string{"a@x.com", "not-an-address"},
+	}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad reply_to: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestResendSendIdempotency(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := resendKey(t, d, apikey.Send)
@@ -151,7 +194,6 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 	}{
 		{"template", func(p map[string]any) { p["template"] = map[string]any{"id": "tmpl_1"} }},
 		{"topic_id", func(p map[string]any) { p["topic_id"] = "topic_1" }},
-		{"multi reply_to", func(p map[string]any) { p["reply_to"] = []string{"a@x.com", "b@x.com"} }},
 	}
 	for _, tc := range cases {
 		payload := map[string]any{}

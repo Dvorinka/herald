@@ -1090,9 +1090,12 @@ Differences an integrator should know:
   last item (herald's cursor is the same value), `has_more` mirrors
   `next_cursor`, and `before` returns `400 unsupported_option` — herald
   pages forward only.
+- `reply_to` takes one address or a list; herald stores the joined
+  RFC 5322 header value (`a@x.com, b@x.com`) and returns the bare
+  addresses on Resend reads.
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: `template`, `topic_id`, multi-value
-  `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
+  than silently ignored: `template`, `topic_id`,
+  domain tracking options (`open_tracking`, `click_tracking`,
   `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
   `capabilities.receiving`), and `domain_id` on key creation, and `before` on
   the paginated email list.
