@@ -1294,6 +1294,7 @@ export interface components {
         };
         SuppressionList: {
             data: components["schemas"]["Suppression"][];
+            next_cursor: string | null;
         };
         CreateSuppressionRequest: {
             /** @description Optional. Omitted entries are created as manual suppressions. */
@@ -2615,6 +2616,9 @@ export interface operations {
                 type?: components["schemas"]["SuppressionType"];
                 /** @description Case-insensitive substring match over the address or domain. */
                 q?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */

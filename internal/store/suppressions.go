@@ -68,7 +68,10 @@ func (s *Store) ImportSuppressions(ctx context.Context, projectID string, entrie
 	return created, existing, nil
 }
 
-func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q string) ([]Suppression, error) {
+func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor string, limit int) ([]Suppression, string, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
 	where := "project_id = $1"
 	args := []any{projectID}
 	if typ != "" {
@@ -79,22 +82,42 @@ func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q string) 
 		args = append(args, strings.ToLower(q))
 		where += fmt.Sprintf(" AND (strpos(lower(coalesce(address, '')), $%d) > 0 OR strpos(lower(coalesce(domain, '')), $%d) > 0)", len(args), len(args))
 	}
+	if cursor != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM suppressions WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+			return nil, "", err
+		}
+		if !exists {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, cursor)
+		where += fmt.Sprintf(" AND id < $%d", len(args))
+	}
+	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at
-		FROM suppressions WHERE `+where+` ORDER BY created_at DESC, id DESC`, args...)
+		FROM suppressions WHERE `+where+` ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
-		return nil, fmt.Errorf("list suppressions: %w", err)
+		return nil, "", fmt.Errorf("list suppressions: %w", err)
 	}
 	defer rows.Close()
 	var out []Suppression
 	for rows.Next() {
 		var sup Suppression
 		if err := rows.Scan(&sup.ID, &sup.ProjectID, &sup.Type, &sup.Address, &sup.Domain, &sup.Reason, &sup.Notes, &sup.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan suppression: %w", err)
+			return nil, "", fmt.Errorf("scan suppression: %w", err)
 		}
 		out = append(out, sup)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if len(out) > limit {
+		next = out[limit-1].ID
+		out = out[:limit]
+	}
+	return out, next, nil
 }
 
 func (s *Store) DeleteSuppression(ctx context.Context, projectID, suppressionID string) error {

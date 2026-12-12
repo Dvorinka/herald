@@ -327,7 +327,7 @@ past v0.1 by decision (#39, see exit criteria below).
 - [x] Reference pushers in `examples/`: Cloudflare Email Worker (R2-first) and SES → Lambda, both using recipient-safe JSON pushes
 
 **Protect and notify**
-- [x] Suppressions: manual CRUD plus SMTP hard-bounce auto-suppression, enforced per §4.7 (complaint and soft-bounce automation are v0.2)
+- [x] Suppressions: manual CRUD plus SMTP hard-bounce auto-suppression, enforced per §4.7 (complaint and soft-bounce automation are v0.2); the list is cursor-paginated (newest first)
 - [x] Event log (`events`) written for every transition
 - [x] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
 - [x] Webhook endpoint auto-disable after 5 days of continuous failure with `webhook.endpoint_disabled`

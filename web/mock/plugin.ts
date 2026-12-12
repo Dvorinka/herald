@@ -489,7 +489,7 @@ const routes: Route[] = [
         (type === null || s.type === type) &&
         (q === "" || (s.address ?? "").toLowerCase().includes(q) || (s.domain ?? "").toLowerCase().includes(q)),
     );
-    return [200, { data: list }];
+    return [200, page(list, url)];
   }],
   ["POST", /^\/v1\/suppressions$/, async (_m, req) => {
     const s = storeFor(req);

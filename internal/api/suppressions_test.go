@@ -372,3 +372,83 @@ func TestSuppressionSearchMatchesAddressAndDomain(t *testing.T) {
 		t.Fatalf("long q: %d %s, want 400", rec.Code, rec.Body)
 	}
 }
+
+func TestListSuppressionsPagination(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	ids := make([]string, 0, 3)
+	for _, addr := range []string{"one@example.com", "two@example.com", "three@example.com"} {
+		rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+			"address": addr, "reason": "pagination probe",
+		}, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", addr, rec.Code, rec.Body)
+		}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+			t.Fatalf("created suppression %q", rec.Body)
+		}
+		ids = append(ids, created.ID)
+	}
+
+	type page struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		NextCursor *string `json:"next_cursor"`
+	}
+	// Newest first: page of two carries a cursor, the rest follows it.
+	rec := jsonRequest(t, r, "GET", "/v1/suppressions?limit=2", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first page: %d %s", rec.Code, rec.Body)
+	}
+	var first page
+	if err := json.Unmarshal(rec.Body.Bytes(), &first); err != nil {
+		t.Fatalf("first page json: %v", err)
+	}
+	if len(first.Data) != 2 || first.Data[0].ID != ids[2] || first.Data[1].ID != ids[1] || first.NextCursor == nil || *first.NextCursor != ids[1] {
+		t.Fatalf("first page %+v, ids %v", first, ids)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?limit=2&cursor="+*first.NextCursor, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second page: %d %s", rec.Code, rec.Body)
+	}
+	var second page
+	if err := json.Unmarshal(rec.Body.Bytes(), &second); err != nil {
+		t.Fatalf("second page json: %v", err)
+	}
+	if len(second.Data) != 1 || second.Data[0].ID != ids[0] || second.NextCursor != nil {
+		t.Fatalf("second page %+v, ids %v", second, ids)
+	}
+
+	// Unknown and foreign cursors are a 400, never an empty page or a leak.
+	for _, tc := range []struct{ name, path, key string }{
+		{"unknown", "/v1/suppressions?cursor=sup_nope", key},
+	} {
+		rec := jsonRequest(t, r, "GET", tc.path, tc.key, nil, nil)
+		var body errorBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s cursor json: %v", tc.name, err)
+		}
+		if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_cursor" {
+			t.Fatalf("%s cursor: %d %s", tc.name, rec.Code, rec.Body)
+		}
+	}
+	_, _, otherKey, err := d.Store.CreateProject(context.Background(), "initech", "Initech", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?cursor="+ids[2], otherKey, nil, nil)
+	var body errorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("foreign cursor json: %v", err)
+	}
+	if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_cursor" {
+		t.Fatalf("foreign cursor: %d %s", rec.Code, rec.Body)
+	}
+}

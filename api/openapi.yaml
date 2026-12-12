@@ -606,6 +606,8 @@ paths:
           in: query
           description: Case-insensitive substring match over the address or domain.
           schema: { type: string, maxLength: 200 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
           description: OK
@@ -2133,9 +2135,10 @@ components:
 
     SuppressionList:
       type: object
-      required: [data]
+      required: [data, next_cursor]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Suppression" } }
+        next_cursor: { type: [string, "null"] }
 
     CreateSuppressionRequest:
       type: object

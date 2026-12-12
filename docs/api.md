@@ -300,7 +300,9 @@ not fire a second one. The response also carries the dashboard alert thresholds
 ## Suppressions
 
 - `GET /v1/suppressions?type=bounce|complaint|manual&q=<substring>` — `q` matches the
-  address or domain, case-insensitively, and combines with `type`
+  address or domain, case-insensitively, and combines with `type`; newest first,
+  paginated like the other lists (`limit`/`cursor`, `next_cursor` in the response,
+  unknown or foreign cursor is a 400 `invalid_cursor`)
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,

@@ -353,8 +353,10 @@ export default function Suppressions() {
   const [importing, setImporting] = useState(false);
   const [removing, setRemoving] = useState<Suppression | null>(null);
 
-  const allList = useMemo(() => all.data?.data ?? [], [all.data]);
-  const rows = useMemo(() => filtered.data?.data ?? [], [filtered.data]);
+  // Facet counts and the import-skip set cover the loaded pages; Load more
+  // extends both reads.
+  const allList = useMemo(() => all.data?.pages.flatMap((pg) => pg.data) ?? [], [all.data]);
+  const rows = useMemo(() => filtered.data?.pages.flatMap((pg) => pg.data) ?? [], [filtered.data]);
   const counts = useMemo(() => {
     const out: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0 };
     for (const s of allList) out[s.type] += 1;
@@ -518,6 +520,14 @@ export default function Suppressions() {
           <div className="list-foot">
             <span>
               <Ban size={14} /> Suppressions are project-scoped. Exact addresses win over domain entries.
+              {filtered.hasNextPage && (
+                <>
+                  {" - "}
+                  <button type="button" className="link underline decoration-border-strong underline-offset-3" onClick={() => void filtered.fetchNextPage()} disabled={filtered.isFetchingNextPage} data-testid="load-more">
+                    {filtered.isFetchingNextPage ? "Loading" : "Load more"}
+                  </button>
+                </>
+              )}
             </span>
           </div>
         </section>

@@ -42,7 +42,11 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "q must be at most 200 characters.")
 		return
 	}
-	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q)
+	items, next, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q, c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
 		return
@@ -51,7 +55,7 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 	for _, item := range items {
 		data = append(data, suppressionJSON(item))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
 }
 
 // normalizeSuppressionRequest validates one suppression entry in place and
