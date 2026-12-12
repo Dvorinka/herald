@@ -21,6 +21,7 @@ import { useShell } from "@/shell/shell-context";
 
 type Range = Schemas["StatsRange"];
 const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
+type GroupBy = "" | "domain" | "tag";
 
 function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   const glyph = useRef<SVGSVGElement>(null);
@@ -250,18 +251,80 @@ function Health({ stats }: { stats: Schemas["Stats"] }) {
   );
 }
 
+function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; groupBy: Exclude<GroupBy, "">; onPick: (key: string) => void }) {
+  const groups = stats.groups ?? [];
+  const cols: { label: string; field: keyof Schemas["StatsCounts"] }[] = [
+    { label: "Sent", field: "sent" },
+    { label: "Delivered", field: "delivered" },
+    { label: "Bounced", field: "bounced" },
+    { label: "Complained", field: "complained" },
+    { label: "Failed", field: "failed" },
+    { label: "Suppressed", field: "suppressed" },
+  ];
+  const cell = (g: Schemas["StatsGroup"], field: keyof Schemas["StatsCounts"]) => formatNumber(g.totals[field]);
+  return (
+    <section className="card" aria-label="Grouped stats">
+      <div className="card-head">
+        <h2>{groupBy === "domain" ? "By sender domain" : "By tag"}</h2>
+        <span className="meta">{groups.length} {groups.length === 1 ? "group" : "groups"}</span>
+      </div>
+      {groups.length === 0 ? (
+        <p className="text-sm text-fg-muted">No groups match the current filters.</p>
+      ) : (
+        <table className="table table-stack" aria-label="Stats groups" data-testid="stats-groups">
+          <colgroup>
+            <col style={{ width: "26%" }} />
+            {cols.map((c) => <col key={c.field} />)}
+            <col />
+          </colgroup>
+          <thead>
+            <tr>
+              <th>{groupBy === "domain" ? "Domain" : "Tag"}</th>
+              {cols.map((c) => <th key={c.field} className="num">{c.label}</th>)}
+              <th className="num">Received</th>
+            </tr>
+          </thead>
+          <tbody>
+            {groups.map((g) => (
+              <tr key={g.key} data-testid="stats-group-row">
+                <td>
+                  <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? "Filter by this domain" : "Filter by this tag"}>
+                    {g.key}
+                  </button>
+                </td>
+                {cols.map((c) => (
+                  <td key={c.field} className="num" {...(c.field === "sent" ? { "data-sm": "end" } : { "data-sm": "hide" })}>
+                    {c.field === "sent" && <span className="gl-l">Sent</span>}
+                    {cell(g, c.field)}
+                  </td>
+                ))}
+                <td className="num"><span className="gl-l">Received</span>{formatNumber(g.received)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
 export default function Overview() {
   const project = useProject();
   const { openSendTest } = useShell();
   const [range, setRange] = useState<Range>("24h");
-  const stats = useStats(range);
+  const [domain, setDomain] = useState("");
+  const [domainDraft, setDomainDraft] = useState("");
+  const [tag, setTag] = useState("");
+  const [tagDraft, setTagDraft] = useState("");
+  const [groupBy, setGroupBy] = useState<GroupBy>("");
+  const stats = useStats(range, { domain: domain || undefined, tag: tag || undefined, groupBy: groupBy || undefined });
   const me = useMe();
   const projectName = me.data?.projects.find((p) => p.slug === project)?.name ?? project;
   return (
     <>
       <PageHead
         title="Overview"
-        sub={`${projectName}, all domains`}
+        sub={domain ? `${projectName}, ${domain}` : `${projectName}, all domains`}
         actions={
           <>
             <Seg
@@ -281,6 +344,54 @@ export default function Overview() {
           </>
         }
       />
+      <div className="filterbar">
+        <form
+          className="input search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setDomain(domainDraft.trim());
+          }}
+        >
+          <input
+            value={domainDraft}
+            onChange={(e) => setDomainDraft(e.target.value)}
+            onBlur={() => domainDraft.trim() !== domain && setDomain(domainDraft.trim())}
+            placeholder="Sender domain mail.acme.test"
+            aria-label="Sender domain"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="stats-domain"
+          />
+        </form>
+        <form
+          className="input search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setTag(tagDraft.trim());
+          }}
+        >
+          <input
+            value={tagDraft}
+            onChange={(e) => setTagDraft(e.target.value)}
+            onBlur={() => tagDraft.trim() !== tag && setTag(tagDraft.trim())}
+            placeholder="Tag kind=receipt"
+            aria-label="Tag"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            data-testid="stats-tag"
+          />
+        </form>
+        <Seg
+          label="Group by"
+          value={groupBy}
+          onChange={setGroupBy}
+          options={[
+            { value: "", label: "No grouping" },
+            { value: "domain", label: "Domain" },
+            { value: "tag", label: "Tag" },
+          ]}
+        />
+      </div>
       {stats.isError ? (
         <ErrorState error={stats.error} retry={() => void stats.refetch()} />
       ) : !stats.data ? (
@@ -294,6 +405,21 @@ export default function Overview() {
           <Health stats={stats.data} />
           <VolumeChart buckets={stats.data.buckets} hourly={range === "24h"} />
         </>
+      )}
+      {stats.data && groupBy !== "" && (
+        <GroupsTable
+          stats={stats.data}
+          groupBy={groupBy}
+          onPick={(key) => {
+            if (groupBy === "domain") {
+              setDomain(key);
+              setDomainDraft(key);
+            } else {
+              setTag(key);
+              setTagDraft(key);
+            }
+          }}
+        />
       )}
     </>
   );
