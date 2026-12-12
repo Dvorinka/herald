@@ -1,3 +1,4 @@
+// SendGrid adapter: outbound via the Mail Send API, events via signed webhooks.
 package provider
 
 import (
