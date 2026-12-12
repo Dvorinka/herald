@@ -224,3 +224,17 @@ func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID strin
 	}
 	return d, nil
 }
+
+func (s *Store) UpdateDomainSwitches(ctx context.Context, projectID, domainID string, sending, receiving bool) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `
+		UPDATE domains SET sending = $3, receiving = $4
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+domainColumns, projectID, domainID, sending, receiving))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("update domain switches: %w", err)
+	}
+	return d, nil
+}

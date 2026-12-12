@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, bulkReprocess, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -90,6 +90,11 @@ function storeFor(req: IncomingMessage): ProjectStore {
   const s = typeof slug === "string" ? stores.get(slug) : stores.values().next().value;
   if (!s) throw new HttpError(404, "project_not_found", `There is no project called ${String(slug)}.`);
   return s;
+}
+
+/** The herald_mock_state=out fixture: no signed-in user, as on the login branch's mock. */
+function signedOut(req: IncomingMessage): boolean {
+  return (req.headers.cookie ?? "").split(";").some((p) => p.trim() === "herald_mock_state=out");
 }
 
 const MEMBER_ROLES: readonly string[] = ["owner", "admin", "developer", "viewer"];
@@ -1179,10 +1184,9 @@ const routes: Route[] = [
     const modeParam = url.searchParams.get("mode");
     if (modeParam !== null && modeParam !== "live" && modeParam !== "test") throw new HttpError(400, "invalid_filter", "mode must be live or test.");
     const mode = modeParam ?? "live";
-    const list = s.emails
+    const matched = s.emails
       .map((e) => settle(s, e))
       .filter((e) => e.mode === mode)
-      .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
       .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
@@ -1199,8 +1203,12 @@ const routes: Route[] = [
         const extra = s.extraRecipients.get(e.id);
         return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
+    const statusCounts: Record<string, number> = {};
+    for (const e of matched) statusCounts[e.status] = Math.min((statusCounts[e.status] ?? 0) + 1, 10001);
+    const list = matched
+      .filter((e) => !status || e.status === status)
       .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
-    return [200, page(list, url)];
+    return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
     const s = storeFor(req);
@@ -1294,6 +1302,36 @@ const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
+  ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], _req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, s.record];
+  }],
+  ["PATCH", /^\/v1\/projects\/([\w-]+)$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
+    const name = field(body, "name");
+    const hasDefault = "default_provider_id" in body;
+    if (name === undefined && !hasDefault) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id.");
+    if (name !== undefined && (typeof name !== "string" || name.trim() === "" || [...name].length > 120)) {
+      throw new HttpError(400, "invalid_request", "name must be a non-empty string of at most 120 characters.");
+    }
+    let nextDefault: string | null | undefined;
+    if (hasDefault) {
+      const v = field(body, "default_provider_id");
+      if (v === null) nextDefault = null;
+      else if (typeof v === "string" && v.trim() !== "" && s.providers.some((p) => p.id === v.trim())) nextDefault = v.trim();
+      else throw new HttpError(400, "invalid_provider_id", "default_provider_id does not name a provider in this project.");
+    }
+    if (typeof name === "string") {
+      s.record.name = name.trim();
+      s.project.name = name.trim();
+    }
+    if (nextDefault !== undefined) s.record.default_provider_id = nextDefault;
+    return [200, s.record];
+  }],
   ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
   ["PATCH", /^\/v1\/settings\/alert-thresholds$/, async (_m, req) => {
     const s = storeFor(req);
@@ -1374,7 +1412,9 @@ const routes: Route[] = [
     // SAFETY: the includes check above proves role is one of the four Member roles.
     const inv: S["Invite"] = { id: newId("inv_"), email, role: role as S["Member"]["role"], expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(), created_at: new Date(now).toISOString() };
     s.invites = [...s.invites.filter((i) => i.email.toLowerCase() !== email), inv];
-    return [201, { ...inv, token: randomBytes(32).toString("base64url") }];
+    const token = randomBytes(32).toString("base64url");
+    s.inviteTokens.set(token, inv.id);
+    return [201, { ...inv, token }];
   }],
   ["DELETE", /^\/v1\/invites\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -1382,7 +1422,57 @@ const routes: Route[] = [
     const inv = s.invites.find((i) => i.id === id && Date.parse(i.expires_at) > Date.now());
     if (!inv) throw new HttpError(404, "invite_not_found", `No pending invite with id ${id} in this project.`);
     s.invites = s.invites.filter((i) => i.id !== id);
+    for (const [tok, invId] of s.inviteTokens) {
+      if (invId === id) s.inviteTokens.delete(tok);
+    }
     return [204, "", "text/plain"];
+  }],
+  // Mirrors the real handler: the token is the credential. Signed in (the
+  // mock's sam.ortiz) joins the existing account when the emails match;
+  // signed out (herald_mock_state=out) creates the account from name and
+  // password. Unknown, revoked (mapping gone) and expired tokens all
+  // answer the same invalid_invite, so the response is not an oracle.
+  ["POST", /^\/v1\/invites\/accept$/, async (_m, req) => {
+    const body = await readJson(req);
+    const token = isObj(body) && typeof field(body, "token") === "string" ? field(body, "token") : "";
+    if (typeof token !== "string" || token === "" || token.length > 256) throw new HttpError(400, "invalid_request", "An invite token is required.");
+    let hit: ProjectStore | undefined;
+    let inv: S["Invite"] | undefined;
+    for (const s of stores.values()) {
+      const id = s.inviteTokens.get(token);
+      inv = id === undefined ? undefined : s.invites.find((i) => i.id === id);
+      if (inv) {
+        hit = s;
+        break;
+      }
+    }
+    if (!hit || !inv || Date.parse(inv.expires_at) <= Date.now()) throw new HttpError(400, "invalid_invite", "This invite link is not valid or has expired.");
+    const consume = () => {
+      hit.invites = hit.invites.filter((i) => i.id !== inv.id);
+      hit.inviteTokens.delete(token);
+    };
+    if (!signedOut(req)) {
+      if (inv.email.toLowerCase() !== me.user.email.toLowerCase()) throw new HttpError(403, "invite_email_mismatch", `This invite is for ${inv.email}. Sign in as that user to accept it.`);
+      consume();
+      if (!hit.members.some((m) => m.email.toLowerCase() === inv.email.toLowerCase())) {
+        hit.members.push({ id: me.user.id, name: me.user.name, email: inv.email, role: inv.role, created_at: iso(Date.now()) });
+      }
+      return [200, me];
+    }
+    const rawName = isObj(body) ? field(body, "name") : undefined;
+    const rawPassword = isObj(body) ? field(body, "password") : undefined;
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const password = typeof rawPassword === "string" ? rawPassword : "";
+    if (name === "" || [...name].length > 120 || [...password].length < 12 || [...password].length > 1024) {
+      throw new HttpError(400, "invalid_request", "A name and a password of 12 to 1024 characters are required to create your account, or sign in as the invited user.");
+    }
+    if (inv.email.toLowerCase() === me.user.email.toLowerCase()) throw new HttpError(409, "email_taken", "An account with this email already exists. Sign in as that account and accept the invite again.");
+    consume();
+    const user = { id: newId("usr_"), name, email: inv.email, created_at: iso(Date.now()) };
+    if (!hit.members.some((m) => m.email.toLowerCase() === inv.email.toLowerCase())) {
+      hit.members.push({ id: user.id, name, email: inv.email, role: inv.role, created_at: iso(Date.now()) });
+    }
+    return [201, { user, projects: [{ ...hit.project, role: inv.role }] } satisfies S["Me"]];
   }],
   ["POST", /^\/v1\/inbound$/, async (_m, req) => {
     const s = storeFor(req);
@@ -1435,16 +1525,27 @@ const routes: Route[] = [
   }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
-    const body = await readJson(req);
+    const body = await readJson(req).catch(() => ({}));
     const rawStatus = isObj(body) ? field(body, "status") : undefined;
-    const status = typeof rawStatus === "string" && rawStatus !== "" ? rawStatus : "failed";
-    if (!["received", "parsed", "duplicate", "routed", "failed"].includes(status)) {
-      throw new HttpError(400, "invalid_filter", "status must be one of received, parsed, duplicate, routed, failed.");
+    const status = typeof rawStatus === "string" ? rawStatus : undefined;
+    const rawLimit = isObj(body) ? field(body, "limit") : undefined;
+    const limit = typeof rawLimit === "number" ? rawLimit : 100;
+    const rawAfter = isObj(body) ? field(body, "after") : undefined;
+    const after = typeof rawAfter === "string" ? rawAfter : undefined;
+    if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
+    if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That cursor is unknown or belongs to another project.");
+    const matching = s.inbound.filter((m) => (status === undefined || m.status === status) && (after === undefined || m.id > after));
+    const eligible = matching.slice(0, limit);
+    const next_after = matching.length > limit ? eligible[eligible.length - 1]?.id ?? null : null;
+    const reprocessed: S["InboundSummary"][] = [];
+    let skipped_raw_expired = 0;
+    for (const m of eligible) {
+      if (m.raw_present === false) { skipped_raw_expired++; continue; }
+      const out = reprocess(s, m);
+      reprocessed.push({ id: out.id, status: out.status, source: out.source, from: out.from, to: out.to, cc: out.cc, recipients: out.recipients, subject: out.subject, date: out.date, size_bytes: out.size_bytes, received_at: out.received_at });
     }
-    // SAFETY: status was checked against the InboundStatus enum values above.
-    const { matched, results } = bulkReprocess(s, status as S["InboundStatus"]);
-    const summaries = results.map((m) => ({ id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]));
-    return [202, { matched, reprocessed: summaries.length, results: summaries }];
+    return [202, { reprocessed, skipped_raw_expired, failed: 0, next_after } satisfies S["BulkReprocessInboundResponse"]];
 
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {

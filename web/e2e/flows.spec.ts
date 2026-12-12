@@ -401,7 +401,7 @@ test("bulk reprocess from the failed filter reports the count", async ({ page })
   await page.goto(`${P}/inbound?status=failed`);
   await page.getByTestId("reprocess-all").click();
   await page.getByTestId("bulk-reprocess-confirm").click();
-  await expect(page.getByText(/Reprocessed \d+ of \d+ failed messages/)).toBeVisible();
+  await expect(page.getByText(/Reprocessed \d+ failed messages/)).toBeVisible();
   await expect(page.getByTestId("inbound-row").first()).toBeVisible();
 });
 
@@ -641,6 +641,21 @@ test("inbound filters by query tokens", async ({ page }) => {
   await page.getByTestId("inbound-search").press("Enter");
   await expect(page.getByTestId("query-chip").filter({ hasText: "subject" })).toBeVisible();
   await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
+});
+
+test("status facets show counts that respect the other filters", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await page.getByTestId("email-search").fill("domain:absent.example");
+  await page.getByTestId("email-search").press("Enter");
+  await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-delivered").locator(".n")).toHaveText("0");
+  await page.goto(`${P}/inbound`);
+  await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await page.getByTestId("inbound-search").fill("from:absent@example.net");
+  await page.getByTestId("inbound-search").press("Enter");
+  await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-failed").locator(".n")).toHaveText("0");
 });
 
 test("the palette opens a token search on the emails list", async ({ page }) => {
@@ -1321,4 +1336,70 @@ test("settings: a developer sees members but not the invite form", async ({ page
   await expect(page.getByTestId("invite-form")).toHaveCount(0);
 });
 
+test("invite: without an account the token creates one and joins the project", async ({ page }) => {
+  const email = `invited-${Math.random().toString(36).slice(2, 10)}@example.com`;
+  const created = await page.request.post("/v1/invites", {
+    headers: { "Herald-Project": "acme-billing" },
+    data: { email, role: "viewer" },
+  });
+  expect(created.ok()).toBe(true);
+  const token: string = (await created.json()).token;
+  expect(token).not.toBe("");
+
+  await page.goto("/invite");
+  await page.context().addCookies([{ name: "herald_mock_state", value: "out", url: page.url() }]);
+  await page.goto(`/invite?token=${token}`);
+  await expect(page.getByTestId("invite-name")).toBeVisible();
+  await expect(page.getByTestId("invite-token")).toHaveValue(token);
+  await page.getByTestId("invite-name").fill("New Person");
+  await page.getByTestId("invite-password").fill("correct horse battery");
+  await page.getByTestId("invite-submit").click();
+  const joined = page.getByTestId("invite-joined");
+  await expect(joined).toBeVisible();
+  await expect(joined).toContainText(email);
+  await expect(joined).toContainText("Acme Billing");
+});
+
+test("invite: signed in as a different email is refused with the server message", async ({ page }) => {
+  const email = `other-${Math.random().toString(36).slice(2, 10)}@example.com`;
+  const created = await page.request.post("/v1/invites", {
+    headers: { "Herald-Project": "acme-billing" },
+    data: { email, role: "viewer" },
+  });
+  expect(created.ok()).toBe(true);
+  const token: string = (await created.json()).token;
+
+  await page.goto(`/invite?token=${token}`);
+  await expect(page.getByTestId("invite-signed-in")).toContainText("sam.ortiz@example.com");
+  await expect(page.getByTestId("invite-name")).toHaveCount(0);
+  await page.getByTestId("invite-submit").click();
+  await expect(page.getByTestId("invite-error")).toContainText(email);
+  await expect(page.getByTestId("invite-error")).toContainText("Sign in as that user");
+});
+
+test("invite: an unknown token gets the not-an-oracle answer", async ({ page }) => {
+  await page.goto("/invite?token=not-a-real-token");
+  await expect(page.getByTestId("invite-form")).toBeVisible();
+  await page.getByTestId("invite-submit").click();
+  await expect(page.getByTestId("invite-error")).toContainText("not valid or has expired");
+});
+
+test("settings: project default provider saves against the API and sticks", async ({ page }) => {
+  await page.goto(`${P}/settings`);
+  const select = page.getByTestId("default-provider");
+  await expect(select).toBeVisible();
+  await expect(select.locator("option:checked")).toContainText("Amazon SES");
+  const save = page.getByTestId("default-provider-save");
+  await expect(save).toBeDisabled();
+  await select.selectOption({ label: "Local relay (SMTP)" });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("default-provider").locator("option:checked")).toContainText("Local relay");
+  // Restore the seeded default so other tests see the same project.
+  await page.getByTestId("default-provider").selectOption({ label: "Amazon SES (eu-west-1) (SES)" });
+  await page.getByTestId("default-provider-save").click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
+});
 

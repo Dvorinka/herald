@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { splitArrivals } from "@/lib/arrivals";
 import { useListKeys } from "@/lib/keyboard";
 import { formatBytes, formatHour, formatRelative } from "@/lib/format";
+import { formatFacetCount } from "@/lib/format";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -54,6 +55,9 @@ export default function Inbound() {
   const streamState = useLiveArrivals("inbound");
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
+  const statusCounts = list.data?.pages[0]?.status_counts ?? {};
+  const facetCount = (value: Status | "") =>
+    formatFacetCount(value === "" ? Object.values(statusCounts).reduce((a, b) => a + b, 0) : (statusCounts[value] ?? 0));
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
   const [confirm, setConfirm] = useState(false);
   const bulk = useBulkReprocessInbound();
@@ -63,12 +67,13 @@ export default function Inbound() {
     if (!status) return;
     try {
       const res = await bulk.mutateAsync(status);
-      const stillFailed = status === "failed" ? res.results.filter((r) => r.status === "failed").length : 0;
+      const stillFailed = status === "failed" ? res.reprocessed.filter((r) => r.status === "failed").length : 0;
       const notes = [
         stillFailed ? `${stillFailed} still fail on the same bytes.` : "",
-        res.matched > res.reprocessed ? "Oldest 100 first; run again for the rest." : "",
+        res.skipped_raw_expired ? `${res.skipped_raw_expired} skipped (raw expired).` : "",
+        res.next_after ? "Oldest 100 first; run again for the rest." : "",
       ].filter(Boolean);
-      toast.success(`Reprocessed ${res.reprocessed} of ${res.matched} ${status} messages`, notes.length ? { description: notes.join(" ") } : undefined);
+      toast.success(`Reprocessed ${res.reprocessed.length} ${status} messages`, notes.length ? { description: notes.join(" ") } : undefined);
       setConfirm(false);
     } catch (err) {
       toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
@@ -164,6 +169,7 @@ export default function Inbound() {
             >
               {f.value && <Mark status={f.value} label="" />}
               {f.label}
+              <span className="n">{facetCount(f.value)}</span>
             </button>
           ))}
         </div>

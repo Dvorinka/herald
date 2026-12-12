@@ -415,7 +415,7 @@ export function useBulkReprocessInbound() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (status: Schemas["InboundStatus"]) =>
-      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status } })),
+      unwrap(api.POST("/v1/inbound/reprocess", { params: { header: scoped(p) }, body: { status, limit: 100 } })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: [p, "inbound"] }),
   });
 }
@@ -1591,3 +1591,36 @@ export function useRevokeInvite() {
   });
 }
 
+/**
+ * Accepting an invite needs no project scope: the token is the credential,
+ * and the project is the invite's. A signed-in caller still echoes the
+ * CSRF cookie; without a session the header is empty and the server
+ * ignores it. The spec declares no CSRF parameter on this op, so the
+ * header rides the request init like Herald-Project does above.
+ */
+export function useAcceptInvite() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["AcceptInviteRequest"]) =>
+      unwrap(api.POST("/v1/invites/accept", { headers: { "X-Herald-CSRF": csrf() }, body })),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
+  });
+}
+
+/** The project record by slug (admin scope); Settings reads the current default provider from it. No retries: a 403 for non-admins should show at once. */
+export function useProjectRecord(slug: string) {
+  return useQuery({
+    queryKey: ["project-record", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}", { params: { path: { slug } } })),
+    retry: false,
+  });
+}
+
+export function useSetProjectDefaultProvider(slug: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (defaultProviderId: string | null) =>
+      unwrap(api.PATCH("/v1/projects/{slug}", { params: { path: { slug } }, body: { default_provider_id: defaultProviderId } })),
+    onSuccess: (data) => qc.setQueryData(["project-record", slug], data),
+  });
+}
