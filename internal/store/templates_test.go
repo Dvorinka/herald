@@ -57,12 +57,33 @@ func TestTemplateLifecycle(t *testing.T) {
 		t.Fatalf("clear-both err = %v, want ErrInvalidTemplate", err)
 	}
 
-	versions, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID)
+	versions, next, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID, "", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(versions) != 3 || versions[0].Version != 3 || versions[2].Version != 1 {
-		t.Fatalf("versions = %+v, want [3 2 1]", versions)
+	if len(versions) != 3 || versions[0].Version != 3 || versions[2].Version != 1 || next != "" {
+		t.Fatalf("versions = %+v next=%q, want [3 2 1] no cursor", versions, next)
+	}
+	// Paging by version cursor walks older versions without repeats.
+	page1, next1, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID, "", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page1) != 2 || page1[0].Version != 3 || page1[1].Version != 2 || next1 != "2" {
+		t.Fatalf("page1 = %+v next=%q, want [3 2] cursor 2", page1, next1)
+	}
+	page2, next2, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID, next1, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page2) != 1 || page2[0].Version != 1 || next2 != "" {
+		t.Fatalf("page2 = %+v next=%q, want [1] no cursor", page2, next2)
+	}
+	if _, _, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID, "99", 2); !errors.Is(err, store.ErrInvalidCursor) {
+		t.Fatalf("unknown cursor err = %v, want ErrInvalidCursor", err)
+	}
+	if _, _, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID, "abc", 2); !errors.Is(err, store.ErrInvalidCursor) {
+		t.Fatalf("malformed cursor err = %v, want ErrInvalidCursor", err)
 	}
 	pinned, err := s.GetTemplateVersion(ctx, projectID, tmpl.ID, 1)
 	if err != nil {
@@ -93,7 +114,7 @@ func TestTemplateLifecycle(t *testing.T) {
 	if _, err := s.GetTemplate(ctx, projectID, tmpl.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("get deleted err = %v, want ErrNotFound", err)
 	}
-	if _, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, _, err := s.ListTemplateVersions(ctx, projectID, tmpl.ID, "", 0); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("versions of deleted err = %v, want ErrNotFound", err)
 	}
 }

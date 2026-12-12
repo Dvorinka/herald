@@ -777,14 +777,21 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 		}
 		filter.From = addresses[0]
 	}
-	if raw, present := c.GetQuery("domain"); present {
-		domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
-		if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " @/\\<>") {
-			fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a plain domain name like mail.example.com.")
-			return filter, false
-		}
+	if domain, ok := queryDomain(c); !ok {
+		return filter, false
+	} else {
 		filter.Domain = domain
 	}
+	if raw, present := c.GetQuery("provider"); present {
+		provider := strings.TrimSpace(raw)
+		if provider == "" || len(provider) > 100 || strings.ContainsAny(provider, " \t\r\n") {
+			fail(c, http.StatusBadRequest, "invalid_filter", "provider must be one provider name like ses.")
+			return filter, false
+		}
+		filter.Provider = provider
+	}
+	filter.Subject = c.Query("subject")
+	filter.ID = c.Query("id")
 	for _, param := range []string{"after", "before"} {
 		raw, present := c.GetQuery(param)
 		if !present {
@@ -802,6 +809,22 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 		}
 	}
 	return filter, true
+}
+
+// queryDomain reads the exact sender-domain query filter (domain),
+// normalized the same way on the email and inbound lists. Absent means
+// ("", true).
+func queryDomain(c *gin.Context) (string, bool) {
+	raw, present := c.GetQuery("domain")
+	if !present {
+		return "", true
+	}
+	domain := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+	if domain == "" || len(domain) > 253 || strings.ContainsAny(domain, " @/\\<>") {
+		fail(c, http.StatusBadRequest, "invalid_filter", "domain must be a plain domain name like mail.example.com.")
+		return "", false
+	}
+	return domain, true
 }
 
 // queryMailbox reads one exact-mailbox query filter (from/to) already
@@ -834,11 +857,17 @@ func (h *handlers) listEmails(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list emails. Try again shortly.")
 		return
 	}
+	counts, err := h.store.CountEmailsByStatus(c.Request.Context(), keyOf(c).ProjectID, filter)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "count emails by status", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not count emails. Try again shortly.")
+		return
+	}
 	data := []gin.H{}
 	for _, e := range emails {
 		data = append(data, emailSummary(e))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next), "status_counts": counts})
 }
 
 func nullable(s string) any {

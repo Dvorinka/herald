@@ -157,6 +157,12 @@ function Headers({ m }: { m: Msg }) {
                 {k.toUpperCase()}
               </span>
             ))}
+            {(["spam", "virus"] as const).map((k) => (
+              <span key={k} className={`pill t-${statusOf(m.verdicts[k]).tincture}`} title={`${k.toUpperCase()} verdict ${m.verdicts[k]}`}>
+                <Mark status={m.verdicts[k]} label="" />
+                {k.toUpperCase()}
+              </span>
+            ))}
           </span>
         </dd>
       </dl>
@@ -389,11 +395,11 @@ export default function InboundMessage() {
             <dd><span className="mono trunc">{m.id}</span><CopyButton value={m.id} label="Copy id" /></dd>
             <dt>Received</dt>
             <dd className="tabular">{formatDateTime(m.received_at)}</dd>
+            <dt>Source</dt>
+            <dd>{m.source}</dd>
             {m.processed_at && (<><dt>Processed</dt><dd className="tabular">{formatDateTime(m.processed_at)}</dd></>)}
             <dt>Size</dt>
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
-            <dt>Source</dt>
-            <dd>{m.source}</dd>
             {m.pusher_api_key_id && (<><dt>Pusher</dt><dd>{m.pusher_api_key_name ? <span className="trunc">{m.pusher_api_key_name}</span> : <span className="mono trunc">{m.pusher_api_key_id}</span>}<CopyButton value={m.pusher_api_key_id} label="Copy pusher API key id" /></dd></>)}
             <dt>Route</dt>
             <dd>{m.route ?? <span className="subtle">none yet</span>}</dd>

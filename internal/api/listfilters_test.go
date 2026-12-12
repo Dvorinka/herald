@@ -112,7 +112,7 @@ func pushInboundForFilter(t *testing.T, h http.Handler, key, rcpt string, raw []
 	return accepted.ID
 }
 
-func TestListInboundFromAndToFilters(t *testing.T) {
+func TestListInboundFromToAndDomainFilters(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
 	r := New(d)
@@ -133,6 +133,12 @@ func TestListInboundFromAndToFilters(t *testing.T) {
 		{"to=someone@in.acme.test", []string{ops}},
 		{"to=envelope-only@example.org", []string{ops}},
 		{"from=morgan.diaz@example.net&to=someone@in.acme.test", nil},
+		{"domain=example.net", []string{morgan}},
+		{"domain=EXAMPLE.NET", []string{morgan}},
+		{"domain=other.example", []string{ops}},
+		{"from=ops@other.example&domain=other.example", []string{ops}},
+		{"from=ops@other.example&domain=example.net", nil},
+		{"domain=absent.example", nil},
 		{"from=morgan.diaz@example.ne", nil},
 		{"to=absent@in.acme.test", nil},
 	}
@@ -147,6 +153,8 @@ func TestListInboundFromAndToFilters(t *testing.T) {
 	for _, path := range []string{
 		"/v1/inbound?from=not-an-address",
 		"/v1/inbound?to=not-an-address",
+		"/v1/inbound?domain=bad%20domain.example",
+		"/v1/inbound?domain=other%40example.com",
 	} {
 		rec, body := do(t, r, "GET", path, bearer)
 		if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_filter" {

@@ -49,7 +49,7 @@ function ProjectSwitcher() {
             <DropdownMenuItem key={p.slug} onClick={() => void navigate(`/p/${p.slug}/overview`)} className="gap-3 py-2">
               <Blazon name={p.name} />
               <span className="flex-1">{p.name}</span>
-              <span className="text-xs text-fg-subtle capitalize">{p.role}</span>
+              <span className="text-xs text-fg-subtle capitalize">{p.role}</span><span className="text-xs text-fg-subtle">{p.created_at.slice(0, 10)}</span>
             </DropdownMenuItem>
           ))}
         </DropdownMenuGroup>

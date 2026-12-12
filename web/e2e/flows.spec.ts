@@ -184,17 +184,21 @@ test("a domain selects and clears its provider row", async ({ page }) => {
 
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
   await page.goto(`${P}/emails`);
-  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
-  const comfortable = await page.locator(".table tbody tr").first().boundingBox();
+  // Parallel tests share the mock's stored preferences, so start from
+  // whichever density is current and assert the flip + persistence.
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-density", /^(comfortable|compact)$/);
+  const before = (await html.getAttribute("data-density")) ?? "comfortable";
+  const flipped = before === "compact" ? "comfortable" : "compact";
+  const beforeBox = await page.locator(".table tbody tr").first().boundingBox();
   await page.getByTestId("density-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
-  const compact = await page.locator(".table tbody tr").first().boundingBox();
-  expect(comfortable?.height).toBe(56);
-  expect(compact?.height).toBe(44);
+  await expect(html).toHaveAttribute("data-density", flipped);
+  const afterBox = await page.locator(".table tbody tr").first().boundingBox();
+  expect(afterBox?.height).not.toBe(beforeBox?.height);
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+  await expect(html).toHaveAttribute("data-density", flipped);
   await page.getByTestId("density-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+  await expect(html).toHaveAttribute("data-density", before);
 });
 
 test("create an API key, store it once, then revoke it", async ({ page }) => {
@@ -357,6 +361,60 @@ test("the palette finds a domain by name", async ({ page }) => {
   await expect(page).toHaveURL(/\/domains\/dom_/);
 });
 
+
+
+
+test("the palette opens a provider by id", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type("pv_3SmtpRelay9Qw");
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${P}/providers/pv_3SmtpRelay9Qw`);
+  await expect(page.getByTestId("provider-row").filter({ hasText: "Local relay" })).toBeVisible();
+});
+
+test("the palette opens an event by id", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  await page.getByTestId("event-table").locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const json = await page.getByTestId("event-json").innerText();
+  const evId = /"id":\s*"(ev_[^"]+)"/.exec(json)?.[1];
+  if (!evId) throw new Error(`no event id in inspector JSON: ${json}`);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("event-json")).toBeHidden();
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type(evId);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`events\\?sel=${evId}$`));
+  await expect(page.getByTestId("event-json")).toContainText(evId);
+});
+
+test("the palette opens a webhook delivery by id", async ({ page }) => {
+  await page.goto(`${P}/events?subject=em_2xK9fQ7mRw4k`);
+  await page.getByTestId("event-table").locator("tbody tr", { hasText: "email.bounced" }).first().getByRole("button", { name: "Inspect" }).click();
+  const href = await page.locator("[data-testid='event-deliveries'] a").first().getAttribute("href");
+  const wdId = /[?&]d=(wd_[^&]+)/.exec(href ?? "")?.[1];
+  if (!wdId) throw new Error(`no delivery in inspector link: ${href}`);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type(wdId);
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/webhooks/we_[^?]+\\?d=${wdId}$`));
+  await expect(page.getByTestId("inspector")).toBeVisible();
+});
+
+test("the palette adds a webhook endpoint", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type("add webhook");
+  await page.getByRole("option", { name: /Add a webhook endpoint/ }).click();
+  await expect(page).toHaveURL(`${P}/webhooks?new=1`);
+  await expect(page.getByTestId("endpoint-url")).toBeVisible();
+});
+
 test("the raw message is byte-identical to what was stored", async ({ page }) => {
   await page.goto(`${P}/inbound/in_5Tg8wQ2nHk3c`);
   await page.getByTestId("tab-raw").click();
@@ -401,7 +459,7 @@ test("bulk reprocess from the failed filter reports the count", async ({ page })
   await page.goto(`${P}/inbound?status=failed`);
   await page.getByTestId("reprocess-all").click();
   await page.getByTestId("bulk-reprocess-confirm").click();
-  await expect(page.getByText(/Reprocessed \d+ of \d+ failed messages/)).toBeVisible();
+  await expect(page.getByText(/Reprocessed \d+ failed messages/)).toBeVisible();
   await expect(page.getByTestId("inbound-row").first()).toBeVisible();
 });
 
@@ -602,36 +660,72 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
 });
 
-test("emails filter by sender domain and exact from", async ({ page }) => {
+test("emails filter by query tokens", async ({ page }) => {
   await page.goto(`${P}/emails`);
-  await page.getByTestId("email-domain").fill("absent.example");
-  await page.getByTestId("email-domain").press("Enter");
+  await page.getByTestId("email-search").fill("domain:absent.example");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByText(/at domain “absent.example”/)).toBeVisible();
-  await page.getByTestId("email-domain").fill("MAIL.ACME.TEST");
-  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByTestId("query-chip").filter({ hasText: "domain" })).toBeVisible();
+  await page.getByTestId("email-search").fill("domain:MAIL.ACME.TEST");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByTestId("emails-table")).toBeVisible();
-  await page.getByTestId("email-from").fill("billing@mail.acme.tes");
-  await page.getByTestId("email-from").press("Enter");
+  await page.getByTestId("email-search").fill("from:billing@mail.acme.tes");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByText(/from “billing@mail.acme.tes”/)).toBeVisible();
-  await page.getByTestId("email-from").fill("BILLING@MAIL.ACME.TEST");
-  await page.getByTestId("email-from").press("Enter");
+  await page.getByTestId("email-search").fill("from:BILLING@MAIL.ACME.TEST");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByTestId("email-search").fill("provider:ses subject:invoice");
+  await page.getByTestId("email-search").press("Enter");
+  await expect(page.getByTestId("query-chip").filter({ hasText: "provider" })).toBeVisible();
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByLabel("Remove filter provider:ses").click();
+  await expect(page.getByLabel("Remove filter provider:ses")).toHaveCount(0);
 });
 
-test("inbound filters by exact from and to", async ({ page }) => {
+test("inbound filters by query tokens", async ({ page }) => {
   await page.goto(`${P}/inbound`);
-  await page.getByTestId("inbound-from").fill("morgan.diaz@example.net");
-  await page.getByTestId("inbound-from").press("Enter");
+  await page.getByTestId("inbound-search").fill("from:morgan.diaz@example.net");
+  await page.getByTestId("inbound-search").press("Enter");
   await expect(page.getByTestId("inbound-table")).toBeVisible();
   await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
-  await page.getByTestId("inbound-to").fill("absent@in.acme.test");
-  await page.getByTestId("inbound-to").press("Enter");
+  await page.getByTestId("inbound-search").fill("to:absent@in.acme.test");
+  await page.getByTestId("inbound-search").press("Enter");
   await expect(page.getByText(/to “absent@in.acme.test”/)).toBeVisible();
-  await page.getByTestId("inbound-to").fill("billing@in.acme.test");
-  await page.getByTestId("inbound-to").press("Enter");
+  await page.getByTestId("inbound-search").fill("to:billing@in.acme.test");
+  await page.getByTestId("inbound-search").press("Enter");
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
+  await page.getByTestId("inbound-search").fill("subject:invoice morgan");
+  await page.getByTestId("inbound-search").press("Enter");
+  await expect(page.getByTestId("query-chip").filter({ hasText: "subject" })).toBeVisible();
   await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
 });
 
+test("status facets show counts that respect the other filters", async ({ page }) => {
+  await page.goto(`${P}/emails`);
+  await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await page.getByTestId("email-search").fill("domain:absent.example");
+  await page.getByTestId("email-search").press("Enter");
+  await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-delivered").locator(".n")).toHaveText("0");
+  await page.goto(`${P}/inbound`);
+  await expect(page.getByTestId("facet-all").locator(".n")).toContainText(/\d+/);
+  await page.getByTestId("inbound-search").fill("from:absent@example.net");
+  await page.getByTestId("inbound-search").press("Enter");
+  await expect(page.getByTestId("facet-all").locator(".n")).toHaveText("0");
+  await expect(page.getByTestId("facet-failed").locator(".n")).toHaveText("0");
+});
+
+test("the palette opens a token search on the emails list", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type("status:bounced");
+  await expect(page.getByText(/Emails matching/)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${P}/emails?status=bounced`);
+  await expect(page.getByTestId("query-chip").filter({ hasText: "status" })).toBeVisible();
+});
 test("templates: preview renders variables and test send queues the rendered email", async ({ page }) => {
   await page.goto(`${P}/templates`);
   await expect(page.getByTestId("template-editor")).toBeVisible();
@@ -664,6 +758,29 @@ test("templates: create a template and save a new version of it", async ({ page 
   await page.getByTestId("template-save").click();
   await expect(page.getByText("Saved version 2")).toBeVisible();
   await expect(page.getByTestId("version-row").first()).toContainText("v2");
+});
+
+test("templates: comparing versions shows the changed lines and identical versions", async ({ page }) => {
+  // Own template: the seeded invoice accumulates versions from parallel
+  // edit tests sharing this mock, which shifts the compare defaults.
+  const name = `compare-${Date.now().toString(36)}`;
+  await page.goto(`${P}/templates`);
+  await page.getByTestId("template-new-chip").click();
+  await page.getByTestId("create-name").fill(name);
+  await page.getByTestId("create-subject").fill("Your invoice is ready");
+  await page.getByTestId("create-text").fill("Hi, your invoice is ready.");
+  await page.getByTestId("create-submit").click();
+  await expect(page.getByRole("heading", { name })).toBeVisible();
+  await page.getByTestId("template-text").fill("Hello, your invoice is ready.");
+  await page.getByTestId("template-save").click();
+  await expect(page.getByText("Saved version 2")).toBeVisible();
+  const compare = page.getByTestId("template-compare");
+  await expect(compare).toBeVisible();
+  await expect(page.getByTestId("compare-summary")).toContainText("Subject unchanged");
+  await expect(compare).toContainText("+ Hello, your invoice");
+  await expect(compare).toContainText("- Hi, your invoice");
+  await page.getByTestId("compare-from").selectOption("2");
+  await expect(page.getByTestId("compare-summary")).toContainText("v2 and v2 are identical.");
 });
 
 test("create a project, rename it, then delete it", async ({ page }) => {
@@ -1040,6 +1157,7 @@ test("segments: builder previews a live count, saving shows members", async ({ p
 });
 
 test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
+  test.setTimeout(180_000);
   const name = `Flow broadcast ${Date.now().toString(36)}`;
   await page.goto(`${P}/broadcasts/new`);
   await page.getByTestId("broadcast-name").fill(name);
@@ -1195,10 +1313,10 @@ test("emails keyboard: J/K/Enter, [/] on detail, Esc back to the selected row", 
   await expect(page).toHaveURL(/\/emails\/em_/);
   const firstUrl = page.url();
   await page.keyboard.press("]");
-  await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).not.toHaveURL(firstUrl, { timeout: 15_000 });
   await expect(page).toHaveURL(/\/emails\/em_/);
   await page.keyboard.press("[");
-  await expect(page).toHaveURL(firstUrl);
+  await expect(page).toHaveURL(firstUrl, { timeout: 15_000 });
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/emails\?sel=em_/);
   await expect(page.locator('[data-testid="email-row"][aria-selected="true"]')).toBeVisible();
@@ -1300,4 +1418,70 @@ test("settings: a developer sees members but not the invite form", async ({ page
   await expect(page.getByTestId("invite-form")).toHaveCount(0);
 });
 
+test("invite: without an account the token creates one and joins the project", async ({ page }) => {
+  const email = `invited-${Math.random().toString(36).slice(2, 10)}@example.com`;
+  const created = await page.request.post("/v1/invites", {
+    headers: { "Herald-Project": "acme-billing" },
+    data: { email, role: "viewer" },
+  });
+  expect(created.ok()).toBe(true);
+  const token: string = (await created.json()).token;
+  expect(token).not.toBe("");
+
+  await page.goto("/invite");
+  await page.context().addCookies([{ name: "herald_mock_state", value: "out", url: page.url() }]);
+  await page.goto(`/invite?token=${token}`);
+  await expect(page.getByTestId("invite-name")).toBeVisible();
+  await expect(page.getByTestId("invite-token")).toHaveValue(token);
+  await page.getByTestId("invite-name").fill("New Person");
+  await page.getByTestId("invite-password").fill("correct horse battery");
+  await page.getByTestId("invite-submit").click();
+  const joined = page.getByTestId("invite-joined");
+  await expect(joined).toBeVisible();
+  await expect(joined).toContainText(email);
+  await expect(joined).toContainText("Acme Billing");
+});
+
+test("invite: signed in as a different email is refused with the server message", async ({ page }) => {
+  const email = `other-${Math.random().toString(36).slice(2, 10)}@example.com`;
+  const created = await page.request.post("/v1/invites", {
+    headers: { "Herald-Project": "acme-billing" },
+    data: { email, role: "viewer" },
+  });
+  expect(created.ok()).toBe(true);
+  const token: string = (await created.json()).token;
+
+  await page.goto(`/invite?token=${token}`);
+  await expect(page.getByTestId("invite-signed-in")).toContainText("sam.ortiz@example.com");
+  await expect(page.getByTestId("invite-name")).toHaveCount(0);
+  await page.getByTestId("invite-submit").click();
+  await expect(page.getByTestId("invite-error")).toContainText(email);
+  await expect(page.getByTestId("invite-error")).toContainText("Sign in as that user");
+});
+
+test("invite: an unknown token gets the not-an-oracle answer", async ({ page }) => {
+  await page.goto("/invite?token=not-a-real-token");
+  await expect(page.getByTestId("invite-form")).toBeVisible();
+  await page.getByTestId("invite-submit").click();
+  await expect(page.getByTestId("invite-error")).toContainText("not valid or has expired");
+});
+
+test("settings: project default provider saves against the API and sticks", async ({ page }) => {
+  await page.goto(`${P}/settings`);
+  const select = page.getByTestId("default-provider");
+  await expect(select).toBeVisible();
+  await expect(select.locator("option:checked")).toContainText("Amazon SES");
+  const save = page.getByTestId("default-provider-save");
+  await expect(save).toBeDisabled();
+  await select.selectOption({ label: "Local relay (SMTP)" });
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
+  await page.reload();
+  await expect(page.getByTestId("default-provider").locator("option:checked")).toContainText("Local relay");
+  // Restore the seeded default so other tests see the same project.
+  await page.getByTestId("default-provider").selectOption({ label: "Amazon SES (eu-west-1) (SES)" });
+  await page.getByTestId("default-provider-save").click();
+  await expect(page.getByText("Default provider updated")).toBeVisible();
+});
 

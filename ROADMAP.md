@@ -327,7 +327,7 @@ past v0.1 by decision (#39, see exit criteria below).
 - [x] Reference pushers in `examples/`: Cloudflare Email Worker (R2-first) and SES → Lambda, both using recipient-safe JSON pushes
 
 **Protect and notify**
-- [x] Suppressions: manual CRUD plus SMTP hard-bounce auto-suppression, enforced per §4.7 (complaint and soft-bounce automation are v0.2)
+- [x] Suppressions: manual CRUD plus SMTP hard-bounce auto-suppression, enforced per §4.7 (complaint and soft-bounce automation are v0.2); the list is cursor-paginated (newest first) with server-side per-type facet counts (`type_counts`, honouring `q`, ignoring the `type` filter)
 - [x] Event log (`events`) written for every transition
 - [x] Webhook endpoints CRUD, event filters, Standard Webhooks signing, retry schedule per §4.6
 - [x] Webhook endpoint auto-disable after 5 days of continuous failure with `webhook.endpoint_disabled`
@@ -345,32 +345,24 @@ past v0.1 by decision (#39, see exit criteria below).
 Invico production dogfood (14-day outbound, `in.invico.org` inbound) is deferred
 until after v0.1; it is not a v0.1 exit criterion.
 
-### v0.2 — Operator experience *(current)*
+### v0.2 — Operator experience
 
 Herald becomes something a stranger can deploy, operate, and migrate to.
 
-**Status (2026-12-11):** implementation exists in the open PR stack
-(#42–#115, 69 PRs) but has not merged to `main` yet, so the boxes below
-stay unticked until each item lands — the legend's `[x]` means shipped.
-The stack covers the dashboard, session auth, Resend compatibility,
-delivery feedback, batch/templates/attachments, object storage,
-multi-project, rate limits, retention and its blob GC, SMTP submission,
-the local MTA profile, CLI/SDKs, stats, per-project stats alert thresholds, the stored email last-error, next-attempt and updated-at facts and the stored webhook-delivery updated-at fact and the stored inbound processed-at fact, the event `subject_type` fact and an exact `type` filter on the event log read, the SSE event stream, the inbound
-detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
-inbound pusher fact (key and peer IP at accept), email-detail
-completion (recipients, all-fields aside, Sending journey step, late-event
-notes, remote-image preview toggle, sending API key fact, event actor
-snapshot and its webhook payload fields), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
-its recipient-routing contract is tracked in
-[#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
-below are post-merge verification (docs-only operator run, Resend swap
-test, 14-day Invico run on the tagged release).
+**Status (2026-12-12):** shipped as `v0.2.0`. The full stack merged to
+`main`: dashboard, session auth, Resend compatibility, delivery feedback,
+batch/templates/attachments, object storage, multi-project, rate limits,
+retention and its blob GC, SMTP submission and the MX listener, the local
+MTA profile, CLI/SDKs, stats, alert thresholds, the stored-fact reads, the
+SSE event stream, email-detail completion, and packaging. Exit criteria
+below are post-release verification (docs-only operator run with real DNS,
+Resend swap test, 14-day Invico run on the tagged release).
 
 **Dashboard (first version — see §6)**
-- [ ] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain)
-- [ ] Project roles: `owner` · `admin` · `developer` · `viewer`
+- [x] Users, email+password login with sessions, invite flow, optional TOTP 2FA (TOTP enrollment and login shipped; password change and session revoke shipped; invites remain; `GET /v1/me` carries user and per-project `created_at` and per-membership `joined_at`)
+- [x] Project roles: `owner` · `admin` · `developer` · `viewer`
 - [x] React app embedded in the Go binary, served at `/`
-- [ ] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
+- [x] Screens: overview, emails, inbound, domains, API keys, webhooks, suppressions, settings
 
 **Resend compatibility**
 - [x] `/resend/*` compatibility layer: Resend's public API shapes for emails, batch,
@@ -388,7 +380,7 @@ test, 14-day Invico run on the tagged release).
 **Content**
 - [x] `POST /v1/emails/batch` — up to 100 messages, one transaction
 - [x] Attachments: base64 or URL fetch on send, size limits (10 files, 5 MiB each, 10 MiB total), stored with the email row / object store
-- [x] Templates: stored HTML+text with `{{variables}}`, versioned, preview + test send,
+- [x] Templates: stored HTML+text with `{{variables}}`, versioned (version list cursor-paginated newest first), preview + test send,
       `template_id` + `variables` on send
 - [x] Per-message `List-Unsubscribe` header passthrough
 
@@ -408,7 +400,7 @@ test, 14-day Invico run on the tagged release).
 
 
 **Transports** ([docs/transports.md](docs/transports.md))
-- [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
+- [x] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
 - [x] SMTP submission on 587 and 465 for apps that only speak SMTP: send-only `hk_` keys, the same path as `POST /v1/emails`
 - [x] Local MTA profile in Compose (Postfix or Stalwart) behind the `smtp` provider, with herald signing DKIM, plus a guide
 - [x] Inbound sources and providers managed over the API and in the dashboard, credentials encrypted and write-only
@@ -419,11 +411,11 @@ test, 14-day Invico run on the tagged release).
 - [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
 
 **Exit criteria**
-- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI
+- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI (walkthrough written and locally executed: `docs/first-send.md`; real-DNS step remains)
 - [ ] An existing Resend integration works against `/resend/*` with only base URL and key changed
 - [ ] Invico runs on the tagged release for 14 days
 
-### v0.3 — Audience
+### v0.3 — Audience *(current)*
 
 The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 
@@ -489,7 +481,8 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
       delivered by email (via herald), webhook, or Slack-compatible URL
 - [ ] Events table partitioning + aggregate rollups for fast dashboards
-- [ ] Prometheus `/metrics`, OpenTelemetry traces (opt-in)
+- [x] Prometheus `/metrics` (per-route request counts and latency histograms, Go runtime gauges; unauthenticated like `/healthz`)
+- [ ] OpenTelemetry traces (opt-in)
 - [ ] MCP server: read-only + send tools so AI agents can use herald under an API key's scopes
 
 ### v1.0 — Production-grade
@@ -542,13 +535,16 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 | **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation, actor fields in event payloads | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import, CSV export, J/K selection and Enter remove/R refresh keyboard | v0.2 |
 | **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
-| **Providers** | Outbound providers and inbound sources, credentials (write-only, connection test), setup snippets, health, project-default provider | v0.2 → v0.5 |
+| **Providers** | Outbound providers and inbound sources, credentials (write-only, connection test), per-domain selection on Domains, project-default provider, setup snippets, health | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |
 | **Triggers** | Event → template rules, recent firings | v0.3 |
 | **Routes** | Inbound rules editor with test-against-a-sample-message | v0.4 |
 | **Analytics** | Charts by project/domain/tag, DMARC reports | v0.5 |
+| **Settings** | Project, members & roles, retention, tracking, rate limits (per-project overrides over the instance sizes), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
+| **Sandbox** | Test-mode inbox showing what would have been sent | v0.2 |
+| **Command palette** | Jump to any email, inbound message, event, webhook delivery, domain or provider by id, address or subject; actions include Add webhook endpoint | v0.2 |
 | **Settings** | Project, members & roles, account security (password, sessions with sign-in provenance), retention, tracking, rate limits (per-project overrides over the instance sizes, edited in the Settings tab), audit log, personal preferences (theme/density/time zone) | v0.2 → v1.0 |
 | **Sandbox** | Test-mode inbox showing what would have been sent, with clear (stored attachment objects included) | v0.2 |
 | **Command palette** | Jump to any email/contact/domain by id, address or subject | v0.2 |

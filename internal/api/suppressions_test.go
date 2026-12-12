@@ -113,6 +113,50 @@ func TestSuppressionValidationNormalizationAndProjectScope(t *testing.T) {
 	}
 }
 
+func TestGetSuppressionByID(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+		"type": "bounce", "domain": "dead.example", "reason": "remote 550", "notes": "n1",
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("seed: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions/"+created.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get suppression: %d %s", rec.Code, rec.Body)
+	}
+	var got struct {
+		ID     string  `json:"id"`
+		Type   string  `json:"type"`
+		Domain *string `json:"domain"`
+		Reason string  `json:"reason"`
+		Notes  *string `json:"notes"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.ID != created.ID || got.Type != "bounce" || got.Domain == nil || *got.Domain != "dead.example" || got.Reason != "remote 550" || got.Notes == nil || *got.Notes != "n1" {
+		t.Fatalf("single suppression %q", rec.Body)
+	}
+	rec, body := do(t, r, "GET", "/v1/suppressions/sup_nope", map[string]string{"Authorization": "Bearer " + key})
+	if rec.Code != http.StatusNotFound || body.Error.Code != "not_found" {
+		t.Fatalf("unknown suppression: %d %s", rec.Code, rec.Body)
+	}
+	_, _, otherKey, err := d.Store.CreateProject(context.Background(), "globex", "Globex", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions/"+created.ID, otherKey, nil, nil)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("foreign suppression: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestSuppressionImportSkipsExistingAndReportsInvalid(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := projectAndKey(t, d)
@@ -451,5 +495,179 @@ func TestSuppressionSearchMatchesAddressAndDomain(t *testing.T) {
 	rec := jsonRequest(t, r, "GET", "/v1/suppressions?q="+strings.Repeat("a", 201), key, nil, nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("long q: %d %s, want 400", rec.Code, rec.Body)
+	}
+}
+
+func TestListSuppressionTypeCounts(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	for _, tc := range []struct{ typ, addr string }{
+		{"bounce", "bounce1@example.com"},
+		{"bounce", "bounce2@example.com"},
+		{"complaint", "complaint@example.com"},
+		{"manual", "manual@example.com"},
+	} {
+		rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+			"type": tc.typ, "address": tc.addr, "reason": "counts probe",
+		}, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", tc.addr, rec.Code, rec.Body)
+		}
+	}
+
+	type countsPage struct {
+		TypeCounts map[string]int `json:"type_counts"`
+	}
+	get := func(path string) countsPage {
+		rec := jsonRequest(t, r, "GET", path, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+		var page countsPage
+		if err := json.Unmarshal(rec.Body.Bytes(), &page); err != nil {
+			t.Fatalf("GET %s json: %v", path, err)
+		}
+		return page
+	}
+	want := map[string]int{"bounce": 2, "complaint": 1, "manual": 1}
+	if got := get("/v1/suppressions?limit=1").TypeCounts; len(got) != 3 || got["bounce"] != want["bounce"] || got["complaint"] != want["complaint"] || got["manual"] != want["manual"] {
+		t.Fatalf("type_counts beyond loaded page: got %v want %v", got, want)
+	}
+	// The type filter must not shrink the facet totals.
+	if got := get("/v1/suppressions?type=manual").TypeCounts; got["bounce"] != 2 {
+		t.Fatalf("type_counts with type filter: got %v", got)
+	}
+	// q scopes the totals; untouched types come back as zero, not absent.
+	got := get("/v1/suppressions?q=bounce1").TypeCounts
+	if got["bounce"] != 1 || got["complaint"] != 0 || got["manual"] != 0 {
+		t.Fatalf("type_counts with q: got %v", got)
+	}
+	// q also matches reason, mirroring the list read.
+	if got := get("/v1/suppressions?q=counts%20probe").TypeCounts; got["bounce"] != 2 || got["complaint"] != 1 || got["manual"] != 1 {
+		t.Fatalf("type_counts with reason q: got %v", got)
+	}
+}
+
+func TestListSuppressionsPagination(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	ids := make([]string, 0, 3)
+	for _, addr := range []string{"one@example.com", "two@example.com", "three@example.com"} {
+		rec := jsonRequest(t, r, "POST", "/v1/suppressions", key, map[string]any{
+			"address": addr, "reason": "pagination probe",
+		}, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", addr, rec.Code, rec.Body)
+		}
+		var created struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil || created.ID == "" {
+			t.Fatalf("created suppression %q", rec.Body)
+		}
+		ids = append(ids, created.ID)
+	}
+
+	type page struct {
+		Data []struct {
+			ID string `json:"id"`
+		} `json:"data"`
+		NextCursor *string `json:"next_cursor"`
+	}
+	// Newest first: page of two carries a cursor, the rest follows it.
+	rec := jsonRequest(t, r, "GET", "/v1/suppressions?limit=2", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first page: %d %s", rec.Code, rec.Body)
+	}
+	var first page
+	if err := json.Unmarshal(rec.Body.Bytes(), &first); err != nil {
+		t.Fatalf("first page json: %v", err)
+	}
+	if len(first.Data) != 2 || first.Data[0].ID != ids[2] || first.Data[1].ID != ids[1] || first.NextCursor == nil || *first.NextCursor != ids[1] {
+		t.Fatalf("first page %+v, ids %v", first, ids)
+	}
+
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?limit=2&cursor="+*first.NextCursor, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second page: %d %s", rec.Code, rec.Body)
+	}
+	var second page
+	if err := json.Unmarshal(rec.Body.Bytes(), &second); err != nil {
+		t.Fatalf("second page json: %v", err)
+	}
+	if len(second.Data) != 1 || second.Data[0].ID != ids[0] || second.NextCursor != nil {
+		t.Fatalf("second page %+v, ids %v", second, ids)
+	}
+
+	// Pagination composes with the existing filters.
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?limit=1&q=one@example.com", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("filtered page: %d %s", rec.Code, rec.Body)
+	}
+	var filteredPage page
+	if err := json.Unmarshal(rec.Body.Bytes(), &filteredPage); err != nil {
+		t.Fatalf("filtered page json: %v", err)
+	}
+	if len(filteredPage.Data) != 1 || filteredPage.Data[0].ID != ids[0] || filteredPage.NextCursor != nil {
+		t.Fatalf("filtered page %+v, ids %v", filteredPage, ids)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?type=bounce", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("type-filtered page: %d %s", rec.Code, rec.Body)
+	}
+	var bouncePage page
+	if err := json.Unmarshal(rec.Body.Bytes(), &bouncePage); err != nil {
+		t.Fatalf("type-filtered page json: %v", err)
+	}
+	if len(bouncePage.Data) != 0 || bouncePage.NextCursor != nil {
+		t.Fatalf("type-filtered page %+v, want empty", bouncePage)
+	}
+
+	// CSV export ignores cursor/limit and stays the full filtered list.
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?format=csv&limit=1&cursor=sup_nope", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("csv export: %d %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/csv") {
+		t.Fatalf("csv export content-type %q", ct)
+	}
+	csvBody := rec.Body.String()
+	for _, addr := range []string{"one@example.com", "two@example.com", "three@example.com"} {
+		if !strings.Contains(csvBody, addr) {
+			t.Fatalf("csv export missing %s: %q", addr, csvBody)
+		}
+	}
+	if n := strings.Count(csvBody, "\n"); n != 4 {
+		t.Fatalf("csv export lines = %d, want header + 3 rows: %q", n, csvBody)
+	}
+
+	// Unknown and foreign cursors are a 400, never an empty page or a leak.
+	for _, tc := range []struct{ name, path, key string }{
+		{"unknown", "/v1/suppressions?cursor=sup_nope", key},
+	} {
+		rec := jsonRequest(t, r, "GET", tc.path, tc.key, nil, nil)
+		var body errorBody
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatalf("%s cursor json: %v", tc.name, err)
+		}
+		if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_cursor" {
+			t.Fatalf("%s cursor: %d %s", tc.name, rec.Code, rec.Body)
+		}
+	}
+	_, _, otherKey, err := d.Store.CreateProject(context.Background(), "initech", "Initech", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/suppressions?cursor="+ids[2], otherKey, nil, nil)
+	var body errorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("foreign cursor json: %v", err)
+	}
+	if rec.Code != http.StatusBadRequest || body.Error.Code != "invalid_cursor" {
+		t.Fatalf("foreign cursor: %d %s", rec.Code, rec.Body)
 	}
 }

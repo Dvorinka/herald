@@ -85,10 +85,39 @@ func TestTemplateCRUDAndVersioning(t *testing.T) {
 		t.Fatalf("versions: %d %s", rec.Code, rec.Body)
 	}
 	var versions struct {
-		Data []templateBody `json:"data"`
+		Data       []templateBody `json:"data"`
+		NextCursor *string        `json:"next_cursor"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &versions); err != nil || len(versions.Data) != 2 || versions.Data[0].Version != 2 || versions.Data[1].Version != 1 {
-		t.Fatalf("versions = %+v err=%v, want [2 1]", versions.Data, err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &versions); err != nil || len(versions.Data) != 2 || versions.Data[0].Version != 2 || versions.Data[1].Version != 1 || versions.NextCursor != nil {
+		t.Fatalf("versions = %+v err=%v, want [2 1] next_cursor null", versions.Data, err)
+	}
+
+	// Versions page newest-first; a bad cursor is a 400, not a silent page.
+	rec = jsonRequest(t, r, "GET", "/v1/templates/"+tmpl.ID+"/versions?limit=1", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("versions page1: %d %s", rec.Code, rec.Body)
+	}
+	var page1 struct {
+		Data       []templateBody `json:"data"`
+		NextCursor *string        `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page1); err != nil || len(page1.Data) != 1 || page1.Data[0].Version != 2 || page1.NextCursor == nil || *page1.NextCursor != "2" {
+		t.Fatalf("page1 = %+v err=%v, want [2] cursor 2", page1.Data, err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/templates/"+tmpl.ID+"/versions?limit=1&cursor=2", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("versions page2: %d %s", rec.Code, rec.Body)
+	}
+	var page2 struct {
+		Data       []templateBody `json:"data"`
+		NextCursor *string        `json:"next_cursor"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page2); err != nil || len(page2.Data) != 1 || page2.Data[0].Version != 1 || page2.NextCursor != nil {
+		t.Fatalf("page2 = %+v err=%v, want [1] next_cursor null", page2.Data, err)
+	}
+	rec = jsonRequest(t, r, "GET", "/v1/templates/"+tmpl.ID+"/versions?cursor=99", key, nil, nil)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "invalid_cursor") {
+		t.Fatalf("bad cursor: %d %s, want 400 invalid_cursor", rec.Code, rec.Body)
 	}
 
 	del := jsonRequest(t, r, "DELETE", "/v1/templates/"+tmpl.ID, key, nil, nil)

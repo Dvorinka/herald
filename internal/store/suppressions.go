@@ -68,8 +68,21 @@ func (s *Store) ImportSuppressions(ctx context.Context, projectID string, entrie
 	return created, existing, nil
 }
 
-func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q string) ([]Suppression, error) {
+func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor string, limit int) ([]Suppression, string, error) {
+	return s.listSuppressions(ctx, projectID, typ, q, cursor, limit, true)
+}
 
+// ListAllSuppressions returns every matching suppression for CSV export:
+// same filters and order as ListSuppressions, but cursor/limit do not apply.
+func (s *Store) ListAllSuppressions(ctx context.Context, projectID, typ, q string) ([]Suppression, error) {
+	items, _, err := s.listSuppressions(ctx, projectID, typ, q, "", 0, false)
+	return items, err
+}
+
+func (s *Store) listSuppressions(ctx context.Context, projectID, typ, q, cursor string, limit int, paginated bool) ([]Suppression, string, error) {
+	if paginated && (limit <= 0 || limit > 200) {
+		limit = 50
+	}
 	where := "project_id = $1"
 	args := []any{projectID}
 	if typ != "" {
@@ -81,22 +94,77 @@ func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q string) 
 		n := len(args)
 		where += fmt.Sprintf(" AND (address ILIKE $%d OR domain ILIKE $%d OR reason ILIKE $%d)", n, n, n)
 	}
-	rows, err := s.db.Query(ctx, `
+	if paginated && cursor != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM suppressions WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+			return nil, "", err
+		}
+		if !exists {
+			return nil, "", ErrInvalidCursor
+		}
+		args = append(args, cursor)
+		where += fmt.Sprintf(" AND id < $%d", len(args))
+	}
+	query := `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at
-		FROM suppressions WHERE `+where+` ORDER BY created_at DESC, id DESC`, args...)
+		FROM suppressions WHERE ` + where + ` ORDER BY id DESC`
+	if paginated {
+		args = append(args, limit+1)
+		query += fmt.Sprintf(" LIMIT $%d", len(args))
+	}
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list suppressions: %w", err)
+		return nil, "", fmt.Errorf("list suppressions: %w", err)
 	}
 	defer rows.Close()
 	var out []Suppression
 	for rows.Next() {
 		var sup Suppression
 		if err := rows.Scan(&sup.ID, &sup.ProjectID, &sup.Type, &sup.Address, &sup.Domain, &sup.Reason, &sup.Notes, &sup.CreatedAt); err != nil {
-			return nil, fmt.Errorf("scan suppression: %w", err)
+			return nil, "", fmt.Errorf("scan suppression: %w", err)
 		}
 		out = append(out, sup)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if paginated && len(out) > limit {
+		next = out[limit-1].ID
+		out = out[:limit]
+	}
+	return out, next, nil
+}
+
+// SuppressionTypeCounts totals suppressions per type for a project,
+// honouring the same q substring rule as the list read but ignoring any
+// type filter, so facet chips cover every row rather than loaded pages.
+func (s *Store) SuppressionTypeCounts(ctx context.Context, projectID, q string) (map[string]int, error) {
+	counts := map[string]int{"bounce": 0, "complaint": 0, "manual": 0}
+	where := "project_id = $1"
+	args := []any{projectID}
+	if q != "" {
+		args = append(args, likeContains(q))
+		n := len(args)
+		where += fmt.Sprintf(" AND (address ILIKE $%d OR domain ILIKE $%d OR reason ILIKE $%d)", n, n, n)
+	}
+	rows, err := s.db.Query(ctx, `SELECT type, count(*) FROM suppressions WHERE `+where+` GROUP BY type`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("count suppressions by type: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var typ string
+		var n int
+		if err := rows.Scan(&typ, &n); err != nil {
+			return nil, fmt.Errorf("scan suppression type count: %w", err)
+		}
+		counts[typ] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return counts, nil
 }
 
 func (s *Store) DeleteSuppression(ctx context.Context, projectID, suppressionID string) error {
@@ -160,7 +228,8 @@ func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addre
 	return out, nil
 }
 
-func (s *Store) suppressionByID(ctx context.Context, projectID, suppressionID string) (Suppression, error) {
+// GetSuppression reads one suppression by id within a project.
+func (s *Store) GetSuppression(ctx context.Context, projectID, suppressionID string) (Suppression, error) {
 	var sup Suppression
 	err := s.db.QueryRow(ctx, `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at

@@ -75,6 +75,8 @@ no users, `GET /v1/me` answers `401 bootstrap_required` rather than the
 ordinary `401 unauthorized`, so the first-run UI knows to offer account
 creation instead of login.
 
+`GET /v1/me` carries the stored `created_at` on the user and on each project, plus each membership's stored `joined_at` (`project_memberships.created_at`).
+
 Successful bootstrap and login responses return the `GET /v1/me` shape and set
 two cookies: `herald_session` (`HttpOnly`, `SameSite=Lax`) and `herald_csrf`
 (`SameSite=Strict`, deliberately not `HttpOnly` so the same-origin dashboard can
@@ -341,11 +343,13 @@ Status enum (the contract's `EmailStatus`): `scheduled`, `queued`, `sending`,
 `suppressed`, `canceled`, `test` (`test` is test-mode sends only; terminal,
 never delivered). Every email also carries `mode`: `live` or `test`.
 
-### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=`
+### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=&provider=&subject=&id=`
 
 Cursor-paginated list, newest first. Filters combine with AND:
 
-- `status` — exact lifecycle status
+- `status` — exact lifecycle status, or `in_flight` for the group
+  `scheduled` + `queued` + `sending` (accepted but not yet handed off;
+  `delayed` is its own status)
 - `tag` — exact tag pair as `key=value` (the first `=` separates key and value)
 - `to` — exact recipient mailbox in the To list, case-insensitive
 - `from` — exact sender mailbox, case-insensitive; a display name on the
@@ -356,12 +360,22 @@ Cursor-paginated list, newest first. Filters combine with AND:
   exclusive. Each accepts an RFC 3339 timestamp or `YYYY-MM-DD`, which means
   UTC midnight.
 - `q` — simple substring match over recipient, sender, subject, tag value, herald id or provider message id
+- `provider` — exact provider recorded at handoff (`ses`, `smtp`), case-insensitive;
+  queued and scheduled emails have no provider yet and do not match
+- `subject` — case-insensitive substring match on the subject
+- `id` — exact email id
 - `mode` — `live` or `test`. Omitted means live mail only; `mode=test` is the
   sandbox inbox (email accepted with a test-mode key). Any other value is
   `400 invalid_filter`, like the other filters.
 
 Malformed filters return `400` with code `invalid_filter`; an unknown cursor
-returns `invalid_cursor`.
+returns `invalid_cursor`. In the dashboard these filters are one query string
+(`status:bounced domain:mail.acme.test`, quotes for values with spaces): each
+token is the param of the same name and the remaining words are `q`.
+
+The response also carries `status_counts`: per-status counts for the status
+facets, respecting every filter except `status` and `cursor`. Counts are exact
+up to 10,000; `10001` means "10,000 or more".
 
 ### Test-mode keys
 
@@ -431,6 +445,8 @@ receiving. A message with at least one recipient outside a disabled domain
 is stored normally.
 
 ### `GET /v1/inbound/:id`
+
+Inbound list (`GET /v1/inbound`) and detail (`GET /v1/inbound/:id`) carry the stored `source` transport (`push` for `POST /v1/inbound`).
 
 Detail: the summary fields plus `message_id`, `in_reply_to`, `processed_at`
 (when the parser finished structuring the message; null until processed,
@@ -515,13 +531,14 @@ until it reports none left, then `herald migrate down` works as before.
 Both directions are rerun-safe and leave a half-migrated database readable
 by either storage mode.
 
-### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&to=`
+### `GET /v1/inbound?limit=&cursor=&status=&q=&from=&domain=&to=`
 
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 Filters combine with AND: `status` — exact lifecycle status; `from` — exact
 sender mailbox from the parsed From header, case-insensitive (a display name
-is ignored); `to` — exact recipient mailbox, case-insensitive, matching the
+is ignored); `domain` — exact sender domain (the part after `@` in the
+sender mailbox), case-insensitive; `to` — exact recipient mailbox, case-insensitive, matching the
 parsed To header or an envelope recipient. Malformed filters return `400`
 with code `invalid_filter`. `q` is a simple substring match over sender, any
 To or Cc address, envelope recipient, subject, herald id or the RFC 5322
@@ -578,6 +595,17 @@ these endpoints — it creates and edits source rows (blank credential fields
 on edit keep the stored ones), shows a push source's token once in a dialog
 on create and on rotate, and deletes through the same admin endpoints.
 
+### `POST /v1/inbound/reprocess`
+
+Bulk reprocess (`admin` scope), oldest first, at most 100 per call, with an
+optional `status` filter. The response counts `skipped_raw_expired` (raw
+swept by retention) and `failed` (per-message reparse failures do not abort
+the sweep). Reprocessing does not necessarily change a message's status, so
+an unfiltered sweep would reprocess the same oldest rows on every call:
+pass the previous response's `next_after` as `after` to resume strictly past
+it (`next_after` is null at the end; an unknown or foreign `after` answers
+400 `invalid_cursor`).
+
 ## Events
 
 ### `GET /v1/events?subject_id=&type=&limit=&cursor=`
@@ -600,6 +628,12 @@ event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+
+### `GET /v1/events/{id}`
+
+One event by id (`read` scope, v0.2), same row shape as the list - for deep
+links to an event older than the loaded list page. Unknown or foreign-project
+ids are a 404 `not_found`.
 Webhook payloads carry the same four actor fields in `data`; there the names
 resolve when the delivery is queued, inside the event transaction, so a
 later key or user rename does not rewrite a queued body.
@@ -622,6 +656,13 @@ email and inbound detail pages subscribe with `subject_id` set to the
 message id and refetch the detail and its timeline per frame, with a
 Live indicator beside the status pill, so a delivery landing or a
 reprocess appears while the page is open.
+
+### `GET /v1/events/:id`
+
+One event row by id (`read` scope), the same JSON a list row carries. For
+deep links past the newest list page — the dashboard command palette jumps
+an `ev_` id straight to the Event log inspector. An event id unknown to
+the project returns `404`.
 
 ### `GET /v1/events/:id/deliveries`
 
@@ -712,20 +753,29 @@ in the totals but in no group. Any other `group_by` value is
 
 ## Suppressions
 
-- `GET /v1/suppressions?type=bounce|complaint|manual` — JSON list, newest
-  first. `&format=csv` returns the same entries (the `type` filter still
-  applies) as a `text/csv` download (`suppressions.csv`) with columns
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=<substring>` — `q` matches the
+  suppressed address, domain or reason, case-insensitively, and combines with
+  `type`; over 200 characters is `400 invalid_filter`. Newest first, paginated
+  like the other lists (`limit`/`cursor`, `next_cursor` in the response,
+  unknown or foreign cursor is a 400 `invalid_cursor`); the JSON response also
+  carries `type_counts` — per-type totals for the project matching `q`,
+  ignoring the `type` filter and pagination, so facet chips stay complete
+  while paging. `&format=csv` returns
+  the full filtered list (`type` and `q` still apply; `limit`/`cursor` are
+  ignored) as a `text/csv` download (`suppressions.csv`) with columns
   `address,domain,type,reason,notes,created_at`; fields containing commas,
   quotes or newlines are quoted, and a missing notes value is an empty
   field. Any other `format` value is `400 invalid_request`. The CSV needs
   the same `read` scope as the JSON list — it is the same data.
-- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason, case-insensitively, and combines with `type`; over 200 characters is `400 invalid_filter`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
   up to 1000 entries; returns `{ "created", "existing", "invalid": [{ "index", "code", "message" }] }`.
   Entries already suppressed are counted as `existing` and left unchanged, invalid entries are
   reported by index, and valid new entries are committed regardless, so an import can be retried safely
+- `GET /v1/suppressions/:id` — one suppression by id (`read` scope, v0.2), same
+  row shape as the list, for deep links to a suppression older than the loaded
+  list page; unknown or foreign-project ids are a 404 `not_found`
 - `DELETE /v1/suppressions/:id`
 
 Entries are project-scoped. Addresses are normalized to their lowercase mailbox.
@@ -969,8 +1019,9 @@ event.
 - `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
 - `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
 - `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
-- `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records. Each record's `state` is `found`, `missing`, `mismatch`, or `error`; `error` means the lookup itself failed on this instance (resolver down, timeout, SERVFAIL), not that the record is absent
-- `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally. While a required record's lookup errors, verify returns the records with their `error` states and persists no status change: an outage neither verifies a domain nor downgrades a verified one to `failing`
+- `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
+- `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
+- `PATCH /v1/domains/:id` — set `sending` and/or `receiving` (admin scope); omitted fields keep their stored values, the name/provider/region/DKIM material are not editable. A body setting neither field is `400 invalid_request`; a result with both off is `400 invalid_domain_switches`.
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
 
 Which provider delivers a domain's mail, in order: the domain's selected
@@ -1073,8 +1124,8 @@ Differences an integrator should know:
 - Fields herald cannot honor are rejected `422 unsupported_option` rather
   than silently ignored: `template`, `topic_id`, multi-value
   `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
-  `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
-  `capabilities.receiving`), and `domain_id` on key creation, and `before` on
+  `tls: enforced`, `custom_return_path`, `tracking_subdomain`), and
+  `domain_id` on key creation, and `before` on
   the paginated email list.
 - `attachments` map onto herald's send attachments: Resend's `content`
   (base64) is herald's `content`, and Resend's `path` (an http/https URL)
@@ -1091,8 +1142,10 @@ Differences an integrator should know:
   `clicked`/`opened` never occur without tracking).
 - Domain `records` follow Resend's record shape with one herald
   extension: `record: "DMARC"`, since Resend has no DMARC record type.
-  `capabilities.receiving` is always `disabled` — herald inbound is not
-  bound to domain verification in v0.2.
+  `capabilities.sending`/`capabilities.receiving` are honored onto herald's
+  stored domain switches at creation (omitted fields default to `enabled`;
+  both `disabled` is `400 invalid_request`) and domain reads report the
+  stored switches.
 - Timestamps are RFC 3339 (herald's convention), not Resend's
   `YYYY-MM-DD HH:MM:SS.ffffff+00` rendering; both are opaque strings to
   SDKs.
@@ -1161,8 +1214,9 @@ mail.
   fields inherit the current version, an empty `html`/`text` clears that
   part. Every update appends a new version; earlier versions are never
   rewritten. Requires `admin`.
-- `GET /v1/templates/:id/versions` — every version, newest first, with
-  content.
+- `GET /v1/templates/:id/versions` — versions newest first, with content,
+  cursor-paginated (`limit`/`cursor`, cursor = last version number seen,
+  `next_cursor` in the response; unknown cursor → `400 invalid_cursor`).
 - `DELETE /v1/templates/:id` — deletes the template and its versions.
   Already-sent emails keep their rendered content and `template_id` /
   `template_version` snapshot. Requires `admin`.
@@ -1202,6 +1256,8 @@ template has since changed or been deleted.
 
 Dashboard: Mail → Templates is a plain client of these endpoints — it lists
 templates, edits subject/HTML/text (each save appends a version), previews a
+pinned version with sample variables, test-sends it, compares any two versions
+line by line (subject, variables, HTML and plain text), and deletes it.
 pinned version with sample variables, test-sends it, and deletes it.
 
 ### `POST /v1/emails/:id/cancel`
