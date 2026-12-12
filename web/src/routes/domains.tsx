@@ -75,10 +75,17 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
       <div className="min-w-0">
         <div className="eyebrow-st">
           <span className={`pill t-${s.tincture}`}><Mark status={d.status} label="" />{done ? "Verified" : d.status === "failing" ? "Failing" : "Not verified yet"}</span>
+          {d.dns_drift && <span className="pill t-gules" data-testid="dns-drift">DNS drift</span>}
           <span className="subtle text-sm">{via}</span>
         </div>
         <h2>{copy.title}</h2>
         <p>{copy.text}</p>
+        {d.dns_drift && (
+          <p data-testid="dns-drift-note">
+            Herald&apos;s daily DNS check found published records that no longer match what was verified
+            {d.dns_checked_at ? ` (last checked ${d.dns_checked_at.slice(0, 10)})` : ""}. Put the records back at your DNS host; project alerts fire while the drift lasts.
+          </p>
+        )}
         {d.dkim_public_key && d.dkim_selector ? (
           <p className="subtle text-sm">DKIM: {d.dkim_selector}._domainkey.{d.name}</p>
         ) : null}
@@ -324,7 +331,7 @@ export default function Domains() {
   }
   if (!id && shown.length > 0) {
     // Open the domain that needs attention first.
-    const first = shown.find((d) => d.status !== "verified") ?? shown[0];
+    const first = shown.find((d) => d.status !== "verified" || d.dns_drift) ?? shown[0];
     if (first) return <Navigate to={first.id} replace />;
   }
   // The verify call keeps the list fresh; the records response carries the newest copy.

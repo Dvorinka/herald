@@ -6249,6 +6249,16 @@ components:
             signing and for rows created before a key was generated. The
             private key is never exposed.
         checked_at: { type: [string, "null"], format: date-time }
+        dns_drift:
+          type: boolean
+          description: >-
+            Set by the daily domain health check when a verified domain's
+            required DNS records no longer resolve to their expected
+            values; clears when they match again.
+        dns_checked_at:
+          type: [string, "null"]
+          format: date-time
+          description: When the daily domain health check last ran for this domain; null until its first pass.
         created_at: { type: string, format: date-time }
 
     DomainList:

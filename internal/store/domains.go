@@ -25,18 +25,23 @@ type Domain struct {
 	DKIMPrivateEncrypted []byte
 	DKIMPublicKey        *string
 	CheckedAt            *time.Time
-	CreatedAt            time.Time
+	// DNSDrift and DNSCheckedAt are written only by the daily domain
+	// health checker: drift means a verified domain's required records
+	// no longer resolve to their expected values.
+	DNSDrift     bool
+	DNSCheckedAt *time.Time
+	CreatedAt    time.Time
 }
 
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.ProviderID, &d.Region,
-		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.CreatedAt)
+		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.CreatedAt)
 	return d, err
 }
 
 const domainColumns = `id, project_id, name, status, sending, receiving, provider, provider_id, region, dkim_selector,
-	dkim_private_encrypted, dkim_public_key, checked_at, created_at`
+	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, created_at`
 
 func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
@@ -223,6 +228,56 @@ func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID strin
 		return Domain{}, fmt.Errorf("set domain provider: %w", err)
 	}
 	return d, nil
+}
+
+// ListVerifiedDomains returns every domain whose required records were
+// found at verification — the population the daily health checker
+// re-resolves. Pending and failing domains never established that their
+// records resolved, so missing records there are not drift.
+func (s *Store) ListVerifiedDomains(ctx context.Context) ([]Domain, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+domainColumns+` FROM domains WHERE status = 'verified' ORDER BY created_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list verified domains: %w", err)
+	}
+	defer rows.Close()
+	var out []Domain
+	for rows.Next() {
+		d, err := scanDomain(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan domain: %w", err)
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// SetDomainHealth records one health-check pass for a domain: whether its
+// required records still resolve to the expected values, and when the
+// check ran.
+func (s *Store) SetDomainHealth(ctx context.Context, domainID string, drift bool, checkedAt time.Time) error {
+	if _, err := s.db.Exec(ctx, `UPDATE domains SET dns_drift = $2, dns_checked_at = $3 WHERE id = $1`, domainID, drift, checkedAt); err != nil {
+		return fmt.Errorf("set domain health: %w", err)
+	}
+	return nil
+}
+
+// DriftingDomainNames returns the names of a project's domains currently
+// flagged with DNS drift, name-ordered for stable alert text.
+func (s *Store) DriftingDomainNames(ctx context.Context, projectID string) ([]string, error) {
+	rows, err := s.db.Query(ctx, `SELECT name FROM domains WHERE project_id = $1 AND dns_drift ORDER BY name`, projectID)
+	if err != nil {
+		return nil, fmt.Errorf("list drifting domains: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, fmt.Errorf("scan drifting domain: %w", err)
+		}
+		out = append(out, name)
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) UpdateDomainSwitches(ctx context.Context, projectID, domainID string, sending, receiving bool) (Domain, error) {

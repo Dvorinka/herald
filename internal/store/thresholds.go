@@ -163,7 +163,7 @@ func (s *Store) ListAlertTargets(ctx context.Context) ([]AlertTarget, error) {
 // last episode and lets the next breach fire again.
 type AlertState struct {
 	ProjectID string
-	Kind      string // "bounce_rate" | "complaint_rate"
+	Kind      string // "bounce_rate" | "complaint_rate" | "dns_drift"
 	FiredAt   time.Time
 	ClearedAt *time.Time
 	LastRate  float64
