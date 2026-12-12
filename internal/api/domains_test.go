@@ -188,7 +188,7 @@ func TestDeleteDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, reader, err := d.Store.CreateAPIKey(ctx, p.ID, "reader", []apikey.Scope{apikey.Read})
+	_, reader, err := d.Store.CreateAPIKey(ctx, p.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

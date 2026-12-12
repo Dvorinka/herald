@@ -109,7 +109,7 @@ func TestTopicsSubscriptionsAndSegments(t *testing.T) {
 
 	// Exactly one subscribed and one unsubscribed event for ada so far
 	// (the repeated subscribed set for updates is a different topic).
-	events, _, err := d.Store.ListEvents(context.Background(), proj.ID, ada, "", 50)
+	events, _, err := d.Store.ListEvents(context.Background(), proj.ID, ada, "", "", 50)
 	if err != nil {
 		t.Fatal(err)
 	}

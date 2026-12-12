@@ -1,0 +1,857 @@
+import { Pencil, PlugZap, Plus, RotateCw, Trash2 } from "lucide-react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router";
+import { toast } from "sonner";
+
+import { ApiError, type Schemas } from "@/api/client";
+import {
+  useCreateInboundSource,
+  useCreateProvider,
+  useDeleteInboundSource,
+  useDeleteProvider,
+  useDomains,
+  useInboundSources,
+  useProviders,
+  useRotateInboundSourceToken,
+  useTestProviderConnection,
+  useUpdateInboundSource,
+  useUpdateProvider,
+} from "@/api/queries";
+import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { formatRelative } from "@/lib/format";
+import { useProject } from "@/lib/project";
+
+type Provider = Schemas["Provider"];
+type ProviderType = Schemas["ProviderType"];
+export type ProviderSecurity = "starttls" | "tls" | "none";
+
+export interface ProviderForm {
+  name: string;
+  type: ProviderType;
+  region: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  host: string;
+  port: string;
+  security: ProviderSecurity;
+  username: string;
+  password: string;
+  helo: string;
+}
+
+export const emptyProviderForm: ProviderForm = {
+  name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
+  host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
+};
+
+/** One-line routing summary: the SES region, or the SMTP host, port and security. */
+export function routingSummary(p: Provider): string {
+  if (p.type === "ses") return p.region ?? "SES";
+  return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
+}
+
+const portOf = (s: string): number | undefined => {
+  const n = Number(s);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : undefined;
+};
+
+/** Create payload: routing fields trimmed, empty optional credentials omitted, secrets sent as typed. */
+export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequest"] {
+  const name = f.name.trim();
+  if (f.type === "ses") {
+    // SAFETY: port/security are required by the generated type but ignored for ses by the API.
+    return { name, type: "ses", region: f.region.trim(), access_key_id: f.accessKeyId, secret_access_key: f.secretAccessKey, port: 587, security: "starttls" };
+  }
+  return {
+    name, type: "smtp", host: f.host.trim(), port: portOf(f.port) ?? 587, security: f.security,
+    ...(f.username !== "" ? { username: f.username } : {}),
+    ...(f.password !== "" ? { password: f.password } : {}),
+    ...(f.helo.trim() !== "" ? { helo: f.helo.trim() } : {}),
+  };
+}
+
+/** Partial update payload: only changed fields; blank credential fields mean keep the stored ones. */
+export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["UpdateProviderRequest"] {
+  const out: Schemas["UpdateProviderRequest"] = {};
+  if (f.name.trim() !== "" && f.name.trim() !== p.name) out.name = f.name.trim();
+  if (p.type === "ses") {
+    if (f.region.trim() !== "" && f.region.trim() !== (p.region ?? "")) out.region = f.region.trim();
+    if (f.accessKeyId !== "") out.access_key_id = f.accessKeyId;
+    if (f.secretAccessKey !== "") out.secret_access_key = f.secretAccessKey;
+  } else {
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+    const port = portOf(f.port);
+    if (port !== undefined && port !== p.port) out.port = port;
+    if (f.security !== p.security) out.security = f.security;
+    if (f.helo.trim() !== "" && f.helo.trim() !== (p.helo ?? "")) out.helo = f.helo.trim();
+    if (f.username !== "") out.username = f.username;
+    if (f.password !== "") out.password = f.password;
+  }
+  return out;
+}
+
+export function formFromProvider(p: Provider): ProviderForm {
+  return {
+    ...emptyProviderForm,
+    name: p.name,
+    type: p.type,
+    region: p.region ?? "",
+    host: p.host ?? "",
+    port: String(p.port ?? 587),
+    security: p.security ?? "starttls",
+    helo: p.helo ?? "",
+  };
+}
+
+type InboundSource = Schemas["InboundSource"];
+type InboundSourceType = Schemas["InboundSourceType"];
+
+export interface InboundSourceForm {
+  name: string;
+  type: InboundSourceType;
+  domainId: string;
+  enabled: boolean;
+  host: string;
+  port: string;
+  username: string;
+  password: string;
+  apiKey: string;
+  signingSecret: string;
+}
+
+export const emptyInboundSourceForm: InboundSourceForm = {
+  name: "", type: "push", domainId: "", enabled: true,
+  host: "", port: "", username: "", password: "", apiKey: "", signingSecret: "",
+};
+
+/** One-line routing summary: a push source's token prefix, or host:port for the configured transports. */
+export function inboundSummary(src: InboundSource): string {
+  if (src.type === "push") return src.token_prefix ? `Push token ${src.token_prefix}...` : "Push token";
+  if (!src.host) return "No host set";
+  return src.port ? `${src.host}:${src.port}` : src.host;
+}
+
+function inboundCreds(f: InboundSourceForm): Schemas["InboundSourceCredentials"] | undefined {
+  const creds: Schemas["InboundSourceCredentials"] = {};
+  if (f.type === "provider") {
+    if (f.apiKey !== "") creds.api_key = f.apiKey;
+    if (f.signingSecret !== "") creds.signing_secret = f.signingSecret;
+  } else if (f.password !== "") {
+    creds.password = f.password;
+  }
+  return Object.keys(creds).length > 0 ? creds : undefined;
+}
+
+/** Create payload: push sources carry no routing or credentials (herald generates their token). */
+export function createInboundSourceBody(f: InboundSourceForm): Schemas["CreateInboundSourceRequest"] {
+  const port = portOf(f.port);
+  const creds = f.type === "push" ? undefined : inboundCreds(f);
+  return {
+    name: f.name.trim(),
+    type: f.type,
+    enabled: f.enabled,
+    ...(f.domainId !== "" ? { domain_id: f.domainId } : {}),
+    ...(f.type !== "push" && f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    ...(f.type !== "push" && port !== undefined ? { port } : {}),
+    ...(f.type !== "push" && f.username.trim() !== "" ? { username: f.username.trim() } : {}),
+    ...(creds ? { credentials: creds } : {}),
+  };
+}
+
+/** Partial update payload: only changed fields; blank credential fields mean keep the stored ones. */
+export function updateInboundSourceBody(src: InboundSource, f: InboundSourceForm): Schemas["UpdateInboundSourceRequest"] {
+  const out: Schemas["UpdateInboundSourceRequest"] = {};
+  if (f.name.trim() !== "" && f.name.trim() !== src.name) out.name = f.name.trim();
+  if (f.domainId !== (src.domain_id ?? "")) out.domain_id = f.domainId;
+  if (f.enabled !== src.enabled) out.enabled = f.enabled;
+  if (src.type !== "push") {
+    if (f.host.trim() !== (src.host ?? "")) out.host = f.host.trim();
+    const port = portOf(f.port);
+    if (port !== undefined && port !== src.port) out.port = port;
+    if (f.username.trim() !== (src.username ?? "")) out.username = f.username.trim();
+    const creds = inboundCreds({ ...f, type: src.type });
+    if (creds) out.credentials = creds;
+  }
+  return out;
+}
+
+export function formFromInboundSource(src: InboundSource): InboundSourceForm {
+  return {
+    ...emptyInboundSourceForm,
+    name: src.name,
+    type: src.type,
+    domainId: src.domain_id ?? "",
+    enabled: src.enabled,
+    host: src.host ?? "",
+    port: src.port ? String(src.port) : "",
+    username: src.username ?? "",
+  };
+}
+
+function errText(err: unknown): string {
+  return err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.";
+}
+
+function Field({ id, label, help, children }: { id: string; label: string; help?: string; children: ReactNode }) {
+  return (
+    <div className="field">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {help && <p className="field-help">{help}</p>}
+    </div>
+  );
+}
+
+const selectClass = "h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50";
+
+function ProviderDialog({ provider, open, onClose }: { provider: Provider | null; open: boolean; onClose: () => void }) {
+  const create = useCreateProvider();
+  const update = useUpdateProvider();
+  const editing = provider !== null;
+  const [form, setForm] = useState<ProviderForm>(() => (provider ? formFromProvider(provider) : emptyProviderForm));
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<ProviderForm>) => setForm((f) => ({ ...f, ...patch }));
+  const pending = create.isPending || update.isPending;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      if (provider) {
+        const body = updateProviderBody(provider, form);
+        if (Object.keys(body).length === 0) {
+          toast("No changes to save");
+          onClose();
+          return;
+        }
+        const saved = await update.mutateAsync({ id: provider.id, body });
+        toast.success("Provider updated", { description: `${saved.name} - ${routingSummary(saved)}` });
+      } else {
+        const saved = await create.mutateAsync(createProviderBody(form));
+        toast.success("Provider created", { description: `${saved.name} - ${routingSummary(saved)}` });
+      }
+      onClose();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  const canSubmit = !pending && form.name.trim() !== "" && (editing || (form.type === "ses"
+    ? form.region.trim() !== "" && form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""
+    : form.host.trim() !== "" && portOf(form.port) !== undefined));
+
+  const credHelp = editing ? "Leave blank to keep the stored credentials." : undefined;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="provider-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{editing ? `Edit ${provider.name}` : "Add a provider"}</DialogTitle>
+          <DialogDescription>
+            Credentials are encrypted with the instance key and write-only: herald never returns them after this.
+          </DialogDescription>
+        </DialogHeader>
+        <form id="provider-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          <Field id="provider-name" label="Name">
+            <Input id="provider-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Amazon SES (eu-west-1)" data-testid="provider-name" />
+          </Field>
+          {editing ? (
+            <p className="text-sm text-fg-muted">Type <b>{provider.type.toUpperCase()}</b> - a provider's type cannot be changed; create a new provider instead.</p>
+          ) : (
+            <div className="field">
+              <span className="field-label">Type</span>
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }]} />
+            </div>
+          )}
+          {form.type === "ses" ? (
+            <>
+              <Field id="provider-region" label="Region">
+                <Input id="provider-region" required={!editing} maxLength={64} value={form.region} onChange={(e) => set({ region: e.target.value })} placeholder="eu-west-1" data-testid="provider-region" />
+              </Field>
+              <Field id="provider-access-key-id" label="Access key ID" help={credHelp}>
+                <Input id="provider-access-key-id" required={!editing} autoComplete="off" value={form.accessKeyId} onChange={(e) => set({ accessKeyId: e.target.value })} data-testid="provider-access-key-id" />
+              </Field>
+              <Field id="provider-secret-access-key" label="Secret access key" help={credHelp}>
+                <Input id="provider-secret-access-key" type="password" required={!editing} autoComplete="new-password" value={form.secretAccessKey} onChange={(e) => set({ secretAccessKey: e.target.value })} data-testid="provider-secret-access-key" />
+              </Field>
+            </>
+          ) : (
+            <>
+              <Field id="provider-host" label="SMTP host">
+                <Input id="provider-host" required={!editing} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="smtp.example.net" data-testid="provider-host" />
+              </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field id="provider-port" label="Port">
+                  <Input id="provider-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="provider-port" />
+                </Field>
+                <Field id="provider-security" label="Security">
+                  <select id="provider-security" className={selectClass} value={form.security} onChange={(e) => { const v = e.target.value; if (v === "starttls" || v === "tls" || v === "none") set({ security: v }); }} data-testid="provider-security">
+                    <option value="starttls">STARTTLS</option>
+                    <option value="tls">TLS</option>
+                    <option value="none">None</option>
+                  </select>
+                </Field>
+              </div>
+              <Field id="provider-username" label="Username (optional)" help={editing ? credHelp : undefined}>
+                <Input id="provider-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="provider-username" />
+              </Field>
+              <Field id="provider-password" label="Password (optional)" help={credHelp}>
+                <Input id="provider-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="provider-password" />
+              </Field>
+              <Field id="provider-helo" label="HELO name (optional)">
+                <Input id="provider-helo" maxLength={255} value={form.helo} onChange={(e) => set({ helo: e.target.value })} placeholder="mail.example.com" data-testid="provider-helo" />
+              </Field>
+            </>
+          )}
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        </form>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="provider-form" disabled={!canSubmit} data-testid={editing ? "save-provider-submit" : "create-provider-submit"}>
+            {pending ? "Saving" : editing ? "Save changes" : "Add provider"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteProviderDialog({ provider, usedBy, onClose }: { provider: Provider | null; usedBy: string[]; onClose: () => void }) {
+  const del = useDeleteProvider();
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    if (!provider) return;
+    setError(null);
+    try {
+      await del.mutateAsync(provider.id);
+      toast.success("Provider deleted", { description: provider.name });
+      onClose();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  return (
+    <Dialog open={provider !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-provider-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Delete {provider?.name}</DialogTitle>
+          <DialogDescription>
+            {usedBy.length > 0
+              ? `Still selected by ${usedBy.join(", ")}. Change the domain's provider selection first, or herald refuses the delete.`
+              : "No domain selects this provider. Deleting removes its stored credentials for good."}
+          </DialogDescription>
+        </DialogHeader>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="danger" onClick={() => void submit()} disabled={del.isPending} data-testid="confirm-delete-provider">
+            {del.isPending ? "Deleting" : "Delete provider"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InboundTokenDialog({ token, title, sourceId, onClose }: { token: string; title: string; sourceId: string; onClose: () => void }) {
+  return (
+    <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="inbound-token-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
+          <DialogDescription>
+            Shown once. Store it in the pusher now - herald keeps only its hash, and this token is the only credential the push endpoint accepts for this source.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <code className="block rounded-md border border-border bg-bg-subtle px-3 py-2 font-mono text-sm break-all select-all" data-testid="inbound-token-value">{token}</code>
+          <p className="text-sm text-fg-muted">
+            Push raw mail to <code className="font-mono">POST /v1/inbound-sources/{sourceId}/push</code> with{" "}
+            <code className="font-mono">Authorization: Bearer ins_...</code>.
+          </p>
+        </div>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void navigator.clipboard.writeText(token);
+              toast.success("Token copied");
+            }}
+          >
+            Copy token
+          </Button>
+          <Button onClick={onClose} data-testid="inbound-token-done">Done</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InboundSourceDialog({
+  source,
+  domains,
+  open,
+  onClose,
+  onToken,
+}: {
+  source: InboundSource | null;
+  domains: Schemas["Domain"][];
+  open: boolean;
+  onClose: () => void;
+  onToken: (token: string, source: InboundSource) => void;
+}) {
+  const create = useCreateInboundSource();
+  const update = useUpdateInboundSource();
+  const editing = source !== null;
+  const [form, setForm] = useState<InboundSourceForm>(() => (source ? formFromInboundSource(source) : emptyInboundSourceForm));
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<InboundSourceForm>) => setForm((f) => ({ ...f, ...patch }));
+  const pending = create.isPending || update.isPending;
+  const type = source?.type ?? form.type;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      if (source) {
+        const body = updateInboundSourceBody(source, form);
+        if (Object.keys(body).length === 0) {
+          toast("No changes to save");
+          onClose();
+          return;
+        }
+        const saved = await update.mutateAsync({ id: source.id, body });
+        toast.success("Inbound source updated", { description: `${saved.name} - ${inboundSummary(saved)}` });
+      } else {
+        const saved = await create.mutateAsync(createInboundSourceBody(form));
+        if (saved.token) {
+          onToken(saved.token, saved);
+        } else {
+          toast.success("Inbound source created", { description: `${saved.name} - ${inboundSummary(saved)}` });
+        }
+      }
+      onClose();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+
+  const canSubmit = !pending && form.name.trim() !== "" && (type !== "imap" || form.host.trim() !== "") && (form.port.trim() === "" || portOf(form.port) !== undefined);
+  const credHelp = editing ? "Leave blank to keep the stored credentials. Filling any field replaces the stored set." : undefined;
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">{editing ? `Edit ${source.name}` : "Add an inbound source"}</DialogTitle>
+          <DialogDescription>
+            Credentials are encrypted with the instance key and write-only: herald never returns them after this.
+          </DialogDescription>
+        </DialogHeader>
+        <form id="inbound-source-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
+          <Field id="inbound-source-name" label="Name">
+            <Input id="inbound-source-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Cloudflare Worker push" data-testid="inbound-source-name" />
+          </Field>
+          {editing ? (
+            <p className="text-sm text-fg-muted">Type <b>{source.type.toUpperCase()}</b> - a source's type cannot be changed; create a new source instead.</p>
+          ) : (
+            <div className="field">
+              <span className="field-label">Type</span>
+              <Seg
+                label="Inbound source type"
+                value={form.type}
+                onChange={(t) => set({ type: t })}
+                options={[
+                  { value: "push", label: "Push" },
+                  { value: "smtp", label: "SMTP" },
+                  { value: "provider", label: "Provider" },
+                  { value: "imap", label: "IMAP" },
+                ]}
+              />
+            </div>
+          )}
+          <div className="grid grid-cols-2 gap-4">
+            <Field id="inbound-source-domain" label="Domain (optional)">
+              <select id="inbound-source-domain" className={selectClass} value={form.domainId} onChange={(e) => set({ domainId: e.target.value })} data-testid="inbound-source-domain">
+                <option value="">Whole project</option>
+                {domains.map((d) => (
+                  <option key={d.id} value={d.id}>{d.name}</option>
+                ))}
+              </select>
+            </Field>
+            <Field id="inbound-source-enabled" label="State">
+              <select id="inbound-source-enabled" className={selectClass} value={form.enabled ? "enabled" : "disabled"} onChange={(e) => set({ enabled: e.target.value === "enabled" })} data-testid="inbound-source-enabled">
+                <option value="enabled">Enabled</option>
+                <option value="disabled">Disabled</option>
+              </select>
+            </Field>
+          </div>
+          {type === "push" ? (
+            <p className="text-sm text-fg-muted">
+              Push sources post raw mail to herald's HTTP endpoint. Herald generates a token for this source and shows it once, when the source is created.
+            </p>
+          ) : (
+            <>
+              <Field id="inbound-source-host" label={type === "imap" ? "Host" : "Host (optional)"} help={type === "imap" ? "An IMAP source polls this mailbox host." : undefined}>
+                <Input id="inbound-source-host" required={type === "imap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="imap.example.net" data-testid="inbound-source-host" />
+              </Field>
+              <div className="grid grid-cols-2 gap-4">
+                <Field id="inbound-source-port" label="Port (optional)">
+                  <Input id="inbound-source-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="inbound-source-port" />
+                </Field>
+                <Field id="inbound-source-username" label="Username (optional)">
+                  <Input id="inbound-source-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="inbound-source-username" />
+                </Field>
+              </div>
+              {type === "provider" ? (
+                <>
+                  <Field id="inbound-source-api-key" label="API key" help={credHelp}>
+                    <Input id="inbound-source-api-key" type="password" autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="inbound-source-api-key" />
+                  </Field>
+                  <Field id="inbound-source-signing-secret" label="Signing secret" help={credHelp}>
+                    <Input id="inbound-source-signing-secret" type="password" autoComplete="new-password" value={form.signingSecret} onChange={(e) => set({ signingSecret: e.target.value })} data-testid="inbound-source-signing-secret" />
+                  </Field>
+                </>
+              ) : (
+                <Field id="inbound-source-password" label="Password" help={credHelp}>
+                  <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />
+                </Field>
+              )}
+            </>
+          )}
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        </form>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" form="inbound-source-form" disabled={!canSubmit} data-testid={editing ? "save-inbound-source-submit" : "create-inbound-source-submit"}>
+            {pending ? "Saving" : editing ? "Save changes" : "Add source"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function DeleteInboundSourceDialog({ source, onClose }: { source: InboundSource | null; onClose: () => void }) {
+  const del = useDeleteInboundSource();
+  const [error, setError] = useState<string | null>(null);
+  const submit = async () => {
+    if (!source) return;
+    setError(null);
+    try {
+      await del.mutateAsync(source.id);
+      toast.success("Inbound source deleted", { description: source.name });
+      onClose();
+    } catch (err) {
+      setError(errText(err));
+    }
+  };
+  return (
+    <Dialog open={source !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-inbound-source-dialog">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Delete {source?.name}</DialogTitle>
+          <DialogDescription>
+            {source?.type === "push"
+              ? "Deleting revokes this source's push token at once. Messages it already delivered stay stored."
+              : "Deleting removes the source and its stored credentials. Messages it already delivered stay stored."}
+          </DialogDescription>
+        </DialogHeader>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="danger" onClick={() => void submit()} disabled={del.isPending} data-testid="confirm-delete-inbound-source">
+            {del.isPending ? "Deleting" : "Delete source"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function InboundSourcesTab({
+  domains,
+  creating,
+  onCloseCreating,
+}: {
+  domains: Schemas["Domain"][];
+  creating: boolean;
+  onCloseCreating: () => void;
+}) {
+  const project = useProject();
+  const navigate = useNavigate();
+  const { id } = useParams();
+  const sources = useInboundSources();
+  const rotate = useRotateInboundSourceToken();
+  const [creatingLocal, setCreatingLocal] = useState(false);
+  const [editing, setEditing] = useState<InboundSource | null>(null);
+  const [deleting, setDeleting] = useState<InboundSource | null>(null);
+  const [tokenDialog, setTokenDialog] = useState<{ token: string; title: string; sourceId: string } | null>(null);
+  const [dismissedId, setDismissedId] = useState<string | null>(null);
+
+  const list = sources.data?.data ?? [];
+  const domainName = (src: InboundSource) => domains.find((d) => d.id === src.domain_id)?.name;
+  const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: `${src.name} token`, sourceId: src.id });
+
+  const onRotate = async (src: InboundSource) => {
+    try {
+      const r = await rotate.mutateAsync(src.id);
+      setTokenDialog({ token: r.token, title: `${src.name} token rotated`, sourceId: src.id });
+    } catch (err) {
+      toast.error("Token rotation failed", { description: errText(err) });
+    }
+  };
+
+  // A src_ id from the palette lands here with its edit dialog open.
+  const deepLinked = id && dismissedId !== id ? list.find((s) => s.id === id) : undefined;
+  const activeEditing = editing ?? deepLinked ?? null;
+  const closeEditing = () => {
+    setEditing(null);
+    if (id) {
+      setDismissedId(id);
+      void navigate(`/p/${project}/providers?tab=inbound`, { replace: true });
+    }
+  };
+
+  const closeCreating = () => {
+    setCreatingLocal(false);
+    onCloseCreating();
+  };
+
+  if (sources.isError) return <ErrorState error={sources.error} retry={() => void sources.refetch()} />;
+  if (!sources.data) return <Loading rows={4} />;
+
+  return (
+    <>
+      {list.length === 0 ? (
+        <Empty title="No inbound sources yet" action={<Button onClick={() => setCreatingLocal(true)}><Plus />Add inbound source</Button>}>
+          A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.
+        </Empty>
+      ) : (
+        <section className="section" aria-labelledby="inbound-sources-heading">
+          <div className="section-head">
+            <h2 id="inbound-sources-heading">Inbound sources</h2>
+            <span className="meta">{list.length} configured</span>
+          </div>
+          <table className="table table-stack" aria-label="Inbound sources" data-testid="inbound-sources-table">
+            <colgroup>
+              <col />
+              <col style={{ width: 90 }} />
+              <col style={{ width: 150 }} />
+              <col style={{ width: 190 }} />
+              <col style={{ width: 100 }} />
+              <col style={{ width: 250 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>Type</th>
+                <th data-sm="hide">Domain</th>
+                <th data-sm="hide">Routing</th>
+                <th data-sm="hide">Credentials</th>
+                <th className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((src) => (
+                <tr key={src.id} data-testid="inbound-source-row">
+                  <td>
+                    <div className="two">
+                      <span>{src.name}</span>
+                      <span className="s mono" title={src.id}>{src.id}</span>
+                    </div>
+                  </td>
+                  <td>
+                    <div className="two">
+                      <span className="tag">{src.type.toUpperCase()}</span>
+                      {!src.enabled && <span className="s subtle">Disabled</span>}
+                    </div>
+                  </td>
+                  <td data-sm="hide">{domainName(src) ?? <span className="subtle">Whole project</span>}</td>
+                  <td data-sm="hide">
+                    <div className="two">
+                      <span className="mono subtle">{inboundSummary(src)}</span>
+                      <span className="s subtle">{src.last_used_at ? `Used ${formatRelative(src.last_used_at)}` : "Never used"}</span>
+                    </div>
+                  </td>
+                  <td data-sm="hide">{src.type === "push" ? <span className="subtle">Token</span> : src.credentials_set ? <span className="tag">Set</span> : <span className="subtle">Not set</span>}</td>
+                  <td className="num" data-sm="end">
+                    <span className="flex justify-end gap-2">
+                      {src.type === "push" && (
+                        <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={`Rotate token for ${src.name}`} title="Rotate token - the old token stops working at once" data-testid={`rotate-${src.id}`}><RotateCw />Rotate</Button>
+                      )}
+                      <Button variant="secondary" size="sm" onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil />Edit</Button>
+                      <Button variant="danger" size="sm" onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 />Delete</Button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="list-foot">
+            <span>A push source receives raw mail at <code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code> with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.</span>
+          </div>
+        </section>
+      )}
+      {(creating || creatingLocal) && (
+        <InboundSourceDialog key="new" source={null} domains={domains} open onClose={closeCreating} onToken={onToken} />
+      )}
+      {activeEditing && <InboundSourceDialog key={activeEditing.id} source={activeEditing} domains={domains} open onClose={closeEditing} onToken={onToken} />}
+      <DeleteInboundSourceDialog source={deleting} onClose={() => setDeleting(null)} />
+      {tokenDialog && (
+        <InboundTokenDialog token={tokenDialog.token} title={tokenDialog.title} sourceId={tokenDialog.sourceId} onClose={() => setTokenDialog(null)} />
+      )}
+    </>
+  );
+}
+
+export default function Providers() {
+  const project = useProject();
+  const navigate = useNavigate();
+  const { id } = useParams();
+  const providers = useProviders();
+  const domains = useDomains();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tab = searchParams.get("tab") === "inbound" ? "inbound" : "outbound";
+  const [creatingInbound, setCreatingInbound] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [editing, setEditing] = useState<Provider | null>(null);
+  const [deleting, setDeleting] = useState<Provider | null>(null);
+  const [dismissedId, setDismissedId] = useState<string | null>(null);
+  const testConnection = useTestProviderConnection();
+  const [testingId, setTestingId] = useState<string | null>(null);
+
+  const runTest = (p: Provider) => {
+    setTestingId(p.id);
+    testConnection.mutate(p.id, {
+      onSuccess: (r) => {
+        if (r.ok) toast.success("Connection succeeded", { description: `${p.name} - ${r.latency_ms} ms` });
+        else toast.error("Connection failed", { description: r.detail ?? `${p.name} could not be reached.` });
+      },
+      onError: (err) => toast.error("Connection test failed", { description: errText(err) }),
+      onSettled: () => setTestingId(null),
+    });
+  };
+
+  const list = providers.data?.data ?? [];
+  const domainList = domains.data?.data ?? [];
+  const usedBy = (pid: string) => domainList.filter((d) => d.provider_id === pid).map((d) => d.name);
+
+  // A pv_ id from the palette lands here with its edit dialog open.
+  const deepLinked = id && dismissedId !== id ? list.find((p) => p.id === id) : undefined;
+  const activeEditing = editing ?? deepLinked ?? null;
+  const closeEditing = () => {
+    setEditing(null);
+    if (id) {
+      setDismissedId(id);
+      void navigate(`/p/${project}/providers`, { replace: true });
+    }
+  };
+
+  if (tab === "outbound" && providers.isError) return <ErrorState error={providers.error} retry={() => void providers.refetch()} />;
+  if (tab === "outbound" && !providers.data) return <Loading rows={4} />;
+
+  return (
+    <>
+      <PageHead
+        title="Providers"
+        sub={tab === "inbound"
+          ? "Ways mail enters this project. Credentials are encrypted at rest and write-only; a push source's token is shown once."
+          : "Outbound transports a domain can select. Credentials are encrypted at rest and write-only - herald never shows them again."}
+        actions={tab === "inbound" ? (
+          <>
+            <CurlButton path="/v1/inbound-sources" />
+            <Button onClick={() => setCreatingInbound(true)} data-testid="open-create-inbound-source"><Plus />Add inbound source</Button>
+          </>
+        ) : (
+          <>
+            <CurlButton path="/v1/providers" />
+            <Button onClick={() => setCreating(true)} data-testid="open-create-provider"><Plus />Add provider</Button>
+          </>
+        )}
+      />
+      <Tabs
+        label="Provider direction"
+        value={tab}
+        onChange={(t) => setSearchParams(t === "inbound" ? { tab: "inbound" } : {})}
+        tabs={[
+          { value: "outbound", label: "Outbound" },
+          { value: "inbound", label: "Inbound" },
+        ]}
+      />
+      {tab === "inbound" ? (
+        <InboundSourcesTab domains={domainList} creating={creatingInbound} onCloseCreating={() => setCreatingInbound(false)} />
+      ) : list.length === 0 ? (
+        <Empty title="No providers yet" action={<Button onClick={() => setCreating(true)}><Plus />Add provider</Button>}>
+          Domains without a selection still send through the instance provider from the environment. Add a provider row to give a domain its own SES or SMTP credentials.
+        </Empty>
+      ) : (
+        <section className="section" aria-labelledby="providers-heading">
+          <div className="section-head">
+            <h2 id="providers-heading">Providers</h2>
+            <span className="meta">{list.length} configured</span>
+          </div>
+          <table className="table table-stack" aria-label="Providers" data-testid="providers-table">
+            <colgroup>
+              <col />
+              <col style={{ width: 90 }} />
+              <col style={{ width: 210 }} />
+              <col style={{ width: 110 }} />
+              <col style={{ width: 170 }} />
+              <col style={{ width: 90 }} />
+              <col style={{ width: 260 }} />
+            </colgroup>
+            <thead>
+              <tr>
+                <th>Provider</th>
+                <th>Type</th>
+                <th data-sm="hide">Routing</th>
+                <th data-sm="hide">Credentials</th>
+                <th data-sm="hide">Used by</th>
+                <th data-sm="hide">Updated</th>
+                <th className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((p) => {
+                const users = usedBy(p.id);
+                return (
+                  <tr key={p.id} data-testid="provider-row">
+                    <td>
+                      <div className="two">
+                        <span>{p.name}</span>
+                        <span className="s mono" title={p.id}>{p.id}</span>
+                      </div>
+                    </td>
+                    <td><span className="tag">{p.type.toUpperCase()}</span></td>
+                    <td className="mono subtle" data-sm="hide">{routingSummary(p)}</td>
+                    <td data-sm="hide">{p.credentials_set ? <span className="tag">Set</span> : <span className="subtle">Not set</span>}</td>
+                    <td data-sm="hide">{users.length > 0 ? users.join(", ") : <span className="subtle">Not selected</span>}</td>
+                    <td className="subtle" data-sm="hide" title={p.updated_at}>{formatRelative(p.updated_at)}</td>
+                    <td className="num provider-actions" data-sm="end">
+                      <span className="flex justify-end gap-2">
+                        <Button variant="secondary" size="sm" onClick={() => runTest(p)} disabled={testingId === p.id} data-testid={`test-connection-${p.id}`}><PlugZap />Test</Button>
+                        <Button variant="secondary" size="sm" onClick={() => setEditing(p)} data-testid={`edit-${p.id}`}><Pencil />Edit</Button>
+                        <Button variant="danger" size="sm" onClick={() => setDeleting(p)} data-testid={`delete-${p.id}`}><Trash2 />Delete</Button>
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="list-foot">
+            <span>A domain selects its provider on the <Link className="link" to={`/p/${project}/domains`}>Domains</Link> screen. Without a selection it uses the instance provider.</span>
+          </div>
+        </section>
+      )}
+      {creating && <ProviderDialog key="new" provider={null} open={creating} onClose={() => setCreating(false)} />}
+      {activeEditing && <ProviderDialog key={activeEditing.id} provider={activeEditing} open onClose={closeEditing} />}
+      <DeleteProviderDialog provider={deleting} usedBy={deleting ? usedBy(deleting.id) : []} onClose={() => setDeleting(null)} />
+    </>
+  );
+}
