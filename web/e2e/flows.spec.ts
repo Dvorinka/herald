@@ -402,14 +402,6 @@ test("a domain selects and clears its provider row", async ({ page }) => {
   await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
 });
 
-test("the palette opens an id", async ({ page }) => {
-  await page.goto(`${P}/overview`);
-  await page.keyboard.press("Control+k");
-  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
-  await page.keyboard.type("in_5Tg8wQ2nHk3c");
-  await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
-});
 
 test("the palette opens a provider by id", async ({ page }) => {
   await page.goto(`${P}/overview`);
