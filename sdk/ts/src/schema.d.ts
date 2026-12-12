@@ -274,6 +274,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/inbound/reprocess": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reparse and route stored messages again, oldest first
+         * @description Bulk form of `POST /v1/inbound/{id}/reprocess` (ui.md section 7). With no status, every stored message is eligible; otherwise only messages in that status. At most 100 messages per call, oldest first. Messages whose raw body was swept by retention are skipped and counted in `skipped_raw_expired`; per-message parse failures are counted in `failed` and do not abort the sweep.
+         */
+        post: operations["bulkReprocessInbound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound/{id}": {
         parameters: {
             query?: never;
@@ -1144,6 +1164,21 @@ export interface components {
             inbound: components["schemas"]["InboundSummary"][];
             suppressions: components["schemas"]["Suppression"][];
             domains: components["schemas"]["Domain"][];
+        };
+        BulkReprocessInboundRequest: {
+            status?: components["schemas"]["InboundStatus"];
+            /**
+             * @description Maximum messages to reprocess in this call, oldest first.
+             * @default 100
+             */
+            limit: number;
+        };
+        BulkReprocessInboundResponse: {
+            reprocessed: components["schemas"]["InboundSummary"][];
+            /** @description Messages skipped because retention swept their raw body. */
+            skipped_raw_expired: number;
+            /** @description Messages whose reparse failed; the sweep continued past them. */
+            failed: number;
         };
         /** @enum {string} */
         EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled";
@@ -2558,6 +2593,34 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AcceptInboundResponse"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    bulkReprocessInbound: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BulkReprocessInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkReprocessInboundResponse"];
                 };
             };
             default: components["responses"]["Error"];

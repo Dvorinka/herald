@@ -333,6 +333,36 @@ func escapeLike(q string) string {
 	return r.Replace(q)
 }
 
+// ListInboundOldest returns up to limit messages in the given status,
+// oldest first, for bulk reprocessing sweeps.
+func (s *Store) ListInboundOldest(ctx context.Context, projectID, status string, limit int) ([]InboundMessage, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 100
+	}
+	args := []any{projectID}
+	where := "project_id = $1"
+	if status != "" {
+		args = append(args, status)
+		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages WHERE `+where+`
+		ORDER BY id ASC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list inbound oldest: %w", err)
+	}
+	defer rows.Close()
+	var out []InboundMessage
+	for rows.Next() {
+		m, err := scanInbound(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan inbound: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) ListInbound(ctx context.Context, projectID, status, cursor string, limit int, from, domain, q string) ([]InboundMessage, string, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
