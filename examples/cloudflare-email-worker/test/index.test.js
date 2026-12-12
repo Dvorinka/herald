@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 
-import { backupKey, inboundURL, storeThenPush } from "../src/index.js";
+import { backupKey, inboundURL, pushSourceURL, storeThenPush } from "../src/index.js";
 
 const testAPIKey = "test-inbound-key";
 
@@ -151,4 +151,87 @@ test("an R2 failure prevents the herald call", async () => {
 		/r2 unavailable/,
 	);
 	assert.equal(heraldCalls, 0);
+});
+
+test("pushSourceURL keeps a base path and appends the source push route", () => {
+	assert.equal(
+		pushSourceURL("https://mail.example.test/herald/", "ins_src_1").toString(),
+		"https://mail.example.test/herald/v1/inbound-sources/ins_src_1/push",
+	);
+	assert.throws(() => pushSourceURL("http://mail.example.test", "ins_src_1"), /https/);
+	assert.throws(() => pushSourceURL("https://mail.example.test", ""), /HERALD_PUSH_SOURCE_ID/);
+});
+
+test("push-source mode stores raw in R2, then posts byte-identical MIME with X-Herald-Rcpt-To", async () => {
+	const raw = new TextEncoder().encode("From: sender@example.com\r\nTo: inbound@example.com\r\nSubject: Source\r\n\r\nbody \x01\r\n");
+	const calls = [];
+	let seenBody;
+	const server = await listen((req, res) => {
+		const chunks = [];
+		req.on("data", (chunk) => chunks.push(chunk));
+		req.on("end", () => {
+			calls.push(["herald", req.url]);
+			assert.equal(req.method, "POST");
+			assert.equal(req.headers.authorization, "Bearer ins_test-source-token");
+			assert.equal(req.headers["content-type"], "message/rfc822");
+			assert.equal(req.headers["x-herald-rcpt-to"], "inbound@example.com");
+			seenBody = Buffer.concat(chunks);
+			res.writeHead(202, { "content-type": "application/json" });
+			res.end(JSON.stringify({ id: "in_source" }));
+		});
+	});
+	try {
+		const result = await storeThenPush(emailMessage(raw), {
+			RAW_MAIL: {
+				async put(key) {
+					calls.push(["r2", key]);
+				},
+			},
+			HERALD_URL: server.url,
+			HERALD_PUSH_SOURCE_ID: "src_1",
+			HERALD_SOURCE_TOKEN: "ins_test-source-token",
+		});
+		assert.equal(result.id, "in_source");
+		assert.equal(calls[0][0], "r2");
+		assert.deepEqual(calls[1], ["herald", "/v1/inbound-sources/src_1/push"]);
+		assert.deepEqual(seenBody, Buffer.from(raw));
+	} finally {
+		await server.close();
+	}
+});
+
+test("push-source mode without a source id fails before any herald call", async () => {
+	let heraldCalls = 0;
+	await assert.rejects(
+		storeThenPush(emailMessage("From: sender@example.com\r\n\r\nbody\r\n"), {
+			RAW_MAIL: { async put() {} },
+			HERALD_URL: "https://mail.example.test",
+			HERALD_SOURCE_TOKEN: "ins_test-source-token",
+		}, async () => {
+			heraldCalls += 1;
+			return new Response("{}", { status: 202 });
+		}),
+		/HERALD_PUSH_SOURCE_ID is not configured/,
+	);
+	assert.equal(heraldCalls, 0);
+});
+
+test("push-source mode throws on a herald failure so Cloudflare tempfails the SMTP transaction", async () => {
+	const server = await listen((req, res) => {
+		res.writeHead(503, { "content-type": "application/json" });
+		res.end(JSON.stringify({ error: { code: "unavailable" } }));
+	});
+	try {
+		await assert.rejects(
+			storeThenPush(emailMessage("From: sender@example.com\r\n\r\nbody\r\n"), {
+				RAW_MAIL: { async put() {} },
+				HERALD_URL: server.url,
+				HERALD_PUSH_SOURCE_ID: "src_1",
+				HERALD_SOURCE_TOKEN: "ins_test-source-token",
+			}),
+			/herald push failed after R2 backup at .*: herald inbound answered HTTP 503/,
+		);
+	} finally {
+		await server.close();
+	}
 });

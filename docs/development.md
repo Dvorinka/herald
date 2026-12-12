@@ -76,6 +76,7 @@ internal/testdb/    scratch Postgres database per test
 migrations/         goose SQL, embedded, timestamped, append-only
 examples/           reference inbound pushers (Cloudflare Worker, SES Lambda)
 scripts/first-send/ credential-free Compose first-send smoke (`just first-send`)
+scripts/broadcast-load/ 50k broadcast load proof (`just broadcast-load`; see [broadcast-load-proof.md](broadcast-load-proof.md))
 web/                the dashboard; web/site/ is the landing page
 web/webui.go        embeds web/dist in the binary, served at / by internal/api
 web/mock/           dev /v1 mock (inside web/)

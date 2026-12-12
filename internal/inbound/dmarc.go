@@ -172,7 +172,7 @@ func DmarcReportsIn(raw []byte) []store.DmarcReport {
 		if !ok {
 			continue
 		}
-		data, err := maybeGunzip(body.Body)
+		data, err := maybeGunzipLimit(body.Body, maxDmarcXMLBytes)
 		if err != nil || len(data) == 0 || len(data) > maxDmarcXMLBytes {
 			continue
 		}
@@ -183,7 +183,7 @@ func DmarcReportsIn(raw []byte) []store.DmarcReport {
 	return out
 }
 
-func maybeGunzip(b []byte) ([]byte, error) {
+func maybeGunzipLimit(b []byte, limit int) ([]byte, error) {
 	if len(b) < 2 || b[0] != 0x1f || b[1] != 0x8b {
 		return b, nil
 	}
@@ -194,7 +194,7 @@ func maybeGunzip(b []byte) ([]byte, error) {
 	defer zr.Close()
 	// One byte past the cap proves the stream is oversize without ever
 	// holding more than the cap plus one byte in memory.
-	return io.ReadAll(io.LimitReader(zr, maxDmarcXMLBytes+1))
+	return io.ReadAll(io.LimitReader(zr, int64(limit)+1))
 }
 
 // ingestDmarcReports is the AcceptPushed hook: best-effort, after the

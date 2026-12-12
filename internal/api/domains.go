@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/dnscheck"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -40,6 +41,7 @@ type updateDomainRequest struct {
 	ProviderID  string
 	Sending     *bool
 	Receiving   *bool
+	MtaStsMode  *string
 }
 
 var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
@@ -57,12 +59,7 @@ func dkimSelector(d store.Domain) *string {
 }
 
 func domainProvider(d store.Domain, instanceProvider string) string {
-	if d.Provider != nil {
-		if provider := strings.ToLower(strings.TrimSpace(*d.Provider)); provider != "" {
-			return provider
-		}
-	}
-	return instanceProvider
+	return dnscheck.Provider(d, instanceProvider)
 }
 
 func requiredRecordCount(records []gin.H) int {
@@ -76,10 +73,14 @@ func requiredRecordCount(records []gin.H) int {
 }
 
 func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
+	mtaStsMode := d.MtaStsMode
+	if mtaStsMode == "" {
+		mtaStsMode = "off"
+	}
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
 		"provider": d.Provider, "provider_id": d.ProviderID, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
 		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
-		"checked_at": d.CheckedAt, "created_at": d.CreatedAt}
+		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "mta_sts_mode": mtaStsMode, "created_at": d.CreatedAt}
 }
 
 func (h *handlers) domainFoundCount(d store.Domain) int {
@@ -90,19 +91,11 @@ func (h *handlers) domainFoundCount(d store.Domain) int {
 }
 
 func dnsRecords(d store.Domain, instanceProvider string) []gin.H {
-	spf := "v=spf1 mx ~all"
-	if domainProvider(d, instanceProvider) == "ses" {
-		spf = "v=spf1 include:amazonses.com ~all"
+	records := []gin.H{}
+	for _, r := range dnscheck.Records(d, instanceProvider) {
+		records = append(records, gin.H{"purpose": r.Purpose, "type": r.Type, "host": r.Host, "value": r.Value, "required": r.Required})
 	}
-	records := []gin.H{
-		{"purpose": "SPF sender policy", "type": "TXT", "host": d.Name, "value": spf, "required": true},
-	}
-	if domainProvider(d, instanceProvider) != "ses" && d.DKIMPublicKey != nil && *d.DKIMPublicKey != "" {
-		records = append(records, gin.H{"purpose": "DKIM key 1", "type": "TXT", "host": d.DKIMSelector + "._domainkey." + d.Name,
-			"value": "v=DKIM1; k=rsa; p=" + *d.DKIMPublicKey, "required": true})
-	}
-	return append(records, gin.H{"purpose": "DMARC policy", "type": "TXT", "host": "_dmarc." + d.Name,
-		"value": "v=DMARC1; p=quarantine; rua=mailto:postmaster@" + d.Name, "required": false})
+	return records
 }
 
 func domainInstructions(d store.Domain, instanceProvider string) []string {
@@ -120,11 +113,7 @@ func domainInstructions(d store.Domain, instanceProvider string) []string {
 }
 
 func lookupTXTs(ctx context.Context, host string) ([]string, error) {
-	values, err := net.DefaultResolver.LookupTXT(ctx, host)
-	if err != nil {
-		return nil, err
-	}
-	return values, nil
+	return dnscheck.LookupTXT(ctx, host)
 }
 
 // checkRecords runs the live TXT check per record. A not-found answer is
@@ -296,7 +285,7 @@ func (h *handlers) createDomain(c *gin.Context) {
 
 // decodeUpdateDomain reads fields raw so omitted (keep), explicit null
 // (clear, provider_id only) and a value stay distinct. At least one of
-// provider_id, sending or receiving must be present.
+// provider_id, sending, receiving or mta_sts_mode must be present.
 func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
 	data, err := io.ReadAll(c.Request.Body)
 	if err != nil {
@@ -340,8 +329,21 @@ func decodeUpdateDomain(c *gin.Context) (updateDomainRequest, bool) {
 		}
 		tc.set(&v)
 	}
-	if !req.HasProvider && req.Sending == nil && req.Receiving == nil {
-		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of provider_id, sending or receiving.")
+	if field, present := probe["mta_sts_mode"]; present {
+		var mode string
+		if err := json.Unmarshal(field, &mode); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", "mta_sts_mode must be a string.")
+			return updateDomainRequest{}, false
+		}
+		mode = strings.ToLower(strings.TrimSpace(mode))
+		if !store.ValidMtaStsMode(mode) {
+			fail(c, http.StatusBadRequest, "invalid_mta_sts_mode", "mta_sts_mode must be off, testing or enforce.")
+			return updateDomainRequest{}, false
+		}
+		req.MtaStsMode = &mode
+	}
+	if !req.HasProvider && req.Sending == nil && req.Receiving == nil && req.MtaStsMode == nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "Send at least one of provider_id, sending, receiving or mta_sts_mode.")
 		return updateDomainRequest{}, false
 	}
 	return req, true
@@ -420,6 +422,17 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			return
 		}
 		updated, err = h.store.UpdateDomainFlags(ctx, projectID, domainID, sending, receiving)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the domain. Try again shortly.")
+			return
+		}
+	}
+	if req.MtaStsMode != nil {
+		updated, err = h.store.SetDomainMtaStsMode(ctx, projectID, domainID, *req.MtaStsMode)
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 			return
@@ -525,11 +538,46 @@ func (h *handlers) deleteDomain(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// mtaStsMaxAgeSeconds is the published policy lifetime: seven days.
+const mtaStsMaxAgeSeconds = 604800
+
+// mtaStsPolicy renders the RFC 8461 policy for a domain whose mode is
+// testing or enforce.
+func mtaStsPolicy(d store.Domain) string {
+	return fmt.Sprintf("v=STSv1\nmode: %s\nmx: *.%s\nmax_age: %d\n", d.MtaStsMode, d.Name, mtaStsMaxAgeSeconds)
+}
+
+// getDomainMtaStsPolicy serves the text a reverse proxy publishes at
+// https://mta-sts.<domain>/.well-known/mta-sts.txt. The helper only renders
+// the policy for this domain; pointing DNS and the proxy at herald is the
+// operator's step (see the operation description in api/openapi.yaml).
+func (h *handlers) getDomainMtaStsPolicy(c *gin.Context) {
+	d, err := h.store.GetDomain(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the domain. Try again shortly.")
+		return
+	}
+	if !d.Receiving {
+		fail(c, http.StatusConflict, "domain_not_receiving", "MTA-STS policies are only published for receiving domains; turn receiving on for this domain first.")
+		return
+	}
+	if d.MtaStsMode == "" || d.MtaStsMode == "off" {
+		fail(c, http.StatusNotFound, "not_found", "MTA-STS is not enabled for this domain; set mta_sts_mode to testing or enforce first.")
+		return
+	}
+	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(mtaStsPolicy(d)))
+}
+
 func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/domains", need(apikey.Admin), h.createDomain)
 	v1.PATCH("/domains/:id", need(apikey.Admin), h.updateDomain)
 	v1.GET("/domains", need(apikey.Read), h.listDomains)
 	v1.DELETE("/domains/:id", need(apikey.Admin), h.deleteDomain)
 	v1.GET("/domains/:id/records", need(apikey.Read), h.domainRecords)
+	v1.GET("/domains/:id/mta-sts.txt", need(apikey.Read), h.getDomainMtaStsPolicy)
 	v1.POST("/domains/:id/verify", need(apikey.Admin), h.verifyDomain)
 }

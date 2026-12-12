@@ -16,6 +16,11 @@ dev:
 first-send:
     go run ./scripts/first-send
 
+# 50k-contact broadcast load proof (minutes, scratch DB; not in `just check`).
+# See docs/broadcast-load-proof.md.
+broadcast-load:
+    go run ./scripts/broadcast-load -outbox-workers 4
+
 # Validate every Compose overlay (base, dev, mta) parses; starts nothing.
 mta-config:
     docker compose -f docker-compose.yml config -q

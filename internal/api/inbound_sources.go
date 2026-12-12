@@ -145,6 +145,20 @@ func (r *inboundSourceCredentialsRequest) sesCredentials(current store.InboundSo
 	return current, true
 }
 
+// imapCredentials merges an imap credential update onto the stored blob:
+// an omitted password keeps its current value, so a PATCH that only moves
+// the host does not blank the mailbox password.
+func (r *inboundSourceCredentialsRequest) imapCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.Password != nil {
+		current.Password = sent.Password
+	}
+	return current, true
+}
+
 // storedCredentials decodes a source's sealed blob; a blob this instance
 // cannot read decodes as empty (the operator re-sends the secrets).
 func (h *handlers) storedCredentials(src store.InboundSource) store.InboundSourceCredentials {
@@ -216,6 +230,10 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		invalid("An imap source needs a host.")
 		return
 	}
+	if typ == store.InboundSourceIMAP && (username == nil || *username == "") {
+		invalid("An imap source needs a username (the mailbox address to sign in as).")
+		return
+	}
 	if req.Port != nil && (*req.Port < 1 || *req.Port > 65535) {
 		invalid("port must be between 1 and 65535.")
 		return
@@ -241,7 +259,23 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		invalid("A push source authenticates with its generated token; credentials do not apply.")
 		return
 	}
-	if typ == store.InboundSourceSES {
+	if typ == store.InboundSourceIMAP {
+		if req.Credentials == nil {
+			invalid("An imap source needs credentials.password (the mailbox or app password) to sign in.")
+			return
+		}
+		creds, ok := req.Credentials.imapCredentials(store.InboundSourceCredentials{})
+		if !ok || creds.Password == "" {
+			invalid("An imap source needs a non-empty credentials.password (at most 512 characters).")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	} else if typ == store.InboundSourceSES {
 		if req.Credentials == nil {
 			invalid("A ses source needs AWS credentials (access_key_id and secret_access_key, region optional) to read its receipt bucket.")
 			return
@@ -402,6 +436,10 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 		}
 		src.Username = username
 	}
+	if src.Type == store.InboundSourceIMAP && (src.Username == nil || *src.Username == "") {
+		invalid("An imap source needs a username (the mailbox address to sign in as).")
+		return
+	}
 	if req.DomainID != nil {
 		domainID, err := h.inboundSourceDomain(c, projectID, req.DomainID)
 		if err != nil {
@@ -422,6 +460,14 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 			creds, ok = req.Credentials.sesCredentials(h.storedCredentials(src))
 			if !ok || creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
 				invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
+				return
+			}
+		} else if src.Type == store.InboundSourceIMAP {
+			// Merge onto the stored blob: an omitted password keeps its
+			// current value, so a host-only PATCH does not blank it.
+			creds, ok = req.Credentials.imapCredentials(h.storedCredentials(src))
+			if !ok || creds.Password == "" {
+				invalid("An imap source needs a non-empty credentials.password (at most 512 characters).")
 				return
 			}
 		} else {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addDomain, bulkReprocess, checkDns, dmarcReports, dmarcSummary, reprocess, stats, stores } from "./data";
+import { addDomain, bulkReprocess, checkDns, dmarcReports, dmarcSummary, reprocess, stats, stores, tlsrptReports } from "./data";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -70,6 +70,22 @@ describe("mock dmarc", () => {
     expect(dmarcSummary(acme, "7d").domains.map((d) => d.domain)).toEqual(["acme.test"]);
     expect(dmarcReports(acme, "acme.test").length).toBe(2);
     expect(dmarcReports(acme, "acme.test", Date.now() - 36 * 3_600_000).length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe("mock tlsrpt", () => {
+  it("lists seeded reports with failure counts by result type", () => {
+    const rows = tlsrptReports(acme, "acme.test");
+    expect(rows.length).toBe(2);
+    const google = rows.find((r) => r.report_id === "mock-google-tls-1");
+    if (!google) throw new Error("google tlsrpt report missing");
+    expect(google.failure_count).toBe(3);
+    expect(google.failures_by_result_type).toEqual({ "starttls-received": 2, "cert-expired": 1 });
+    expect(google.failures[0]?.receiving_mx_port).toBe(25);
+    // The 20-day-old report drops out of a 36h-from window, keeps mail.acme.test out.
+    expect(tlsrptReports(acme, "mail.acme.test", Date.now() - 36 * 3_600_000).length).toBe(0);
+    expect(tlsrptReports(acme, "mail.acme.test").length).toBe(1);
+    expect(acme.domains.every((d) => d.mta_sts_mode === "off")).toBe(true);
   });
 });
 

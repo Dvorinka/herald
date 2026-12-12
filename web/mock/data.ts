@@ -50,6 +50,7 @@ export interface ProjectStore {
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
   dmarc: S["DmarcReport"][];
+  tlsrpt: S["TlsrptReport"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
   inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string }>;
   templates: TemplateRecord[];
@@ -743,7 +744,7 @@ export function domainInstructions(d: S["Domain"]): string[] {
   ];
 }
 
-function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string }) {
+function makeDomain(store: ProjectStore, name: string, created: number, opts: { receiving?: boolean; missing?: number[]; dmarcFound?: string; region?: string; providerId?: string; mtaStsMode?: S["Domain"]["mta_sts_mode"] }) {
   const recs = recordsFor(name, opts.receiving ?? false);
   for (const i of opts.missing ?? []) {
     const r = recs[i];
@@ -768,6 +769,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     dkim_selector: null,
     dkim_public_key: null,
     checked_at: iso(T0 - 40_000),
+    mta_sts_mode: opts.mtaStsMode ?? "off",
     created_at: iso(created),
   };
   store.domains.push(d);
@@ -1259,6 +1261,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     inboundSources: [],
     inboundRoutes: [],
     dmarc: [],
+    tlsrpt: [],
     inboundSourceCreds: new Map(),
     templates: [],
     suppressions: [],
@@ -1724,6 +1727,7 @@ function seedAcme(): ProjectStore {
   seedEmails(s);
   seedInbound(s);
   seedDmarc(s);
+  seedTlsrpt(s);
   seedProviders(s);
   seedInboundSources(s);
   s.members = [
@@ -1874,6 +1878,56 @@ function seedDmarc(s: ProjectStore) {
     ]),
     makeDmarcReport("mail.acme.test", "Google LLC", "mock-google-2", T0 - 20 * DAY, T0 - 19 * DAY, [
       { count: 500, source_ip: "203.0.113.10", envelope_from: "mail.acme.test", header_from: "mail.acme.test", spf: "pass", dkim: "pass", disposition: "none", policy: "quarantine" },
+    ]),
+  );
+}
+
+// TLS-RPT reports (mirrors internal/api/tlsrpt.go): failure counts by
+// result type are tallied from the stored failure rows.
+function tlsrptCountsOf(failures: S["TlsrptFailure"][]) {
+  const byType: Record<string, number> = {};
+  for (const f of failures) byType[f.result_type] = (byType[f.result_type] ?? 0) + 1;
+  return { failure_count: failures.length, failures_by_result_type: byType };
+}
+
+function makeTlsrptReport(domain: string, orgName: string, reportId: string, startMs: number, endMs: number, failures: S["TlsrptFailure"][]): S["TlsrptReport"] {
+  return {
+    id: newId("tlr_"),
+    policy_domain: domain,
+    org_name: orgName,
+    report_id: reportId,
+    period_start: iso(startMs),
+    period_end: iso(endMs),
+    inbound_id: null,
+    policy_string: [`v=TLSRPTv1; rua=mailto:tlsrpt@${domain}`],
+    ...tlsrptCountsOf(failures),
+    failures,
+    created_at: iso(endMs),
+  };
+}
+
+const tlsrptOverlaps = (r: S["TlsrptReport"], fromMs: number, toMs: number) =>
+  new Date(r.period_end).getTime() > fromMs && new Date(r.period_start).getTime() < toMs;
+
+export function tlsrptReports(store: ProjectStore, domain?: string, fromMs?: number, toMs?: number): S["TlsrptReport"][] {
+  const w = dmarcWindow(undefined, fromMs, toMs);
+  return store.tlsrpt
+    .filter((r) => (domain === undefined || r.policy_domain === domain) && tlsrptOverlaps(r, w.from, w.to))
+    .toSorted((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+}
+
+function seedTlsrpt(s: ProjectStore) {
+  s.tlsrpt.push(
+    makeTlsrptReport("acme.test", "Google LLC", "mock-google-tls-1", T0 - 2 * DAY, T0 - DAY, [
+      { sending_mta_ip: "203.0.113.10", receiving_mta_ip: "198.51.100.20", mx_host: "mx1.acme.test", receiving_mx_port: 25, result_type: "starttls-received" },
+      { sending_mta_ip: "203.0.113.10", receiving_mta_ip: "198.51.100.20", mx_host: "mx1.acme.test", receiving_mx_port: null, result_type: "starttls-received" },
+      { sending_mta_ip: "192.0.2.7", receiving_mta_ip: "198.51.100.20", mx_host: "mx2.acme.test", receiving_mx_port: 465, result_type: "cert-expired", additional_info_uri: "https://example.com/cert" },
+    ]),
+    makeTlsrptReport("acme.test", "Microsoft Corporation", "mock-microsoft-tls-1", T0 - DAY, T0, [
+      { sending_mta_ip: "203.0.113.55", receiving_mta_ip: "198.51.100.20", mx_host: "mx1.acme.test", receiving_mx_port: 25, result_type: "tlsa-invalid" },
+    ]),
+    makeTlsrptReport("mail.acme.test", "Google LLC", "mock-google-tls-old", T0 - 20 * DAY, T0 - 19 * DAY, [
+      { sending_mta_ip: "203.0.113.10", receiving_mta_ip: "198.51.100.20", mx_host: "mx.mail.acme.test", receiving_mx_port: 25, result_type: "starttls-received" },
     ]),
   );
 }

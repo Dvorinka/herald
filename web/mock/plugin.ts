@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -868,6 +868,26 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     }
     out.creds = creds;
   }
+  if (kind === "imap") {
+    const mergedUsername = usernameRaw !== undefined ? out.username : (existing?.username ?? null);
+    if (!mergedUsername) {
+      throw new HttpError(400, "invalid_request", "An imap source needs a username (the mailbox address to sign in as).");
+    }
+    if (!partial) {
+      if (!out.creds?.password) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      }
+    } else if (credsRaw !== undefined) {
+      // Merge onto the stored blob like the Go handler: an omitted
+      // password keeps its current value.
+      const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
+      const merged = { ...stored, ...out.creds };
+      if (!merged.password) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      }
+      out.creds = merged;
+    }
+  }
   return out;
 }
 
@@ -1304,6 +1324,21 @@ const routes: Route[] = [
     const domain = domainFilter(url) ?? undefined;
     const range = rawRange === "7d" || rawRange === "30d" || rawRange === "24h" ? rawRange : undefined;
     return [200, dmarcSummary(storeFor(req), range, domain, from ?? undefined, to ?? undefined)];
+  }],
+  ["GET", /^\/v1\/tlsrpt\/reports$/, (_m, req, url) => {
+    const from = dmarcBound(url, "from");
+    const to = dmarcBound(url, "to");
+    if (from !== null && to !== null && from > to) throw new HttpError(400, "invalid_filter", "from must not be after to.");
+    const domain = domainFilter(url) ?? undefined;
+    return [200, page(tlsrptReports(storeFor(req), domain, from ?? undefined, to ?? undefined), url)];
+  }],
+  ["GET", /^\/v1\/domains\/([\w-]+)\/mta-sts\.txt$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    if (!d.receiving) throw new HttpError(409, "domain_not_receiving", "MTA-STS policies are only published for receiving domains; turn receiving on for this domain first.");
+    const mode = d.mta_sts_mode ?? "off";
+    if (mode === "off") throw new HttpError(404, "not_found", "MTA-STS is not enabled for this domain; set mta_sts_mode to testing or enforce first.");
+    return [200, `v=STSv1\nmode: ${mode}\nmx: *.${d.name}\nmax_age: 604800\n`, "text/plain; charset=utf-8"];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
     const s = storeFor(req);
@@ -1821,8 +1856,15 @@ const routes: Route[] = [
     const hasProvider = "provider_id" in body;
     const sending = field(body, "sending");
     const receiving = field(body, "receiving");
-    if (!hasProvider && sending === undefined && receiving === undefined) {
-      throw new HttpError(400, "invalid_request", "Send at least one of provider_id, sending or receiving.");
+    const mtaStsMode = field(body, "mta_sts_mode");
+    if (!hasProvider && sending === undefined && receiving === undefined && mtaStsMode === undefined) {
+      throw new HttpError(400, "invalid_request", "Send at least one of provider_id, sending, receiving or mta_sts_mode.");
+    }
+    if (mtaStsMode !== undefined) {
+      if (typeof mtaStsMode !== "string") throw new HttpError(400, "invalid_request", "mta_sts_mode must be a string.");
+      const mode = mtaStsMode.trim().toLowerCase();
+      if (mode !== "off" && mode !== "testing" && mode !== "enforce") throw new HttpError(400, "invalid_mta_sts_mode", "mta_sts_mode must be off, testing or enforce.");
+      d.mta_sts_mode = mode;
     }
     for (const [name, v] of [["sending", sending], ["receiving", receiving]] as const) {
       if (v !== undefined && typeof v !== "boolean") throw new HttpError(400, "invalid_request", `${name} must be a boolean.`);

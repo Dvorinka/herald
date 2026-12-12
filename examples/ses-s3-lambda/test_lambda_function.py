@@ -192,6 +192,148 @@ class LambdaFunctionTest(unittest.TestCase):
         self.assertEqual(seen["recipients"], recipients)
         self.assertEqual(seen["body"], raw)
 
+    def test_push_source_url_keeps_base_path_and_refuses_plain_http(self):
+        self.assertEqual(
+            lambda_function.push_source_url("https://mail.example.test/herald/", "src_1"),
+            "https://mail.example.test/herald/v1/inbound-sources/src_1/push",
+        )
+        with self.assertRaises(ValueError):
+            lambda_function.push_source_url("http://mail.example.test", "src_1")
+        with self.assertRaises(RuntimeError):
+            lambda_function.push_source_url("https://mail.example.test", "")
+
+    def test_push_config_source_mode_requires_source_id(self):
+        old_token = os.environ.get("HERALD_SOURCE_TOKEN")
+        old_id = os.environ.get("HERALD_PUSH_SOURCE_ID")
+        os.environ["HERALD_SOURCE_TOKEN"] = "ins_test"
+        os.environ.pop("HERALD_PUSH_SOURCE_ID", None)
+        try:
+            with self.assertRaises(RuntimeError):
+                lambda_function.push_config()
+            os.environ["HERALD_PUSH_SOURCE_ID"] = "src_1"
+            self.assertEqual(lambda_function.push_config(), ("source", "src_1", "ins_test"))
+        finally:
+            if old_token is None:
+                os.environ.pop("HERALD_SOURCE_TOKEN", None)
+            else:
+                os.environ["HERALD_SOURCE_TOKEN"] = old_token
+            if old_id is None:
+                os.environ.pop("HERALD_PUSH_SOURCE_ID", None)
+            else:
+                os.environ["HERALD_PUSH_SOURCE_ID"] = old_id
+
+    def test_post_to_herald_push_source_sends_raw_bytes_and_rcpt_header(self):
+        raw = b"From: sender@example.com\r\nTo: inbound@example.com\r\nSubject: Source\r\n\r\nbody \x01\r\n"
+        recipients = ["inbound@example.com", "archive@example.com"]
+        seen = {}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                seen["path"] = self.path
+                seen["authorization"] = self.headers["Authorization"]
+                seen["content_type"] = self.headers["Content-Type"]
+                seen["rcpt_to"] = self.headers.get("X-Herald-Rcpt-To")
+                seen["body"] = self.rfile.read(length)
+                body = json.dumps({"id": "in_source"}).encode()
+                self.send_response(202)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            result = lambda_function.post_to_herald_push_source(
+                raw, recipients, f"http://127.0.0.1:{server.server_port}", "src_1", "ins_test")
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join()
+        self.assertEqual(result, {"id": "in_source"})
+        self.assertEqual(seen["path"], "/v1/inbound-sources/src_1/push")
+        self.assertEqual(seen["authorization"], "Bearer ins_test")
+        self.assertEqual(seen["content_type"], "message/rfc822")
+        self.assertEqual(seen["rcpt_to"], "inbound@example.com, archive@example.com")
+        self.assertEqual(seen["body"], raw)
+
+    def test_recipients_from_raw_prefers_delivered_to_over_to(self):
+        raw = (b"From: sender@example.com\r\nTo: Display <header@example.com>\r\n"
+               b"Delivered-To: envelope@example.com\r\nSubject: X\r\n\r\nbody\r\n")
+        self.assertEqual(lambda_function.recipients_from_raw(raw), ["envelope@example.com"])
+
+    def test_recipients_from_raw_falls_back_to_x_original_to_then_to(self):
+        raw = b"From: s@example.com\r\nX-Original-To: orig@example.com\r\nTo: header@example.com\r\n\r\nbody\r\n"
+        self.assertEqual(lambda_function.recipients_from_raw(raw), ["orig@example.com"])
+        raw = b"From: s@example.com\r\nTo: A <a@example.com>, b@example.com\r\n\r\nbody\r\n"
+        self.assertEqual(lambda_function.recipients_from_raw(raw), ["a@example.com", "b@example.com"])
+        self.assertEqual(lambda_function.recipients_from_raw(b"From: s@example.com\r\n\r\nbody\r\n"), [])
+
+    def test_s3_lambda_handler_reads_object_and_pushes_derived_recipient(self):
+        raw = b"From: sender@example.com\r\nDelivered-To: envelope@example.com\r\nSubject: S3\r\n\r\nbody \x01\r\n"
+        event = {"Records": [{"s3": {"bucket": {"name": "mail-bucket"}, "object": {"key": "inbound%2Fses-message"}}}]}
+        seen = {"order": []}
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                length = int(self.headers["Content-Length"])
+                payload = json.loads(self.rfile.read(length))
+                seen["order"].append("herald")
+                seen["recipients"] = payload["recipients"]
+                seen["body"] = base64.b64decode(payload["raw"])
+                body = json.dumps({"id": "in_s3"}).encode()
+                self.send_response(202)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format, *args):
+                pass
+
+        class FakeS3:
+            def get_object(self, Bucket, Key):
+                seen["order"].append("s3")
+                seen["s3"] = (Bucket, Key)
+                return {"Body": io.BytesIO(raw)}
+
+        fake_boto3 = types.ModuleType("boto3")
+        fake_boto3.client = lambda service: FakeS3()
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        old_boto3 = sys.modules.get("boto3")
+        saved_env = {name: os.environ.get(name) for name in ("HERALD_URL", "HERALD_API_KEY", "HERALD_SOURCE_TOKEN")}
+        sys.modules["boto3"] = fake_boto3
+        os.environ["HERALD_URL"] = f"http://127.0.0.1:{server.server_port}"
+        os.environ["HERALD_API_KEY"] = TEST_API_KEY
+        os.environ.pop("HERALD_SOURCE_TOKEN", None)
+        try:
+            result = lambda_function.s3_lambda_handler(event, None)
+        finally:
+            if old_boto3 is None:
+                sys.modules.pop("boto3", None)
+            else:
+                sys.modules["boto3"] = old_boto3
+            for name, value in saved_env.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+            server.shutdown()
+            server.server_close()
+            thread.join()
+        self.assertEqual(result, {"pushed": [{"bucket": "mail-bucket", "key": "inbound/ses-message", "id": "in_s3"}]})
+        self.assertEqual(seen["order"], ["s3", "herald"])
+        self.assertEqual(seen["s3"], ("mail-bucket", "inbound/ses-message"))
+        self.assertEqual(seen["recipients"], ["envelope@example.com"])
+        self.assertEqual(seen["body"], raw)
+
 
 if __name__ == "__main__":
     unittest.main()

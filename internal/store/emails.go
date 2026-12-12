@@ -988,6 +988,13 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 // attempt the operator can inspect. providerName is the instance provider's
 // name, used in the attempted event unless the sending domain selects a
 // provider row, whose type and id are recorded instead.
+//
+// Ordering: rows without the fan-out "broadcast" tag claim before
+// broadcast-tagged rows (FIFO within each class), matching the
+// emails_outbox_priority index. Only the fan-out path sets that tag, so
+// transactional mail inserted behind a draining broadcast is claimed
+// next instead of queueing behind the whole campaign; broadcast rows
+// still drain in order whenever no transactional work is due.
 func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -1008,10 +1015,11 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
 		LEFT JOIN projects pr ON pr.id = e.project_id
 		LEFT JOIN providers p ON p.id = coalesce(d.provider_id, pr.default_provider_id)
-		WHERE e.mode = 'live' AND ((e.status = 'queued' AND e.next_attempt_at <= now())
+		WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
+		  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
 		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
 		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
-		ORDER BY e.next_attempt_at, e.created_at
+		ORDER BY (e.tags ? 'broadcast'), e.next_attempt_at, e.created_at
 		LIMIT 1
 		FOR UPDATE OF e SKIP LOCKED`,
 	).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)

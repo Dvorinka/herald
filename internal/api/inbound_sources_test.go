@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -238,6 +240,22 @@ func TestInboundSourceValidationAndCredentials(t *testing.T) {
 	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{"name": "mailbox", "type": "imap"}, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("imap without host: %d %s, want 400", rec.Code, rec.Body)
 	}
+	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox", "type": "imap", "host": "imap.example.com",
+	}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("imap without username: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox", "type": "imap", "host": "imap.example.com", "username": "inbound@example.com",
+	}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("imap without password: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox", "type": "imap", "host": "imap.example.com", "username": "inbound@example.com",
+		"credentials": map[string]any{"password": ""},
+	}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("imap with empty password: %d %s, want 400", rec.Code, rec.Body)
+	}
 	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{"name": "bad-domain", "type": "smtp", "domain_id": "dom_missing"}, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown domain_id: %d %s, want 400", rec.Code, rec.Body)
 	}
@@ -277,7 +295,10 @@ func TestInboundSourceValidationAndCredentials(t *testing.T) {
 		t.Fatalf("credentials not sealed at rest: %q", sealed)
 	}
 
-	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{"name": "mailbox", "type": "imap", "host": "imap.example.com"}, nil); rec.Code != http.StatusConflict || errorCode(t, rec) != "inbound_source_exists" {
+	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox", "type": "imap", "host": "imap.example.com", "username": "inbound@example.com",
+		"credentials": map[string]any{"password": "another-password"},
+	}, nil); rec.Code != http.StatusConflict || errorCode(t, rec) != "inbound_source_exists" {
 		t.Fatalf("duplicate name: %d %s, want 409 inbound_source_exists", rec.Code, rec.Body)
 	}
 	if rec := jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+imap.ID, key, map[string]any{"type": "smtp"}, nil); rec.Code != http.StatusBadRequest {
@@ -304,5 +325,37 @@ func TestInboundSourceValidationAndCredentials(t *testing.T) {
 	}
 	if rec := jsonRequest(t, r, "GET", "/v1/inbound-sources/"+imap.ID, key, nil, nil); strings.Contains(rec.Body.String(), "new-password") || strings.Contains(rec.Body.String(), "s3cret-password") {
 		t.Fatalf("get response leaked a password: %s", rec.Body)
+	}
+
+	// A PATCH that sends credentials without a password merges onto the
+	// stored blob: the current password survives instead of being blanked.
+	rec = jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+imap.ID, key, map[string]any{
+		"host": "imap2.example.com", "credentials": map[string]any{},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch imap source with empty credentials: %d %s", rec.Code, rec.Body)
+	}
+	if err := d.DB.QueryRow(context.Background(), `SELECT credentials_encrypted FROM inbound_sources WHERE id = $1`, imap.ID).Scan(&sealed); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := secret.Open(d.SecretKey, sealed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creds, err := store.UnmarshalInboundSourceCredentials(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if creds.Password != "new-password" {
+		t.Fatalf("password after merge patch = %q, want the stored one kept", creds.Password)
+	}
+	// Blanking the username or password on an imap source is refused.
+	if rec := jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+imap.ID, key, map[string]any{"username": ""}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch imap username blank: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "PATCH", "/v1/inbound-sources/"+imap.ID, key, map[string]any{
+		"credentials": map[string]any{"password": ""},
+	}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch imap password blank: %d %s, want 400", rec.Code, rec.Body)
 	}
 }
