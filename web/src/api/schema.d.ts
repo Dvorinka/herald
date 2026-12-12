@@ -285,7 +285,7 @@ export interface paths {
         put?: never;
         /**
          * Reparse and route stored messages again, oldest first
-         * @description Bulk form of `POST /v1/inbound/{id}/reprocess` (ui.md section 7). With no status, every stored message is eligible; otherwise only messages in that status. At most 100 messages per call, oldest first. Messages whose raw body was swept by retention are skipped and counted in `skipped_raw_expired`; per-message parse failures are counted in `failed` and do not abort the sweep.
+         * @description Bulk form of `POST /v1/inbound/{id}/reprocess` (ui.md section 7). With no status, every stored message is eligible; otherwise only messages in that status. At most 100 messages per call, oldest first. Pass the previous response's `next_after` as `after` to continue the sweep: reprocessing does not necessarily change a message's status, so without the cursor the same oldest rows would be reprocessed on every call. `next_after` is null at the end. Messages whose raw body was swept by retention are skipped and counted in `skipped_raw_expired`; per-message parse failures are counted in `failed` and do not abort the sweep.
          */
         post: operations["bulkReprocessInbound"];
         delete?: never;
@@ -1172,6 +1172,8 @@ export interface components {
              * @default 100
              */
             limit: number;
+            /** @description Resume strictly past this message id (the previous `next_after`). Unknown or foreign ids answer 400 `invalid_cursor`. */
+            after?: string;
         };
         BulkReprocessInboundResponse: {
             reprocessed: components["schemas"]["InboundSummary"][];
@@ -1179,6 +1181,8 @@ export interface components {
             skipped_raw_expired: number;
             /** @description Messages whose reparse failed; the sweep continued past them. */
             failed: number;
+            /** @description Pass as `after` on the next call to continue the sweep; null when no eligible messages remain past this page. */
+            next_after: string | null;
         };
         /** @enum {string} */
         EmailStatus: "scheduled" | "queued" | "sending" | "sent" | "delayed" | "delivered" | "bounced" | "complained" | "failed" | "suppressed" | "canceled";

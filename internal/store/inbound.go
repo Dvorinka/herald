@@ -334,9 +334,11 @@ func escapeLike(q string) string {
 }
 
 // ListInboundOldest returns up to limit messages in the given status,
-// oldest first, for bulk reprocessing sweeps.
-func (s *Store) ListInboundOldest(ctx context.Context, projectID, status string, limit int) ([]InboundMessage, error) {
-	if limit <= 0 || limit > 100 {
+// oldest first, for bulk reprocessing sweeps. A non-empty after resumes
+// strictly past that message id, so a sweep can advance past rows whose
+// status does not change when reprocessed.
+func (s *Store) ListInboundOldest(ctx context.Context, projectID, status, after string, limit int) ([]InboundMessage, error) {
+	if limit <= 0 || limit > 101 {
 		limit = 100
 	}
 	args := []any{projectID}
@@ -344,6 +346,17 @@ func (s *Store) ListInboundOldest(ctx context.Context, projectID, status string,
 	if status != "" {
 		args = append(args, status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
+	}
+	if after != "" {
+		var exists bool
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, after).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			return nil, ErrInvalidCursor
+		}
+		args = append(args, after)
+		where += fmt.Sprintf(" AND id > $%d", len(args))
 	}
 	args = append(args, limit)
 	rows, err := s.db.Query(ctx, `SELECT `+inboundColumns+` FROM inbound_messages WHERE `+where+`

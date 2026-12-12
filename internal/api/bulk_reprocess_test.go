@@ -53,8 +53,9 @@ func TestBulkReprocessInboundStatusFilterAndRawExpiredSkip(t *testing.T) {
 		Reprocessed []struct {
 			ID string `json:"id"`
 		} `json:"reprocessed"`
-		SkippedRawExpired int `json:"skipped_raw_expired"`
-		Failed            int `json:"failed"`
+		SkippedRawExpired int     `json:"skipped_raw_expired"`
+		Failed            int     `json:"failed"`
+		NextAfter         *string `json:"next_after"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
@@ -66,6 +67,47 @@ func TestBulkReprocessInboundStatusFilterAndRawExpiredSkip(t *testing.T) {
 	}
 	if out.SkippedRawExpired != 1 || out.Failed != 0 {
 		t.Fatalf("skipped=%d failed=%d, want 1/0", out.SkippedRawExpired, out.Failed)
+	}
+	if out.NextAfter != nil {
+		t.Fatalf("next_after = %q, want null at end of sweep", *out.NextAfter)
+	}
+
+	// A limited sweep resumes past its last examined row instead of
+	// reprocessing the same oldest rows on every call: okID reprocessed
+	// above is now 'parsed', so a fresh failed sweep at limit=1 examines
+	// only the swept failedID and reports it as next_after.
+	laterID := accept("later failed")
+	if _, err := pool.Exec(ctx, `UPDATE inbound_messages SET status='failed' WHERE id=$1`, laterID); err != nil {
+		t.Fatal(err)
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/inbound/reprocess", key, map[string]any{"status": "failed", "limit": 1}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("bulk reprocess page 1: %d %s", rec.Code, rec.Body)
+	}
+	var page1 struct {
+		NextAfter *string `json:"next_after"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page1); err != nil {
+		t.Fatal(err)
+	}
+	if page1.NextAfter == nil || *page1.NextAfter != failedID {
+		t.Fatalf("page1 next_after = %v, want %s", page1.NextAfter, failedID)
+	}
+	rec = jsonRequest(t, r, "POST", "/v1/inbound/reprocess", key, map[string]any{"status": "failed", "limit": 1, "after": failedID}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("bulk reprocess page 2: %d %s", rec.Code, rec.Body)
+	}
+	var page2 struct {
+		NextAfter *string `json:"next_after"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &page2); err != nil {
+		t.Fatal(err)
+	}
+	if page2.NextAfter != nil {
+		t.Fatalf("page2 next_after = %q, want null", *page2.NextAfter)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/inbound/reprocess", key, map[string]any{"after": "in_unknown"}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad after: %d %s", rec.Code, rec.Body)
 	}
 
 	// Invalid status and limit are rejected.

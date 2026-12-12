@@ -325,6 +325,7 @@ func (h *handlers) reprocessInbound(c *gin.Context) {
 type bulkReprocessRequest struct {
 	Status *string `json:"status,omitempty"`
 	Limit  *int    `json:"limit,omitempty"`
+	After  *string `json:"after,omitempty"`
 }
 
 var inboundStatuses = map[string]bool{"received": true, "parsed": true, "duplicate": true, "routed": true, "failed": true}
@@ -381,10 +382,24 @@ func (h *handlers) bulkReprocessInbound(c *gin.Context) {
 	}
 	projectID := keyOf(c).ProjectID
 	ctx := c.Request.Context()
-	msgs, err := h.store.ListInboundOldest(ctx, projectID, status, limit)
+	after := ""
+	if req.After != nil {
+		after = *req.After
+	}
+	// Fetch one extra row so next_after is null exactly at the end of the sweep.
+	msgs, err := h.store.ListInboundOldest(ctx, projectID, status, after, limit+1)
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That after cursor is unknown or belongs to another project.")
+		return
+	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Bulk reprocess failed. Try again shortly.")
 		return
+	}
+	var nextAfter any
+	if len(msgs) > limit {
+		nextAfter = msgs[limit-1].ID
+		msgs = msgs[:limit]
 	}
 	out := []gin.H{}
 	skipped, failed := 0, 0
@@ -404,6 +419,7 @@ func (h *handlers) bulkReprocessInbound(c *gin.Context) {
 		"reprocessed":         out,
 		"skipped_raw_expired": skipped,
 		"failed":              failed,
+		"next_after":          nextAfter,
 	})
 }
 

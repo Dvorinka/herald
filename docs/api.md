@@ -254,6 +254,17 @@ swept raw body is `410 raw_expired`, as on the raw read.
 List with parsed metadata (`from`, structured `to` and `cc` address lists,
 `subject`, `date`, `message-id` on detail, envelope `recipients`, size) — not bodies.
 
+### `POST /v1/inbound/reprocess`
+
+Bulk reprocess (`admin` scope), oldest first, at most 100 per call, with an
+optional `status` filter. The response counts `skipped_raw_expired` (raw
+swept by retention) and `failed` (per-message reparse failures do not abort
+the sweep). Reprocessing does not necessarily change a message's status, so
+an unfiltered sweep would reprocess the same oldest rows on every call:
+pass the previous response's `next_after` as `after` to resume strictly past
+it (`next_after` is null at the end; an unknown or foreign `after` answers
+400 `invalid_cursor`).
+
 ## Events
 
 ### `GET /v1/events?subject_id=&type=&limit=&cursor=`

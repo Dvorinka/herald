@@ -455,14 +455,18 @@ const routes: Route[] = [
   }],
   ["POST", /^\/v1\/inbound\/reprocess$/, async (_m, req) => {
     const s = storeFor(req);
-    const body = await readJson(req).catch(() => ({}));
-    const rawStatus = isObj(body) ? (body as Record<string, unknown>).status : undefined;
-    const status = typeof rawStatus === "string" ? rawStatus : undefined;
-    const rawLimit = isObj(body) ? (body as Record<string, unknown>).limit : undefined;
-    const limit = typeof rawLimit === "number" ? rawLimit : 100;
+    const rawBody: unknown = await readJson(req).catch(() => ({}));
+    // SAFETY: fields are re-validated below; wrong-typed values fall through to the 400s.
+    const body: Partial<S["BulkReprocessInboundRequest"]> = isObj(rawBody) ? (rawBody as Partial<S["BulkReprocessInboundRequest"]>) : {};
+    const status = typeof body.status === "string" ? body.status : undefined;
+    const limit = typeof body.limit === "number" ? body.limit : 100;
     if (status !== undefined && !["received", "parsed", "duplicate", "routed", "failed"].includes(status)) throw new HttpError(400, "invalid_request", "status must be one of received, parsed, duplicate, routed, failed.");
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new HttpError(400, "invalid_request", "limit must be between 1 and 100.");
-    const eligible = s.inbound.filter((m) => status === undefined || m.status === status).slice(0, limit);
+    const after = typeof body.after === "string" ? body.after : undefined;
+    if (after !== undefined && !s.inbound.some((m) => m.id === after)) throw new HttpError(400, "invalid_cursor", "That after cursor is unknown or belongs to another project.");
+    const window = s.inbound.filter((m) => (status === undefined || m.status === status) && (after === undefined || m.id > after));
+    const eligible = window.slice(0, limit);
+    const next_after = window.length > limit ? eligible[eligible.length - 1]!.id : null;
     const reprocessed: S["InboundSummary"][] = [];
     let skipped_raw_expired = 0;
     for (const m of eligible) {
@@ -470,7 +474,7 @@ const routes: Route[] = [
       const out = reprocess(s, m);
       reprocessed.push({ id: out.id, status: out.status, source: out.source, from: out.from, to: out.to, cc: out.cc, recipients: out.recipients, subject: out.subject, date: out.date, size_bytes: out.size_bytes, received_at: out.received_at });
     }
-    return [202, { reprocessed, skipped_raw_expired, failed: 0 } satisfies S["BulkReprocessInboundResponse"]];
+    return [202, { reprocessed, skipped_raw_expired, failed: 0, next_after } satisfies S["BulkReprocessInboundResponse"]];
   }],
   ["POST", /^\/v1\/inbound\/([\w-]+)\/reprocess$/, ([, id = ""], req) => {
     const s = storeFor(req);
