@@ -473,7 +473,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Analytics: volume, delivery rate, bounce rate, complaint rate over time per project/domain/tag
 - [ ] Domain health page: DNS records live-checked daily, alerts on drift
 - [ ] DMARC aggregate (`rua`) report ingestion via inbound route, parsed and charted
-- [ ] TLS-RPT ingestion; MTA-STS policy hosting helper for receiving domains
+- [x] TLS-RPT ingestion; MTA-STS policy hosting helper for receiving domains
 - [ ] Blocklist checks for sending domains and (if dedicated) IPs
 - [ ] Provider failover chains per §4.3, provider health dashboard
 - [ ] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2
@@ -652,7 +652,7 @@ append-only once merged.
 | `triggers` | Event → template rules | v0.3 |
 | `inbound_routes` | Ordered routing rules | v0.4 |
 | `threads` | Conversation linking in/out messages | v0.4 |
-| `dmarc_reports`, `domain_checks` | Deliverability data | v0.5 |
+| `dmarc_reports`, `tlsrpt_reports`, `domain_checks` | Deliverability data | v0.5 |
 | `audit_log` | Admin actions | v0.2 (events) → v1.0 (dedicated) |
 | `organizations` | Grouping above projects | v1.0 |
 

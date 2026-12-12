@@ -225,6 +225,9 @@ func AcceptPushed(ctx context.Context, st *store.Store, projectID, source string
 	// the report store dedupes on org+report_id regardless), and a digest
 	// failure must never fail an ingest the source was already acked for.
 	ingestDmarcReports(ctx, st, projectID, m.ID, raw)
+	// TLS-RPT reports ride the same path as JSON(.gz) attachments (the
+	// domain's tlsrpt mailbox); same best-effort, non-duplicate rules.
+	ingestTlsrptReports(ctx, st, projectID, m.ID, raw)
 	return m, false, nil
 }
 

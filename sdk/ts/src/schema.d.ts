@@ -450,6 +450,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/tlsrpt/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * TLS-RPT reports ingested from inbound mail, newest first
+         * @description Reports herald parsed out of TLS-RPT (RFC 8460) JSON attachments (plain or gzipped) on inbound mail. One row per policy entry in a report file, deduped on (project, org_name, report_id, policy_domain): a re-sent report is a no-op. `domain` filters on the policy domain the report covers, case-insensitive. `from`/`to` keep reports whose reporting period overlaps the window (`period_end > from`, `period_start < to`); each accepts an RFC 3339 timestamp or a calendar date as UTC midnight. Each row carries the report's failure rows as stored plus the failure count and the count per result type (`failures_by_result_type`).
+         */
+        get: operations["listTlsrptReports"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/search": {
         parameters: {
             query?: never;
@@ -1551,7 +1571,7 @@ export interface paths {
         head?: never;
         /**
          * Change a domain's provider selection, sending or receiving
-         * @description Requires the `admin` scope. Partial update: omitted fields keep their values, and at least one of `provider_id`, `sending` or `receiving` must be present. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked. `sending: false` stops this domain sending live mail: a live-key `POST /v1/emails` whose `from` domain is registered with sending disabled is refused with `422 domain_sending_disabled`, and mail already queued or scheduled for that domain fails permanently at provider handoff instead of being sent. Test-mode keys are exempt: their mail is recorded in the sandbox and never handed to a provider. `receiving: false` stops pushed inbound for this domain: when every envelope recipient domain is registered with receiving disabled the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry; a message with at least one recipient outside a receiving-disabled domain is stored normally. The domain `name` cannot be changed (it is the DNS and DKIM identity).
+         * @description Requires the `admin` scope. Partial update: omitted fields keep their values, and at least one of `provider_id`, `sending`, `receiving` or `mta_sts_mode` must be present. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked. `sending: false` stops this domain sending live mail: a live-key `POST /v1/emails` whose `from` domain is registered with sending disabled is refused with `422 domain_sending_disabled`, and mail already queued or scheduled for that domain fails permanently at provider handoff instead of being sent. Test-mode keys are exempt: their mail is recorded in the sandbox and never handed to a provider. `receiving: false` stops pushed inbound for this domain: when every envelope recipient domain is registered with receiving disabled the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry; a message with at least one recipient outside a receiving-disabled domain is stored normally. The domain `name` cannot be changed (it is the DNS and DKIM identity).
          */
         patch: operations["updateDomain"];
         trace?: never;
@@ -1659,6 +1679,26 @@ export interface paths {
         put?: never;
         /** Check DNS now */
         post: operations["verifyDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/domains/{id}/mta-sts.txt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The MTA-STS policy text for a receiving domain
+         * @description Requires the `read` scope. Returns the domain's MTA-STS policy (RFC 8461) as `text/plain`: `v=STSv1`, the domain's `mta_sts_mode` (`testing` or `enforce`), `mx: *.<domain>` and a seven-day `max_age`. This is a hosting helper, not DNS magic: MTA-STS is fetched by sending MTAs from `mta-sts.<domain>` over HTTPS, so the operator points that subdomain at herald (reverse proxy) and forwards `/.well-known/mta-sts.txt` to this endpoint. A domain with `mta_sts_mode: off` publishes no policy (`404 not_found`); a domain that is not receiving mail answers `409 domain_not_receiving`. Set the mode with `PATCH /v1/domains/{id}`.
+         */
+        get: operations["getDomainMtaStsPolicy"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2702,6 +2742,63 @@ export interface components {
             /** @description Per-domain totals, sorted by domain. */
             domains: components["schemas"]["DmarcDomainSummary"][];
         };
+        /** @description One entry of a TLS-RPT policy's `failures` array, as stored. `receiving_mx_port` and `additional_info_uri` are null when the reporting MTA omitted them. */
+        TlsrptFailure: {
+            /** @description The sending MTA address in the report. */
+            sending_mta_ip: string;
+            /** @description The receiving MTA address the report is about. */
+            receiving_mta_ip: string;
+            /** @description The MX host that was tried. */
+            mx_host: string;
+            /** @description The destination port tried */
+            receiving_mx_port?: number | null;
+            /** @description Why delivery failed (`starttls-received`, `tlsa-invalid`, `cert-expired`, …). */
+            result_type: string;
+            /** @description A pointer to more detail */
+            additional_info_uri?: string | null;
+        };
+        /** @description One ingested TLS-RPT policy entry. `failure_count` is the number of failure rows and `failures_by_result_type` breaks them down by `result_type`. */
+        TlsrptReport: {
+            /** @example tlr_01JE6X2M8Q */
+            id: string;
+            /** @description `policies[].policy/policy-domain`, lowercased. */
+            policy_domain: string;
+            /** @description `organization-name` — the reporting organisation (e.g. a mailbox provider). */
+            org_name: string;
+            /** @description `report-id` when the report carries one; synthesized from the period when it does not. */
+            report_id: string;
+            /**
+             * Format: date-time
+             * @description `date-range/start-datetime`.
+             */
+            period_start: string;
+            /**
+             * Format: date-time
+             * @description `date-range/end-datetime`.
+             */
+            period_end: string;
+            /** @description The inbound message the report arrived on */
+            inbound_id?: string | null;
+            /** @description `policies[].policy/policy-string` as reported. */
+            policy_string: string[];
+            /** @description Number of failure rows in the report. */
+            failure_count: number;
+            /** @description Failure rows counted by `result_type`. */
+            failures_by_result_type: {
+                [key: string]: number;
+            };
+            failures: components["schemas"]["TlsrptFailure"][];
+            /**
+             * Format: date-time
+             * @description When herald ingested the report.
+             */
+            created_at: string;
+        };
+        TlsrptReportList: {
+            data: components["schemas"]["TlsrptReport"][];
+            /** @description Pass as `cursor` for the next page; null when no more reports match. */
+            next_cursor: string | null;
+        };
         /**
          * @description `live` is real mail. `test` (v0.2) is accepted and evented but never delivered; sends keep it in the sandbox, keys carry it as the `hk_test_` prefix.
          * @enum {string}
@@ -3678,6 +3775,11 @@ export interface components {
              * @description When the daily domain health check last ran for this domain; null until its first pass.
              */
             dns_checked_at?: string | null;
+            /**
+             * @description MTA-STS policy hosting for this receiving domain: `off` publishes no policy, `testing`/`enforce` serve one at `GET /v1/domains/{id}/mta-sts.txt` for the operator to publish via a proxy on the `mta-sts` subdomain.
+             * @enum {string}
+             */
+            mta_sts_mode?: "off" | "testing" | "enforce";
             /** Format: date-time */
             created_at: string;
         };
@@ -3704,6 +3806,11 @@ export interface components {
             sending?: boolean;
             /** @description Whether pushed inbound for this domain is stored. `false` refuses a push whose envelope recipients are all on receiving-disabled domains (`403 domain_receiving_disabled`) before anything is stored. */
             receiving?: boolean;
+            /**
+             * @description MTA-STS policy hosting switch for a receiving domain: `off` (the default) publishes no policy; `testing` or `enforce` serve the policy at `GET /v1/domains/{id}/mta-sts.txt`. Omit to keep the current mode.
+             * @enum {string}
+             */
+            mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
         ProviderType: "ses" | "smtp";
@@ -5353,6 +5460,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DmarcSummary"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listTlsrptReports: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Exact policy domain (`policies[].policy/policy-domain` in the report), case-insensitive. */
+                domain?: string;
+                /** @description Only reports whose period ends after this instant (period overlap). */
+                from?: string;
+                /** @description Only reports whose period starts before this instant (period overlap). */
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TlsrptReportList"];
                 };
             };
             default: components["responses"]["Error"];
@@ -7927,6 +8068,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DomainRecords"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getDomainMtaStsPolicy: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The MTA-STS policy text */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
                 };
             };
             default: components["responses"]["Error"];

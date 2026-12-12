@@ -30,22 +30,25 @@ type Domain struct {
 	// no longer resolve to their expected values.
 	DNSDrift     bool
 	DNSCheckedAt *time.Time
-	CreatedAt    time.Time
+	// MtaStsMode is the MTA-STS hosting switch for a receiving domain:
+	// off, testing or enforce (see GET /v1/domains/{id}/mta-sts.txt).
+	MtaStsMode string
+	CreatedAt  time.Time
 }
 
 func scanDomain(row pgx.Row) (Domain, error) {
 	var d Domain
 	err := row.Scan(&d.ID, &d.ProjectID, &d.Name, &d.Status, &d.Sending, &d.Receiving, &d.Provider, &d.ProviderID, &d.Region,
-		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.CreatedAt)
+		&d.DKIMSelector, &d.DKIMPrivateEncrypted, &d.DKIMPublicKey, &d.CheckedAt, &d.DNSDrift, &d.DNSCheckedAt, &d.MtaStsMode, &d.CreatedAt)
 	return d, err
 }
 
 const domainColumns = `id, project_id, name, status, sending, receiving, provider, provider_id, region, dkim_selector,
-	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, created_at`
+	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at`
 
 func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
-		Provider: provider, ProviderID: providerID, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey}
+		Provider: provider, ProviderID: providerID, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off"}
 	err := s.db.QueryRow(ctx, `
 		INSERT INTO domains (id, project_id, name, provider, provider_id, region, dkim_private_encrypted, dkim_public_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -278,6 +281,22 @@ func (s *Store) DriftingDomainNames(ctx context.Context, projectID string) ([]st
 		out = append(out, name)
 	}
 	return out, rows.Err()
+}
+
+// SetDomainMtaStsMode sets a domain's MTA-STS hosting switch (off, testing
+// or enforce). mode must already be validated by the caller.
+func (s *Store) SetDomainMtaStsMode(ctx context.Context, projectID, domainID, mode string) (Domain, error) {
+	d, err := scanDomain(s.db.QueryRow(ctx, `
+		UPDATE domains SET mta_sts_mode = $3
+		WHERE project_id = $1 AND id = $2
+		RETURNING `+domainColumns, projectID, domainID, mode))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Domain{}, ErrNotFound
+	}
+	if err != nil {
+		return Domain{}, fmt.Errorf("update domain mta-sts mode: %w", err)
+	}
+	return d, nil
 }
 
 func (s *Store) UpdateDomainSwitches(ctx context.Context, projectID, domainID string, sending, receiving bool) (Domain, error) {
