@@ -95,8 +95,15 @@ func TestDownRejectsTestModeRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer p.Close()
-	if _, err := p.Down(ctx); err == nil || !strings.Contains(err.Error(), "cannot roll back test-mode") || !strings.Contains(err.Error(), "1 test-mode API keys") {
-		t.Fatalf("down error = %v; want test-mode rows named in a clear rollback refusal", err)
+	// Roll back any migrations newer than test-mode first, one version at
+	// a time, until the guarded rollback refuses.
+	for {
+		if _, err := p.Down(ctx); err != nil {
+			if !strings.Contains(err.Error(), "cannot roll back test-mode") || !strings.Contains(err.Error(), "1 test-mode API keys") {
+				t.Fatalf("down error = %v; want test-mode rows named in a clear rollback refusal", err)
+			}
+			break
+		}
 	}
 
 	if _, err := pool.Exec(ctx, `DELETE FROM emails WHERE id = 'em_testmode'`); err != nil {

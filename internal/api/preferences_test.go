@@ -371,3 +371,114 @@ func TestBroadcastOneClickHeaders(t *testing.T) {
 		t.Fatalf("after broadcast one-click %+v", subs)
 	}
 }
+
+func TestProjectBrandingPreferenceCenter(t *testing.T) {
+	ctx := context.Background()
+	sk := testSecretKey()
+	d := deps(testdb.New(t))
+	d.SecretKey = sk
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+	ct, err := d.Store.CreateContact(ctx, proj.ID, "ada@example.com", nil, store.EventActor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// No topics on purpose: the generic sender wording is on this page.
+	tok := optintoken.Mint(sk[:], time.Hour, optintoken.Claims{
+		Purpose: optintoken.PurposeContact, ProjectID: proj.ID, ContactID: ct.ID,
+	})
+	page := func() string {
+		t.Helper()
+		req := httptest.NewRequest("GET", "/preferences/"+tok, nil)
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusOK {
+			t.Fatalf("preferences page: %d %s", w.Code, w.Body)
+		}
+		return w.Body.String()
+	}
+	type branding struct {
+		BrandColor *string `json:"brand_color"`
+		BrandName  *string `json:"brand_name"`
+	}
+	getBranding := func() branding {
+		t.Helper()
+		rec := jsonRequest(t, r, "GET", "/v1/projects/acme", key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("get project: %d %s", rec.Code, rec.Body)
+		}
+		return mustJSON[branding](t, rec.Body.Bytes())
+	}
+
+	// Default rendering is unbranded.
+	if got := getBranding(); got.BrandColor != nil || got.BrandName != nil {
+		t.Fatalf("new project branding = %+v, want nulls", got)
+	}
+	if html := page(); !strings.Contains(html, "This sender has no topics.") || strings.Contains(html, "#1a2B3c") {
+		t.Fatalf("default page not unbranded: %s", html)
+	}
+
+	// Only a strict #rrggbb color is accepted; anything else is 400 and
+	// changes nothing (a raw CSS value must never reach the stylesheet).
+	for _, color := range []string{"red", "1a2B3c", "#12345", "#1234567", "#12g456", "red;}</style><script>"} {
+		rec := jsonRequest(t, r, "PATCH", "/v1/projects/acme", key, map[string]any{"brand_color": color}, nil)
+		if rec.Code != http.StatusBadRequest || apiKeyErrorCode(t, rec) != "invalid_request" {
+			t.Fatalf("patch brand_color %q: %d %s", color, rec.Code, rec.Body)
+		}
+	}
+	if got := getBranding(); got.BrandColor != nil {
+		t.Fatalf("rejected colors stored: %+v", got)
+	}
+
+	// A branding-only patch (admin scope) sets both fields and persists.
+	rec := jsonRequest(t, r, "PATCH", "/v1/projects/acme", key, map[string]any{
+		"brand_color": "#1a2B3c", "brand_name": "Acme News",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch branding: %d %s", rec.Code, rec.Body)
+	}
+	if got := mustJSON[branding](t, rec.Body.Bytes()); got.BrandColor == nil || *got.BrandColor != "#1a2B3c" || got.BrandName == nil || *got.BrandName != "Acme News" {
+		t.Fatalf("patch response branding = %+v", got)
+	}
+	if got := getBranding(); got.BrandColor == nil || *got.BrandColor != "#1a2B3c" || got.BrandName == nil || *got.BrandName != "Acme News" {
+		t.Fatalf("stored branding = %+v", got)
+	}
+
+	// The hosted page now carries the accent and the brand name, and drops
+	// the generic sender wording.
+	html := page()
+	if !strings.Contains(html, "background:#1a2B3c") || !strings.Contains(html, "h1{color:#1a2B3c}") || !strings.Contains(html, "a{color:#1a2B3c}") {
+		t.Fatalf("branded page missing accent style: %s", html)
+	}
+	if !strings.Contains(html, "Acme News has no topics.") || strings.Contains(html, "This sender") {
+		t.Fatalf("branded page missing brand name: %s", html)
+	}
+
+	// The brand name is user input: it is escaped, never raw HTML.
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", key, map[string]any{
+		"brand_name": "<script>alert(1)</script>",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch script brand_name: %d %s", rec.Code, rec.Body)
+	}
+	if html := page(); strings.Contains(html, "<script>alert(1)</script>") || !strings.Contains(html, "&lt;script&gt;alert(1)&lt;/script&gt;") {
+		t.Fatalf("brand name not escaped: %s", html)
+	}
+
+	// Explicit null clears branding back to the default rendering.
+	rec = jsonRequest(t, r, "PATCH", "/v1/projects/acme", key, map[string]any{
+		"brand_color": nil, "brand_name": nil,
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("clear branding: %d %s", rec.Code, rec.Body)
+	}
+	if got := getBranding(); got.BrandColor != nil || got.BrandName != nil {
+		t.Fatalf("after clear branding = %+v, want nulls", got)
+	}
+	if html := page(); !strings.Contains(html, "This sender has no topics.") || strings.Contains(html, "#1a2B3c") {
+		t.Fatalf("cleared page not back to default: %s", html)
+	}
+}

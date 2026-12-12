@@ -2116,7 +2116,7 @@ export interface paths {
         head?: never;
         /**
          * Update a project
-         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. At least one of `name` or `default_provider_id` must be present.
+         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. It also sets the hosted-page branding (v0.3): `brand_color` is a `#rrggbb` accent color and `brand_name` the sender display name shown on the preference center and unsubscribe pages; explicit `null` clears either one. At least one of `name`, `default_provider_id`, `brand_color` or `brand_name` must be present.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -2317,6 +2317,10 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+            /** @description Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the project's hosted pages in place of the generic sender wording */
+            brand_name?: string | null;
             /**
              * Format: date-time
              * @description When the project was created.
@@ -3092,6 +3096,10 @@ export interface components {
             name: string;
             /** @description The project's default provider row */
             default_provider_id?: string | null;
+            /** @description Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the project's hosted pages in place of the generic sender wording */
+            brand_name?: string | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -3112,6 +3120,10 @@ export interface components {
             name?: string;
             /** @description Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged. */
             default_provider_id?: string | null;
+            /** @description Accent color (`#rrggbb`) for the hosted preference center and unsubscribe pages, or null to clear it back to the default styling. Omit to leave unchanged. A value that is not a six-digit hex color is `400 invalid_request`. */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the hosted pages in place of the generic sender wording, or null to clear it. An empty string also clears it. Omit to leave unchanged. */
+            brand_name?: string | null;
         };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";

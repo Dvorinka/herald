@@ -3761,7 +3761,11 @@ paths:
         domain's own selection and before the instance env provider), and
         explicit `null` clears it back to the instance provider. An id
         that names no provider in this project is `400 invalid_provider_id`.
-        At least one of `name` or `default_provider_id` must be present.
+        It also sets the hosted-page branding (v0.3): `brand_color` is a
+        `#rrggbb` accent color and `brand_name` the sender display name
+        shown on the preference center and unsubscribe pages; explicit
+        `null` clears either one. At least one of `name`,
+        `default_provider_id`, `brand_color` or `brand_name` must be present.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/ProjectSlug"
@@ -4170,6 +4174,8 @@ components:
         name: { type: string }
         role: { type: string, enum: [owner, admin, developer, viewer] }
         domains: { type: integer, minimum: 0 }
+        brand_color: { type: [string, "null"], pattern: "^#[0-9a-fA-F]{6}$", description: "Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling" }
+        brand_name: { type: [string, "null"], maxLength: 120, description: Sender display name shown on the project's hosted pages in place of the generic sender wording, or null for the default wording }
         created_at: { type: string, format: date-time, description: When the project was created. }
         joined_at: { type: string, format: date-time, description: When this membership was granted, the stored project_memberships.created_at. }
 
@@ -5252,6 +5258,8 @@ components:
         slug: { type: string, pattern: "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$" }
         name: { type: string }
         default_provider_id: { type: [string, "null"], description: The project's default provider row, or null when sends fall back to the instance provider }
+        brand_color: { type: [string, "null"], pattern: "^#[0-9a-fA-F]{6}$", description: "Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling" }
+        brand_name: { type: [string, "null"], maxLength: 120, description: Sender display name shown on the project's hosted pages in place of the generic sender wording, or null for the default wording }
         created_at: { type: string, format: date-time }
 
     ProjectList:
@@ -5285,6 +5293,21 @@ components:
         default_provider_id:
           type: [string, "null"]
           description: Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged.
+        brand_color:
+          type: [string, "null"]
+          pattern: "^#[0-9a-fA-F]{6}$"
+          description: >-
+            Accent color (`#rrggbb`) for the hosted preference center and
+            unsubscribe pages, or null to clear it back to the default
+            styling. Omit to leave unchanged. A value that is not a
+            six-digit hex color is `400 invalid_request`.
+        brand_name:
+          type: [string, "null"]
+          maxLength: 120
+          description: >-
+            Sender display name shown on the hosted pages in place of the
+            generic sender wording, or null to clear it. An empty string
+            also clears it. Omit to leave unchanged.
 
     EventType:
       type: string

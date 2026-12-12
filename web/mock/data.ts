@@ -1215,7 +1215,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     invites: [],
     inviteTokens: new Map(),
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
-    record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, created_at: iso(T0 - 30 * DAY) },
+    record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, brand_color: null, brand_name: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
     topics: [],
     segments: [],
@@ -1730,6 +1730,9 @@ export const projectRecord = (s: ProjectStore): S["ProjectRecord"] => ({
   id: s.project.id,
   slug: s.project.slug,
   name: s.project.name,
+  default_provider_id: s.record.default_provider_id ?? null,
+  brand_color: s.record.brand_color ?? null,
+  brand_name: s.record.brand_name ?? null,
   created_at: s.created_at,
 });
 

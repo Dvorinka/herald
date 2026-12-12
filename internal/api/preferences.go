@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"html"
@@ -104,13 +105,48 @@ func (h *handlers) registerPublicRoutes(r *gin.Engine) {
 }
 
 func publicPage(title, body string) string {
+	return publicPageBranded(title, body, nil)
+}
+
+// publicPageBranded renders a hosted page; a project with a brand color
+// uses it as the accent for headings, links and the button. The color is
+// re-validated here before it reaches the stylesheet — a stored value that
+// is not a strict #rrggbb hex color falls back to the default unbranded
+// styling, so no raw CSS value is ever injected. A nil project (no project
+// context, e.g. an invalid link) renders the default page unchanged.
+func publicPageBranded(title, body string, project *store.Project) string {
+	accent := "#111"
+	if project != nil && project.BrandColor != nil && brandColorShape.MatchString(*project.BrandColor) {
+		accent = *project.BrandColor
+	}
 	return "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
 		"<title>" + html.EscapeString(title) + "</title>" +
 		"<style>body{font-family:system-ui,sans-serif;max-width:34rem;margin:3rem auto;padding:0 1rem;color:#111}" +
-		"button{background:#111;color:#fff;border:0;padding:.6rem 1.2rem;border-radius:.375rem;cursor:pointer}" +
+		"h1{color:" + accent + "}a{color:" + accent + "}" +
+		"button{background:" + accent + ";color:#fff;border:0;padding:.6rem 1.2rem;border-radius:.375rem;cursor:pointer}" +
 		"label{display:block;padding:.5rem 0} .note{color:#555}</style></head><body>" +
 		body + "</body></html>"
+}
+
+// senderLabel is the brand name when the project sets one, else the generic
+// wording the hosted pages used before per-project theming.
+func senderLabel(project *store.Project) string {
+	if project != nil && project.BrandName != nil && strings.TrimSpace(*project.BrandName) != "" {
+		return *project.BrandName
+	}
+	return "This sender"
+}
+
+// projectBranding loads the project behind a hosted-page token for theming.
+// Branding is cosmetic: any read failure degrades to the unbranded page
+// rather than failing the page itself.
+func (h *handlers) projectBranding(ctx context.Context, projectID string) *store.Project {
+	p, err := h.store.ProjectByID(ctx, projectID)
+	if err != nil {
+		return nil
+	}
+	return &p
 }
 
 func (h *handlers) publicClaims(c *gin.Context, purpose string) (optintoken.Claims, bool) {
@@ -142,43 +178,44 @@ func (h *handlers) confirmOptIn(c *gin.Context) {
 		return
 	}
 	c.Data(http.StatusOK, "text/html; charset=utf-8",
-		[]byte(publicPage("Subscribed",
-			"<h1>You're subscribed</h1><p>You are now subscribed to "+html.EscapeString(topic.Name)+".</p>")))
+		[]byte(publicPageBranded("Subscribed",
+			"<h1>You're subscribed</h1><p>You are now subscribed to "+html.EscapeString(topic.Name)+".</p>",
+			h.projectBranding(ctx, claims.ProjectID))))
 }
 
-func (h *handlers) preferenceState(c *gin.Context) (store.Contact, []store.Topic, map[string]string, bool) {
+func (h *handlers) preferenceState(c *gin.Context) (store.Contact, []store.Topic, map[string]string, *store.Project, bool) {
 	claims, ok := h.publicClaims(c, optintoken.PurposeContact)
 	if !ok {
-		return store.Contact{}, nil, nil, false
+		return store.Contact{}, nil, nil, nil, false
 	}
 	ctx := c.Request.Context()
 	contact, err := h.store.GetContact(ctx, claims.ProjectID, claims.ContactID)
 	if err != nil {
 		c.Data(http.StatusBadRequest, "text/html; charset=utf-8",
 			[]byte(publicPage("Link no longer valid", "<h1>This link is no longer valid</h1>")))
-		return contact, nil, nil, false
+		return contact, nil, nil, nil, false
 	}
 	topics, err := h.store.ListTopics(ctx, claims.ProjectID)
 	if err != nil {
 		c.Data(http.StatusServiceUnavailable, "text/html; charset=utf-8",
 			[]byte(publicPage("Unavailable", "<h1>Preferences are unavailable right now</h1>")))
-		return contact, nil, nil, false
+		return contact, nil, nil, nil, false
 	}
 	subs, err := h.store.ListSubscriptions(ctx, claims.ProjectID, claims.ContactID)
 	if err != nil {
 		c.Data(http.StatusServiceUnavailable, "text/html; charset=utf-8",
 			[]byte(publicPage("Unavailable", "<h1>Preferences are unavailable right now</h1>")))
-		return contact, nil, nil, false
+		return contact, nil, nil, nil, false
 	}
 	state := map[string]string{}
 	for _, s := range subs {
 		state[s.TopicID] = s.Status
 	}
-	return contact, topics, state, true
+	return contact, topics, state, h.projectBranding(ctx, claims.ProjectID), true
 }
 
 func (h *handlers) showPreferences(c *gin.Context) {
-	contact, topics, state, ok := h.preferenceState(c)
+	contact, topics, state, project, ok := h.preferenceState(c)
 	if !ok {
 		return
 	}
@@ -187,7 +224,11 @@ func (h *handlers) showPreferences(c *gin.Context) {
 	if c.Query("saved") != "" {
 		b.WriteString("<p>Your preferences were saved.</p>")
 	}
-	b.WriteString(fmt.Sprintf("<p class=\"note\">For %s — choose which topics to receive.</p>", html.EscapeString(contact.EmailAddress)))
+	if project != nil && project.BrandName != nil && strings.TrimSpace(*project.BrandName) != "" {
+		b.WriteString(fmt.Sprintf("<p class=\"note\">For %s — choose which topics to receive from %s.</p>", html.EscapeString(contact.EmailAddress), html.EscapeString(*project.BrandName)))
+	} else {
+		b.WriteString(fmt.Sprintf("<p class=\"note\">For %s — choose which topics to receive.</p>", html.EscapeString(contact.EmailAddress)))
+	}
 	b.WriteString(fmt.Sprintf("<form method=\"post\" action=\"/preferences/%s\">", html.EscapeString(c.Param("token"))))
 	for _, t := range topics {
 		checked := ""
@@ -198,10 +239,10 @@ func (h *handlers) showPreferences(c *gin.Context) {
 			html.EscapeString(t.ID), checked, html.EscapeString(t.Name)))
 	}
 	if len(topics) == 0 {
-		b.WriteString("<p class=\"note\">This sender has no topics.</p>")
+		b.WriteString(fmt.Sprintf("<p class=\"note\">%s has no topics.</p>", html.EscapeString(senderLabel(project))))
 	}
 	b.WriteString("<p><button type=\"submit\">Save preferences</button></p></form>")
-	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(publicPage("Email preferences", b.String())))
+	c.Data(http.StatusOK, "text/html; charset=utf-8", []byte(publicPageBranded("Email preferences", b.String(), project)))
 }
 
 func (h *handlers) savePreferences(c *gin.Context) {
