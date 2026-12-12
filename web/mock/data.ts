@@ -527,6 +527,7 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
     message_id: header("message-id") || `<${id.toLowerCase()}@mail.example.net>`,
     in_reply_to: header("in-reply-to"),
     sha256: createHash("sha256").update(raw).digest("hex"),
+    source: "push",
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
     parts: [{ path: "", content_type: "text/plain", size_bytes: Buffer.byteLength(raw), depth: 0, filename: null, error: null }],
     text: raw.split(/\r\n\r\n|\n\n/).slice(1).join("\n\n"),

@@ -836,6 +836,44 @@ paths:
               schema: { $ref: "#/components/schemas/Stats" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/search:
+    get:
+      tags: [search]
+      operationId: searchProject
+      summary: Grouped substring search across this project's mail and address book
+      description: >-
+        One case-insensitive substring (`q`, required) matched as plain text
+        (`%` and `_` are literal on the inbound side; the emails side reuses
+        the list `q` semantics) against emails (subject, sender, recipients
+        and tags), inbound messages (subject, sender,
+        recipients, Message-ID and id), suppressions (address and domain)
+        and domains (name). Each group returns at most five newest matches
+        (domains alphabetical), in the same summary shapes as the list
+        reads, so the command palette can render one row per resource. This
+        is the read behind ui.md section 7's Search row; id-prefix jumps
+        (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation
+        because the detail reads already resolve them in one hop.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: q
+          in: query
+          required: true
+          description: Non-empty substring; surrounding whitespace is trimmed.
+          schema: { type: string, minLength: 1, maxLength: 320 }
+      responses:
+        "200":
+          description: OK. Groups are always present, possibly empty.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResults" }
+        "400":
+          description: "The q parameter is missing or blank (invalid_query)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails:
     get:
       tags: [emails]
@@ -1448,11 +1486,13 @@ paths:
       operationId: bulkReprocessInbound
       summary: Reprocess every message matching a status filter, oldest first, up to 100 per call
       description: The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
       requestBody:
-        required: true
+        required: false
+
         content:
           application/json:
             schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
@@ -5358,6 +5398,27 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
         next_cursor: { type: [string, "null"] }
+
+    SearchResults:
+      type: object
+      required: [emails, inbound, suppressions, domains]
+      properties:
+        emails:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/EmailSummary" }
+        inbound:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/InboundSummary" }
+        suppressions:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Suppression" }
+        domains:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Domain" }
 
     BulkReprocessInboundRequest:
       type: object

@@ -410,6 +410,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Grouped substring search across this project's mail and address book
+         * @description One case-insensitive substring (`q`, required) matched as plain text (`%` and `_` are literal on the inbound side; the emails side reuses the list `q` semantics) against emails (subject, sender, recipients and tags), inbound messages (subject, sender, recipients, Message-ID and id), suppressions (address and domain) and domains (name). Each group returns at most five newest matches (domains alphabetical), in the same summary shapes as the list reads, so the command palette can render one row per resource. This is the read behind ui.md section 7's Search row; id-prefix jumps (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation because the detail reads already resolve them in one hop.
+         */
+        get: operations["searchProject"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/emails": {
         parameters: {
             query?: never;
@@ -3181,6 +3201,12 @@ export interface components {
             data: components["schemas"]["InboundSummary"][];
             next_cursor: string | null;
         };
+        SearchResults: {
+            emails: components["schemas"]["EmailSummary"][];
+            inbound: components["schemas"]["InboundSummary"][];
+            suppressions: components["schemas"]["Suppression"][];
+            domains: components["schemas"]["Domain"][];
+        };
         BulkReprocessInboundRequest: {
             /** @description Only messages with this status are reprocessed. Defaults to `failed`. */
             status?: components["schemas"]["InboundStatus"];
@@ -4832,6 +4858,42 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    searchProject: {
+        parameters: {
+            query: {
+                /** @description Non-empty substring; surrounding whitespace is trimmed. */
+                q: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK. Groups are always present, possibly empty. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResults"];
+                };
+            };
+            /** @description The q parameter is missing or blank (invalid_query). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listEmails: {
         parameters: {
             query?: {
@@ -5456,7 +5518,7 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody: {
+        requestBody?: {
             content: {
                 "application/json": components["schemas"]["BulkReprocessInboundRequest"];
             };
