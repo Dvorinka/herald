@@ -21,6 +21,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["trigger", `${P}/triggers/trg_2xK9fQ7mRw4k`, "trigger-firings-table"],
   ["webhooks", `${P}/webhooks`, "inspector"],
   ["settings", `${P}/settings`, "project-info"],
+  ["settings members", `${P}/settings?tab=members`, "members-table"],
   ["event log", `${P}/events`, "event-table"],
   ["projects", `${P}/projects`, "projects-list"],
   ["templates", `${P}/templates`, "template-editor"],
