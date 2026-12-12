@@ -1487,7 +1487,6 @@ function csrf(): string {
   }
   return "";
 }
-
 // Members and invites are session calls: their spec declares no
 // Herald-Project parameter, so the project scope rides the request
 // headers and the CSRF cookie echoes in the typed header parameter.
@@ -1580,4 +1579,3 @@ export function useAcceptInvite() {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
   });
 }
-

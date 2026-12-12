@@ -129,16 +129,20 @@ email and role only, never a token.
 
 The dashboard Settings screen has a Members tab over these calls:
 the member list with per-row role selects and remove, the invite form
-(which shows the token once, as a bare token and as an invite link),
-and the pending invites with revoke.
+(which shows the token once), and the pending invites with revoke.
 Non-admin members see the list and a note that invites are admin-only.
 
-The invitee accepts on the dashboard's `/invite` screen, which reads
-the token from `?token=` (or a pasted token) and calls accept: signed
-in as the invited email it sends the token alone, and anyone else
-adds a name and password to create their account. A successful accept
-lists the projects the account can now open, each linking into its
-overview.
+`GET /v1/me/preferences` and `PUT /v1/me/preferences` (v0.2) store the
+signed-in user's personal dashboard preferences - a closed key set:
+`theme` (`system` | `light` | `dark`), `density` (`comfortable` |
+`compact`) and `timezone` (an IANA name such as `Europe/Prague`, or empty
+for the browser's zone). They are session-cookie operations only (API keys
+get `401`), `PUT` also needs the CSRF header, and `PUT` merges the fields
+it is given - omitted fields keep their values - then returns the full
+object. A user who has never set preferences reads the defaults (`system`,
+`comfortable`, empty). The dashboard applies the server theme and time zone
+on load and saves theme changes back here; `localStorage` remains only the
+pre-paint cache.
 
 `GET /v1/me/preferences` and `PUT /v1/me/preferences` (v0.2) store the
 signed-in user's personal dashboard preferences - a closed key set:

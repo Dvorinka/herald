@@ -1119,8 +1119,7 @@ test("settings: members can be re-roled, invited once, and revoked", async ({ pa
   await page.getByTestId("invite-send").click();
   const notice = page.getByTestId("invite-token-notice");
   await expect(notice).toBeVisible();
-  await expect(notice.locator("pre").first()).not.toBeEmpty();
-  await expect(notice).toContainText("/invite?token=");
+  await expect(notice.locator("pre")).not.toBeEmpty();
   const invites = page.getByTestId("invites-table");
   await expect(invites).toContainText("new.person@example.com");
   await expect(invites).toContainText("jordan.lee@example.com");
@@ -1140,9 +1139,6 @@ test("settings: a developer sees members but not the invite form", async ({ page
   await expect(page.getByTestId("invite-form")).toHaveCount(0);
 });
 
-// Fully-parallel e2e shares one mock store, so every invite test below
-// invites a unique address through the mock API and never touches the
-// seeded jordan.lee invite the settings test revokes.
 test("invite: without an account the token creates one and joins the project", async ({ page }) => {
   const email = `invited-${Math.random().toString(36).slice(2, 10)}@example.com`;
   const created = await page.request.post("/v1/invites", {

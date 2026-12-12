@@ -1359,8 +1359,8 @@ const routes: Route[] = [
     if (s.invites.some((i) => i.email.toLowerCase() === email && Date.parse(i.expires_at) > now)) throw new HttpError(409, "invite_exists", `${email} already has a pending invite. Revoke it first, or let it expire.`);
     // SAFETY: the includes check above proves role is one of the four Member roles.
     const inv: S["Invite"] = { id: newId("inv_"), email, role: role as S["Member"]["role"], expires_at: new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString(), created_at: new Date(now).toISOString() };
-    const token = randomBytes(32).toString("base64url");
     s.invites = [...s.invites.filter((i) => i.email.toLowerCase() !== email), inv];
+    const token = randomBytes(32).toString("base64url");
     s.inviteTokens.set(token, inv.id);
     return [201, { ...inv, token }];
   }],
