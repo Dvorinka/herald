@@ -149,7 +149,7 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 		name   string
 		mutate func(map[string]any)
 	}{
-		{"template", func(p map[string]any) { p["template"] = map[string]any{"id": "tmpl_1"} }},
+		{"template alias", func(p map[string]any) { p["template"] = map[string]any{"alias": "invoice"} }},
 		{"topic_id", func(p map[string]any) { p["topic_id"] = "topic_1" }},
 		{"multi reply_to", func(p map[string]any) { p["reply_to"] = []string{"a@x.com", "b@x.com"} }},
 	}
@@ -167,6 +167,53 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 		if e.StatusCode != 422 || e.Name != "unsupported_option" {
 			t.Fatalf("%s error %+v", tc.name, e)
 		}
+	}
+}
+
+func TestResendSendWithTemplate(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	tmpl := createTemplateViaAPI(t, r, key, map[string]any{
+		"name": "invoice", "subject": "Invoice {{number}}",
+		"html": "<p>Hi {{name}}</p>", "text": "Hi {{name}}",
+	})
+	// No subject/html/text: the template provides them, rendered with the
+	// scalar variables (number/bool stringified from their JSON literals).
+	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "billing@example.com", "to": "customer@example.com",
+		"template": map[string]any{"id": tmpl.ID, "variables": map[string]any{"name": "Ada", "number": 42}},
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend template send: %d %s", rec.Code, rec.Body)
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sent); err != nil || sent.ID == "" {
+		t.Fatalf("send response %q", rec.Body)
+	}
+	got := jsonRequest(t, r, "GET", "/resend/emails/"+sent.ID, key, nil, nil)
+	if got.Code != http.StatusOK {
+		t.Fatalf("resend get template email: %d %s", got.Code, got.Body)
+	}
+	var email struct {
+		Subject string `json:"subject"`
+		Text    string `json:"text"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &email); err != nil {
+		t.Fatal(err)
+	}
+	if email.Subject != "Invoice 42" || email.Text != "Hi Ada" {
+		t.Fatalf("rendered = %q / %q, want Invoice 42 / Hi Ada", email.Subject, email.Text)
+	}
+	// Nested variable values have no herald form.
+	bad := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "billing@example.com", "to": "customer@example.com",
+		"template": map[string]any{"id": tmpl.ID, "variables": map[string]any{"name": map[string]any{"x": 1}, "number": 42}},
+	}, nil)
+	if bad.Code != http.StatusBadRequest {
+		t.Fatalf("nested variable: %d %s, want 400", bad.Code, bad.Body)
 	}
 }
 

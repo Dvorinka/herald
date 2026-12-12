@@ -3176,8 +3176,8 @@ paths:
         key; dashboard sessions are not accepted on `/resend/*`. At least one
         of `html` or `text` must be non-empty. `Idempotency-Key` follows
         herald's semantics (canonical payload compare, 24 h). Fields herald
-        cannot honor — `template`, `topic_id`, and a `reply_to` list of more
-        than one address — are rejected with `422 unsupported_option`
+        cannot honor — `topic_id`, a `reply_to` list of more than one address,
+        and a template `alias` — are rejected with `422 unsupported_option`
         rather than silently dropped. `attachments` map onto herald's
         send attachments: Resend's `content` is herald's base64 `content`
         and Resend's `path` is herald's fetched `url`, under herald's
@@ -5892,7 +5892,7 @@ components:
 
     ResendSendEmailRequest:
       type: object
-      required: [from, to, subject]
+      required: [from, to]
       properties:
         from:
           type: string
@@ -5908,7 +5908,7 @@ components:
         text: { type: string }
         template:
           type: object
-          description: Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice.
+          description: Resend template input {id, variables} renders the herald template (subject/bodies; omit html/text). Alias without id is 422 unsupported_option.
         headers: { $ref: "#/components/schemas/Headers" }
         scheduled_at:
           type: string

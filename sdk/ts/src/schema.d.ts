@@ -1772,7 +1772,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `topic_id`, a `reply_to` list of more than one address, and a template `alias` — are rejected with `422 unsupported_option` rather than silently dropped. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -3531,14 +3531,14 @@ export interface components {
             /** @description Sender as `email` or `Name <email>`. */
             from: string;
             to: components["schemas"]["ResendAddressList"];
-            subject: string;
+            subject?: string;
             bcc?: components["schemas"]["ResendAddressList"];
             cc?: components["schemas"]["ResendAddressList"];
             /** @description Herald stores one reply-to address; a list of more than one is `422 unsupported_option`. */
             reply_to?: components["schemas"]["ResendAddressList"];
             html?: string;
             text?: string;
-            /** @description Resend template input. Rejected with `422 unsupported_option`; herald templates are a later v0.2 slice. */
+            /** @description Resend template input {id, variables} renders the herald template (subject/bodies; omit html/text). Alias without id is 422 unsupported_option. */
             template?: Record<string, never>;
             headers?: components["schemas"]["Headers"];
             /**

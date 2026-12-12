@@ -1121,8 +1121,11 @@ Differences an integrator should know:
   last item (herald's cursor is the same value), `has_more` mirrors
   `next_cursor`, and `before` returns `400 unsupported_option` — herald
   pages forward only.
-- Fields herald cannot honor are rejected `422 unsupported_option` rather
-  than silently ignored: `template`, `topic_id`, multi-value
+- `template: {id, variables}` renders the herald template at its current
+  version (subject and bodies; omit `html`/`text`, a given `subject`
+  overrides; variables must be strings, numbers or booleans). Fields herald
+  cannot honor are rejected `422 unsupported_option` rather than silently
+  ignored: a template `alias` without `id`, `topic_id`, multi-value
   `reply_to`, domain tracking options (`open_tracking`, `click_tracking`,
   `tls: enforced`, `custom_return_path`, `tracking_subdomain`,
   `capabilities.receiving`), and `domain_id` on key creation, and `before` on
