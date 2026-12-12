@@ -122,8 +122,10 @@ func TestDoctorDirectUnknownIPWarns(t *testing.T) {
 	if c := doctorCheckByName(t, rep, "reverse DNS"); c.Status != doctorWarn {
 		t.Fatalf("reverse DNS: %+v, want warn", c)
 	}
-	if c := doctorCheckByName(t, rep, "blocklists"); c.Status != doctorWarn {
-		t.Fatalf("blocklists: %+v, want warn", c)
+	// With a domain known, its blocklist zones are still checked even
+	// though the IP zones cannot be.
+	if c := doctorCheckByName(t, rep, "blocklists"); c.Status != doctorPass {
+		t.Fatalf("blocklists: %+v, want pass via domain zones", c)
 	}
 }
 

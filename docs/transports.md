@@ -382,7 +382,9 @@ provider in between.
   or `HERALD_DIRECT_PROBE_DOMAIN` to change, `--probe-addr host:port`
   to probe a specific server), HELO acceptance and forward resolution,
   reverse DNS with forward confirmation, SPF, DKIM TXT, and the
-  Spamhaus/SpamCop blocklists. Sending domain comes from `--domain` or
+  the daily domain-health checker's blocklist zones (`zen.spamhaus.org`
+  for the IP, `bl.spamhaus.org`/`dnsbl.sorbs.net` for the domain).
+  Sending domain comes from `--domain` or
   `HERALD_BOUNCE_DOMAIN`; the public IP from `--ip`,
   `HERALD_DIRECT_PUBLIC_IP`, or a best-effort discovery lookup. Each
   check prints `PASS`/`WARN`/`FAIL` with operator guidance; any

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Dvorinka/herald/internal/domainhealth"
 )
 
 // doctor direct (v0.5): preflight checks for direct delivery. It is
@@ -256,7 +258,7 @@ func runDoctorChecks(ctx context.Context, opts doctorOptions, deps doctorDeps) d
 	checks = append(checks, doctorReverseDNSCheck(ctx, ip, deps))
 	checks = append(checks, doctorSPFCheck(ctx, opts, ip, deps))
 	checks = append(checks, doctorDKIMCheck(ctx, opts, deps))
-	checks = append(checks, doctorBlocklistCheck(ctx, ip, deps))
+	checks = append(checks, doctorBlocklistCheck(ctx, opts.domain, ip, deps))
 	rep := doctorReport{Checks: checks}
 	rep.OK = rep.failed() == 0
 	return rep
@@ -408,34 +410,51 @@ func doctorDKIMCheck(ctx context.Context, opts doctorOptions, deps doctorDeps) d
 	return doctorCheck{Name: name, Status: doctorFail, Detail: fmt.Sprintf("no DKIM key record at %s; publish the herald DKIM record from the domain screen", host)}
 }
 
-var doctorBlocklistZones = []string{"zen.spamhaus.org", "bl.spamcop.net"}
-
-func doctorBlocklistCheck(ctx context.Context, ip string, deps doctorDeps) doctorCheck {
+func doctorBlocklistCheck(ctx context.Context, domain, ip string, deps doctorDeps) doctorCheck {
 	name := "blocklists"
-	if ip == "" {
-		return doctorCheck{Name: name, Status: doctorWarn, Detail: "not checked: public IP unknown (pass --ip or set HERALD_DIRECT_PUBLIC_IP)"}
+	// The zones are the daily domain-health checker's (exported from
+	// internal/domainhealth): IP zones query the reversed IPv4, domain
+	// zones query the sending domain itself. Any answer is a listing.
+	if ip == "" && domain == "" {
+		return doctorCheck{Name: name, Status: doctorWarn, Detail: "not checked: public IP and domain unknown (pass --ip/--domain or set HERALD_DIRECT_PUBLIC_IP)"}
 	}
-	addr := net.ParseIP(ip)
-	if addr == nil || addr.To4() == nil {
-		return doctorCheck{Name: name, Status: doctorWarn, Detail: "only IPv4 reversal blocklists are checked; verify IPv6 lists manually"}
-	}
-	v4 := addr.To4()
-	reversed := fmt.Sprintf("%d.%d.%d.%d", v4[3], v4[2], v4[1], v4[0])
 	var listed, unknown []string
-	for _, zone := range doctorBlocklistZones {
+	queried := []string{}
+	query := func(host, zone string, ipZone bool) {
+		queried = append(queried, zone)
 		cctx, cancel := context.WithTimeout(ctx, deps.timeout)
-		answers, err := deps.lookupHost(cctx, reversed+"."+zone)
-		cancel()
+		defer cancel()
+		answers, err := deps.lookupHost(cctx, host)
 		if err != nil {
 			if !isDNSNotFound(err) {
 				unknown = append(unknown, zone)
 			}
-			continue
+			return
 		}
 		for _, a := range answers {
-			if strings.HasPrefix(a, "127.") {
-				listed = append(listed, zone)
-				break
+			if ipZone && !strings.HasPrefix(a, "127.") {
+				continue
+			}
+			listed = append(listed, zone)
+			return
+		}
+	}
+	if domain != "" {
+		for _, zone := range domainhealth.DomainBlocklistZones {
+			query(domain+"."+zone, zone, false)
+		}
+	}
+	if ip != "" {
+		addr := net.ParseIP(ip)
+		if addr == nil || addr.To4() == nil {
+			if len(listed) == 0 && len(unknown) == 0 {
+				return doctorCheck{Name: name, Status: doctorWarn, Detail: "only IPv4 reversal blocklists are checked; verify IPv6 lists manually"}
+			}
+		} else {
+			v4 := addr.To4()
+			reversed := fmt.Sprintf("%d.%d.%d.%d", v4[3], v4[2], v4[1], v4[0])
+			for _, zone := range domainhealth.IPBlocklistZones {
+				query(reversed+"."+zone, zone, true)
 			}
 		}
 	}
@@ -445,7 +464,10 @@ func doctorBlocklistCheck(ctx context.Context, ip string, deps doctorDeps) docto
 	if len(unknown) > 0 {
 		return doctorCheck{Name: name, Status: doctorWarn, Detail: fmt.Sprintf("could not query %s; check manually", strings.Join(unknown, ", "))}
 	}
-	return doctorCheck{Name: name, Status: doctorPass, Detail: fmt.Sprintf("not listed on %s", strings.Join(doctorBlocklistZones, " or "))}
+	if len(queried) == 0 {
+		return doctorCheck{Name: name, Status: doctorWarn, Detail: "not checked: public IP unknown (pass --ip or set HERALD_DIRECT_PUBLIC_IP)"}
+	}
+	return doctorCheck{Name: name, Status: doctorPass, Detail: fmt.Sprintf("not listed on %s", strings.Join(queried, ", "))}
 }
 
 func parseDoctorArgs(args []string, getenv func(string) string) (doctorOptions, error) {
