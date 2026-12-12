@@ -208,6 +208,11 @@ func New(d Deps) *gin.Engine {
 	// when configured, are the credentials.
 	r.POST("/v1/providers/mailgun/webhook/:id", h.mailgunWebhook)
 
+	// Brevo delivery events arrive the same way Postmark's do: the
+	// provider row id in the path, plus the row's optional HTTP Basic
+	// Auth pair when set, are the credentials.
+	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
+
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.
