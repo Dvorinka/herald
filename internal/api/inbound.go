@@ -41,7 +41,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
-func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
+func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string, authSPF, authDKIM, authDMARC string) gin.H {
 	out := inboundSummary(m)
 	headers := []gin.H{}
 	for _, h := range m.Headers {
@@ -61,24 +61,34 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 		duplicateOf = *m.DuplicateOf
 	}
 	out["duplicate_of"] = duplicateOf
+	out["processed_at"] = m.ProcessedAt
 	out["sha256"] = hex.EncodeToString(m.SHA256)
 	out["source"] = m.Source
 	out["pusher_api_key_id"] = m.PusherAPIKeyID
 	out["pusher_api_key_name"] = m.PusherAPIKeyName
 	out["pusher_ip"] = m.PusherIP
-	out["auth"] = gin.H{"spf": "none", "dkim": "none", "dmarc": "none"}
+	out["auth"] = gin.H{"spf": authSPF, "dkim": authDKIM, "dmarc": authDMARC}
 	partList := []gin.H{}
 	for _, p := range parts {
 		partList = append(partList, gin.H{"path": p.Path, "content_type": p.ContentType, "charset": p.Charset,
 			"filename": p.Filename, "size_bytes": p.SizeBytes, "depth": p.Depth, "error": p.Error})
 	}
 	out["parts"] = partList
+	out["text"] = text
+	out["html"] = html
 	out["headers"] = headers
 	out["route"] = nil
 	out["raw_retention_days"] = m.RawRetentionDays
 	out["raw_present"] = m.RawPresent
 	if m.ParseError != nil {
-		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": nil}
+		var part any
+		for _, p := range parts {
+			if p.Error != nil {
+				part = p.Path
+				break
+			}
+		}
+		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": part}
 	} else {
 		out["error"] = nil
 	}
@@ -269,7 +279,9 @@ func (h *handlers) getInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw)))
+	text, html := inbound.Bodies(raw)
+	authSPF, authDKIM, authDMARC := inbound.AuthResults(raw)
+	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw), text, html, authSPF, authDKIM, authDMARC))
 }
 
 func (h *handlers) getInboundRaw(c *gin.Context) {
