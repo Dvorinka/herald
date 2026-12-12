@@ -1,15 +1,16 @@
 import { Radio, Search } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Link, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
 import { useEventDeliveries, useEventLog, useWebhookEndpoints } from "@/api/queries";
-import { Mark } from "@/components/brand/marks";
+import { Kbd, Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { actorLabel } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";
+import { useListKeys } from "@/lib/keyboard";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 import { routeForId } from "@/shell/nav";
@@ -89,8 +90,30 @@ export default function EventLog() {
   }
   const [live, setLive] = useState(false);
   const [selected, setSelected] = useState<EventRow | null>(null);
+  const [sel, setSel] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
   const { query: q, streamState } = useEventLog(type, subject, live);
   const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
+
+  const filterKey = `${type}|${subject}`;
+  const [filterSeen, setFilterSeen] = useState(filterKey);
+  if (filterSeen !== filterKey) {
+    setFilterSeen(filterKey);
+    setSel(0);
+  }
+
+  useListKeys({
+    sel,
+    count: events.length,
+    onSel: setSel,
+    onOpen: () => {
+      const row = events[sel];
+      if (row) setSelected(row);
+    },
+    onRefresh: () => void q.refetch(),
+    searchRef: search,
+    copyId: events[sel]?.id,
+  });
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
@@ -128,6 +151,7 @@ export default function EventLog() {
         <form className="input search" role="search" onSubmit={onSearch}>
           <Search size={18} className="text-fg-subtle" />
           <input
+            ref={search}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => draft.trim() !== subject && setFilter("subject", draft.trim())}
@@ -164,10 +188,10 @@ export default function EventLog() {
               <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Summary</th><th scope="col">Actor</th><th scope="col"><span className="sr-only">Inspect</span></th></tr>
             </thead>
             <tbody>
-              {events.map((e) => {
+              {events.map((e, i) => {
                 const route = routeForId(e.subject_id);
                 return (
-                  <tr key={e.id}>
+                  <tr key={e.id} aria-selected={i === sel} onMouseEnter={() => setSel(i)}>
                     <td data-label="When" className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
                     <td data-label="Event" className="mono break-all">{e.type}</td>
                     <td data-label="Subject" className="mono break-all">
@@ -183,6 +207,15 @@ export default function EventLog() {
               })}
             </tbody>
           </table>
+          <div className="list-foot">
+            <span>{events.length} shown</span>
+            <span className="keys hide-sm">
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
+              <span><Kbd>Enter</Kbd> Inspect</span>
+              <span><Kbd>R</Kbd> Refresh</span>
+              <span><Kbd>?</Kbd> Shortcuts</span>
+            </span>
+          </div>
           {q.hasNextPage && (
             <div className="actions">
               <Button variant="secondary" data-testid="event-more" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
