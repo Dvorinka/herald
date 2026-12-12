@@ -4,13 +4,15 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 import type { Schemas } from "@/api/client";
-import { useEmailPulse, useEmails, useStats } from "@/api/queries";
+import { useEmailPulse, useEmails, useLiveArrivals, useStats } from "@/api/queries";
 import { TickStrip } from "@/components/brand/devices";
 import { Kbd, Mark, Pennant } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
+import { splitArrivals } from "@/lib/arrivals";
 import { formatHour, formatNumber, formatRelative } from "@/lib/format";
+import { useMode } from "@/lib/mode";
 import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import type { Tincture } from "@/lib/status";
 import { useNow } from "@/lib/now";
@@ -74,6 +76,8 @@ export default function Emails() {
   const id = tokenParam("id");
   const after = tokenParam("after");
   const before = tokenParam("before");
+  const mode = useMode();
+  const isTest = mode === "test";
   const search = useRef<HTMLInputElement>(null);
   const emails = useEmails({
     status,
@@ -87,13 +91,15 @@ export default function Emails() {
     id: id || undefined,
     after: after || undefined,
     before: before || undefined,
+    mode,
   });
+  const streamState = useLiveArrivals("emails");
   const now = useNow(60_000);
   const rows = useMemo(() => emails.data?.pages.flatMap((p) => p.data) ?? [], [emails.data]);
 
   // New arrivals wait behind a button so rows never move under the cursor.
   // Both reset when the filter changes (adjusted during render, not in an effect).
-  const filterKey = `${status ?? ""}|${q}|${from}|${domain}|${tag}|${to}|${provider}|${subject}|${id}|${after}|${before}`;
+  const filterKey = `${status ?? ""}|${q}|${from}|${domain}|${tag}|${to}|${provider}|${subject}|${id}|${after}|${before}|${mode}`;
   const [seen, setSeen] = useState(filterKey);
   const [since, setSince] = useState<string | null>(null);
   const [sel, setSel] = useState(0);
@@ -103,8 +109,8 @@ export default function Emails() {
     setSel(0);
   }
   if (since === null && rows[0] && !emails.isPlaceholderData) setSince(rows[0].created_at);
-  const fresh = since ? rows.filter((r) => r.created_at > since).length : 0;
-  const shown = since ? rows.filter((r) => r.created_at <= since) : rows;
+  const { fresh: freshRows, shown } = splitArrivals(rows, (r) => r.created_at, since);
+  const fresh = freshRows.length;
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -116,12 +122,12 @@ export default function Emails() {
       } else if (e.key === "j") setSel((i) => Math.min(shown.length - 1, i + 1));
       else if (e.key === "k") setSel((i) => Math.max(0, i - 1));
       else if (e.key === "Enter" && shown[sel] && !(e.target instanceof HTMLButtonElement || e.target instanceof HTMLAnchorElement)) {
-        void navigate(`/p/${project}/emails/${shown[sel].id}`);
+        void navigate(`/p/${project}/emails/${shown[sel].id}${isTest ? "?mode=test" : ""}`);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [shown, sel, navigate, project]);
+  }, [shown, sel, navigate, project, isTest]);
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
@@ -143,6 +149,7 @@ export default function Emails() {
     ...(id ? { id } : {}),
     ...(after ? { after } : {}),
     ...(before ? { before } : {}),
+    ...(isTest ? { mode: "test" } : {}),
   });
   const activeTokens = paramsToTokens(params, EMAIL_QUERY_KEYS);
   const hasFilters = activeTokens.length > 0 || q !== "";
@@ -151,7 +158,7 @@ export default function Emails() {
     <>
       <PageHead
         title="Emails"
-        sub="Every message herald sent for you, and where it is now."
+        sub={isTest ? "Test-mode sends herald recorded but never delivered. Nothing here reached a provider." : "Every message herald sent for you, and where it is now."}
         actions={
           <>
             <CurlButton path={`/v1/emails?${query.toString()}`} />
@@ -159,7 +166,7 @@ export default function Emails() {
           </>
         }
       />
-      <Pulse />
+      {!isTest && <Pulse />}
       <div className="filterbar">
         <QueryInput
           key={q}
@@ -178,6 +185,7 @@ export default function Emails() {
             </button>
           ))}
         </div>
+        <LiveIndicator state={streamState} testId="emails-live" />
       </div>
 
       {fresh > 0 && (
@@ -195,8 +203,12 @@ export default function Emails() {
         <Loading rows={6} />
       ) : shown.length === 0 ? (
         hasFilters ? (
-          <Empty title="No emails match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</Button>}>
-            Nothing {status ? `with status ${status}` : ""} {q ? `matching “${q}”` : ""} {from ? `from “${from}”` : ""} {domain ? `at domain “${domain}”` : ""} {activeTokens.filter((t) => !["status", "from", "domain"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. herald keeps every email it sent, so widen the filter to see more.
+          <Empty title="No emails match" action={<Button variant="secondary" onClick={() => setParams(isTest ? { mode: "test" } : {}, { replace: true })}>Clear filters</Button>}>
+            Nothing {status ? `with status ${status}` : ""} {q ? `matching “${q}”` : ""} {from ? `from “${from}”` : ""} {domain ? `at domain “${domain}”` : ""} {activeTokens.filter((t) => !["status", "from", "domain"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. {isTest ? "herald keeps every test-mode send it recorded, so widen the filter to see more." : "herald keeps every email it sent, so widen the filter to see more."}
+          </Empty>
+        ) : isTest ? (
+          <Empty title="Nothing in the sandbox yet">
+            Sends made with a test-mode key (<span className="mono">hk_test_…</span>) show up here instead of reaching a provider. The Sandbox screen holds the same mail as an inbox.
           </Empty>
         ) : (
           <Empty title="No emails yet" action={<Button onClick={openSendTest}><Send />Send test email</Button>}>
@@ -233,13 +245,13 @@ export default function Emails() {
                       exit={{ opacity: 0 }}
                       transition={{ type: "spring", duration: 0.3, bounce: 0 }}
                       aria-selected={i === sel}
-                      onClick={() => void navigate(`/p/${project}/emails/${e.id}`)}
+                      onClick={() => void navigate(`/p/${project}/emails/${e.id}${isTest ? "?mode=test" : ""}`)}
                       onMouseEnter={() => setSel(i)}
                       data-testid="email-row"
                     >
                       <td><Mark status={e.status} /></td>
                       <td>
-                        <a className="two" href={`/p/${project}/emails/${e.id}`} onClick={(ev) => ev.preventDefault()} tabIndex={-1}>
+                        <a className="two" href={`/p/${project}/emails/${e.id}${isTest ? "?mode=test" : ""}`} onClick={(ev) => ev.preventDefault()} tabIndex={-1}>
                           <span>{e.to.join(", ")}</span>
                           <span className="s">{e.subject}</span>
                         </a>

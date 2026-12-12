@@ -57,9 +57,9 @@ func TestListInboundSubjectDateAndQFilters(t *testing.T) {
 	key := projectAndKey(t, d)
 	r := New(d)
 
-	morgan := pushInbound(t, r, key, "billing@in.acme.test",
+	morgan := pushInboundForFilter(t, r, key, "billing@in.acme.test",
 		[]byte("From: Morgan Diaz <morgan.diaz@example.net>\r\nTo: billing@in.acme.test\r\nSubject: Invoice INV-7\r\nDate: Tue, 09 Dec 2026 10:00:00 +0000\r\nMessage-ID: <qs-one@example.net>\r\n\r\nhi\r\n"))
-	ops := pushInbound(t, r, key, "envelope-only@example.org",
+	ops := pushInboundForFilter(t, r, key, "envelope-only@example.org",
 		[]byte("From: ops@other.example\r\nTo: someone@in.acme.test\r\nSubject: Weekly digest\r\nDate: Tue, 09 Dec 2026 11:00:00 +0000\r\nMessage-ID: <qs-two@example.net>\r\n\r\nhi\r\n"))
 
 	cases := []struct {

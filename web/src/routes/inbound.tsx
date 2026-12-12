@@ -1,12 +1,16 @@
-import { useMemo } from "react";
+import { ArrowUp, RotateCw } from "lucide-react";
+import { useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
+import { toast } from "sonner";
 
-import type { Schemas } from "@/api/client";
-import { useInboundList } from "@/api/queries";
+import { ApiError, type Schemas } from "@/api/client";
+import { useBulkReprocessInbound, useInboundList, useLiveArrivals } from "@/api/queries";
 import { Mark } from "@/components/brand/marks";
-import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { CurlButton, Empty, ErrorState, LiveIndicator, Loading, PageHead } from "@/components/common";
 import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { splitArrivals } from "@/lib/arrivals";
 import { formatBytes, formatHour, formatRelative } from "@/lib/format";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
@@ -31,12 +35,12 @@ export default function Inbound() {
   const [params, setParams] = useSearchParams();
   const statusParam = params.get("status");
   const status = isStatus(statusParam) ? statusParam : undefined;
+  const q = params.get("q") ?? "";
   const from = params.get("from") ?? "";
   const to = params.get("to") ?? "";
   const subject = params.get("subject") ?? "";
   const after = params.get("after") ?? "";
   const before = params.get("before") ?? "";
-  const q = params.get("q") ?? "";
   const list = useInboundList({
     status,
     from: from || undefined,
@@ -46,9 +50,42 @@ export default function Inbound() {
     before: before || undefined,
     q: q || undefined,
   });
+  const streamState = useLiveArrivals("inbound");
   const now = useNow(60_000);
   const rows = useMemo(() => list.data?.pages.flatMap((p) => p.data) ?? [], [list.data]);
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
+  const [confirm, setConfirm] = useState(false);
+  const bulk = useBulkReprocessInbound();
+  const facetLabel = FACETS.find((f) => f.value === status)?.label.toLowerCase() ?? "";
+
+  const runBulk = async () => {
+    if (!status) return;
+    try {
+      const res = await bulk.mutateAsync(status);
+      const stillFailed = status === "failed" ? res.results.filter((r) => r.status === "failed").length : 0;
+      const notes = [
+        stillFailed ? `${stillFailed} still fail on the same bytes.` : "",
+        res.matched > res.reprocessed ? "Oldest 100 first; run again for the rest." : "",
+      ].filter(Boolean);
+      toast.success(`Reprocessed ${res.reprocessed} of ${res.matched} ${status} messages`, notes.length ? { description: notes.join(" ") } : undefined);
+      setConfirm(false);
+    } catch (err) {
+      toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
+    }
+  };
+
+  // New arrivals wait behind a button so rows never move under the cursor,
+  // mirroring the Emails list. Both reset when the filter changes (adjusted
+  // during render, not in an effect).
+  const filterKey = `${status ?? ""}\0${q}\0${from}\0${to}\0${subject}\0${after}\0${before}`;
+  const [seen, setSeen] = useState(filterKey);
+  const [since, setSince] = useState<string | null>(null);
+  if (seen !== filterKey) {
+    setSeen(filterKey);
+    setSince(null);
+  }
+  if (since === null && rows[0] && !list.isPlaceholderData) setSince(rows[0].received_at);
+  const { fresh, shown } = splitArrivals(rows, (m) => m.received_at, since);
 
   const setFilter = (k: string, v: string) => {
     const next = new URLSearchParams(params);
@@ -59,12 +96,12 @@ export default function Inbound() {
   const query = new URLSearchParams({
     limit: "50",
     ...(status ? { status } : {}),
+    ...(q ? { q } : {}),
     ...(from ? { from } : {}),
     ...(to ? { to } : {}),
     ...(subject ? { subject } : {}),
     ...(after ? { after } : {}),
     ...(before ? { before } : {}),
-    ...(q ? { q } : {}),
   });
   const activeTokens = paramsToTokens(params, INBOUND_QUERY_KEYS);
   const hasFilters = activeTokens.length > 0 || q !== "";
@@ -85,7 +122,7 @@ export default function Inbound() {
           ariaLabel="Search inbound messages"
           testId="inbound-search"
         />
-        <div className="facets" role="group" aria-label="Status">
+        <div className="facets basis-full" role="group" aria-label="Status">
           {FACETS.map((f) => (
             <button
               key={f.label}
@@ -100,7 +137,38 @@ export default function Inbound() {
             </button>
           ))}
         </div>
+        <LiveIndicator state={streamState} testId="inbound-live" />
+        {status && rows.length > 0 && (
+          <Button variant="secondary" className="ms-auto" onClick={() => setConfirm(true)} data-testid="reprocess-all">
+            <RotateCw />
+            Reprocess all
+          </Button>
+        )}
       </div>
+
+      {fresh.length > 0 && (
+        <div className="newbar">
+          <Button variant="secondary" size="sm" onClick={() => setSince(rows[0]?.received_at ?? null)} data-testid="show-new-inbound">
+            <ArrowUp />
+            {fresh.length} new {fresh.length === 1 ? "message" : "messages"}
+          </Button>
+        </div>
+      )}
+
+      <Dialog open={confirm} onOpenChange={setConfirm}>
+        <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-semibold">Reprocess all {facetLabel} messages?</DialogTitle>
+            <DialogDescription>
+              Every {facetLabel} message in this project is reparsed from its stored bytes, oldest first, at most 100 per run. Run it again for the rest.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+            <Button variant="secondary" onClick={() => setConfirm(false)}>Cancel</Button>
+            <Button onClick={() => void runBulk()} disabled={bulk.isPending} data-testid="bulk-reprocess-confirm">{bulk.isPending ? "Reprocessing" : "Reprocess"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {list.isError ? (
         <ErrorState error={list.error} retry={() => void list.refetch()} />
@@ -108,10 +176,10 @@ export default function Inbound() {
         <Loading rows={6} />
       ) : rows.length === 0 ? (
         hasFilters ? (
-          <Empty title={onlyFailed ? "Nothing failed" : `No ${status ?? "matching"} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
+          <Empty title={onlyFailed ? "Nothing failed" : q && !status && !from && !to && !subject && !after && !before ? "No inbound matches" : `No ${status ?? "matching"} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
             {onlyFailed
               ? "Every message herald received was parsed and routed."
-              : `Nothing ${status ? `with status ${status}` : ""} ${from ? `from “${from}”` : ""} ${to ? `to “${to}”` : ""} ${q ? `matching “${q}”` : ""} ${activeTokens.filter((t) => !["status", "from", "to"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. Widen the filter to see every message herald received.`}
+              : `Nothing ${status ? `with status ${status}` : ""} ${from ? `from “${from}”` : ""} ${to ? `to “${to}”` : ""} ${q ? `matching “${q}”` : ""} ${activeTokens.filter((t) => !["status", "from", "to"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. herald keeps every message it received, so widen the filter to see more.`}
           </Empty>
         ) : (
           <Empty title="No inbound mail yet">
@@ -138,7 +206,7 @@ export default function Inbound() {
               </tr>
             </thead>
             <tbody>
-              {rows.map((m) => (
+              {shown.map((m) => (
                 <tr key={m.id} onClick={() => open(m.id)} data-testid="inbound-row">
                   <td><Mark status={m.status} /></td>
                   <td>
@@ -158,7 +226,7 @@ export default function Inbound() {
           </table>
           <div className="list-foot">
             <span>
-              {rows.length} shown
+              {shown.length} shown
               {list.hasNextPage && (
                 <>
                   {" - "}
