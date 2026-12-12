@@ -857,6 +857,44 @@ paths:
               schema: { $ref: "#/components/schemas/Stats" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/search:
+    get:
+      tags: [search]
+      operationId: searchProject
+      summary: Grouped substring search across this project's mail and address book
+      description: >-
+        One case-insensitive substring (`q`, required) matched as plain text
+        (`%` and `_` are literal on the inbound side; the emails side reuses
+        the list `q` semantics) against emails (subject, sender, recipients
+        and tags), inbound messages (subject, sender,
+        recipients, Message-ID and id), suppressions (address and domain)
+        and domains (name). Each group returns at most five newest matches
+        (domains alphabetical), in the same summary shapes as the list
+        reads, so the command palette can render one row per resource. This
+        is the read behind ui.md section 7's Search row; id-prefix jumps
+        (pasting a whole `em_`/`dom_`/… id) stay a client-side navigation
+        because the detail reads already resolve them in one hop.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: q
+          in: query
+          required: true
+          description: Non-empty substring; surrounding whitespace is trimmed.
+          schema: { type: string, minLength: 1, maxLength: 320 }
+      responses:
+        "200":
+          description: OK. Groups are always present, possibly empty.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SearchResults" }
+        "400":
+          description: "The q parameter is missing or blank (invalid_query)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/emails:
     get:
       tags: [emails]
@@ -1375,6 +1413,26 @@ paths:
               schema: { $ref: "#/components/schemas/AcceptInboundResponse" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/events/{id}:
+    get:
+      tags: [events]
+      operationId: getEvent
+      summary: One event by id, for deep links to a row older than the loaded list page
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Event" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/inbound:
     get:
       tags: [inbound]
@@ -1397,6 +1455,10 @@ paths:
           in: query
           description: Exact sender mailbox from the parsed From header, case-insensitive. A display name is ignored.
           schema: { type: string, minLength: 3, maxLength: 320 }
+        - name: domain
+          in: query
+          description: Exact sender domain (the part after `@` in the sender mailbox), case-insensitive.
+          schema: { type: string, minLength: 1, maxLength: 253 }
         - name: to
           in: query
           description: Exact recipient mailbox, case-insensitive, matching the parsed To header or an envelope recipient.
@@ -1479,11 +1541,13 @@ paths:
       operationId: bulkReprocessInbound
       summary: Reprocess every message matching a status filter, oldest first, up to 100 per call
       description: The bulk form of `POST /v1/inbound/{id}/reprocess`, for after a parser fix. `status` defaults to `failed`. At most 100 messages are reprocessed in one call, oldest first; `matched` reports the total matching the filter in this project before the cap, so a repeat call continues where the previous one stopped when reprocessing changes status. Each message is reparsed from its stored raw bytes exactly as the single-message endpoint does, duplicates included when the filter asks for them. A message whose bytes still fail to parse stays `failed`. Requires the admin scope, like the single-message endpoint.
+
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
       requestBody:
-        required: true
+        required: false
+
         content:
           application/json:
             schema: { $ref: "#/components/schemas/BulkReprocessInboundRequest" }
@@ -1660,8 +1724,10 @@ paths:
       summary: Suppression list entries
       description: >-
         Without `format`, returns the project's suppressions as JSON,
-        newest first. With `format=csv`, returns the same entries (the
-        `type` filter still applies) as a `text/csv` download named
+        newest first, cursor-paginated (`limit`/`cursor`, `next_cursor`
+        in the response). With `format=csv`, returns the same entries (the
+        `type` and `q` filters still apply; `limit`/`cursor` are ignored)
+        as a `text/csv` download named
         `suppressions.csv` with columns `address,domain,type,reason,notes,created_at`;
         the empty side of address/domain, a missing notes value and
         `created_at` (RFC 3339) are written as-is, and fields containing
@@ -1681,6 +1747,8 @@ paths:
           in: query
           description: Matches the suppressed address, domain or reason.
           schema: { type: string, maxLength: 200 }
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
           description: OK
@@ -1740,6 +1808,24 @@ paths:
         default: { $ref: "#/components/responses/Error" }
 
   /v1/suppressions/{id}:
+    get:
+      tags: [suppressions]
+      operationId: getSuppression
+      summary: One suppression by id, for deep links to a row older than the loaded list page
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Suppression" }
+        default: { $ref: "#/components/responses/Error" }
     delete:
       tags: [suppressions]
       operationId: deleteSuppression
@@ -3497,12 +3583,14 @@ paths:
     get:
       tags: [templates]
       operationId: listTemplateVersions
-      summary: Every version of a template, newest first, with content
-      description: Requires the `read` scope.
+      summary: Versions of a template, newest first, with content
+      description: Requires the `read` scope. Cursor-paginated newest first; `cursor` is the last version number seen (as a string), and an unknown cursor is a `400 invalid_cursor`.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
           description: OK
@@ -3961,11 +4049,12 @@ components:
       properties:
         user:
           type: object
-          required: [id, name, email]
+          required: [id, name, email, created_at]
           properties:
             id: { type: string }
             name: { type: string }
             email: { type: string, format: email }
+            created_at: { type: string, format: date-time, description: When the account was created. }
             totp_enabled: { type: boolean, description: Whether authenticator-app TOTP is enabled for this user }
         projects:
           type: array
@@ -4067,13 +4156,15 @@ components:
 
     Project:
       type: object
-      required: [id, slug, name, role, domains]
+      required: [id, slug, name, role, domains, created_at, joined_at]
       properties:
         id: { type: string }
         slug: { type: string }
         name: { type: string }
         role: { type: string, enum: [owner, admin, developer, viewer] }
         domains: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time, description: When the project was created. }
+        joined_at: { type: string, format: date-time, description: When this membership was granted, the stored project_memberships.created_at. }
 
     Member:
       type: object
@@ -4981,9 +5072,18 @@ components:
 
     SuppressionList:
       type: object
-      required: [data]
+      required: [data, next_cursor, type_counts]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Suppression" } }
+        next_cursor: { type: [string, "null"] }
+        type_counts:
+          type: object
+          description: Per-type totals for the project matching `q`, ignoring the `type` filter and pagination, so facet chips stay complete while paging.
+          required: [bounce, complaint, manual]
+          properties:
+            bounce: { type: integer }
+            complaint: { type: integer }
+            manual: { type: integer }
 
     CreateSuppressionRequest:
       type: object
@@ -5234,10 +5334,16 @@ components:
 
     InboundSummary:
       type: object
-      required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at]
+      required: [id, status, from, to, cc, recipients, subject, date, size_bytes, received_at, source]
       properties:
         id: { type: string, examples: [in_01JE6Y0B2K] }
         status: { $ref: "#/components/schemas/InboundStatus" }
+        source:
+          type: string
+          examples: [push]
+          description: >-
+            Transport that delivered this message, as stored at acceptance
+            (`push` for `POST /v1/inbound`); carried on list and detail reads.
         from: { type: string, description: The From header as received }
         to:
           type: array
@@ -5375,6 +5481,27 @@ components:
             except `status` and `cursor`. Counts are exact up to 10,000;
             10001 means "10,000 or more".
           additionalProperties: { type: integer }
+
+    SearchResults:
+      type: object
+      required: [emails, inbound, suppressions, domains]
+      properties:
+        emails:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/EmailSummary" }
+        inbound:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/InboundSummary" }
+        suppressions:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Suppression" }
+        domains:
+          type: array
+          maxItems: 5
+          items: { $ref: "#/components/schemas/Domain" }
 
     BulkReprocessInboundRequest:
       type: object
@@ -6110,9 +6237,10 @@ components:
 
     TemplateVersionList:
       type: object
-      required: [data]
+      required: [data, next_cursor]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/TemplateVersion" } }
+        next_cursor: { type: [string, "null"] }
 
     CreateTemplateRequest:
       type: object

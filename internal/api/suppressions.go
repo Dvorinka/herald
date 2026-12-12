@@ -50,20 +50,35 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_filter", "q must be at most 200 characters.")
 		return
 	}
-	items, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q)
-	if err != nil {
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
+	if format == "csv" {
+		// CSV export is the full filtered list: cursor/limit do not apply.
+		items, err := h.store.ListAllSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not export suppressions. Try again shortly.")
+			return
+		}
+		writeSuppressionsCSV(c, items)
 		return
 	}
-	if format == "csv" {
-		writeSuppressionsCSV(c, items)
+	items, next, err := h.store.ListSuppressions(c.Request.Context(), keyOf(c).ProjectID, typ, q, c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
 		return
 	}
 	data := []gin.H{}
 	for _, item := range items {
 		data = append(data, suppressionJSON(item))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data})
+	counts, err := h.store.SuppressionTypeCounts(c.Request.Context(), keyOf(c).ProjectID, q)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next), "type_counts": counts})
 }
 
 // writeSuppressionsCSV renders the list in the column order the dashboard's
@@ -203,6 +218,19 @@ func (h *handlers) importSuppressions(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"created": created, "existing": existing + duplicates, "invalid": invalid})
 }
 
+func (h *handlers) getSuppression(c *gin.Context) {
+	sup, err := h.store.GetSuppression(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no suppression with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the suppression. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, suppressionJSON(sup))
+}
+
 func (h *handlers) deleteSuppression(c *gin.Context) {
 	err := h.store.DeleteSuppression(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -220,5 +248,6 @@ func (h *handlers) registerSuppressionRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/suppressions", need(apikey.Read), h.listSuppressions)
 	v1.POST("/suppressions", need(apikey.Admin), h.createSuppression)
 	v1.POST("/suppressions/import", need(apikey.Admin), h.importSuppressions)
+	v1.GET("/suppressions/:id", need(apikey.Read), h.getSuppression)
 	v1.DELETE("/suppressions/:id", need(apikey.Admin), h.deleteSuppression)
 }
