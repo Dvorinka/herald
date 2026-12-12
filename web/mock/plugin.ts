@@ -1513,7 +1513,18 @@ const routes: Route[] = [
       .map(({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }): S["InboundSummary"] => ({ id, status: st, source, from, to, cc, recipients, subject, date, size_bytes, received_at }));
     return [200, page(list, url)];
   }],
-  ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => [200, find(storeFor(req).inbound, id, "inbound message")]],
+  ["GET", /^\/v1\/inbound\/([\w-]+)$/, ([, id = ""], req) => {
+    const m = find(storeFor(req).inbound, id, "inbound message");
+    const header = (name: string) => m.headers.find((h) => h.name.toLowerCase() === name)?.value ?? "";
+    const verdict = (v: string) => (v.toUpperCase() === "PASS" ? "pass" : v.toUpperCase() === "FAIL" ? "fail" : "none");
+    let spam = verdict(header("x-ses-spam-verdict"));
+    if (spam === "none") {
+      const status = header("x-spam-status").toLowerCase();
+      if (status.startsWith("yes")) spam = "fail";
+      else if (status.startsWith("no")) spam = "pass";
+    }
+    return [200, { ...m, verdicts: { spam, virus: verdict(header("x-ses-virus-verdict")) } }];
+  }],
   ["GET", /^\/v1\/inbound\/([\w-]+)\/raw$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const m = find(s.inbound, id, "inbound message");

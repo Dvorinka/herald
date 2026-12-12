@@ -41,7 +41,7 @@ func inboundSummary(m store.InboundMessage) gin.H {
 		"size_bytes": m.SizeBytes, "received_at": m.ReceivedAt.UTC()}
 }
 
-func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string, authSPF, authDKIM, authDMARC string) gin.H {
+func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html string, authSPF, authDKIM, authDMARC string, verdictSpam, verdictVirus string) gin.H {
 	out := inboundSummary(m)
 	headers := []gin.H{}
 	for _, h := range m.Headers {
@@ -68,6 +68,7 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part, text, html stri
 	out["pusher_api_key_name"] = m.PusherAPIKeyName
 	out["pusher_ip"] = m.PusherIP
 	out["auth"] = gin.H{"spf": authSPF, "dkim": authDKIM, "dmarc": authDMARC}
+	out["verdicts"] = gin.H{"spam": verdictSpam, "virus": verdictVirus}
 	partList := []gin.H{}
 	for _, p := range parts {
 		partList = append(partList, gin.H{"path": p.Path, "content_type": p.ContentType, "charset": p.Charset,
@@ -314,7 +315,8 @@ func (h *handlers) getInbound(c *gin.Context) {
 	}
 	text, html := inbound.Bodies(raw)
 	authSPF, authDKIM, authDMARC := inbound.AuthResults(raw)
-	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw), text, html, authSPF, authDKIM, authDMARC))
+	verdictSpam, verdictVirus := inbound.Verdicts(raw)
+	c.JSON(http.StatusOK, inboundDetail(m, inbound.Parts(raw), text, html, authSPF, authDKIM, authDMARC, verdictSpam, verdictVirus))
 }
 
 func (h *handlers) getInboundRaw(c *gin.Context) {
