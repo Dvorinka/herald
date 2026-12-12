@@ -400,6 +400,10 @@ func (h *handlers) updateDomain(c *gin.Context) {
 		if req.Receiving != nil {
 			receiving = *req.Receiving
 		}
+		if !sending && !receiving {
+			fail(c, http.StatusBadRequest, "invalid_domain_switches", "A domain must send or receive mail: turn at least one of sending and receiving on.")
+			return
+		}
 		updated, err = h.store.UpdateDomainFlags(ctx, projectID, domainID, sending, receiving)
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")

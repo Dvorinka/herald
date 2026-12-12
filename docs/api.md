@@ -583,6 +583,17 @@ these endpoints — it creates and edits source rows (blank credential fields
 on edit keep the stored ones), shows a push source's token once in a dialog
 on create and on rotate, and deletes through the same admin endpoints.
 
+### `POST /v1/inbound/reprocess`
+
+Bulk reprocess (`admin` scope), oldest first, at most 100 per call, with an
+optional `status` filter. The response counts `skipped_raw_expired` (raw
+swept by retention) and `failed` (per-message reparse failures do not abort
+the sweep). Reprocessing does not necessarily change a message's status, so
+an unfiltered sweep would reprocess the same oldest rows on every call:
+pass the previous response's `next_after` as `after` to resume strictly past
+it (`next_after` is null at the end; an unknown or foreign `after` answers
+400 `invalid_cursor`).
+
 ## Events
 
 ### `GET /v1/events?subject_id=&type=&limit=&cursor=`
@@ -991,6 +1002,7 @@ event.
 - `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
+- `PATCH /v1/domains/:id` — set `sending` and/or `receiving` (admin scope); omitted fields keep their stored values, the name/provider/region/DKIM material are not editable. A body setting neither field is `400 invalid_request`; a result with both off is `400 invalid_domain_switches`.
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
 
 Which provider delivers a domain's mail, in order: the domain's selected

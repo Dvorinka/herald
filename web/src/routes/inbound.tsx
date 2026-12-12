@@ -58,12 +58,13 @@ export default function Inbound() {
     if (!status) return;
     try {
       const res = await bulk.mutateAsync(status);
-      const stillFailed = status === "failed" ? res.results.filter((r) => r.status === "failed").length : 0;
+      const stillFailed = status === "failed" ? res.reprocessed.filter((r) => r.status === "failed").length : 0;
       const notes = [
         stillFailed ? `${stillFailed} still fail on the same bytes.` : "",
-        res.matched > res.reprocessed ? "Oldest 100 first; run again for the rest." : "",
+        res.skipped_raw_expired ? `${res.skipped_raw_expired} skipped (raw expired).` : "",
+        res.next_after ? "Oldest 100 first; run again for the rest." : "",
       ].filter(Boolean);
-      toast.success(`Reprocessed ${res.reprocessed} of ${res.matched} ${status} messages`, notes.length ? { description: notes.join(" ") } : undefined);
+      toast.success(`Reprocessed ${res.reprocessed.length} ${status} messages`, notes.length ? { description: notes.join(" ") } : undefined);
       setConfirm(false);
     } catch (err) {
       toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
