@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -60,6 +61,7 @@ type config struct {
 	sesTopicARN         string // HERALD_SES_SNS_TOPIC_ARN: the one SNS topic /feedback/ses accepts
 	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
 	bounceDomain        string // HERALD_BOUNCE_DOMAIN: exact domain receiving recipient-bound DSNs
+	publicURL           string // HERALD_PUBLIC_URL: base URL for public pages (preference center, opt-in links); empty disables them
 }
 
 // parseTrustedProxies validates the reverse proxies whose forwarded-client
@@ -207,6 +209,13 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, fmt.Errorf("HERALD_BOUNCE_DOMAIN: %w", err)
 	}
 	c.bounceDomain = bounceDomain
+	if v := strings.TrimRight(strings.TrimSpace(getenv("HERALD_PUBLIC_URL")), "/"); v != "" {
+		u, err := url.Parse(v)
+		if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+			return config{}, fmt.Errorf("HERALD_PUBLIC_URL %q must be an http(s) base URL like https://mail.example.com", v)
+		}
+		c.publicURL = v
+	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {
 			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)

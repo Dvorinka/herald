@@ -47,7 +47,7 @@ func TestPartialSuppressionIsEnforcedBeforeProviderHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "").ProcessOnce(ctx)
+	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}

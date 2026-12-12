@@ -1,18 +1,19 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Download, RotateCw } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { inboundAttachmentQuery, inboundRawQuery, useEvents, useInbound, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
+import { inboundAttachmentQuery, inboundRawQuery, useEvents, useInbound, useInboundList, useInboundRaw, useLiveDetail, useReprocessInbound, type RawMessage } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Status } from "@/components/brand/marks";
-import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Tabs } from "@/components/common";
+import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
+import { useDetailKeys } from "@/lib/keyboard";
 import { mimeLines } from "@/lib/mime";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
@@ -166,6 +167,32 @@ function Headers({ m }: { m: Msg }) {
   );
 }
 
+function BodyView({ m }: { m: Msg }) {
+  const [part, setPart] = useState<"html" | "text">(m.html ? "html" : "text");
+  if (!m.html && !m.text) {
+    return (
+      <p className="subtle py-6" data-testid="inbound-body-notice">
+        {m.raw_present ? "This message has no plain-text or HTML part." : "Content removed by the retention policy. Metadata and events are kept."}
+      </p>
+    );
+  }
+  // Same sandbox rules as the email preview: no scripts, remote images off.
+  const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`;
+  return (
+    <div>
+      <div className="row mb-3 flex-wrap">
+        <Seg label="Part" value={part} onChange={setPart} options={[{ value: "html", label: "HTML" }, { value: "text", label: "Plain text" }]} />
+        <span className="ml-auto text-xs text-fg-subtle">Sandboxed. Scripts blocked; remote images off.</span>
+      </div>
+      {part === "html" && m.html ? (
+        <iframe title="Inbound preview" sandbox="" srcDoc={csp + m.html} className="mail-frame" data-testid="inbound-preview" />
+      ) : (
+        <pre className="code whitespace-pre-wrap" data-testid="inbound-text">{m.text || "This message has no plain-text part."}</pre>
+      )}
+    </div>
+  );
+}
+
 function Diagnosis({ m }: { m: Msg }) {
   if (!m.error) return null;
   const tail =
@@ -182,8 +209,25 @@ function Diagnosis({ m }: { m: Msg }) {
 export default function InboundMessage() {
   const { id = "" } = useParams();
   const project = useProject();
+  const navigate = useNavigate();
   const qc = useQueryClient();
   const msg = useInbound(id);
+  const listQ = useInboundList(undefined);
+  const neighborIds = useMemo(() => listQ.data?.pages.flatMap((p) => p.data.map((x) => x.id)) ?? [], [listQ.data]);
+  // [/] walks the unfiltered newest-first list, fetching pages past the
+  // loaded window until this message (or its neighbour) is found.
+  useDetailKeys({
+    id,
+    ids: neighborIds,
+    hasNextPage: listQ.hasNextPage ?? false,
+    fetchNextPage: async () => {
+      const res = await listQ.fetchNextPage();
+      const pages = res.data?.pages ?? [];
+      return { ids: pages.flatMap((p) => p.data.map((x) => x.id)), hasNextPage: pages.at(-1)?.next_cursor != null };
+    },
+    onBack: () => void navigate(`/p/${project}/inbound?sel=${id}`),
+    navigateTo: (next) => void navigate(`/p/${project}/inbound/${next}`),
+  });
   const events = useEvents(id);
   const streamState = useLiveDetail(id, "inbound");
   const play = useFirstTime(`journey-${id}`);
@@ -300,6 +344,10 @@ export default function InboundMessage() {
                   <Structure m={m} />
                 </section>
                 <section>
+                  <div className="section-head mb-3"><h2 className="text-lg">Body</h2></div>
+                  <BodyView m={m} />
+                </section>
+                <section>
                   <div className="section-head mb-2"><h2 className="text-lg">Headers</h2></div>
                   <Headers m={m} />
                 </section>
@@ -341,6 +389,7 @@ export default function InboundMessage() {
             <dd><span className="mono trunc">{m.id}</span><CopyButton value={m.id} label="Copy id" /></dd>
             <dt>Received</dt>
             <dd className="tabular">{formatDateTime(m.received_at)}</dd>
+            {m.processed_at && (<><dt>Processed</dt><dd className="tabular">{formatDateTime(m.processed_at)}</dd></>)}
             <dt>Size</dt>
             <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
             <dt>Source</dt>

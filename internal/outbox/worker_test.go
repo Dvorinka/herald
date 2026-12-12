@@ -153,7 +153,7 @@ func TestSendThroughRealSMTPListener(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -219,7 +219,7 @@ func TestSingleRecipientHandoffUsesRecipientBoundBounceSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := secret.Key{7}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "bounces.example.com")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "bounces.example.com", "")
 	if processed, err := w.ProcessOnce(ctx); err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -259,7 +259,7 @@ func TestMultiRecipientHandoffDoesNotUseUnboundBounceSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := secret.Key{7}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "bounces.example.com")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "bounces.example.com", "")
 	if processed, err := w.ProcessOnce(ctx); err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -297,7 +297,7 @@ func TestTransientRetriesFollowScheduleThenFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "")
 
 	delays := []float64{30, 120, 600, 1800, 7200, 21600}
 	for attempt := 1; attempt <= len(delays)+1; attempt++ {
@@ -391,7 +391,7 @@ func TestSuppressionIsEnforcedBeforeProviderHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -436,7 +436,7 @@ func TestProviderRejectionEventKeepsSMTPResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -476,7 +476,7 @@ func TestPermanentRecipientRejectionCreatesBounceSuppression(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -557,7 +557,7 @@ func TestBounceSuppressionFailureStillFailsEmail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "")
+	w := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "")
 	processed, err := w.ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
@@ -611,7 +611,7 @@ func TestDomainPrivateKeySignsDKIM(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "").ProcessOnce(ctx)
+	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
@@ -669,7 +669,7 @@ func TestSESProviderDoesNotSignWithLegacyHeraldKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "").ProcessOnce(ctx)
+	processed, err := NewWorker(st, p, slog.New(slog.NewTextHandler(io.Discard, nil)), secret.Key{}, "", "").ProcessOnce(ctx)
 	if err != nil || !processed {
 		t.Fatalf("ProcessOnce processed=%v err=%v", processed, err)
 	}
