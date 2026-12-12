@@ -930,8 +930,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every version of a template, newest first, with content
-         * @description Requires the `read` scope.
+         * Versions of a template, newest first, with content
+         * @description Requires the `read` scope. Cursor-paginated newest first; `cursor` is the last version number seen (as a string), and an unknown cursor is a `400 invalid_cursor`.
          */
         get: operations["listTemplateVersions"];
         put?: never;
@@ -1904,6 +1904,7 @@ export interface components {
         };
         TemplateVersionList: {
             data: components["schemas"]["TemplateVersion"][];
+            next_cursor: string | null;
         };
         /** @description At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time. */
         CreateTemplateRequest: {
@@ -3779,7 +3780,11 @@ export interface operations {
     };
     listTemplateVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
                 "Herald-Project"?: components["parameters"]["Project"];

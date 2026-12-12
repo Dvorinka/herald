@@ -228,7 +228,11 @@ func (h *handlers) deleteTemplate(c *gin.Context) {
 }
 
 func (h *handlers) listTemplateVersions(c *gin.Context) {
-	versions, err := h.store.ListTemplateVersions(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	versions, next, err := h.store.ListTemplateVersions(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another template.")
+		return
+	}
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
 		return
@@ -242,7 +246,7 @@ func (h *handlers) listTemplateVersions(c *gin.Context) {
 	for _, v := range versions {
 		data = append(data, templateVersionJSON(v))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
 }
 
 type templateSource struct {

@@ -513,8 +513,9 @@ mail.
   fields inherit the current version, an empty `html`/`text` clears that
   part. Every update appends a new version; earlier versions are never
   rewritten. Requires `admin`.
-- `GET /v1/templates/:id/versions` — every version, newest first, with
-  content.
+- `GET /v1/templates/:id/versions` — versions newest first, with content,
+  cursor-paginated (`limit`/`cursor`, cursor = last version number seen,
+  `next_cursor` in the response; unknown cursor → `400 invalid_cursor`).
 - `DELETE /v1/templates/:id` — deletes the template and its versions.
   Already-sent emails keep their rendered content and `template_id` /
   `template_version` snapshot. Requires `admin`.

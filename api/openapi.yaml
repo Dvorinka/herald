@@ -1545,12 +1545,14 @@ paths:
     get:
       tags: [templates]
       operationId: listTemplateVersions
-      summary: Every version of a template, newest first, with content
-      description: Requires the `read` scope.
+      summary: Versions of a template, newest first, with content
+      description: Requires the `read` scope. Cursor-paginated newest first; `cursor` is the last version number seen (as a string), and an unknown cursor is a `400 invalid_cursor`.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
         - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
       responses:
         "200":
           description: OK
@@ -2989,9 +2991,10 @@ components:
 
     TemplateVersionList:
       type: object
-      required: [data]
+      required: [data, next_cursor]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/TemplateVersion" } }
+        next_cursor: { type: [string, "null"] }
 
     CreateTemplateRequest:
       type: object

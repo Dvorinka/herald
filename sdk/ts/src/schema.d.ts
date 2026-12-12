@@ -216,6 +216,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/events/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One event by id, for deep links to a row older than the loaded list page */
+        get: operations["getEvent"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbound": {
         parameters: {
             query?: never;
@@ -356,7 +373,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** One suppression by id, for deep links to a row older than the loaded list page */
+        get: operations["getSuppression"];
         put?: never;
         post?: never;
         /** Remove a suppression */
@@ -912,8 +930,8 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Every version of a template, newest first, with content
-         * @description Requires the `read` scope.
+         * Versions of a template, newest first, with content
+         * @description Requires the `read` scope. Cursor-paginated newest first; `cursor` is the last version number seen (as a string), and an unknown cursor is a `400 invalid_cursor`.
          */
         get: operations["listTemplateVersions"];
         put?: never;
@@ -1276,6 +1294,13 @@ export interface components {
         };
         SuppressionList: {
             data: components["schemas"]["Suppression"][];
+            next_cursor: string | null;
+            /** @description Per-type totals for the project matching `q`, ignoring the `type` filter and pagination, so facet chips stay complete while paging. */
+            type_counts: {
+                bounce: number;
+                complaint: number;
+                manual: number;
+            };
         };
         CreateSuppressionRequest: {
             /** @description Optional. Omitted entries are created as manual suppressions. */
@@ -1879,6 +1904,7 @@ export interface components {
         };
         TemplateVersionList: {
             data: components["schemas"]["TemplateVersion"][];
+            next_cursor: string | null;
         };
         /** @description At least one of `html` or `text` must be non-empty. Placeholder syntax is validated now, so a malformed `{{name}}` is a `400 invalid_template` at save time, not at send time. */
         CreateTemplateRequest: {
@@ -2381,6 +2407,32 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Event"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     listInbound: {
         parameters: {
             query?: {
@@ -2571,6 +2623,9 @@ export interface operations {
                 type?: components["schemas"]["SuppressionType"];
                 /** @description Case-insensitive substring match over the address or domain. */
                 q?: string;
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -2644,6 +2699,32 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SuppressionImportResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSuppression: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Suppression"];
                 };
             };
             default: components["responses"]["Error"];
@@ -3699,7 +3780,11 @@ export interface operations {
     };
     listTemplateVersions: {
         parameters: {
-            query?: never;
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
                 "Herald-Project"?: components["parameters"]["Project"];
