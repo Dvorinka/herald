@@ -75,6 +75,8 @@ func inboundDetail(m store.InboundMessage, parts []inbound.Part) gin.H {
 	out["parts"] = partList
 	out["headers"] = headers
 	out["route"] = nil
+	out["raw_retention_days"] = m.RawRetentionDays
+	out["raw_present"] = m.RawPresent
 	if m.ParseError != nil {
 		out["error"] = gin.H{"code": "parse_failed", "message": *m.ParseError, "part": nil}
 	} else {
@@ -176,6 +178,35 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 		fail(c, http.StatusBadRequest, "invalid_recipient", "Every recipient must be an email address.")
 		return
 	}
+	// Receiving disabled for every recipient domain refuses the push before
+	// anything is stored: the pusher keeps the message (pushers retry on
+	// non-2xx) and can deliver it after the operator re-enables receiving.
+	// Any recipient outside a receiving-disabled domain stores normally, as
+	// do unregistered recipient domains (v0.1 behaviour).
+	disabled := map[string]bool{}
+	allDisabled := true
+	for _, rcpt := range recipients {
+		domain := rcpt[strings.LastIndex(rcpt, "@")+1:]
+		off, seen := disabled[domain]
+		if !seen {
+			d, err := h.store.DomainByName(c.Request.Context(), projectID, domain)
+			if err != nil && !errors.Is(err, store.ErrNotFound) {
+				h.log.ErrorContext(c.Request.Context(), "read recipient domain", "error", err)
+				fail(c, http.StatusServiceUnavailable, "unavailable", "The message could not be checked; it was not acknowledged.")
+				return
+			}
+			off = err == nil && !d.Receiving
+			disabled[domain] = off
+		}
+		if !off {
+			allDisabled = false
+			break
+		}
+	}
+	if allDisabled {
+		fail(c, http.StatusForbidden, "domain_receiving_disabled", "Receiving is disabled for every recipient domain. Nothing was stored; retry after the operator re-enables receiving.")
+		return
+	}
 	m, duplicate, err := inbound.AcceptPushed(c.Request.Context(), h.store, projectID, source, recipients, raw, pusherKeyID(c), pusherIP(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "accept inbound", "error", err)
@@ -254,7 +285,7 @@ func (h *handlers) getInbound(c *gin.Context) {
 	// it can never drift from them. A missing raw body (retention removed
 	// it) yields an empty tree rather than an error.
 	raw, err := h.store.GetInboundRaw(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
+	if err != nil && !errors.Is(err, store.ErrNotFound) && !errors.Is(err, store.ErrRawExpired) {
 		h.log.ErrorContext(c.Request.Context(), "get inbound raw for parts", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the inbound message. Try again shortly.")
 		return

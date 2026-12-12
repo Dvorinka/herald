@@ -44,6 +44,11 @@ type InboundMessage struct {
 	PusherAPIKeyID   *string
 	PusherAPIKeyName *string
 	PusherIP         *string
+	// RawRetentionDays is the project's inbound retention window at read
+	// time and RawPresent reports whether the raw MIME is still stored (the
+	// sweeper nulls it). Detail reads only.
+	RawRetentionDays int
+	RawPresent       bool
 }
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
@@ -352,6 +357,14 @@ func (s *Store) GetInbound(ctx context.Context, projectID, messageID string) (In
 		} else if !errors.Is(err, pgx.ErrNoRows) {
 			return InboundMessage{}, fmt.Errorf("read pusher api key name: %w", err)
 		}
+	}
+	retention, err := s.GetRetention(ctx, projectID)
+	if err != nil {
+		return InboundMessage{}, fmt.Errorf("read retention: %w", err)
+	}
+	m.RawRetentionDays = retention.InboundDays
+	if err := s.db.QueryRow(ctx, `SELECT raw IS NOT NULL OR blob_key IS NOT NULL FROM inbound_messages WHERE project_id = $1 AND id = $2`, projectID, messageID).Scan(&m.RawPresent); err != nil {
+		return InboundMessage{}, fmt.Errorf("read raw presence: %w", err)
 	}
 	return m, nil
 }
