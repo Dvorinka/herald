@@ -618,6 +618,8 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
+    dkim_selector: null,
+    dkim_public_key: null,
     checked_at: iso(T0 - 40_000),
     created_at: iso(created),
   };
