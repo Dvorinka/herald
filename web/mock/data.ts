@@ -338,29 +338,105 @@ const H_BOUNCED = [2, 1, 1, 1, 0, 0, 0, 0, 1, 1, 2, 3, 5, 7, 8, 7, 6, 7, 6, 22, 
 const H_FAILED = [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 1, 0, 1, 1, 0, 2, 1, 0, 1, 0];
 const H_SUPPRESSED = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 1, 1, 0, 1, 2, 0, 1, 0, 1];
 
-export function stats(store: ProjectStore, range: S["StatsRange"]): S["Stats"] {
+/** The mailbox inside a stored From value: "Acme <billing@mail.acme.test>" -> "billing@mail.acme.test". */
+const mailboxOf = (from: string): string => /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim().toLowerCase() ?? from.trim().toLowerCase();
+
+const domainOf = (from: string): string => {
+  const m = mailboxOf(from);
+  return m.slice(m.lastIndexOf("@") + 1);
+};
+
+const STAT_FIELDS: Partial<Record<S["EventType"], "sent" | "delivered" | "bounced" | "complained" | "failed" | "suppressed">> = {
+  "email.sent": "sent",
+  "email.delivered": "delivered",
+  "email.bounced": "bounced",
+  "email.complained": "complained",
+  "email.failed": "failed",
+  "email.suppressed": "suppressed",
+};
+
+const emptyCounts = () => ({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
+
+export function stats(store: ProjectStore, range: S["StatsRange"], domain?: string, tag?: string, groupBy?: "domain" | "tag"): S["Stats"] {
   const empty = store.emails.length === 0;
   const buckets: S["Stats"]["buckets"] = [];
   const thisHour = Math.floor(T0 / HOUR) * HOUR;
-  if (range === "24h") {
-    for (let i = 0; i < 24; i++) {
-      const c = empty
-        ? { delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 }
-        : { delivered: H_DELIVERED[i] ?? 0, bounced: H_BOUNCED[i] ?? 0, complained: H_COMPLAINED[i] ?? 0, failed: H_FAILED[i] ?? 0, suppressed: H_SUPPRESSED[i] ?? 0 };
-      buckets.push({ start: iso(thisHour - (23 - i) * HOUR), sent: c.delivered + c.bounced + c.complained + c.failed + c.suppressed, ...c });
+  const today = Math.floor(T0 / DAY) * DAY;
+  const bucketMs = range === "24h" ? HOUR : DAY;
+  const count = range === "24h" ? 24 : range === "7d" ? 7 : 30;
+  const starts = Array.from({ length: count }, (_, i) => (range === "24h" ? thisHour - (23 - i) * HOUR : today - (count - 1 - i) * DAY));
+  let received: number;
+  const groupsByKey = new Map<string, S["StatsGroup"]>();
+  const groupFor = (key: string): S["StatsGroup"] => {
+    let g = groupsByKey.get(key);
+    if (!g) {
+      g = { key, totals: emptyCounts(), received: 0 };
+      groupsByKey.set(key, g);
     }
+    return g;
+  };
+  if (domain === undefined && tag === undefined && groupBy === undefined) {
+    // Unfiltered mock volume is synthetic set dressing, as before; a domain/tag
+    // filter instead aggregates the seeded emails exactly like the server.
+    if (range === "24h") {
+      for (const [i, start] of starts.entries()) {
+        const c = empty
+          ? { delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 }
+          : { delivered: H_DELIVERED[i] ?? 0, bounced: H_BOUNCED[i] ?? 0, complained: H_COMPLAINED[i] ?? 0, failed: H_FAILED[i] ?? 0, suppressed: H_SUPPRESSED[i] ?? 0 };
+        buckets.push({ start: iso(start), sent: c.delivered + c.bounced + c.complained + c.failed + c.suppressed, ...c });
+      }
+    } else {
+      const r = rng(count);
+      for (const start of starts) {
+        const weekend = new Date(start).getUTCDay() % 6 === 0;
+        const base = empty ? 0 : Math.round((weekend ? 6200 : 11800) * (0.85 + r() * 0.3));
+        const bounced = empty ? 0 : Math.round(base * (0.008 + r() * 0.01));
+        const complained = empty ? 0 : Math.round(base * r() * 0.0004);
+        const failed = empty ? 0 : Math.round(base * 0.0012);
+        const suppressed = empty ? 0 : Math.round(base * 0.0015);
+        buckets.push({ start: iso(start), sent: base + bounced + complained + failed + suppressed, delivered: base, bounced, complained, failed, suppressed });
+      }
+    }
+    received = empty ? 0 : range === "24h" ? 1204 : range === "7d" ? 8231 : 33870;
   } else {
-    const days = range === "7d" ? 7 : 30;
-    const r = rng(days);
-    const today = Math.floor(T0 / DAY) * DAY;
-    for (let i = 0; i < days; i++) {
-      const weekend = new Date(today - (days - 1 - i) * DAY).getUTCDay() % 6 === 0;
-      const base = empty ? 0 : Math.round((weekend ? 6200 : 11800) * (0.85 + r() * 0.3));
-      const bounced = empty ? 0 : Math.round(base * (0.008 + r() * 0.01));
-      const complained = empty ? 0 : Math.round(base * r() * 0.0004);
-      const failed = empty ? 0 : Math.round(base * 0.0012);
-      const suppressed = empty ? 0 : Math.round(base * 0.0015);
-      buckets.push({ start: iso(today - (days - 1 - i) * DAY), sent: base + bounced + complained + failed + suppressed, delivered: base, bounced, complained, failed, suppressed });
+    for (const start of starts) buckets.push({ start: iso(start), sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
+    const windowStart = starts[0] ?? 0;
+    const windowEnd = windowStart + starts.length * bucketMs;
+    const sep = tag?.indexOf("=") ?? -1;
+    const tagKey = sep >= 0 ? (tag ?? "").slice(0, sep) : "";
+    const tagValue = sep >= 0 ? (tag ?? "").slice(sep + 1) : "";
+    for (const e of store.emails) {
+      if (domain !== undefined && domainOf(e.from) !== domain) continue;
+      if (tag !== undefined && e.tags[tagKey] !== tagValue) continue;
+      settle(store, e);
+      // Group keys mirror the server: sender domain, or one group per tag
+      // pair an email carries. Domain-less senders land in no domain group.
+      const keys: string[] = [];
+      if (groupBy === "domain" && mailboxOf(e.from).includes("@")) keys.push(domainOf(e.from));
+      if (groupBy === "tag") for (const [k, v] of Object.entries(e.tags)) keys.push(`${k}=${v}`);
+      for (const ev of store.events.get(e.id) ?? []) {
+        const field = STAT_FIELDS[ev.type];
+        if (!field) continue;
+        const idx = Math.floor((new Date(ev.created_at).getTime() - windowStart) / bucketMs);
+        const bucket = buckets[idx];
+        if (bucket) bucket[field] += 1;
+        if (bucket) for (const key of keys) groupFor(key).totals[field] += 1;
+      }
+    }
+    received =
+      tag !== undefined || domain === undefined
+        ? 0
+        : store.inbound.filter((m) => domainOf(m.from) === domain && new Date(m.received_at).getTime() >= windowStart && new Date(m.received_at).getTime() < windowEnd).length;
+    // Received groups follow the envelope sender domain, like the server;
+    // the mock keeps only the header From, as its domain filter already does.
+    if (groupBy === "domain" && tag === undefined) {
+      for (const m of store.inbound) {
+        const at = new Date(m.received_at).getTime();
+        if (at < windowStart || at >= windowEnd) continue;
+        if (domain !== undefined && domainOf(m.from) !== domain) continue;
+        if (!mailboxOf(m.from).includes("@")) continue;
+        groupFor(domainOf(m.from)).received += 1;
+      }
     }
   }
   const totals = { sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 };
@@ -375,9 +451,10 @@ export function stats(store: ProjectStore, range: S["StatsRange"]): S["Stats"] {
   return {
     range,
     totals,
-    received: empty ? 0 : range === "24h" ? 1204 : range === "7d" ? 8231 : 33870,
+    received,
     thresholds: store.thresholds,
     buckets,
+    ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].sort((a, b) => a.key.localeCompare(b.key)) }),
   };
 }
 
@@ -1631,6 +1708,17 @@ function seedNorthwind(): ProjectStore {
   ];
   return s;
 }
+
+// Northwind stays otherwise empty (setup checklist 0 of 4): one pending
+// sending domain and one verified receiving-only domain, so the sidebar
+// domains counter is exactly 1 on a fixture no other test mutates.
+function seedNorthwind(): ProjectStore {
+  const s = emptyStore({ id: "prj_2", slug: "northwind", name: "Northwind", role: "developer", domains: 2 }, iso(T0 - 30 * DAY));
+  makeDomain(s, "mail.northwind.test", T0 - DAY, { missing: [0] });
+  makeDomain(s, "in.northwind.test", T0 - DAY, { receiving: true });
+  return s;
+}
+
 
 export const stores = new Map<string, ProjectStore>();
 for (const s of [seedAcme(), seedNorthwind()]) {
