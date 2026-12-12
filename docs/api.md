@@ -390,8 +390,6 @@ confirmation. It requires the `admin` scope of a live key.
 
 Test-mode keys keep their scopes for sending and reading, but they cannot
 manage API keys, push inbound mail or clear the sandbox: all answer
-Test-mode keys keep their scopes for sending and reading, but they cannot
-manage API keys or push inbound mail: both answer
 `403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
 inject mail into the live inbound log.
 
