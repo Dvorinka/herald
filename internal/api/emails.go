@@ -457,6 +457,24 @@ func (h *handlers) queueEmail(ctx context.Context, projectID string, mode string
 			return e, true, nil
 		}
 	}
+	// A registered domain with sending disabled refuses live sends at
+	// acceptance; already-queued mail is caught again at provider handoff
+	// in the worker. Test-mode sends are exempt (sandbox only, never sent),
+	// and unregistered sender domains keep the v0.1 behaviour.
+	if apikey.Mode(mode) != apikey.Test {
+		if addr, err := mail.ParseAddress(req.From); err == nil {
+			if _, domain, ok := strings.Cut(addr.Address, "@"); ok && domain != "" {
+				d, err := h.store.DomainByName(ctx, projectID, domain)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					h.log.ErrorContext(ctx, "read sender domain", "error", err)
+					return store.Email{}, false, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not check the sender domain. Try again shortly."}
+				}
+				if err == nil && !d.Sending {
+					return store.Email{}, false, &requestError{status: http.StatusUnprocessableEntity, code: "domain_sending_disabled", msg: "Sending is disabled for the domain " + d.Name + ". Re-enable it in the Domains screen to send from it."}
+				}
+			}
+		}
+	}
 	var templateIDPtr *string
 	var templateVersionPtr *int
 	if req.TemplateID != "" {

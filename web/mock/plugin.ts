@@ -1170,21 +1170,35 @@ const routes: Route[] = [
     const s = storeFor(req);
     const d = find(s.domains, id, "domain");
     const body = await readJson(req);
-    if (!isObj(body) || !("provider_id" in body)) throw new HttpError(400, "invalid_request", "provider_id is required (null clears the selection).");
-    const raw = field(body, "provider_id");
-    if (raw === null) {
-      d.provider_id = null;
-      d.provider = "ses";
-    } else {
-      if (typeof raw !== "string" || raw.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
-      const p = s.providers.find((x) => x.id === raw.trim());
-      if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
-      d.provider_id = p.id;
-      d.provider = p.type;
-      if (p.type === "ses") d.region = p.region ?? d.region;
+    if (!isObj(body)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const hasProvider = "provider_id" in body;
+    const sending = field(body, "sending");
+    const receiving = field(body, "receiving");
+    if (!hasProvider && sending === undefined && receiving === undefined) {
+      throw new HttpError(400, "invalid_request", "Send at least one of provider_id, sending or receiving.");
     }
-    d.status = "pending";
-    d.checked_at = iso(Date.now());
+    for (const [name, v] of [["sending", sending], ["receiving", receiving]] as const) {
+      if (v !== undefined && typeof v !== "boolean") throw new HttpError(400, "invalid_request", `${name} must be a boolean.`);
+    }
+    if (hasProvider) {
+      const raw = field(body, "provider_id");
+      if (raw === null) {
+        d.provider_id = null;
+        d.provider = "ses";
+      } else {
+        if (typeof raw !== "string" || raw.trim() === "") throw new HttpError(400, "invalid_provider_id", "provider_id must be a provider id or null.");
+        const p = s.providers.find((x) => x.id === raw.trim());
+        if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
+        d.provider_id = p.id;
+        d.provider = p.type;
+        if (p.type === "ses") d.region = p.region ?? d.region;
+      }
+      // Mirror the server: a provider switch returns the domain to pending.
+      d.status = "pending";
+      d.checked_at = iso(Date.now());
+    }
+    if (typeof sending === "boolean") d.sending = sending;
+    if (typeof receiving === "boolean") d.receiving = receiving;
     return [200, d];
   }],
   ["GET", /^\/v1\/providers$/, (_m, req) => {
