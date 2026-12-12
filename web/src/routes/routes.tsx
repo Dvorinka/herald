@@ -3,7 +3,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCreateInboundRoute, useDeleteInboundRoute, useInboundRoutes, useUpdateInboundRoute, useWebhookEndpoints } from "@/api/queries";
+import { useCreateInboundRoute, useDeleteInboundRoute, useInboundRoutes, useTestInboundRoute, useUpdateInboundRoute, useWebhookEndpoints } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, errorText } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -133,6 +133,106 @@ export function conditionsSummary(c: Schemas["InboundRouteConditions"]): string 
   if (c.subject_contains) parts.push(`subject contains “${c.subject_contains}”`);
   if (c.header) parts.push(c.header.value_contains ? `header ${c.header.name}: “${c.header.value_contains}”` : `has header ${c.header.name}`);
   return parts.length > 0 ? parts.join(" · ") : "Matches every message";
+}
+
+export interface RouteTestForm {
+  recipient: string;
+  from: string;
+  subject: string;
+  headerName: string;
+  headerValue: string;
+}
+
+export const emptyRouteTestForm: RouteTestForm = { recipient: "", from: "", subject: "", headerName: "", headerValue: "" };
+
+/** Sample payload for the test endpoint: trimmed, blank optional fields omitted, one header pair when a name is given. */
+export function testSampleBody(f: RouteTestForm): Schemas["TestInboundRouteRequest"] {
+  return {
+    recipients: f.recipient.trim() !== "" ? [f.recipient.trim()] : [],
+    ...(f.from.trim() !== "" ? { from: f.from.trim() } : {}),
+    ...(f.subject.trim() !== "" ? { subject: f.subject.trim() } : {}),
+    ...(f.headerName.trim() !== "" ? { headers: [{ name: f.headerName.trim(), value: f.headerValue.trim() }] } : {}),
+  };
+}
+
+const testActionLabel = (a: Schemas["InboundRouteAction"]): string =>
+  a === "webhook" ? "Webhook" : a === "store" ? "Store only" : a === "drop" ? "Drop" : "Forward";
+
+function RouteTestPanel() {
+  const test = useTestInboundRoute();
+  const [form, setForm] = useState<RouteTestForm>(emptyRouteTestForm);
+  const [result, setResult] = useState<Schemas["TestInboundRouteResult"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const set = (patch: Partial<RouteTestForm>) => setForm((f) => ({ ...f, ...patch }));
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      setResult(await test.mutateAsync(testSampleBody(form)));
+    } catch (err) {
+      setResult(null);
+      setError(errorText(err));
+    }
+  };
+
+  const winner = result?.matched_rule_id ? result.evaluated.find((e) => e.rule_id === result.matched_rule_id) : undefined;
+
+  return (
+    <section className="section" aria-labelledby="route-test-heading">
+      <div className="section-head">
+        <h2 id="route-test-heading">Test a sample message</h2>
+        <span className="meta">Nothing is stored</span>
+      </div>
+      <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
+        <div className="grid grid-cols-2 gap-4">
+          <Field id="route-test-recipient" label="Recipient">
+            <Input id="route-test-recipient" type="email" required maxLength={320} value={form.recipient} onChange={(e) => set({ recipient: e.target.value })} placeholder="billing@in.example.com" data-testid="route-test-recipient" />
+          </Field>
+          <Field id="route-test-from" label="From (optional)">
+            <Input id="route-test-from" type="email" maxLength={1000} value={form.from} onChange={(e) => set({ from: e.target.value })} placeholder="alerts@bank.example" data-testid="route-test-from" />
+          </Field>
+        </div>
+        <Field id="route-test-subject" label="Subject (optional)">
+          <Input id="route-test-subject" maxLength={1000} value={form.subject} onChange={(e) => set({ subject: e.target.value })} placeholder="Your invoice is ready" data-testid="route-test-subject" />
+        </Field>
+        <div className="grid grid-cols-2 gap-4">
+          <Field id="route-test-header-name" label="Header name (optional)">
+            <Input id="route-test-header-name" maxLength={200} value={form.headerName} onChange={(e) => set({ headerName: e.target.value })} placeholder="X-Route" data-testid="route-test-header-name" />
+          </Field>
+          <Field id="route-test-header-value" label="Header value (optional)">
+            <Input id="route-test-header-value" maxLength={1000} value={form.headerValue} onChange={(e) => set({ headerValue: e.target.value })} placeholder="ops" data-testid="route-test-header-value" />
+          </Field>
+        </div>
+        {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+        <div>
+          <Button type="submit" disabled={test.isPending || form.recipient.trim() === ""} data-testid="route-test-submit">
+            {test.isPending ? "Testing" : "Test sample"}
+          </Button>
+        </div>
+      </form>
+      {result && (
+        <div className="mt-4 grid gap-2" data-testid="route-test-result" aria-live="polite">
+          {result.matched_rule_id && result.action ? (
+            <p>
+              Matches <strong>{winner?.name ?? result.matched_rule_id}</strong> — {testActionLabel(result.action)}.
+            </p>
+          ) : (
+            <p>No rule matches — default handling (fan-out to all webhook endpoints).</p>
+          )}
+          {result.evaluated.length > 0 && (
+            <ul className="grid gap-1">
+              {result.evaluated.map((e) => (
+                <li key={e.rule_id} className="text-sm">
+                  <span className="mono subtle">{e.matched ? "match" : "no match"}</span> {e.name}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </section>
+  );
 }
 
 const endpointLabel = (e: Endpoint): string => (e.description !== "" ? e.description : e.url);
@@ -440,6 +540,7 @@ export default function Routes() {
           </div>
         </section>
       )}
+      <RouteTestPanel />
       {creating && <RouteDialog key="new" route={null} endpoints={endpointList} open onClose={() => setCreating(false)} />}
       {editing && <RouteDialog key={editing.id} route={editing} endpoints={endpointList} open onClose={() => setEditing(null)} />}
       <DeleteRouteDialog route={deleting} onClose={() => setDeleting(null)} />

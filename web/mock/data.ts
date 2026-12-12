@@ -591,29 +591,67 @@ const addresses = (v: string) => v.split(",").map((a) => a.trim()).filter(Boolea
 
 const routeMailbox = (from: string): string => /<([^<>]+)>\s*$/.exec(from)?.[1]?.trim().toLowerCase() ?? from.trim().toLowerCase();
 
+/** One rule's conditions against a message's fields — the mock mirror of
+ *  the server's per-rule matcher. All present conditions must hold. */
+function routeConditionMatches(
+  r: S["InboundRoute"],
+  who: string[],
+  sender: string,
+  subject: string,
+  headers: { name: string; value: string }[],
+): boolean {
+  const c = r.conditions;
+  const recipient = c.recipient?.toLowerCase();
+  if (recipient && !who.some((x) => x.toLowerCase() === recipient)) return false;
+  if (c.sender && sender !== c.sender.toLowerCase()) return false;
+  if (c.sender_domain && sender.slice(sender.lastIndexOf("@") + 1) !== c.sender_domain.toLowerCase()) return false;
+  if (c.subject_contains && !subject.toLowerCase().includes(c.subject_contains.toLowerCase())) return false;
+  if (c.header) {
+    const h = headers.find((x) => x.name.toLowerCase() === c.header?.name.toLowerCase());
+    if (!h) return false;
+    if (c.header.value_contains && !h.value.toLowerCase().includes(c.header.value_contains.toLowerCase())) return false;
+  }
+  return true;
+}
+
+/** Every enabled rule's verdict against a sample message, in evaluation
+ *  order (position, then created_at, then id), plus the first match —
+ *  the mock mirror of POST /v1/inbound-routes/test. */
+export function evaluateInboundRoutes(
+  store: ProjectStore,
+  sample: { recipients: string[]; to: string[]; from: string; subject: string; headers: { name: string; value: string }[] },
+): S["TestInboundRouteResult"] {
+  const who = [...sample.recipients, ...sample.to];
+  const sender = routeMailbox(sample.from);
+  const enabled = [...store.inboundRoutes]
+    .filter((r) => r.enabled)
+    .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const evaluated = enabled.map((r) => ({
+    rule_id: r.id,
+    name: r.name,
+    matched: routeConditionMatches(r, who, sender, sample.subject, sample.headers),
+  }));
+  const winner = enabled[evaluated.findIndex((e) => e.matched)];
+  return {
+    matched_rule_id: winner?.id ?? null,
+    action: winner?.action ?? null,
+    evaluated,
+  };
+}
+
 /** First enabled routing rule matching this message, in evaluation order
  *  (position, then created_at, then id) — the mock mirror of the server's
  *  first-match evaluation. Webhook enqueueing is not observable here
  *  beyond the recorded rule; drop is visible as the dropped status. */
 function matchInboundRoute(store: ProjectStore, m: S["Inbound"]): S["InboundRoute"] | undefined {
-  const sender = routeMailbox(m.from);
-  return [...store.inboundRoutes]
-    .filter((r) => r.enabled)
-    .sort((a, b) => a.position - b.position || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
-    .find((r) => {
-      const c = r.conditions;
-      const recipient = c.recipient?.toLowerCase();
-      if (recipient && ![...m.recipients, ...m.to].some((x) => x.toLowerCase() === recipient)) return false;
-      if (c.sender && sender !== c.sender.toLowerCase()) return false;
-      if (c.sender_domain && sender.slice(sender.lastIndexOf("@") + 1) !== c.sender_domain.toLowerCase()) return false;
-      if (c.subject_contains && !m.subject.toLowerCase().includes(c.subject_contains.toLowerCase())) return false;
-      if (c.header) {
-        const h = m.headers.find((x) => x.name.toLowerCase() === c.header?.name.toLowerCase());
-        if (!h) return false;
-        if (c.header.value_contains && !h.value.toLowerCase().includes(c.header.value_contains.toLowerCase())) return false;
-      }
-      return true;
-    });
+  const result = evaluateInboundRoutes(store, {
+    recipients: m.recipients,
+    to: m.to,
+    from: m.from,
+    subject: m.subject,
+    headers: m.headers,
+  });
+  return result.matched_rule_id ? store.inboundRoutes.find((r) => r.id === result.matched_rule_id) : undefined;
 }
 
 /** A pushed raw message (POST /v1/inbound): stored byte for byte, headers
