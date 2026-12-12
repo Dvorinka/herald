@@ -42,13 +42,6 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Deliverability",
-    items: [
-      { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
-      { key: "providers", label: "Providers", path: "providers", icon: Server, hotkey: "v" },
-    ],
-  },
-  {
     label: "Developers",
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
