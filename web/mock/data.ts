@@ -505,6 +505,8 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
     sha256: createHash("sha256").update(raw).digest("hex"),
     auth: { spf: "pass", dkim: "pass", dmarc: "pass" },
     parts: [{ path: "", content_type: "text/plain", size_bytes: Buffer.byteLength(raw), depth: 0, filename: null, error: null }],
+    text: raw.split(/\r\n\r\n|\n\n/).slice(1).join("\n\n"),
+    html: "",
     headers,
     route: null,
     raw_retention_days: 90,
