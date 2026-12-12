@@ -10,6 +10,7 @@ primary_region = "fra"
 [env]
   HERALD_ADDR = ":8080"
   HERALD_LOG_LEVEL = "info"
+  HERALD_SECURE_COOKIES = "true"
 
 [http_service]
   internal_port = 8080

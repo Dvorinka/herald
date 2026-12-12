@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'web/**'
+      - 'sdk/ts/**'
       - 'api/openapi.yaml'
       - 'docs/web/screens/**'
       - '.github/workflows/web.yml'
@@ -35,6 +36,15 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: generated client matches the spec
         run: pnpm check:generated
+      - name: TypeScript SDK types match the spec
+        run: |
+          pnpm exec openapi-typescript ../api/openapi.yaml -o ../sdk/ts/src/schema.d.ts
+          git diff --exit-code -- ../sdk/ts/src/schema.d.ts
+      - name: TypeScript SDK test
+        run: |
+          cd ../sdk/ts
+          pnpm install --frozen-lockfile
+          pnpm test
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test
