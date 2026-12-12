@@ -189,7 +189,7 @@ func parseSegmentDefinition(raw json.RawMessage) (store.SegmentDefinition, strin
 	}
 	for key := range top {
 		switch key {
-		case "email_contains", "properties", "topic":
+		case "email_contains", "properties", "topic", "event":
 		default:
 			return def, "definition has an unknown condition: " + key + "."
 		}
@@ -237,6 +237,14 @@ func parseSegmentDefinition(raw json.RawMessage) (store.SegmentDefinition, strin
 		}
 		if def.Topic.Status != "subscribed" && def.Topic.Status != "unsubscribed" {
 			return def, "definition.topic.status must be subscribed or unsubscribed."
+		}
+	}
+	if def.Event != nil {
+		if strings.TrimSpace(def.Event.Type) == "" || len([]rune(def.Event.Type)) > 100 {
+			return def, "definition.event.type is required (at most 100 characters)."
+		}
+		if def.Event.WithinDays != nil && (*def.Event.WithinDays < 1 || *def.Event.WithinDays > 3650) {
+			return def, "definition.event.within_days must be between 1 and 3650."
 		}
 	}
 	return def, ""

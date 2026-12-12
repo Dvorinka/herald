@@ -1113,7 +1113,7 @@ paths:
           schema: { type: string }
         - name: type
           in: query
-          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`)
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`.
           schema: { type: string }
       responses:
         "200":
@@ -1923,6 +1923,30 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Removed }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/contacts/{id}/timeline:
+    get:
+      tags: [contacts]
+      operationId: getContactTimeline
+      summary: A contact's unified timeline
+      description: >-
+        Newest-first merged feed of the contact's own events (app events,
+        subscription changes, contact lifecycle) and the emails sent to
+        this contact's address. Email rows stand for their whole send
+        story; open the email for its event-by-event timeline.
+      x-herald-since: v0.3
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TimelinePage" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/contacts/{id}/subscriptions:
@@ -3656,6 +3680,47 @@ paths:
               schema: { $ref: "#/components/schemas/RetentionSettings" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/settings/alert-thresholds:
+    get:
+      tags: [settings]
+      operationId: getAlertThresholds
+      summary: This project's stats alert thresholds
+      description: >-
+        Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
+        levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
+        `thresholds` and the dashboard overview gauges compare against.
+        Defaults are 0.02 and 0.001.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+    patch:
+      tags: [settings]
+      operationId: updateAlertThresholds
+      summary: Change this project's stats alert thresholds
+      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlertThresholdsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlertThresholds" }
+        default: { $ref: "#/components/responses/Error" }
+
 components:
   securitySchemes:
     apiKey:
@@ -3754,6 +3819,18 @@ components:
       properties:
         inbound_days: { type: integer, minimum: 0, maximum: 36500 }
         outbound_days: { type: integer, minimum: 0, maximum: 36500 }
+    AlertThresholds:
+      type: object
+      required: [bounce_rate, complaint_rate]
+      description: Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%).
+      properties:
+        bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Bounce-rate alert level; default 0.02 }
+        complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Complaint-rate alert level; default 0.001 }
+    AlertThresholdsUpdate:
+      type: object
+      properties:
+        bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
     Error:
       type: object
       required: [error]
@@ -4050,7 +4127,7 @@ components:
         thresholds:
           type: object
           required: [bounce_rate, complaint_rate]
-          description: Alert levels, as fractions (0.02 = 2%).
+          description: This project's alert levels, as fractions (0.02 = 2%); see `GET /v1/settings/alert-thresholds`.
           properties:
             bounce_rate: { type: number }
             complaint_rate: { type: number }
@@ -4101,6 +4178,26 @@ components:
             sent_at: { type: [string, "null"], format: date-time }
             provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
+            updated_at:
+              type: string
+              format: date-time
+              description: >-
+                When this email row last changed (status, attempts, provider
+                handoff, or event bookkeeping); the stored updated_at.
+            next_attempt_at:
+              type: string
+              format: date-time
+              description: >-
+                When the worker next attempts (or last scheduled) this email's
+                provider handoff; the stored outbox due time, refreshed on each
+                retryable failure.
+            last_error:
+              type: [string, "null"]
+              description: >-
+                The stored provider handoff error: set when the most recent
+                attempt failed (retryable or terminal), cleared on a
+                successful handoff. Null until the worker first claims the
+                email, and after a successful send.
             headers:
               type: array
               description: Headers as sent, in order.
@@ -4462,6 +4559,28 @@ components:
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Subscription" } }
 
+    TimelineItem:
+      type: object
+      required: [kind, id, occurred_at]
+      properties:
+        kind: { type: string, enum: [event, email] }
+        id: { type: string }
+        occurred_at: { type: string, format: date-time }
+        type: { type: string, description: Event type, for kind=event. }
+        data:
+          description: Event payload, for kind=event.
+          type: object
+        sender: { type: string, format: email, description: For kind=email. }
+        subject: { type: string, description: For kind=email. }
+        status: { type: string, description: Current email status, for kind=email. }
+
+    TimelinePage:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/TimelineItem" } }
+        next_cursor: { type: [string, "null"] }
+
     SetSubscriptionRequest:
       type: object
       required: [status]
@@ -4500,6 +4619,17 @@ components:
           properties:
             topic_id: { type: string }
             status: { $ref: "#/components/schemas/SubscriptionStatus" }
+        event:
+          type: object
+          required: [type]
+          description: >-
+            The contact has at least one event of this type: directly on
+            the contact (app events), or on an email sent to this address
+            (for example `email.opened`). Bot-flagged opens and clicks do
+            not count. `within_days` bounds recency when given.
+          properties:
+            type: { type: string, maxLength: 100 }
+            within_days: { type: integer, minimum: 1, maximum: 3650 }
 
     Segment:
       type: object
@@ -4552,7 +4682,7 @@ components:
 
     Broadcast:
       type: object
-      required: [id, name, template_id, from, status, recipient_count, suppressed_count, failed_count, pending_count, sent_count, delivered_count, bounced_count, complained_count, created_at, updated_at]
+      required: [id, name, template_id, from, status, recipient_count, suppressed_count, failed_count, pending_count, sent_count, delivered_count, bounced_count, complained_count, unsubscribed_count, opened_count, clicked_count, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -4561,6 +4691,9 @@ components:
         segment_id: { type: [string, "null"] }
         topic_id: { type: [string, "null"] }
         status: { $ref: "#/components/schemas/BroadcastStatus" }
+        warning:
+          type: ["string", "null"]
+          description: Creation-time guardrail note, currently set when the segment's current match count is more than twice the largest previous broadcast audience for the same segment. Null when nothing fired.
         scheduled_at: { type: [string, "null"], format: date-time }
         recipient_count: { type: integer, minimum: 0, description: Contacts reached by fan-out so far (queued, suppressed, or failed to render). }
         suppressed_count: { type: integer, minimum: 0 }
@@ -4570,6 +4703,9 @@ components:
         delivered_count: { type: integer, minimum: 0 }
         bounced_count: { type: integer, minimum: 0 }
         complained_count: { type: integer, minimum: 0 }
+        unsubscribed_count: { type: integer, minimum: 0, description: Recipients who now hold an explicit unsubscribed row for any topic. }
+        opened_count: { type: integer, minimum: 0, description: Human (non-bot) email.opened events across this broadcast's sends. }
+        clicked_count: { type: integer, minimum: 0, description: Human (non-bot) email.clicked events across this broadcast's sends. }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
 
@@ -4966,10 +5102,13 @@ components:
 
     Event:
       type: object
-      required: [id, type, subject_id, created_at]
+      required: [id, type, subject_type, subject_id, created_at]
       properties:
         id: { type: string }
         type: { $ref: "#/components/schemas/EventType" }
+        subject_type:
+          type: string
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
@@ -5061,6 +5200,13 @@ components:
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
+            processed_at:
+              type: [string, "null"]
+              format: date-time
+              description: >-
+                When the parser finished structuring this message (header and
+                MIME extraction). Null until processed; duplicates are never
+                processed.
             duplicate_of:
               type: [string, "null"]
               description: The canonical inbound message when this row is a stored shifted duplicate copy
@@ -5211,6 +5357,18 @@ components:
         region: { type: [string, "null"], examples: [eu-west-1] }
         records_required: { type: integer }
         records_found: { type: integer }
+        dkim_selector:
+          type: [string, "null"]
+          description: >-
+            Stored DKIM selector for domains herald signs itself (for example
+            `herald`); null for provider-managed signing such as SES.
+        dkim_public_key:
+          type: [string, "null"]
+          description: >-
+            Stored base64 PKIX public key matching `dkim_selector` when
+            herald holds the private key; null for SES/provider-managed
+            signing and for rows created before a key was generated. The
+            private key is never exposed.
         checked_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
 
@@ -5426,7 +5584,7 @@ components:
 
     WebhookDelivery:
       type: object
-      required: [id, endpoint_id, event_id, event_type, status, attempts, created_at, request_body]
+      required: [id, endpoint_id, event_id, event_type, status, attempts, created_at, updated_at, request_body]
       properties:
         id: { type: string, examples: [wd_01JE71] }
         endpoint_id: { type: string }
@@ -5437,6 +5595,12 @@ components:
         max_attempts: { type: integer, default: 8 }
         next_attempt_at: { type: [string, "null"], format: date-time }
         created_at: { type: string, format: date-time }
+        updated_at:
+          type: string
+          format: date-time
+          description: >-
+            When this delivery row last changed (attempt recorded, retry
+            scheduled, or replay); the stored updated_at.
         request_body: { type: string, description: The JSON body as signed and sent }
         response_body: { type: [string, "null"], description: The last response, truncated to 4 KB }
 

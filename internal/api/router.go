@@ -161,6 +161,7 @@ func New(d Deps) *gin.Engine {
 	h.registerAPIKeyRoutes(v1)
 	h.registerInboundSourceRoutes(v1, r)
 	h.registerRetentionRoutes(v1)
+	h.registerThresholdRoutes(v1)
 	h.registerProjectRoutes(v1)
 	h.registerTemplateRoutes(v1)
 	h.registerProjectRateLimitRoutes(v1)
