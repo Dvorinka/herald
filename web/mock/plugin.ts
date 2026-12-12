@@ -1319,7 +1319,9 @@ const routes: Route[] = [
     if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
     const name = field(body, "name");
     const hasDefault = "default_provider_id" in body;
-    if (name === undefined && !hasDefault) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id.");
+    const hasBrandColor = "brand_color" in body;
+    const hasBrandName = "brand_name" in body;
+    if (name === undefined && !hasDefault && !hasBrandColor && !hasBrandName) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id and/or brand_color and/or brand_name.");
     if (name !== undefined && (typeof name !== "string" || name.trim() === "" || [...name].length > 120)) {
       throw new HttpError(400, "invalid_request", "name must be a non-empty string of at most 120 characters.");
     }
@@ -1330,11 +1332,33 @@ const routes: Route[] = [
       else if (typeof v === "string" && v.trim() !== "" && s.providers.some((p) => p.id === v.trim())) nextDefault = v.trim();
       else throw new HttpError(400, "invalid_provider_id", "default_provider_id does not name a provider in this project.");
     }
+    let nextBrandColor: string | null | undefined;
+    if (hasBrandColor) {
+      const v = field(body, "brand_color");
+      if (v === null) nextBrandColor = null;
+      else if (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) nextBrandColor = v;
+      else throw new HttpError(400, "invalid_request", "brand_color must be a #rrggbb hex color or null.");
+    }
+    let nextBrandName: string | null | undefined;
+    if (hasBrandName) {
+      const v = field(body, "brand_name");
+      if (v === null) nextBrandName = null;
+      else if (typeof v === "string" && [...v].length <= 120) nextBrandName = v.trim() === "" ? null : v.trim();
+      else throw new HttpError(400, "invalid_request", "brand_name must be a string of at most 120 characters or null.");
+    }
     if (typeof name === "string") {
       s.record.name = name.trim();
       s.project.name = name.trim();
     }
     if (nextDefault !== undefined) s.record.default_provider_id = nextDefault;
+    if (nextBrandColor !== undefined) {
+      s.record.brand_color = nextBrandColor;
+      s.project.brand_color = nextBrandColor;
+    }
+    if (nextBrandName !== undefined) {
+      s.record.brand_name = nextBrandName;
+      s.project.brand_name = nextBrandName;
+    }
     return [200, s.record];
   }],
   ["GET", /^\/v1\/settings\/alert-thresholds$/, (_m, req) => [200, storeFor(req).thresholds]],
@@ -2488,8 +2512,38 @@ const routes: Route[] = [
     const body = await readJson(req);
     if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid project JSON.");
     const name = field(body, "name");
-    if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name is required.");
-    s.project.name = name.trim();
+    const hasBrandColor = "brand_color" in body;
+    const hasBrandName = "brand_name" in body;
+    if (name === undefined && !hasBrandColor && !hasBrandName) throw new HttpError(400, "invalid_request", "Provide name and/or default_provider_id and/or brand_color and/or brand_name.");
+    if (name !== undefined && (typeof name !== "string" || name.trim() === "" || [...name].length > 120)) {
+      throw new HttpError(400, "invalid_request", "name must be a non-empty string of at most 120 characters.");
+    }
+    let nextBrandColor: string | null | undefined;
+    if (hasBrandColor) {
+      const v = field(body, "brand_color");
+      if (v === null) nextBrandColor = null;
+      else if (typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v)) nextBrandColor = v;
+      else throw new HttpError(400, "invalid_request", "brand_color must be a #rrggbb hex color or null.");
+    }
+    let nextBrandName: string | null | undefined;
+    if (hasBrandName) {
+      const v = field(body, "brand_name");
+      if (v === null) nextBrandName = null;
+      else if (typeof v === "string" && [...v].length <= 120) nextBrandName = v.trim() === "" ? null : v.trim();
+      else throw new HttpError(400, "invalid_request", "brand_name must be a string of at most 120 characters or null.");
+    }
+    if (typeof name === "string") {
+      s.project.name = name.trim();
+      s.record.name = name.trim();
+    }
+    if (nextBrandColor !== undefined) {
+      s.record.brand_color = nextBrandColor;
+      s.project.brand_color = nextBrandColor;
+    }
+    if (nextBrandName !== undefined) {
+      s.record.brand_name = nextBrandName;
+      s.project.brand_name = nextBrandName;
+    }
     const mine = me.projects.find((p) => p.slug === slug);
     if (mine) mine.name = s.project.name;
     return [200, projectRecord(s)];
