@@ -417,7 +417,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Deploy guides: Docker Compose, Railway, Fly, bare VM with systemd ([docs/deploy.md](docs/deploy.md))
 
 **Exit criteria**
-- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI
+- [ ] A new operator goes from zero to verified domain + sent email using only the docs and UI (walkthrough written and locally executed: `docs/first-send.md`; real-DNS step remains)
 - [ ] An existing Resend integration works against `/resend/*` with only base URL and key changed
 - [ ] Invico runs on the tagged release for 14 days
 
