@@ -207,3 +207,44 @@ func TestBatchSendIdempotencyPerItem(t *testing.T) {
 		t.Fatalf("emails stored=%d, want 3", n)
 	}
 }
+
+func TestBatchSendWithTemplatePerItem(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	tmpl := createTemplateViaAPI(t, r, key, map[string]any{
+		"name": "invoice", "subject": "Invoice {{number}}",
+		"html": "<p>Hi {{name}}</p>", "text": "Hi {{name}}, invoice {{number}}",
+	})
+	rec := jsonRequest(t, r, "POST", "/v1/emails/batch", key, map[string]any{"emails": []map[string]any{
+		{"from": "billing@example.com", "to": []string{"customer@example.com"}, "template_id": tmpl.ID, "variables": map[string]string{"number": "42", "name": "Ada"}},
+		{"from": "billing@example.com", "to": []string{"customer@example.com"}, "template_id": "tp_unknown", "variables": map[string]string{}},
+		emailItem("other@example.com", "Plain"),
+	}}, nil)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("batch template: %d %s", rec.Code, rec.Body)
+	}
+	results := batchResults(t, rec.Body.Bytes())
+	if results[0].Error != nil || results[0].ID == "" {
+		t.Fatalf("template item: %+v", results[0])
+	}
+	if results[1].Error == nil || results[1].Error.Code != "not_found" {
+		t.Fatalf("unknown template item: %+v, want not_found", results[1])
+	}
+	if results[2].Error != nil || results[2].ID == "" {
+		t.Fatalf("plain neighbour: %+v", results[2])
+	}
+	got := jsonRequest(t, r, "GET", "/v1/emails/"+results[0].ID, key, nil, nil)
+	var email struct {
+		Subject         string  `json:"subject"`
+		Text            *string `json:"text"`
+		TemplateID      *string `json:"template_id"`
+		TemplateVersion *int    `json:"template_version"`
+	}
+	if err := json.Unmarshal(got.Body.Bytes(), &email); err != nil {
+		t.Fatal(err)
+	}
+	if email.Subject != "Invoice 42" || email.Text == nil || *email.Text != "Hi Ada, invoice 42" || email.TemplateID == nil || *email.TemplateID != tmpl.ID || email.TemplateVersion == nil || *email.TemplateVersion != 1 {
+		t.Fatalf("batch template email = %+v, want rendered + snapshot", email)
+	}
+}

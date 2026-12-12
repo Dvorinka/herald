@@ -525,7 +525,7 @@ export interface paths {
         put?: never;
         /**
          * Queue up to 100 emails in one transaction
-         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling. Valid items are created in one transaction; an item that fails validation, idempotency or suppression checks never blocks its neighbours. Results are returned in request order: a created (or idempotent-duplicate) item carries `id` and `status`; a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
+         * @description Each item is an independent email with the same rules as `POST /v1/emails`: validation, per-recipient suppression before handoff, and scheduling, including per-item `template_id` rendering and `topic_id` unsubscribe filtering. Valid items are created in one transaction; an item that fails validation, idempotency or suppression checks never blocks its neighbours. Results are returned in request order: a created (or idempotent-duplicate) item carries `id` and `status`; a rejected item carries `error` with the same `code`/`message` shape as the single-send error envelope. Per-item idempotency uses the item's `idempotency_key` field with the same canonical-payload comparison as the `Idempotency-Key` header on single sends.
          */
         post: operations["sendEmailsBatch"];
         delete?: never;
@@ -1543,7 +1543,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain
-         * @description `provider_id` selects a provider row in this project (v0.2); its type becomes the domain's provider and its credentials deliver the domain's mail, whatever the instance default is. Without it, a `provider` naming anything but the instance's configured outbound provider is a 422 `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no provider in this project is a 400 `invalid_provider_id`. SES domains use provider-managed DKIM, so herald stores no DKIM key for them.
+         * @description `provider_id` selects a provider row in this project (v0.2); its type becomes the domain's provider and its credentials deliver the domain's mail, whatever the instance default is. Without it, a `provider` naming anything but the instance's configured outbound provider is a 422 `provider_mismatch` (the v0.1 rule), and a `provider_id` that names no provider in this project is a 400 `invalid_provider_id`. SES domains use provider-managed DKIM, so herald stores no DKIM key for them. `provider_chain` (v0.5, §4.3) optionally lists up to five provider rows in failover order, first entry primary (it selects that row exactly as `provider_id` would, and the two fields must agree when both are sent); duplicate ids are dropped, order preserved. On a transient, provider-side failure the outbox tries the next entry in the same claim; hard rejections never fail over.
          */
         post: operations["createDomain"];
         delete?: never;
@@ -1571,7 +1571,7 @@ export interface paths {
         head?: never;
         /**
          * Change a domain's provider selection, sending or receiving
-         * @description Requires the `admin` scope. Partial update: omitted fields keep their values, and at least one of `provider_id`, `sending`, `receiving` or `mta_sts_mode` must be present. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked. `sending: false` stops this domain sending live mail: a live-key `POST /v1/emails` whose `from` domain is registered with sending disabled is refused with `422 domain_sending_disabled`, and mail already queued or scheduled for that domain fails permanently at provider handoff instead of being sent. Test-mode keys are exempt: their mail is recorded in the sandbox and never handed to a provider. `receiving: false` stops pushed inbound for this domain: when every envelope recipient domain is registered with receiving disabled the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry; a message with at least one recipient outside a receiving-disabled domain is stored normally. The domain `name` cannot be changed (it is the DNS and DKIM identity).
+         * @description Requires the `admin` scope. Partial update: omitted fields keep their values, and at least one of `provider_id`, `provider_chain`, `sending`, `receiving` or `mta_sts_mode` must be present. `provider_id` selects a provider row in this project; `null` clears the selection so the domain falls back to the instance provider. `provider_chain` (v0.5, §4.3) sets the domain's ordered failover chain: up to five provider row ids, first entry primary (also mirrored into `provider_id`); duplicates are dropped with order preserved, an unknown id is a 400 `invalid_provider_chain`, and an empty array (or `null`) clears the chain back to the legacy single-provider selection. Sending `provider_id` without `provider_chain` clears any existing chain; sending both requires `provider_id` to name the chain's first entry (or both to clear). On a transient, provider-side failure the outbox tries the next entry in the chain before scheduling the normal retry; a provider that fails transiently three times in a row is skipped for five minutes (in-memory worker health, reset on restart). Hard rejections never fail over. Selecting an `smtp` provider for a domain that has no herald DKIM key generates one; switching away from a verified provider resets the domain to `pending` until DNS is re-checked. `sending: false` stops this domain sending live mail: a live-key `POST /v1/emails` whose `from` domain is registered with sending disabled is refused with `422 domain_sending_disabled`, and mail already queued or scheduled for that domain fails permanently at provider handoff instead of being sent. Test-mode keys are exempt: their mail is recorded in the sandbox and never handed to a provider. `receiving: false` stops pushed inbound for this domain: when every envelope recipient domain is registered with receiving disabled the push is refused with `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry; a message with at least one recipient outside a receiving-disabled domain is stored normally. The domain `name` cannot be changed (it is the DNS and DKIM identity).
          */
         patch: operations["updateDomain"];
         trace?: never;
@@ -2943,7 +2943,7 @@ export interface components {
             scheduled_at?: string | null;
             /** @description Attachments, each either base64 `content` or a fetched `url`. Each resolves to at most 5 MiB and all together to at most 10 MiB. */
             attachments?: components["schemas"]["SendAttachment"][];
-            /** @description A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Not supported in batch sends (`400 invalid_request` per item); single sends only. */
+            /** @description A subscription topic in this project (`top_...`). Recipients whose contact holds an explicit `unsubscribed` row for the topic are dropped at acceptance, like suppressions; non-contacts and unset rows are unaffected. The email stores the topic id. Batch items may carry `topic_id` with the same per-item rules. */
             topic_id?: string;
             /** @description A template in this project (`tp_...`). The email stores the rendered subject/body plus this id and the resolved version, so later template edits never rewrite sent mail. */
             template_id?: string;
@@ -3761,8 +3761,10 @@ export interface components {
             receiving: boolean;
             /** @example ses */
             provider?: string | null;
-            /** @description The selected provider row */
+            /** @description The selected provider row (the failover chain's first entry when a chain is set) */
             provider_id?: string | null;
+            /** @description Ordered failover chain of provider row ids (first is primary); empty when the domain uses the legacy single-provider selection (`provider_id`, else the project default, else the instance provider). */
+            provider_chain?: string[];
             /** @example eu-west-1 */
             region?: string | null;
             records_required: number;
@@ -3800,13 +3802,17 @@ export interface components {
             provider?: "ses" | "smtp";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
+            /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
+            provider_chain?: string[];
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
         };
         /** @description Partial update: at least one field must be present; omitted fields keep their values. */
         UpdateDomainRequest: {
-            /** @description Provider row to select, or null to fall back to the instance provider. Omit to keep the current selection. */
+            /** @description Provider row to select, or null to fall back to the instance provider. Omit to keep the current selection. Sending it without `provider_chain` clears any failover chain. */
             provider_id?: string | null;
+            /** @description Ordered failover chain of provider row ids (v0.5; first entry is primary and is mirrored into `provider_id`), or null/empty to clear the chain. Omit to keep the current chain (a lone `provider_id` change clears it). */
+            provider_chain?: string[] | null;
             /** @description Whether this domain may send live mail. `false` refuses live-key sends from this domain (`422 domain_sending_disabled`) and fails already-queued mail at provider handoff; test-mode sends are exempt. */
             sending?: boolean;
             /** @description Whether pushed inbound for this domain is stored. `false` refuses a push whose envelope recipients are all on receiving-disabled domains (`403 domain_receiving_disabled`) before anything is stored. */

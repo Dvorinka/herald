@@ -763,6 +763,7 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     receiving: opts.receiving ?? false,
     provider: "ses",
     provider_id: opts.providerId ?? null,
+    provider_chain: [],
     region: opts.region ?? "eu-west-1",
     records_required: 0,
     records_found: 0,
