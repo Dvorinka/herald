@@ -1,0 +1,129 @@
+import { ArrowLeft } from "lucide-react";
+import { useMemo, useState, type FormEvent } from "react";
+import { Link, useNavigate } from "react-router";
+import { toast } from "sonner";
+
+import type { Schemas } from "@/api/client";
+import { useBroadcasts, useCreateBroadcast, useSegments, useTemplates, useTopics } from "@/api/queries";
+import { ErrorState, Loading, PageHead, errorText } from "@/components/common";
+import { Picker, templateOptions, topicOptions } from "@/components/pickers";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { useProject } from "@/lib/project";
+
+export default function BroadcastNew() {
+  const project = useProject();
+  const navigate = useNavigate();
+  const templatesQ = useTemplates();
+  const segmentsQ = useSegments();
+  const topicsQ = useTopics();
+  const broadcastsQ = useBroadcasts();
+  const create = useCreateBroadcast();
+
+  const [name, setName] = useState("");
+  const [templateId, setTemplateId] = useState("");
+  const [from, setFrom] = useState("");
+  const [segmentId, setSegmentId] = useState("");
+  const [topicId, setTopicId] = useState("");
+  const [scheduledAt, setScheduledAt] = useState("");
+  const [error, setError] = useState<string | null>(null);
+
+  const templates = useMemo(() => templatesQ.data?.data ?? [], [templatesQ.data]);
+  const segments = useMemo(() => segmentsQ.data?.data ?? [], [segmentsQ.data]);
+  const topics = useMemo(() => topicsQ.data?.data ?? [], [topicsQ.data]);
+
+  // Sensible defaults once the pickers load: first template, first segment.
+  const [seeded, setSeeded] = useState(false);
+  if (!seeded && templates.length > 0) {
+    setSeeded(true);
+    setTemplateId((v) => v || templates[0]?.id || "");
+    setSegmentId((v) => v || segments[0]?.id || "");
+  }
+
+  const audienceMissing = segmentId === "" && topicId === "";
+  const ready = name.trim() !== "" && templateId !== "" && from.trim() !== "" && !audienceMissing && !create.isPending;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const body: Schemas["CreateBroadcastRequest"] = {
+      name: name.trim(),
+      template_id: templateId,
+      from: from.trim(),
+      ...(segmentId ? { segment_id: segmentId } : {}),
+      ...(topicId ? { topic_id: topicId } : {}),
+      ...(scheduledAt ? { scheduled_at: new Date(scheduledAt).toISOString() } : {}),
+    };
+    try {
+      const created = await create.mutateAsync(body);
+      toast.success("Broadcast created", { description: created.name });
+      void navigate(`/p/${project}/broadcasts/${created.id}`);
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
+  if (templatesQ.isError) return <ErrorState error={templatesQ.error} retry={() => void templatesQ.refetch()} />;
+  if (!templatesQ.data || !segmentsQ.data || !topicsQ.data) return <Loading rows={4} />;
+
+  return (
+    <>
+      <p className="text-sm">
+        <Link className="link inline-flex items-center gap-1" to={`/p/${project}/broadcasts`}>
+          <ArrowLeft size={14} /> Broadcasts
+        </Link>
+      </p>
+      <PageHead title="New broadcast" sub="A draft until you start it, unless you schedule it. The from domain must be verified." />
+      {templates.length === 0 ? (
+        <p className="text-fg-muted" role="status">No templates in this project yet. Create one before composing a broadcast.</p>
+      ) : (
+        <form className="grid max-w-xl gap-4" onSubmit={(e) => void submit(e)} data-testid="broadcast-form">
+          <div className="field">
+            <Label htmlFor="broadcast-name">Name</Label>
+            <Input id="broadcast-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="December product news" data-testid="broadcast-name" />
+          </div>
+          <div className="field">
+            <Label htmlFor="broadcast-template">Template</Label>
+            <Picker id="broadcast-template" value={templateId} onChange={setTemplateId} options={templateOptions(templates)} testId="broadcast-template" />
+          </div>
+          <div className="field">
+            <Label htmlFor="broadcast-from">From</Label>
+            <Input id="broadcast-from" required type="email" value={from} onChange={(e) => setFrom(e.target.value)} placeholder="billing@mail.acme.test" data-testid="broadcast-from" />
+            <p className="field-help">Its domain must be verified and sending-enabled in this project.</p>
+          </div>
+          <div className="field">
+            <Label htmlFor="broadcast-segment">Segment</Label>
+            <Picker id="broadcast-segment" value={segmentId} onChange={setSegmentId} options={segments.map((s) => ({ id: s.id, label: `${s.name} (${s.contact_count})` }))} noneLabel="No segment" testId="broadcast-segment" />
+          </div>
+          <div className="field">
+            <Label htmlFor="broadcast-topic">Topic</Label>
+            <Picker id="broadcast-topic" value={topicId} onChange={setTopicId} options={topicOptions(topics)} noneLabel="No topic" testId="broadcast-topic" />
+            {audienceMissing && <p className="field-help" role="status">Pick a segment and/or a topic: at least one audience is required.</p>}
+          </div>
+          <div className="field">
+            <Label htmlFor="broadcast-scheduled">
+              Scheduled start <span className="text-fg-subtle">optional</span>
+            </Label>
+            <Input id="broadcast-scheduled" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="broadcast-scheduled" />
+            <p className="field-help">Leave empty to save as a draft and start it yourself.</p>
+          </div>
+          {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
+          <div className="flex gap-2">
+            <Button type="submit" disabled={!ready} data-testid="broadcast-submit">
+              {create.isPending ? "Creating" : scheduledAt ? "Schedule broadcast" : "Create draft"}
+            </Button>
+            <Button variant="secondary" type="button" onClick={() => void navigate(`/p/${project}/broadcasts`)}>
+              Cancel
+            </Button>
+          </div>
+          {broadcastsQ.data && broadcastsQ.data.data.length > 0 && (
+            <p className="field-help" data-testid="broadcast-existing-count">
+              {broadcastsQ.data.data.length} {broadcastsQ.data.data.length === 1 ? "broadcast" : "broadcasts"} already in this project.
+            </p>
+          )}
+        </form>
+      )}
+    </>
+  );
+}

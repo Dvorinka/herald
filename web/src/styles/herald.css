@@ -303,6 +303,8 @@ canvas.dither { display: block; color: var(--fg); }
 .raw { display: grid; grid-template-columns: auto 1fr; font-family: var(--font-mono); font-size: 12.5px; line-height: 21px; background: var(--bg-sunken); border-radius: var(--radius-xl); overflow: hidden; }
 .raw .ln { padding: var(--space-4) var(--space-3) var(--space-4) var(--space-4); color: var(--fg-faint); text-align: right; user-select: none; white-space: pre; font-variant-numeric: tabular-nums; }
 .raw .src { padding: var(--space-4) var(--space-5) var(--space-4) var(--space-3); white-space: pre; overflow: auto; color: var(--fg-muted); }
+.raw.wrap .src { white-space: pre-wrap; overflow-wrap: anywhere; }
+.raw-goto { width: 4.5rem; height: 2rem; padding: 0 var(--space-2); font-family: inherit; font-size: var(--text-sm); color: var(--fg); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .raw .hk { color: var(--fg); font-weight: 500; }
 .raw .bd { color: var(--fg-subtle); }
 .raw .hl { background: color-mix(in oklab, var(--gules) 12%, transparent); color: var(--fg); display: inline-block; width: 100%; box-shadow: -3px 0 0 var(--gules); }
@@ -348,7 +350,7 @@ canvas.dither { display: block; color: var(--fg); }
   .topbar { padding: 0 var(--space-2); }
   .topbar .menu-btn { display: inline-flex; }
   .topbar .crumbs .hide-sm, .topbar .crumbs .sep { display: none; }
-  .topbar-actions .seg, .topbar-actions .hide-sm { display: none; }
+  .topbar-actions .hide-sm { display: none; }
   .main-inner { padding: var(--space-6) var(--gutter) var(--space-12); }
   .page-head { flex-wrap: wrap; align-items: flex-start; margin-bottom: var(--space-6); }
   .page-head h1 { font-size: var(--text-2xl); line-height: var(--leading-2xl); }
@@ -370,7 +372,12 @@ canvas.dither { display: block; color: var(--fg); }
   .table-stack td { height: auto; padding: 0; border: 0; }
   .table-stack td[data-sm="hide"] { display: none; }
   .table-stack td[data-sm="end"] { text-align: right; color: var(--fg-subtle); font-size: var(--text-sm); }
+  .table-stack td.provider-actions { grid-column: 1 / -1; }
   .table-stack tbody tr[aria-selected="true"] td:first-child { box-shadow: none; }
+  .event-log td[data-label="Summary"], .event-log td[data-label="Actor"] { grid-column: 1 / -1; }
+  .event-log td[data-label="Event"], .event-log td[data-label="Subject"], .event-log td[data-label="Summary"] { white-space: normal; overflow: visible; }
+  .audit-log td[data-label="Detail"], .audit-log td[data-label="Actor"] { grid-column: 1 / -1; }
+  .audit-log td[data-label="Event"], .audit-log td[data-label="Subject"], .audit-log td[data-label="Detail"] { white-space: normal; overflow: visible; }
   .ev { grid-template-columns: 24px minmax(0, 1fr); }
   .ev .when { grid-column: 2; text-align: left; order: -1; }
   .filterbar .search { flex-basis: 100%; max-width: none; }
@@ -710,3 +717,9 @@ details.api .code { margin-top: var(--space-3); }
   .ob-foot .why { width: 100%; text-align: left; order: -1; margin: 0 0 var(--space-2); }
 }
 button.health { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: default; }
+
+/* ---------- Contacts ---------- */
+/* Rows lead with the address, so a phone row is address + actions, not a mark column. */
+@media (max-width: 760px) {
+  .table-stack.contacts tr { grid-template-columns: minmax(0, 1fr) auto; }
+}

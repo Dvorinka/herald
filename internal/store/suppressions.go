@@ -69,7 +69,18 @@ func (s *Store) ImportSuppressions(ctx context.Context, projectID string, entrie
 }
 
 func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor string, limit int) ([]Suppression, string, error) {
-	if limit <= 0 || limit > 200 {
+	return s.listSuppressions(ctx, projectID, typ, q, cursor, limit, true)
+}
+
+// ListAllSuppressions returns every matching suppression for CSV export:
+// same filters and order as ListSuppressions, but cursor/limit do not apply.
+func (s *Store) ListAllSuppressions(ctx context.Context, projectID, typ, q string) ([]Suppression, error) {
+	items, _, err := s.listSuppressions(ctx, projectID, typ, q, "", 0, false)
+	return items, err
+}
+
+func (s *Store) listSuppressions(ctx context.Context, projectID, typ, q, cursor string, limit int, paginated bool) ([]Suppression, string, error) {
+	if paginated && (limit <= 0 || limit > 200) {
 		limit = 50
 	}
 	where := "project_id = $1"
@@ -79,10 +90,11 @@ func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor 
 		where += fmt.Sprintf(" AND type = $%d", len(args))
 	}
 	if q != "" {
-		args = append(args, strings.ToLower(q))
-		where += fmt.Sprintf(" AND (strpos(lower(coalesce(address, '')), $%d) > 0 OR strpos(lower(coalesce(domain, '')), $%d) > 0)", len(args), len(args))
+		args = append(args, likeContains(q))
+		n := len(args)
+		where += fmt.Sprintf(" AND (address ILIKE $%d OR domain ILIKE $%d OR reason ILIKE $%d)", n, n, n)
 	}
-	if cursor != "" {
+	if paginated && cursor != "" {
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM suppressions WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
 			return nil, "", err
@@ -93,10 +105,14 @@ func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor 
 		args = append(args, cursor)
 		where += fmt.Sprintf(" AND id < $%d", len(args))
 	}
-	args = append(args, limit+1)
-	rows, err := s.db.Query(ctx, `
+	query := `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at
-		FROM suppressions WHERE `+where+` ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+		FROM suppressions WHERE ` + where + ` ORDER BY id DESC`
+	if paginated {
+		args = append(args, limit+1)
+		query += fmt.Sprintf(" LIMIT $%d", len(args))
+	}
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list suppressions: %w", err)
 	}
@@ -113,7 +129,7 @@ func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor 
 		return nil, "", err
 	}
 	next := ""
-	if len(out) > limit {
+	if paginated && len(out) > limit {
 		next = out[limit-1].ID
 		out = out[:limit]
 	}
@@ -128,8 +144,9 @@ func (s *Store) SuppressionTypeCounts(ctx context.Context, projectID, q string) 
 	where := "project_id = $1"
 	args := []any{projectID}
 	if q != "" {
-		args = append(args, strings.ToLower(q))
-		where += fmt.Sprintf(" AND (strpos(lower(coalesce(address, '')), $%d) > 0 OR strpos(lower(coalesce(domain, '')), $%d) > 0)", len(args), len(args))
+		args = append(args, likeContains(q))
+		n := len(args)
+		where += fmt.Sprintf(" AND (address ILIKE $%d OR domain ILIKE $%d OR reason ILIKE $%d)", n, n, n)
 	}
 	rows, err := s.db.Query(ctx, `SELECT type, count(*) FROM suppressions WHERE `+where+` GROUP BY type`, args...)
 	if err != nil {
