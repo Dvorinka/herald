@@ -854,7 +854,6 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const validRate = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
-const validThreshold = (v: unknown) => v === undefined || (typeof v === "number" && v > 0 && v <= 1);
 /** The signed-in user the auth endpoints return, with the fixture projects attached. */
 const authMe = (user: S["Me"]["user"]): S["Me"] => ({ user, projects: [...stores.values()].map((s) => s.project) });
 
