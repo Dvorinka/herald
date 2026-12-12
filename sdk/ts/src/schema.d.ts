@@ -2393,6 +2393,8 @@ export interface components {
             /** @example ses */
             provider?: string | null;
             provider_message_id?: string | null;
+            /** @description The stored provider handoff error: set when the most recent attempt failed (retryable or terminal), cleared on a successful handoff. Null until the worker first claims the email, and after a successful send. */
+            last_error?: string | null;
             /** @description Headers as sent, in order. */
             headers?: components["schemas"]["Header"][];
             html?: string | null;
