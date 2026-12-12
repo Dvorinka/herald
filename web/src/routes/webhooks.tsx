@@ -1,14 +1,17 @@
-import { Clock, RotateCw, Send } from "lucide-react";
-import { Fragment, useState } from "react";
+import { Clock, KeyRound, RotateCw, Send, Trash2 } from "lucide-react";
+import { Fragment, useEffect, useState } from "react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeliveries, useReplayDelivery, useTestWebhook, useWebhookEndpoints } from "@/api/queries";
+import { useBulkReplayDeliveries, useCreateWebhook, useDeleteWebhook, useDeliveries, useReplayDelivery, useRotateWebhookSecret, useTestWebhook, useUpdateWebhook, useWebhookDelivery, useWebhookEndpoints } from "@/api/queries";
 import { Swatch, TickStrip } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { formatCountdown, formatHour, formatPercent, formatTime } from "@/lib/format";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -211,14 +214,207 @@ function Inspector({ d }: { d: Delivery }) {
   );
 }
 
+const EVENT_PRESETS = ["email.*", "inbound.*", "webhook.test"];
+
+const BULK_REPLAY_STATUSES = ["failed", "retrying", "delivered", "pending"] as const;
+
+const selectCls = "h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg transition-[border-color] duration-[120ms] outline-none focus-visible:border-fg disabled:cursor-not-allowed disabled:opacity-50";
+
+/** Bulk replay by filter: a dry-run preview counts the matches first (ui.md 3.7/4.4), then the replay resets the oldest 100 to pending. */
+function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: boolean; onOpenChange: (v: boolean) => void }) {
+  const preview = useBulkReplayDeliveries();
+  const replay = useBulkReplayDeliveries();
+  const [status, setStatus] = useState("failed");
+  const [since, setSince] = useState("");
+  const filterBody = (dryRun: boolean): Schemas["BulkWebhookReplayRequest"] => {
+    // SAFETY: the select below only offers these four statuses plus "" (any), so a non-empty value is a valid BulkWebhookReplayRequest status.
+    const st = BULK_REPLAY_STATUSES.find((s) => s === status);
+    return {
+      ...(st ? { status: st } : {}),
+      ...(since ? { after: new Date(since).toISOString() } : {}),
+      dry_run: dryRun,
+    };
+  };
+  const previewMutate = preview.mutate;
+  useEffect(() => {
+    if (!open) return;
+    // SAFETY: as in filterBody, the select only offers the four statuses plus "" (any).
+    const st = BULK_REPLAY_STATUSES.find((s) => s === status);
+    previewMutate({
+      id: ep.id,
+      body: {
+        ...(st ? { status: st } : {}),
+        ...(since ? { after: new Date(since).toISOString() } : {}),
+        dry_run: true,
+      },
+    });
+  }, [open, status, since, previewMutate, ep.id]);
+  const matched = preview.data?.matched ?? 0;
+  const run = () =>
+    replay.mutate(
+      { id: ep.id, body: filterBody(false) },
+      {
+        onSuccess: (r) => {
+          toast.success(`Replayed ${r.replayed} ${r.replayed === 1 ? "delivery" : "deliveries"}`, {
+            description: r.truncated ? `${r.matched} matched in all — run it again to drain the rest.` : undefined,
+          });
+          onOpenChange(false);
+        },
+        onError: (err) => toast.error("Not replayed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      },
+    );
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle className="text-lg font-semibold">Replay deliveries</DialogTitle>
+          <DialogDescription>
+            Matching deliveries to this endpoint go back to pending and are sent again, oldest first, up to 100 at a time. Your app dedupes on webhook-id.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-4">
+          <div className="grid gap-2">
+            <Label htmlFor="bulk-replay-status">Status</Label>
+            <select id="bulk-replay-status" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="bulk-replay-status">
+              <option value="failed">Failed</option>
+              <option value="retrying">Retrying</option>
+              <option value="delivered">Delivered</option>
+              <option value="pending">Pending</option>
+              <option value="">Any status</option>
+            </select>
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="bulk-replay-since">Created since <span className="subtle">(optional)</span></Label>
+            <Input id="bulk-replay-since" type="datetime-local" value={since} onChange={(e) => setSince(e.target.value)} data-testid="bulk-replay-since" />
+          </div>
+          <p className="text-sm subtle" role="status" data-testid="bulk-replay-preview">
+            {preview.isPending
+              ? "Counting matching deliveries…"
+              : preview.isError
+                ? preview.error instanceof ApiError
+                  ? preview.error.message
+                  : "Could not count matching deliveries."
+                : matched === 0
+                  ? "No deliveries match."
+                  : `${matched} ${matched === 1 ? "delivery matches" : "deliveries match"}${preview.data?.truncated ? " — the oldest 100 replay now; run it again for the rest." : "."}`}
+          </p>
+        </div>
+        <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button onClick={run} disabled={replay.isPending || preview.isPending || matched === 0} data-testid="bulk-replay-confirm">
+            <RotateCw className={replay.isPending ? "animate-spin" : ""} />
+            {replay.isPending ? "Replaying" : "Replay deliveries"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Create/edit form for a webhook endpoint. Event filters are preset globs, one per line of the catalog. */
+function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret?: string) => void }) {
+  const create = useCreateWebhook();
+  const update = useUpdateWebhook();
+  const [url, setUrl] = useState(initial?.url ?? "");
+  const [description, setDescription] = useState(initial?.description ?? "");
+  const [events, setEvents] = useState<string[]>(initial?.events ?? ["email.*"]);
+  const [error, setError] = useState<string | null>(null);
+  const toggle = (e: string) => setEvents((cur) => (cur.includes(e) ? cur.filter((x) => x !== e) : [...cur, e]));
+  const submit = (ev: React.FormEvent) => {
+    ev.preventDefault();
+    setError(null);
+    if (!/^https?:\/\//.test(url.trim())) return setError("Enter a public http(s) URL.");
+    if (events.length === 0) return setError("Pick at least one event.");
+    const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : "The request failed.");
+    if (initial) {
+      update.mutate(
+        { id: initial.id, body: { url: url.trim(), description: description.trim(), events } },
+        { onSuccess: () => { toast.success("Endpoint updated"); onDone(); }, onError: fail },
+      );
+    } else {
+      create.mutate(
+        { url: url.trim(), description: description.trim(), events },
+        { onSuccess: (r) => { toast.success("Endpoint created"); onDone(r.secret); }, onError: fail },
+      );
+    }
+  };
+  const busy = create.isPending || update.isPending;
+  return (
+    <form onSubmit={submit} className="card grid gap-4 p-5" data-testid="endpoint-form">
+      <div className="grid gap-2">
+        <Label htmlFor="ep-url">URL</Label>
+        <Input id="ep-url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-app.example.com/herald/webhooks" data-testid="endpoint-url" />
+      </div>
+      <div className="grid gap-2">
+        <Label htmlFor="ep-desc">Description <span className="subtle">(optional)</span></Label>
+        <Input id="ep-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1024} placeholder="Production events" data-testid="endpoint-description" />
+      </div>
+      <fieldset className="grid gap-2">
+        <legend className="text-sm font-medium">Events</legend>
+        {EVENT_PRESETS.map((e) => (
+          <label key={e} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={events.includes(e)} onChange={() => toggle(e)} data-testid={`endpoint-event-${e}`} />
+            <span className="mono">{e}</span>
+          </label>
+        ))}
+        {initial && initial.events.filter((e) => !EVENT_PRESETS.includes(e)).map((e) => (
+          <label key={e} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" checked={events.includes(e)} onChange={() => toggle(e)} />
+            <span className="mono">{e}</span>
+          </label>
+        ))}
+      </fieldset>
+      {error && <p className="text-sm" role="alert" data-testid="endpoint-error">{error}</p>}
+      <div><Button type="submit" disabled={busy} data-testid="endpoint-save">{busy ? "Saving" : initial ? "Save changes" : "Create endpoint"}</Button></div>
+    </form>
+  );
+}
+
+/** A signing secret is shown exactly once, at creation or rotation. */
+function SecretNotice({ secret }: { secret: string }) {
+  return (
+    <div className="notice" role="alert" data-testid="secret-notice">
+      <div className="title"><KeyRound size={16} /> Signing secret — copy it now, it will not be shown again</div>
+      <pre className="code mt-2">{secret}</pre>
+      <p className="subtle mt-2">Verify Standard Webhooks signatures with this secret. After a rotation the old secret keeps verifying for 24 hours.</p>
+    </div>
+  );
+}
+
 function EndpointView({ ep }: { ep: Endpoint }) {
   const deliveries = useDeliveries(ep.id);
   const test = useTestWebhook();
   const [params, setParams] = useSearchParams();
   const [filter, setFilter] = useState<"all" | "failed">(ep.status === "failing" ? "failed" : "all");
+  const [editing, setEditing] = useState(false);
+  const [bulkReplay, setBulkReplay] = useState(false);
+  const [secret, setSecret] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const rotate = useRotateWebhookSecret();
+  const remove = useDeleteWebhook();
+  const project = useProject();
+  const navigate = useNavigate();
+  const rotateSecret = () =>
+    rotate.mutate(ep.id, {
+      onSuccess: (r) => setSecret(r.secret),
+      onError: (err) => toast.error("Secret not rotated", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
+  const deleteEndpoint = () =>
+    remove.mutate(ep.id, {
+      onSuccess: () => { toast.success("Endpoint deleted"); void navigate(`/p/${project}/webhooks`); },
+      onError: (err) => toast.error("Not deleted", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
   const list = deliveries.data?.data ?? [];
   const rows = filter === "failed" ? list.filter((d) => d.status !== "delivered") : list;
-  const selected = list.find((d) => d.id === params.get("d")) ?? rows[0];
+  // Deep links (?d=, e.g. from the Event log inspector) can point past the
+  // newest-200 list loaded above; fetch that one delivery by id instead of
+  // silently selecting the first row. A still-loading, 404, or
+  // other-endpoint result falls back to the first row, as before.
+  const exact = useWebhookDelivery(
+    params.get("d") ?? "",
+    deliveries.data !== undefined && !list.some((d) => d.id === params.get("d")),
+  );
+  const selected = list.find((d) => d.id === params.get("d")) ?? (exact.data?.endpoint_id === ep.id ? exact.data : undefined) ?? rows[0];
   const s = statusOf(ep.status);
   const sendTest = () =>
     test.mutate(ep.id, {
@@ -255,9 +451,32 @@ function EndpointView({ ep }: { ep: Endpoint }) {
               <Send />
               {test.isPending ? "Sending" : "Send test event"}
             </Button>
+            <Button variant="secondary" onClick={() => setBulkReplay(true)} data-testid="replay-bulk">
+              <RotateCw />
+              Replay deliveries
+            </Button>
+            <Button variant="secondary" onClick={() => setEditing((v) => !v)} aria-expanded={editing} data-testid="edit-endpoint">Edit</Button>
+            <Button variant="secondary" onClick={rotateSecret} disabled={rotate.isPending} data-testid="rotate-secret">
+              <KeyRound />
+              {rotate.isPending ? "Rotating" : "Rotate secret"}
+            </Button>
+            {confirmDelete ? (
+              <Button variant="danger" onClick={deleteEndpoint} disabled={remove.isPending} data-testid="confirm-delete-endpoint">
+                <Trash2 />
+                {remove.isPending ? "Deleting" : "Confirm delete"}
+              </Button>
+            ) : (
+              <Button variant="secondary" onClick={() => setConfirmDelete(true)} data-testid="delete-endpoint">
+                <Trash2 />
+                Delete
+              </Button>
+            )}
           </>
         }
       />
+      {secret && <SecretNotice secret={secret} />}
+      <BulkReplayDialog ep={ep} open={bulkReplay} onOpenChange={setBulkReplay} />
+      {editing && <EndpointForm initial={ep} onDone={() => setEditing(false)} />}
       {ep.status === "failing" && <Countdown ep={ep} />}
       {deliveries.isError ? (
         <ErrorState error={deliveries.error} retry={() => void deliveries.refetch()} />
@@ -319,6 +538,8 @@ export default function Webhooks() {
   const project = useProject();
   const navigate = useNavigate();
   const endpoints = useWebhookEndpoints();
+  const [creating, setCreating] = useState(false);
+  const [newSecret, setNewSecret] = useState<string | null>(null);
   const list = endpoints.data?.data ?? [];
   if (endpoints.isError) return <ErrorState error={endpoints.error} retry={() => void endpoints.refetch()} />;
   if (!endpoints.data) return <Loading rows={4} />;
@@ -326,9 +547,11 @@ export default function Webhooks() {
     return (
       <>
         <PageHead title="Webhooks" sub="Where herald tells your app what happened." />
+        {newSecret && <SecretNotice secret={newSecret} />}
         <Empty title="No webhook endpoints yet">
           herald posts signed events to the endpoints registered for this project, and none are registered yet. Deliveries and retries show up here once one is.
         </Empty>
+        <EndpointForm onDone={(s) => setNewSecret(s ?? null)} />
       </>
     );
   }
@@ -349,6 +572,11 @@ export default function Webhooks() {
           ))}
         </nav>
       )}
+      <div className="mb-4 flex justify-end">
+        <Button variant="secondary" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint">New endpoint</Button>
+      </div>
+      {newSecret && <SecretNotice secret={newSecret} />}
+      {creating && <EndpointForm onDone={(s) => { setCreating(false); if (s) setNewSecret(s); }} />}
       {ep ? <EndpointView key={ep.id} ep={ep} /> : <ErrorState error={new Error("This endpoint is not in this project.")} />}
     </>
   );

@@ -1,8 +1,11 @@
 package api
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -22,11 +25,15 @@ func eventJSON(e store.Event) gin.H {
 	} else {
 		out["response"] = nil
 	}
+	out["actor_api_key_id"] = e.ActorAPIKeyID
+	out["actor_api_key_name"] = e.ActorAPIKeyName
+	out["actor_user_id"] = e.ActorUserID
+	out["actor_user_name"] = e.ActorUserName
 	return out
 }
 
 func (h *handlers) listEvents(c *gin.Context) {
-	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("cursor"), pageLimit(c))
+	events, next, err := h.store.ListEvents(c.Request.Context(), keyOf(c).ProjectID, c.Query("subject_id"), c.Query("type"), c.Query("cursor"), pageLimit(c))
 	if errors.Is(err, store.ErrInvalidCursor) {
 		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
 		return
@@ -42,6 +49,126 @@ func (h *handlers) listEvents(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
 }
 
+// streamEvents tails the project event log over Server-Sent Events. Each
+// frame is `id:` + the event type as the SSE event name + one `data:` line
+// holding the same JSON row listEvents returns, so a client filters frames
+// by type exactly like the paged list. No `after` means live-only: the
+// handler snapshots the newest id first, so connecting never replays
+// history. A client that drops reconnects with `after` set to its last
+// frame id and the missed events replay oldest first. Polling the log
+// every 500 ms keeps the stream correct across replicas with no broker
+// (ROADMAP §4.9); a heartbeat comment every 15 s idle keeps proxies and
+// the dashboard's Live indicator honest.
+func (h *handlers) streamEvents(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	subjectID, typ := c.Query("subject_id"), c.Query("type")
+	after := c.Query("after")
+	if after != "" {
+		// Validate before any header is sent, so a bogus resume cursor is
+		// the usual 400, not a stream that dies immediately.
+		if _, err := h.store.ListEventsAfter(ctx, projectID, subjectID, typ, after, 1); err != nil {
+			if errors.Is(err, store.ErrInvalidCursor) {
+				fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+				return
+			}
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not stream events. Try again shortly.")
+			return
+		}
+	} else {
+		latest, err := h.store.LatestEventID(ctx, projectID)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not stream events. Try again shortly.")
+			return
+		}
+		after = latest
+	}
+	flusher, ok := c.Writer.(http.Flusher)
+	if !ok {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "This connection cannot stream. Try again shortly.")
+		return
+	}
+	c.Header("Content-Type", "text/event-stream")
+	c.Header("Cache-Control", "no-cache")
+	c.Header("Connection", "keep-alive")
+	c.Header("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+	write := func(frame string) bool {
+		if _, err := fmt.Fprint(c.Writer, frame); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+	if !write(": connected\n\n") {
+		return
+	}
+	lastWrite := time.Now()
+	ticker := time.NewTicker(500 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		for {
+			batch, err := h.store.ListEventsAfter(ctx, projectID, subjectID, typ, after, 100)
+			if err != nil {
+				// The client reconnects with its last id; log and end.
+				h.log.WarnContext(ctx, "event stream poll failed", "error", err)
+				return
+			}
+			if len(batch) == 0 {
+				break
+			}
+			for _, e := range batch {
+				raw, err := json.Marshal(eventJSON(e))
+				if err != nil {
+					h.log.WarnContext(ctx, "event stream marshal failed", "error", err)
+					return
+				}
+				if !write(fmt.Sprintf("id: %s\nevent: %s\ndata: %s\n\n", e.ID, e.Type, raw)) {
+					return
+				}
+				after = e.ID
+			}
+			lastWrite = time.Now()
+			if len(batch) < 100 {
+				break
+			}
+		}
+		if time.Since(lastWrite) >= 15*time.Second && !write(": heartbeat\n\n") {
+			return
+		}
+	}
+}
+
+// listEventDeliveries is ui.md 3.19: the deliveries one event caused,
+// across every endpoint it fanned out to.
+func (h *handlers) listEventDeliveries(c *gin.Context) {
+	ds, next, err := h.store.ListWebhookDeliveriesByEvent(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no event with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list webhook deliveries. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, d := range ds {
+		data = append(data, deliveryJSON(d))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
 func (h *handlers) registerEventRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/events", need(apikey.Read), h.listEvents)
+	v1.GET("/events/stream", need(apikey.Read), h.streamEvents)
+	v1.GET("/events/:id/deliveries", need(apikey.Read), h.listEventDeliveries)
 }
