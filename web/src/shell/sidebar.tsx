@@ -61,6 +61,7 @@ function ProjectSwitcher() {
 function Counts({ k }: { k: string }) {
   const failedInbound = useInboundList({ status: "failed" });
   const hooks = useWebhookEndpoints();
+  const domains = useDomains();
   if (k === "inbound") {
     const n = failedInbound.data?.pages[0]?.data.length ?? 0;
     return n > 0 ? <span className="count"><Mark status="failed" label={`${n} failed`} />{n}</span> : null;
@@ -68,6 +69,17 @@ function Counts({ k }: { k: string }) {
   if (k === "webhooks") {
     const n = hooks.data?.data.filter((e) => e.status === "failing").length ?? 0;
     return n > 0 ? <span className="count"><Mark status="failing" label={`${n} failing`} />{n}</span> : null;
+  }
+  if (k === "domains") {
+    // ui.md 1.1: domains not verified (pending or failing), as the Overview
+    // attention list and the Domains screen's first-unverified pick them.
+    const n = domains.data?.data.filter((d) => d.status !== "verified").length ?? 0;
+    return n > 0 ? (
+      <span className="count" data-testid="domains-counter">
+        <Mark status="pending" label={`${n} not verified`} />
+        {n}
+      </span>
+    ) : null;
   }
   return null;
 }
