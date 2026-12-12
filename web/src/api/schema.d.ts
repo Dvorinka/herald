@@ -1838,7 +1838,7 @@ export interface paths {
         };
         /**
          * List emails (Resend shape)
-         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is accepted for SDK compatibility but rejected with `400 unsupported_option` because herald pages forward only.
+         * @description Resend's `GET /emails`. Requires the `read` scope. `after` is the `id` of the last email from the previous page — the same value Resend SDKs derive from `data` — and maps onto herald's cursor, which is also an email id. `before` is the `id` of the first email of the current page and returns the page immediately newer than it (newest first); `has_more` then reports whether a further page exists in that direction. `after` and `before` together are `400 invalid_request`.
          */
         get: operations["resendListEmails"];
         put?: never;
@@ -4073,7 +4073,7 @@ export interface components {
         ResendLimit: number;
         /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
         ResendAfter: string;
-        /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+        /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
         ResendBefore: string;
     };
     requestBodies: never;
@@ -8015,7 +8015,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;
@@ -8122,7 +8122,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;
@@ -8244,7 +8244,7 @@ export interface operations {
                 limit?: components["parameters"]["ResendLimit"];
                 /** @description Resend's forward cursor — the `id` of the last item from the previous page. On emails it maps directly onto herald's cursor, which is also the item id. */
                 after?: components["parameters"]["ResendAfter"];
-                /** @description Accepted for SDK compatibility. Herald pages forward only, so a non-empty value is `400 unsupported_option` on paginated lists and ignored on unpaginated ones. */
+                /** @description Resend's backward cursor — the `id` of the first item of the current page; returns the page immediately before it in list order. On the Resend email list this is honored; unpaginated lists ignore it. */
                 before?: components["parameters"]["ResendBefore"];
             };
             header?: never;
