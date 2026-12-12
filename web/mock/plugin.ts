@@ -933,7 +933,7 @@ const routes: Route[] = [
     e.status = "canceled";
     const now = new Date().toISOString();
     const evs = s.events.get(e.id) ?? [];
-    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null });
+    evs.push({ id: `ev_${Math.random().toString(36).slice(2, 14)}`, type: "email.canceled", subject_id: e.id, created_at: now, detail: "Canceled by the API before its scheduled time", response: null, actor_api_key_id: e.api_key_id ?? null, actor_api_key_name: e.api_key_name ?? null, actor_user_id: null, actor_user_name: null });
     s.events.set(e.id, evs);
     e.last_event_at = now;
     return [200, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
@@ -977,6 +977,25 @@ const routes: Route[] = [
     if (field(body, "inbound_days") === undefined && field(body, "outbound_days") === undefined) throw new HttpError(400, "invalid_request", "inbound_days and/or outbound_days (integer days, 0-36500) are required.");
     s.retention = next;
     return [200, s.retention];
+  }],
+  ["GET", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, ([, slug = ""], _req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    return [200, s.rateLimits];
+  }],
+  ["PUT", /^\/v1\/projects\/([\w-]+)\/rate-limits$/, async ([, slug = ""], req) => {
+    const s = stores.get(slug);
+    if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid rate-limit JSON.");
+    const override = (k: string): number | null => {
+      const v = field(body, k);
+      if (v === undefined || v === null) return null;
+      if (typeof v !== "number" || !Number.isInteger(v) || v < 0) throw new HttpError(400, "invalid_request", "key_per_minute and project_per_minute must be null or greater than or equal to 0.");
+      return v;
+    };
+    s.rateLimits = { slug: s.project.slug, key_per_minute: override("key_per_minute"), project_per_minute: override("project_per_minute") };
+    return [200, s.rateLimits];
   }],
   ["POST", /^\/v1\/inbound$/, async (_m, req) => {
     const s = storeFor(req);

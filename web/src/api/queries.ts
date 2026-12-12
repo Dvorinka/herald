@@ -267,6 +267,20 @@ export function useSendEmail() {
   });
 }
 
+export function useCancelEmail() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(api.POST("/v1/emails/{id}/cancel", { params: { header: scoped(p), path: { id } } })),
+    onSuccess: (_data, id) => {
+      void qc.invalidateQueries({ queryKey: [p, "email", id] });
+      void qc.invalidateQueries({ queryKey: [p, "events", id] });
+      void qc.invalidateQueries({ queryKey: [p, "emails"] });
+    },
+  });
+}
+
 /** Clear the sandbox: hard-delete this project's test-mode emails. */
 export function useClearSandbox() {
   const p = useProject();
@@ -728,6 +742,24 @@ export function useUpdateRetentionSettings() {
     mutationFn: (body: Schemas["RetentionSettingsUpdate"]) =>
       unwrap(api.PATCH("/v1/settings/retention", { params: { header: scoped(p) }, body })),
     onSuccess: (data) => qc.setQueryData([p, "retention"], data),
+  });
+}
+
+/** The project's stored rate-limit overrides (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
+export function useProjectRateLimits(slug: string) {
+  return useQuery({
+    queryKey: ["project-rate-limits", slug],
+    queryFn: () => unwrap(api.GET("/v1/projects/{slug}/rate-limits", { params: { path: { slug } } })),
+    retry: false,
+  });
+}
+
+export function useSetProjectRateLimits(slug: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["ProjectRateLimitsUpdate"]) =>
+      unwrap(api.PUT("/v1/projects/{slug}/rate-limits", { params: { path: { slug } }, body })),
+    onSuccess: (data) => qc.setQueryData(["project-rate-limits", slug], data),
   });
 }
 

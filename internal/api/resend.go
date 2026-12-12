@@ -158,7 +158,7 @@ func (h *handlers) resendSendEmail(c *gin.Context) {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
-	e, _, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, in, c.GetHeader("Idempotency-Key"))
+	e, _, rerr := h.queueEmail(c.Request.Context(), keyOf(c).ProjectID, keyOf(c).Mode, in, c.GetHeader("Idempotency-Key"), actorOf(c))
 	if rerr != nil {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
@@ -205,7 +205,7 @@ func (h *handlers) resendSendBatch(c *gin.Context) {
 		if idemKey != "" {
 			key = batchIdemKey(idemKey, i)
 		}
-		e, _, rerr := h.queueEmail(ctx, projectID, keyOf(c).Mode, in, key)
+		e, _, rerr := h.queueEmail(ctx, projectID, keyOf(c).Mode, in, key, actorOf(c))
 		if rerr != nil {
 			resendFail(c, rerr.status, rerr.code, rerr.msg)
 			return
