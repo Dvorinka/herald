@@ -15,7 +15,7 @@ func rateLimitProject(t *testing.T, st *Store) (projectID, keyID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, _, err := st.CreateAPIKey(context.Background(), project.ID, "ci", []apikey.Scope{apikey.Admin})
+	key, _, err := st.CreateAPIKey(context.Background(), project.ID, "ci", []apikey.Scope{apikey.Admin}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestAllowRateProjectBucketSharedAcrossKeys(t *testing.T) {
 	ctx := context.Background()
 	st := New(testdb.New(t))
 	projectID, keyID := rateLimitProject(t, st)
-	other, _, err := st.CreateAPIKey(ctx, projectID, "second", []apikey.Scope{apikey.Admin})
+	other, _, err := st.CreateAPIKey(ctx, projectID, "second", []apikey.Scope{apikey.Admin}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}

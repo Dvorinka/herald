@@ -3,7 +3,7 @@ import { useMemo, useRef, useState, type FormEvent } from "react";
 import { useSearchParams } from "react-router";
 import { toast } from "sonner";
 
-import { ApiError, type Schemas } from "@/api/client";
+import { ApiError, scoped, type Schemas } from "@/api/client";
 import {
   useCreateSuppression,
   useDeleteSuppression,
@@ -17,10 +17,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRelative } from "@/lib/format";
+import { useProject } from "@/lib/project";
 import {
   parseSuppressionCsv,
   previewSuppressionImport,
-  suppressionsToCsv,
   type SuppressionType,
 } from "@/lib/suppression-import";
 
@@ -372,14 +372,22 @@ export default function Suppressions() {
     ...(q ? { q } : {}),
   });
   const curled = query.toString();
-  const exportCsv = () => {
-    const blob = new Blob([suppressionsToCsv(rows)], { type: "text/csv" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "suppressions.csv";
-    a.click();
-    URL.revokeObjectURL(url);
+  // The server's CSV export (#104) carries the same type/q filters.
+  const project = useProject();
+  const exportCsv = async () => {
+    try {
+      const qs = new URLSearchParams({ format: "csv", ...(filter ? { type: filter } : {}), ...(q ? { q } : {}) });
+      const res = await fetch(`/v1/suppressions?${qs.toString()}`, { headers: scoped(project), credentials: "include" });
+      if (!res.ok) throw new Error(`export: ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "suppressions.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      toast.error("CSV export failed. Try again.");
+    }
   };
 
   if (filtered.isError) return <ErrorState error={filtered.error} retry={() => void filtered.refetch()} />;
@@ -393,7 +401,7 @@ export default function Suppressions() {
         actions={
           <>
             <CurlButton path={`/v1/suppressions${curled ? `?${curled}` : ""}`} />
-            <Button variant="secondary" onClick={exportCsv} disabled={rows.length === 0} data-testid="export-suppressions">
+            <Button variant="secondary" onClick={() => void exportCsv()} disabled={rows.length === 0} data-testid="export-suppressions">
               <Download />Export
             </Button>
             <Button variant="secondary" onClick={() => setImporting(true)} data-testid="open-import-suppression">

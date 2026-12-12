@@ -53,9 +53,11 @@ header before handoff; Postfix does not sign or re-sign.
   (Postfix logs to stdout via `maillog_file`).
 - Queue: `docker compose exec mta postqueue -p` — mail for unreachable
   recipient MX servers queues and retries on the RFC 5321 schedule.
-- Bounce/DSN feedback still arrives through herald's inbound paths
-  (v0.2 DSN parsing); Postfix delivery failures are visible in its log
-  and in the provider reply herald records on the email.
+- Bounce/DSN feedback arrives through herald's inbound paths when
+  `HERALD_BOUNCE_DOMAIN` is configured and that domain's mail is routed back
+  to herald; without it DSNs remain stored inbound mail only. Postfix delivery
+  failures are visible in its log and in the provider reply herald records on
+  the email.
 
 ## Verify the profile without sending real mail
 
