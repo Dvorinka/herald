@@ -25,7 +25,7 @@ func TestInboundAddressCRUDAndMatching(t *testing.T) {
 		t.Fatal(err)
 	}
 	pub := "public-key"
-	if _, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, []byte("sealed"), &pub); err != nil {
+	if _, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, []byte("sealed"), &pub); err != nil {
 		t.Fatal(err)
 	}
 	r := New(d)
@@ -111,7 +111,7 @@ func TestInboundAddressCRUDAndMatching(t *testing.T) {
 	}
 
 	// A read-only key can list but not create.
-	_, readerToken, err := d.Store.CreateAPIKey(ctx, proj.ID, "reader", []apikey.Scope{apikey.Read})
+	_, readerToken, err := d.Store.CreateAPIKey(ctx, proj.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatalf("create read key: %v", err)
 	}

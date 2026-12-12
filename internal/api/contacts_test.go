@@ -175,7 +175,7 @@ func TestContactCRUDImportAndExport(t *testing.T) {
 	}
 
 	// Events: created (create + import) and updated.
-	events, _, err := d.Store.ListEvents(context.Background(), proj.ID, ada.ID, "", 50)
+	events, _, err := d.Store.ListEvents(context.Background(), proj.ID, ada.ID, "", "", 50)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -195,7 +195,7 @@ func TestContactCRUDImportAndExport(t *testing.T) {
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("get deleted: %d %s", rec.Code, rec.Body)
 	}
-	events, _, err = d.Store.ListEvents(context.Background(), proj.ID, ada.ID, "", 50)
+	events, _, err = d.Store.ListEvents(context.Background(), proj.ID, ada.ID, "", "", 50)
 	if err != nil {
 		t.Fatalf("list events after delete: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestContactCSVImportAndScopes(t *testing.T) {
 	}
 
 	// A read-only key can list but not create.
-	_, readerToken, err := d.Store.CreateAPIKey(context.Background(), proj.ID, "reader", []apikey.Scope{apikey.Read})
+	_, readerToken, err := d.Store.CreateAPIKey(context.Background(), proj.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatalf("create read key: %v", err)
 	}

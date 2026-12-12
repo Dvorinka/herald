@@ -18,6 +18,7 @@ type APIKey struct {
 	ProjectSlug string
 	Name        string
 	Prefix      string
+	Mode        string
 	Scopes      []string
 	CreatedAt   time.Time
 	LastUsedAt  *time.Time
@@ -29,10 +30,10 @@ type APIKey struct {
 func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 	var k APIKey
 	err := s.db.QueryRow(ctx, `
-		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.scopes, k.created_at, k.last_used_at, k.revoked_at
+		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.mode, k.scopes, k.created_at, k.last_used_at, k.revoked_at
 		FROM api_keys k JOIN projects p ON p.id = k.project_id
 		WHERE k.hash = $1 AND k.revoked_at IS NULL`, hash,
-	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return APIKey{}, ErrNotFound
 	}
@@ -49,16 +50,20 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 }
 
 // CreateAPIKey stores only the hash and returns the plaintext key once.
-func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope) (APIKey, string, error) {
-	plain, prefix, hash := apikey.New()
-	k := APIKey{ID: id.New("key"), ProjectID: projectID, Name: name, Prefix: prefix}
+// A mode other than Test mints a live key.
+func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope, mode apikey.Mode) (APIKey, string, error) {
+	plain, prefix, hash := apikey.New(mode)
+	if mode != apikey.Test {
+		mode = apikey.Live
+	}
+	k := APIKey{ID: id.New("key"), ProjectID: projectID, Name: name, Prefix: prefix, Mode: string(mode)}
 	for _, sc := range scopes {
 		k.Scopes = append(k.Scopes, string(sc))
 	}
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING created_at`, k.ID, projectID, name, prefix, hash, k.Scopes,
+		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING created_at`, k.ID, projectID, name, prefix, hash, k.Scopes, k.Mode,
 	).Scan(&k.CreatedAt)
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("create api key: %w", err)
@@ -68,7 +73,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes
 
 func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id, project_id, name, prefix, scopes, created_at, last_used_at, revoked_at
+		SELECT id, project_id, name, prefix, mode, scopes, created_at, last_used_at, revoked_at
 		FROM api_keys WHERE project_id = $1 ORDER BY created_at DESC, id DESC`, projectID)
 	if err != nil {
 		return nil, fmt.Errorf("list api keys: %w", err)
@@ -77,7 +82,7 @@ func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, er
 	var out []APIKey
 	for rows.Next() {
 		var k APIKey
-		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Prefix, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
 		out = append(out, k)
