@@ -40,7 +40,7 @@ type StatsGroup struct {
 
 // StatsFilter narrows the aggregation. Domain is the exact sender domain
 // (already lowercased by the handler); TagKey/TagValue is one exact tag pair.
-// GroupBy is "" (no groups), "domain" or "tag".
+// GroupBy is "" (no groups), "domain", "tag" or "provider".
 type StatsFilter struct {
 	Domain   string
 	TagKey   string
@@ -233,6 +233,18 @@ func (s *Store) statsGroups(ctx context.Context, where string, args []any, group
 			) pair` + where + `
 			GROUP BY pair.key, events.type
 			ORDER BY pair.key`
+	case "provider":
+		// Email subjects only, like tag: an email's group is the provider
+		// kind it was handed to (emails.provider, set on the first handoff
+		// outcome). Never-handed emails (suppressed, test-mode, queued)
+		// have a null provider and land in no group; received stays zero.
+		query = `
+			SELECT e.provider, events.type, count(DISTINCT events.subject_id)
+			FROM events
+			JOIN emails e ON e.id = events.subject_id AND e.project_id = $1` + where + `
+			  AND e.provider IS NOT NULL AND e.provider <> ''
+			GROUP BY e.provider, events.type
+			ORDER BY e.provider`
 	default:
 		return nil, fmt.Errorf("unknown stats group_by %q", groupBy)
 	}

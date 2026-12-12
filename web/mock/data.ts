@@ -358,7 +358,7 @@ const STAT_FIELDS: Partial<Record<S["EventType"], "sent" | "delivered" | "bounce
 
 const emptyCounts = () => ({ sent: 0, delivered: 0, bounced: 0, complained: 0, failed: 0, suppressed: 0 });
 
-export function stats(store: ProjectStore, range: S["StatsRange"], domain?: string, tag?: string, groupBy?: "domain" | "tag"): S["Stats"] {
+export function stats(store: ProjectStore, range: S["StatsRange"], domain?: string, tag?: string, groupBy?: "domain" | "tag" | "provider"): S["Stats"] {
   const empty = store.emails.length === 0;
   const buckets: S["Stats"]["buckets"] = [];
   const thisHour = Math.floor(T0 / HOUR) * HOUR;
@@ -415,6 +415,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
       const keys: string[] = [];
       if (groupBy === "domain" && mailboxOf(e.from).includes("@")) keys.push(domainOf(e.from));
       if (groupBy === "tag") for (const [k, v] of Object.entries(e.tags)) keys.push(`${k}=${v}`);
+      if (groupBy === "provider" && e.provider) keys.push(e.provider);
       for (const ev of store.events.get(e.id) ?? []) {
         const field = STAT_FIELDS[ev.type];
         if (!field) continue;

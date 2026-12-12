@@ -21,7 +21,7 @@ import { useShell } from "@/shell/shell-context";
 
 type Range = Schemas["StatsRange"];
 const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", "30d": "30 days" };
-type GroupBy = "" | "domain" | "tag";
+type GroupBy = "" | "domain" | "tag" | "provider";
 
 function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
   const glyph = useRef<SVGSVGElement>(null);
@@ -265,7 +265,7 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
   return (
     <section className="card" aria-label="Grouped stats">
       <div className="card-head">
-        <h2>{groupBy === "domain" ? "By sender domain" : "By tag"}</h2>
+        <h2>{groupBy === "domain" ? "By sender domain" : groupBy === "tag" ? "By tag" : "By provider"}</h2>
         <span className="meta">{groups.length} {groups.length === 1 ? "group" : "groups"}</span>
       </div>
       {groups.length === 0 ? (
@@ -279,7 +279,7 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
           </colgroup>
           <thead>
             <tr>
-              <th>{groupBy === "domain" ? "Domain" : "Tag"}</th>
+              <th>{groupBy === "domain" ? "Domain" : groupBy === "tag" ? "Tag" : "Provider"}</th>
               {cols.map((c) => <th key={c.field} className="num">{c.label}</th>)}
               <th className="num">Received</th>
             </tr>
@@ -288,9 +288,13 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
             {groups.map((g) => (
               <tr key={g.key} data-testid="stats-group-row">
                 <td>
-                  <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? "Filter by this domain" : "Filter by this tag"}>
-                    {g.key}
-                  </button>
+                  {groupBy === "provider" ? (
+                    <span className="font-medium">{g.key}</span>
+                  ) : (
+                    <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? "Filter by this domain" : "Filter by this tag"}>
+                      {g.key}
+                    </button>
+                  )}
                 </td>
                 {cols.map((c) => (
                   <td key={c.field} className="num" {...(c.field === "sent" ? { "data-sm": "end" } : { "data-sm": "hide" })}>
@@ -389,6 +393,7 @@ export default function Overview() {
             { value: "", label: "No grouping" },
             { value: "domain", label: "Domain" },
             { value: "tag", label: "Tag" },
+            { value: "provider", label: "Provider" },
           ]}
         />
       </div>
@@ -414,7 +419,7 @@ export default function Overview() {
             if (groupBy === "domain") {
               setDomain(key);
               setDomainDraft(key);
-            } else {
+            } else if (groupBy === "tag") {
               setTag(key);
               setTagDraft(key);
             }

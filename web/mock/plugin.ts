@@ -1161,7 +1161,7 @@ const routes: Route[] = [
     const sep = rawTag?.indexOf("=") ?? -1;
     if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
     const rawGroupBy = url.searchParams.get("group_by");
-    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag") throw new HttpError(400, "invalid_filter", "group_by must be domain or tag.");
+    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag" && rawGroupBy !== "provider") throw new HttpError(400, "invalid_filter", "group_by must be domain, tag or provider.");
     return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
   }],
   ["GET", /^\/v1\/emails$/, (_m, req, url) => {
