@@ -408,6 +408,7 @@ type InboundFilter struct {
 	Status  string
 	From    string
 	To      string
+	Domain  string
 	Subject string
 	Q       string
 	After   *time.Time
@@ -449,7 +450,8 @@ func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status s
 // the real address (the same rule as the email list's senderMailbox).
 const inboundMailbox = `coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)`
 
-func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to, domain, cursor string, limit int) ([]InboundMessage, string, error) {
+func (s *Store) ListInbound(ctx context.Context, projectID string, filter InboundFilter) ([]InboundMessage, string, error) {
+	limit := filter.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -459,14 +461,12 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to,
 		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
-	if filter.From != "" {
-		args = append(args, filter.From)
-		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)) = lower($%d::text)", len(args))
-	}
-	if filter.To != "" {
-		args = append(args, filter.To)
+	if filter.Q != "" {
+		args = append(args, likeContains(filter.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
+		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
+			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
+			n, n, n, n, n, n, n)
 	}
 	if filter.Subject != "" {
 		args = append(args, "%"+filter.Subject+"%")
@@ -480,35 +480,28 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to,
 		args = append(args, *filter.Before)
 		where += fmt.Sprintf(" AND received_at < $%d", len(args))
 	}
-	if filter.Q != "" {
-		args = append(args, likeContains(filter.Q))
-		n := len(args)
-		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
-			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
-			n, n, n, n, n, n, n)
-	}
-	if from != "" {
-		args = append(args, from)
+	if filter.From != "" {
+		args = append(args, filter.From)
 		where += fmt.Sprintf(" AND lower(%s) = lower($%d::text)", inboundMailbox, len(args))
 	}
-	if to != "" {
-		args = append(args, to)
+	if filter.To != "" {
+		args = append(args, filter.To)
 		n := len(args)
 		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
 	}
-	if domain != "" {
-		args = append(args, domain)
+	if filter.Domain != "" {
+		args = append(args, filter.Domain)
 		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", inboundMailbox, len(args))
 	}
-	if cursor != "" {
+	if filter.Cursor != "" {
 		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {
 			return nil, "", err
 		}
 		if !exists {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
+		args = append(args, filter.Cursor)
 		where += fmt.Sprintf(" AND id < $%d", len(args))
 	}
 	args = append(args, limit+1)
