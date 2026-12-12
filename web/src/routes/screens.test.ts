@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 
 import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from "../../mock/data";
 
+import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { verifyCopy } from "./domains";
-import { retentionBody, retentionInvalid } from "./settings";
+import { rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
@@ -29,8 +30,17 @@ describe("emailJourney", () => {
     const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4k");
     if (!e) throw new Error("pinned email missing");
     const steps = emailJourney(e, acme.events.get(e.id) ?? []);
-    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sent", "Bounced"]);
+    expect(steps.map((s) => s.label)).toEqual(["Accepted", "Not suppressed", "Sending", "Sent", "Bounced"]);
+    expect(steps[2]).toMatchObject({ state: "done", meta: "attempt 1" });
     expect(steps.at(-1)).toMatchObject({ state: "terminal", tincture: "gules", meta: "550 5.1.1, hard" });
+  });
+
+  it("leaves Sending unreached on a scheduled email", () => {
+    const e = acme.emails.find((x) => x.id === "em_2xK9fQ7mRw4l");
+    if (!e) throw new Error("pinned scheduled email missing");
+    const steps = emailJourney(e, acme.events.get(e.id) ?? []);
+    expect(steps.map((s) => s.label)).toEqual(["Scheduled", "Not suppressed", "Sending", "Sent", "Delivered"]);
+    expect(steps[2]).toMatchObject({ state: "pending" });
   });
 });
 
@@ -44,11 +54,35 @@ describe("inboundJourney", () => {
   });
 });
 
+describe("sandbox fixtures", () => {
+  it("seeds test-mode mail outside the live list, evented as email.test", () => {
+    const testMail = acme.emails.filter((x) => x.mode === "test");
+    expect(testMail.map((x) => x.id)).toEqual(["em_7TstBoxA1b2C", "em_8TstBoxD3e4F", "em_9TstBoxG5h6I"]);
+    for (const e of testMail) {
+      expect(e.status).toBe("test");
+      expect(e.provider).toBeNull();
+      expect(acme.events.get(e.id)?.map((ev) => ev.type)).toEqual(["email.test"]);
+    }
+    const live = acme.emails.filter((x) => x.mode !== "test");
+    expect(live.some((x) => testMail.some((t) => t.id === x.id))).toBe(false);
+  });
+});
+
 const domain = (name: string) => {
   const d = acme.domains.find((x) => x.name === name);
   if (!d) throw new Error(`${name} missing`);
   return { d, records: acme.records.get(d.id) ?? [] };
 };
+
+describe("contacts seed", () => {
+  it("seeds the pinned contact with properties the table can column", () => {
+    const jordan = acme.contacts.find((c) => c.email_address === "jordan.lee@example.com");
+    if (!jordan) throw new Error("pinned contact missing");
+    expect(propertiesOf(jordan)).toMatchObject({ name: "Jordan Lee", plan: "pro", customer: "cus_8812" });
+    expect(propertyColumns(acme.contacts)).toContain("plan");
+    expect(acme.events.get(jordan.id)?.map((e) => e.type)).toContain("contact.created");
+  });
+});
 
 describe("verifyCopy", () => {
   it("names the one missing record", () => {
@@ -235,6 +269,25 @@ describe("retentionBody", () => {
     expect(retentionBody(cur, "", "30")).toBeNull();
     expect(retentionInvalid("90", "30")).toBe(false);
     expect(retentionInvalid("abc", "30")).toBe(true);
+  });
+});
+
+describe("rateLimitBody", () => {
+  const cur = { slug: "acme-billing", key_per_minute: 120, project_per_minute: null };
+  it("sends a full replace with explicit nulls for empty fields", () => {
+    expect(rateLimitBody("120", "")).toEqual({ key_per_minute: 120, project_per_minute: null });
+    expect(rateLimitBody("", "0")).toEqual({ key_per_minute: null, project_per_minute: 0 });
+    expect(rateLimitBody("600", "3000")).toEqual({ key_per_minute: 600, project_per_minute: 3000 });
+  });
+  it("is null when a field is not a whole non-negative count, and change detection compares both buckets", () => {
+    expect(rateLimitBody("-1", "")).toBeNull();
+    expect(rateLimitBody("1.5", "")).toBeNull();
+    expect(rateLimitBody("abc", "")).toBeNull();
+    expect(rateLimitInvalid("", "")).toBe(false);
+    expect(rateLimitInvalid("", "-1")).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: null })).toBe(false);
+    expect(rateLimitsChanged(cur, { key_per_minute: null, project_per_minute: null })).toBe(true);
+    expect(rateLimitsChanged(cur, { key_per_minute: 120, project_per_minute: 0 })).toBe(true);
   });
 });
 

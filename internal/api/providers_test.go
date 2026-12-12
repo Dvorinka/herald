@@ -1,10 +1,17 @@
 package api
 
 import (
+	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/Dvorinka/herald/internal/apikey"
@@ -151,6 +158,189 @@ func TestProviderValidationAndScopes(t *testing.T) {
 	rec = jsonRequest(t, r, "GET", "/v1/providers", sendKey, nil, nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("send-scoped provider list: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// probeServer is a minimal plain-SMTP listener for test-connection:
+// greeting, EHLO, AUTH PLAIN against one credential pair, QUIT.
+type probeServer struct {
+	port     int
+	mu       sync.Mutex
+	commands []string
+}
+
+func (s *probeServer) seen() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.commands...)
+}
+
+func startProbeServer(t *testing.T, username, password string) *probeServer {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	_, portText, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &probeServer{port: port}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go s.serve(conn, username, password)
+		}
+	}()
+	return s
+}
+
+func (s *probeServer) serve(conn net.Conn, username, password string) {
+	defer conn.Close()
+	reader := bufio.NewReader(conn)
+	write := func(line string) { _, _ = fmt.Fprintf(conn, "%s\r\n", line) }
+	write("220 localhost ESMTP")
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		line = strings.TrimSpace(line)
+		s.mu.Lock()
+		s.commands = append(s.commands, line)
+		s.mu.Unlock()
+		upper := strings.ToUpper(line)
+		switch {
+		case strings.HasPrefix(upper, "EHLO"), strings.HasPrefix(upper, "HELO"):
+			write("250 localhost")
+		case strings.HasPrefix(upper, "AUTH PLAIN "):
+			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(line, "AUTH PLAIN ")))
+			if err != nil {
+				write("535 malformed PLAIN response")
+			} else if string(decoded) == "\x00"+username+"\x00"+password {
+				write("235 Authentication successful")
+			} else {
+				write("535 authentication failed")
+			}
+		case strings.HasPrefix(upper, "MAIL FROM:"), strings.HasPrefix(upper, "RCPT TO:"):
+			write("250 OK")
+		case strings.HasPrefix(upper, "DATA"):
+			write("354 End data with <CR><LF>.<CR><LF>")
+		case upper == "QUIT":
+			write("221 Bye")
+			return
+		default:
+			write("502 unsupported")
+		}
+	}
+}
+
+type providerTestResult struct {
+	ProviderID string `json:"provider_id"`
+	OK         bool   `json:"ok"`
+	LatencyMS  int64  `json:"latency_ms"`
+	Detail     string `json:"detail"`
+}
+
+func TestProviderTestConnection(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+	probe := startProbeServer(t, "relayuser", "relay-secret-pw")
+
+	create := func(name, password string, port int, withCreds bool) providerResponse {
+		t.Helper()
+		body := map[string]any{
+			"name": name, "type": "smtp", "host": "127.0.0.1", "port": port, "security": "none",
+		}
+		if withCreds {
+			body["username"] = "relayuser"
+			body["password"] = password
+		}
+		rec := jsonRequest(t, r, "POST", "/v1/providers", key, body, nil)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s: %d %s", name, rec.Code, rec.Body)
+		}
+		var out providerResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	test := func(p providerResponse, token string) (*httptest.ResponseRecorder, providerTestResult) {
+		t.Helper()
+		rec := jsonRequest(t, r, "POST", "/v1/providers/"+p.ID+"/test-connection", token, nil, nil)
+		var out providerTestResult
+		if rec.Code == http.StatusOK {
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+				t.Fatalf("decode test result: %v (%s)", err, rec.Body)
+			}
+		}
+		return rec, out
+	}
+
+	// Happy path: stored credentials authenticate, and no mail is handed off.
+	good := create("probe relay", "relay-secret-pw", probe.port, true)
+	rec, out := test(good, key)
+	if rec.Code != http.StatusOK || !out.OK || out.ProviderID != good.ID || out.Detail != "" {
+		t.Fatalf("good test-connection: %d %+v %s", rec.Code, out, rec.Body)
+	}
+	seen := probe.seen()
+	sawAuth := false
+	for _, cmd := range seen {
+		if strings.HasPrefix(strings.ToUpper(cmd), "MAIL FROM:") || strings.HasPrefix(strings.ToUpper(cmd), "DATA") {
+			t.Fatalf("connection test sent mail commands: %#v", seen)
+		}
+		if strings.HasPrefix(cmd, "AUTH PLAIN ") {
+			decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(cmd, "AUTH PLAIN ")))
+			if err != nil || string(decoded) != "\x00relayuser\x00relay-secret-pw" {
+				t.Fatalf("probe saw auth %q err=%v", decoded, err)
+			}
+			sawAuth = true
+		}
+	}
+	if !sawAuth {
+		t.Fatalf("probe never saw AUTH PLAIN: %#v", seen)
+	}
+
+	// Bad credentials: a 200 result with ok:false and the SMTP reply, never
+	// the submitted password.
+	bad := create("probe relay bad pw", "wrong-pass-xyz", probe.port, true)
+	rec, out = test(bad, key)
+	if rec.Code != http.StatusOK || out.OK || !strings.Contains(out.Detail, "535") {
+		t.Fatalf("bad-creds test-connection: %d %+v %s", rec.Code, out, rec.Body)
+	}
+	if strings.Contains(rec.Body.String(), "wrong-pass-xyz") || strings.Contains(rec.Body.String(), "relay-secret-pw") {
+		t.Fatalf("test result exposes credentials: %s", rec.Body)
+	}
+
+	// Unreachable host: ok:false naming the dial failure.
+	dead := create("probe relay dead", "", 1, false)
+	rec, out = test(dead, key)
+	if rec.Code != http.StatusOK || out.OK || !strings.Contains(out.Detail, "connect") {
+		t.Fatalf("dead test-connection: %d %+v %s", rec.Code, out, rec.Body)
+	}
+
+	// Unknown id is a routing 404; a send-scoped key cannot probe.
+	rec, _ = test(providerResponse{ID: "pv_doesnotexist"}, key)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not_found") {
+		t.Fatalf("unknown provider test: %d %s", rec.Code, rec.Body)
+	}
+	_, _, sendKey, err := d.Store.CreateProject(context.Background(), "globex", "Globex", []apikey.Scope{apikey.Send})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ = test(good, sendKey)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("send-scoped test-connection: %d %s", rec.Code, rec.Body)
 	}
 }
 

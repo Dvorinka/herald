@@ -1,0 +1,471 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/Dvorinka/herald/internal/id"
+	"github.com/Dvorinka/herald/internal/optintoken"
+	"github.com/Dvorinka/herald/internal/render"
+)
+
+// ErrBroadcastState means the requested action does not fit the
+// broadcast's current status (answered 409).
+var ErrBroadcastState = errors.New("broadcast state conflict")
+
+type Broadcast struct {
+	ID          string
+	ProjectID   string
+	Name        string
+	TemplateID  string
+	From        string
+	SegmentID   *string
+	TopicID     *string
+	Status      string
+	Warning     *string
+	ScheduledAt *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
+type BroadcastStats struct {
+	Recipients   int
+	Suppressed   int
+	Failed       int
+	Pending      int
+	Sent         int
+	Delivered    int
+	Bounced      int
+	Complained   int
+	Unsubscribed int
+	Opened       int
+	Clicked      int
+}
+
+const broadcastColumns = `id, project_id, name, template_id, from_address, segment_id, topic_id, status, warning, scheduled_at, created_at, updated_at`
+
+func scanBroadcast(row pgx.Row) (Broadcast, error) {
+	var b Broadcast
+	err := row.Scan(&b.ID, &b.ProjectID, &b.Name, &b.TemplateID, &b.From, &b.SegmentID, &b.TopicID,
+		&b.Status, &b.Warning, &b.ScheduledAt, &b.CreatedAt, &b.UpdatedAt)
+	return b, err
+}
+
+func (s *Store) CreateBroadcast(ctx context.Context, projectID, name, templateID, from string, segmentID, topicID *string, scheduledAt *time.Time, warning string) (Broadcast, error) {
+	status := "draft"
+	if scheduledAt != nil && scheduledAt.After(time.Now()) {
+		status = "scheduled"
+	}
+	b := Broadcast{ID: id.New("bc"), ProjectID: projectID, Name: name, TemplateID: templateID, From: from,
+		SegmentID: segmentID, TopicID: topicID, Status: status, ScheduledAt: scheduledAt}
+	var warningArg *string
+	if warning != "" {
+		b.Warning = &warning
+		warningArg = &warning
+	}
+	if err := s.db.QueryRow(ctx, `
+		INSERT INTO broadcasts (id, project_id, name, template_id, from_address, segment_id, topic_id, status, scheduled_at, warning)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING created_at, updated_at`,
+		b.ID, projectID, name, templateID, from, segmentID, topicID, status, scheduledAt, warningArg,
+	).Scan(&b.CreatedAt, &b.UpdatedAt); err != nil {
+		return Broadcast{}, fmt.Errorf("create broadcast: %w", err)
+	}
+	return b, nil
+}
+
+// MaxBroadcastRecipientsForSegment returns the largest fan-out ledger size
+// among previous broadcasts to the same segment (0 when none ran yet).
+func (s *Store) MaxBroadcastRecipientsForSegment(ctx context.Context, projectID, segmentID string) (int, error) {
+	var n int
+	if err := s.db.QueryRow(ctx, `
+		SELECT coalesce(max(cnt), 0) FROM (
+			SELECT count(*) AS cnt FROM broadcasts b
+			JOIN broadcast_sends bs ON bs.broadcast_id = b.id
+			WHERE b.project_id = $1 AND b.segment_id = $2
+			GROUP BY b.id
+		) per_broadcast`, projectID, segmentID).Scan(&n); err != nil {
+		return 0, fmt.Errorf("previous broadcast size: %w", err)
+	}
+	return n, nil
+}
+
+func (s *Store) broadcastStats(ctx context.Context, q interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, broadcastID string) (BroadcastStats, error) {
+	var st BroadcastStats
+	err := q.QueryRow(ctx, `
+		SELECT
+			count(*),
+			count(*) FILTER (WHERE bs.status = 'suppressed'),
+			count(*) FILTER (WHERE bs.status = 'failed'),
+			count(*) FILTER (WHERE e.status IN ('queued', 'sending', 'scheduled', 'delayed')),
+			count(*) FILTER (WHERE e.status = 'sent'),
+			count(*) FILTER (WHERE e.status = 'delivered'),
+			count(*) FILTER (WHERE e.status = 'bounced'),
+			count(*) FILTER (WHERE e.status = 'complained')
+		FROM broadcast_sends bs LEFT JOIN emails e ON e.id = bs.email_id
+		WHERE bs.broadcast_id = $1`, broadcastID,
+	).Scan(&st.Recipients, &st.Suppressed, &st.Failed, &st.Pending, &st.Sent, &st.Delivered, &st.Bounced, &st.Complained)
+	if err != nil {
+		return BroadcastStats{}, fmt.Errorf("broadcast stats: %w", err)
+	}
+	// Engagement counts join the ledger to the immutable event log.
+	// Opens/clicks count human events only (bot-flagged hits excluded);
+	// unsubscribed counts distinct recipients now holding any explicit
+	// unsubscribed row.
+	err = q.QueryRow(ctx, `
+		SELECT
+			(SELECT count(DISTINCT bs.contact_id) FROM broadcast_sends bs
+				WHERE bs.broadcast_id = $1 AND EXISTS (
+					SELECT 1 FROM subscriptions s
+					WHERE s.contact_id = bs.contact_id AND s.status = 'unsubscribed')),
+			(SELECT count(*) FROM events ev JOIN broadcast_sends bs ON bs.email_id = ev.subject_id
+				WHERE bs.broadcast_id = $1 AND ev.type = 'email.opened'
+					AND coalesce(ev.data->>'bot', 'false') <> 'true'),
+			(SELECT count(*) FROM events ev JOIN broadcast_sends bs ON bs.email_id = ev.subject_id
+				WHERE bs.broadcast_id = $1 AND ev.type = 'email.clicked'
+					AND coalesce(ev.data->>'bot', 'false') <> 'true')`,
+		broadcastID,
+	).Scan(&st.Unsubscribed, &st.Opened, &st.Clicked)
+	if err != nil {
+		return BroadcastStats{}, fmt.Errorf("broadcast stats: %w", err)
+	}
+	return st, nil
+}
+
+func (s *Store) GetBroadcast(ctx context.Context, projectID, broadcastID string) (Broadcast, BroadcastStats, error) {
+	b, err := scanBroadcast(s.db.QueryRow(ctx, `SELECT `+broadcastColumns+` FROM broadcasts WHERE project_id = $1 AND id = $2`, projectID, broadcastID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Broadcast{}, BroadcastStats{}, ErrNotFound
+	}
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("read broadcast: %w", err)
+	}
+	st, err := s.broadcastStats(ctx, s.db, broadcastID)
+	return b, st, err
+}
+
+func (s *Store) ListBroadcasts(ctx context.Context, projectID string) ([]Broadcast, []BroadcastStats, error) {
+	rows, err := s.db.Query(ctx, `SELECT `+broadcastColumns+` FROM broadcasts WHERE project_id = $1 ORDER BY created_at DESC, id DESC`, projectID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list broadcasts: %w", err)
+	}
+	defer rows.Close()
+	var out []Broadcast
+	for rows.Next() {
+		b, err := scanBroadcast(rows)
+		if err != nil {
+			return nil, nil, fmt.Errorf("scan broadcast: %w", err)
+		}
+		out = append(out, b)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	stats := make([]BroadcastStats, len(out))
+	for i := range out {
+		if stats[i], err = s.broadcastStats(ctx, s.db, out[i].ID); err != nil {
+			return nil, nil, err
+		}
+	}
+	return out, stats, nil
+}
+
+// TransitionBroadcast applies start/pause/resume/cancel. A manual start
+// writes broadcast.started here; a scheduled broadcast writes it when the
+// fan-out loop picks it up. Pause and resume write no event (the catalog
+// has only started/completed).
+func (s *Store) TransitionBroadcast(ctx context.Context, projectID, broadcastID, action string, actor EventActor) (Broadcast, BroadcastStats, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	b, err := scanBroadcast(tx.QueryRow(ctx, `SELECT `+broadcastColumns+` FROM broadcasts WHERE project_id = $1 AND id = $2 FOR UPDATE`, projectID, broadcastID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Broadcast{}, BroadcastStats{}, ErrNotFound
+	}
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("read broadcast: %w", err)
+	}
+	var next string
+	switch action {
+	case "start":
+		if b.Status == "draft" || b.Status == "scheduled" {
+			next = "sending"
+		}
+	case "pause":
+		if b.Status == "sending" {
+			next = "paused"
+		}
+	case "resume":
+		if b.Status == "paused" {
+			next = "sending"
+		}
+	case "cancel":
+		switch b.Status {
+		case "draft", "scheduled", "sending", "paused":
+			next = "canceled"
+		}
+	}
+	if next == "" {
+		return Broadcast{}, BroadcastStats{}, ErrBroadcastState
+	}
+	if err := tx.QueryRow(ctx, `UPDATE broadcasts SET status = $2, updated_at = now() WHERE id = $1 RETURNING updated_at`,
+		broadcastID, next).Scan(&b.UpdatedAt); err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("transition broadcast: %w", err)
+	}
+	b.Status = next
+	if action == "start" {
+		if _, err := insertEventActorTx(ctx, tx, projectID, "broadcast.started", "broadcast", b.ID,
+			map[string]any{"name": b.Name}, actor); err != nil {
+			return Broadcast{}, BroadcastStats{}, err
+		}
+	}
+	st, err := s.broadcastStats(ctx, tx, broadcastID)
+	if err != nil {
+		return Broadcast{}, BroadcastStats{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Broadcast{}, BroadcastStats{}, fmt.Errorf("commit broadcast transition: %w", err)
+	}
+	return b, st, nil
+}
+
+const fanOutBatch = 100
+
+// FanOutOptions carries the public-page configuration fan-out needs:
+// when PublicURL and TokenKey are set, sends include RFC 8058 one-click
+// unsubscribe headers (and an unsubscribe_url template variable).
+type FanOutOptions struct {
+	PublicURL string
+	TokenKey  []byte
+}
+
+// FanOutBroadcastOnce claims the oldest due broadcast and prepares one
+// batch of sends in a single transaction: suppressed contacts are
+// recorded without an email, render failures are recorded as failed, and
+// everyone else gets a real queued email through the shared create path
+// (so suppressions, events, and the outbox all behave as for API sends).
+// It reports whether a broadcast was claimed and processed.
+func (s *Store) FanOutBroadcastOnce(ctx context.Context, opts FanOutOptions) (bool, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	b, err := scanBroadcast(tx.QueryRow(ctx, `
+		SELECT `+broadcastColumns+` FROM broadcasts
+		WHERE status = 'sending' OR (status = 'scheduled' AND scheduled_at <= now())
+		ORDER BY coalesce(scheduled_at, created_at), id
+		LIMIT 1 FOR UPDATE SKIP LOCKED`))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("claim broadcast: %w", err)
+	}
+	if b.Status == "scheduled" {
+		if err := tx.QueryRow(ctx, `UPDATE broadcasts SET status = 'sending', updated_at = now() WHERE id = $1 RETURNING updated_at`, b.ID).Scan(&b.UpdatedAt); err != nil {
+			return false, fmt.Errorf("start scheduled broadcast: %w", err)
+		}
+		b.Status = "sending"
+		if _, err := insertEventActorTx(ctx, tx, b.ProjectID, "broadcast.started", "broadcast", b.ID, map[string]any{"name": b.Name}, EventActor{}); err != nil {
+			return false, err
+		}
+	}
+
+	// Audience: segment conditions (if any) intersected with an explicit
+	// topic subscription (if a topic was given), minus contacts already
+	// reached by earlier batches.
+	where := "c.project_id = $1"
+	args := []any{b.ProjectID}
+	if b.SegmentID != nil {
+		var raw json.RawMessage
+		err := tx.QueryRow(ctx, `SELECT definition FROM segments WHERE project_id = $1 AND id = $2`, b.ProjectID, *b.SegmentID).Scan(&raw)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return s.completeBroadcastTx(ctx, tx, b)
+		}
+		if err != nil {
+			return false, fmt.Errorf("read broadcast segment: %w", err)
+		}
+		var def SegmentDefinition
+		if err := json.Unmarshal(raw, &def); err != nil {
+			return s.completeBroadcastTx(ctx, tx, b)
+		}
+		segWhere, segArgs := segmentWhere(b.ProjectID, def)
+		// segmentWhere numbers from $1 = project; splice its conditions in.
+		conds := strings.TrimPrefix(segWhere, "c.project_id = $1")
+		where += conds
+		args = append(args, segArgs[1:]...)
+	}
+	if b.TopicID != nil {
+		args = append(args, *b.TopicID)
+		where += fmt.Sprintf(" AND EXISTS (SELECT 1 FROM subscriptions sub WHERE sub.contact_id = c.id AND sub.topic_id = $%d AND sub.status = 'subscribed')", len(args))
+	}
+	args = append(args, b.ID)
+	where += fmt.Sprintf(" AND NOT EXISTS (SELECT 1 FROM broadcast_sends bs WHERE bs.broadcast_id = $%d AND bs.contact_id = c.id)", len(args))
+	args = append(args, fanOutBatch)
+
+	rows, err := tx.Query(ctx, `
+		SELECT c.id, c.email_address, c.properties,
+			EXISTS (SELECT 1 FROM suppressions sup WHERE sup.project_id = c.project_id
+				AND (sup.address = c.email_address OR sup.domain = split_part(c.email_address, '@', 2)))
+		FROM contacts c WHERE `+where+` ORDER BY c.id ASC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return false, fmt.Errorf("broadcast audience: %w", err)
+	}
+	type target struct {
+		id         string
+		email      string
+		properties json.RawMessage
+		suppressed bool
+	}
+	var targets []target
+	for rows.Next() {
+		var t target
+		if err := rows.Scan(&t.id, &t.email, &t.properties, &t.suppressed); err != nil {
+			rows.Close()
+			return false, fmt.Errorf("scan broadcast contact: %w", err)
+		}
+		targets = append(targets, t)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return false, err
+	}
+	rows.Close()
+
+	if len(targets) == 0 {
+		return s.completeBroadcastTx(ctx, tx, b)
+	}
+
+	// Pin the template version this batch renders from.
+	var version int
+	err = tx.QueryRow(ctx, `SELECT current_version FROM templates WHERE project_id = $1 AND id = $2`, b.ProjectID, b.TemplateID).Scan(&version)
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Template deleted mid-send: stop fan-out rather than spin.
+		return s.completeBroadcastTx(ctx, tx, b)
+	}
+	if err != nil {
+		return false, fmt.Errorf("read broadcast template: %w", err)
+	}
+	tpl, err := s.GetTemplateVersion(ctx, b.ProjectID, b.TemplateID, version)
+	if err != nil {
+		return false, fmt.Errorf("read broadcast template version: %w", err)
+	}
+
+	for _, t := range targets {
+		if t.suppressed {
+			if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, status, detail) VALUES ($1, $2, 'suppressed', 'on the suppression list')`, b.ID, t.id); err != nil {
+				return false, fmt.Errorf("record suppressed send: %w", err)
+			}
+			continue
+		}
+		vars := FlattenProperties(t.properties)
+		vars["email"] = t.email
+		headers := map[string]string{"X-Herald-Broadcast-ID": b.ID}
+		if opts.PublicURL != "" && len(opts.TokenKey) > 0 {
+			topicID := ""
+			if b.TopicID != nil {
+				topicID = *b.TopicID
+			}
+			tok := optintoken.Mint(opts.TokenKey, 90*24*time.Hour, optintoken.Claims{
+				Purpose: optintoken.PurposeContact, ProjectID: b.ProjectID,
+				ContactID: t.id, TopicID: topicID,
+			})
+			unsubURL := opts.PublicURL + "/unsubscribe/" + tok
+			headers["List-Unsubscribe"] = "<" + unsubURL + ">"
+			headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+			vars["unsubscribe_url"] = unsubURL
+		}
+		out, rerr := render.Render(render.Input{Subject: tpl.Subject, HTML: tpl.HTML, Text: tpl.Text}, vars)
+		if rerr != nil {
+			detail := rerr.Error()
+			if len(detail) > 300 {
+				detail = detail[:300]
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, status, detail) VALUES ($1, $2, 'failed', $3)`, b.ID, t.id, detail); err != nil {
+				return false, fmt.Errorf("record failed send: %w", err)
+			}
+			continue
+		}
+		tid, ver := b.TemplateID, version
+		e, _, err := s.createEmailTx(ctx, tx, CreateEmailInput{
+			ProjectID: b.ProjectID, Sender: b.From, Subject: out.Subject, HTML: out.HTML, Text: out.Text,
+			Headers:    headers,
+			Tags:       map[string]string{"broadcast": b.ID},
+			To:         []string{t.email},
+			TemplateID: &tid, TemplateVersion: &ver, Variables: vars,
+		})
+		if err != nil {
+			return false, fmt.Errorf("queue broadcast email: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO broadcast_sends (broadcast_id, contact_id, email_id, status) VALUES ($1, $2, $3, 'queued')`, b.ID, t.id, e.ID); err != nil {
+			return false, fmt.Errorf("record broadcast send: %w", err)
+		}
+	}
+
+	if len(targets) < fanOutBatch {
+		return s.completeBroadcastTx(ctx, tx, b)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit broadcast batch: %w", err)
+	}
+	return true, nil
+}
+
+func (s *Store) completeBroadcastTx(ctx context.Context, tx pgx.Tx, b Broadcast) (bool, error) {
+	st, err := s.broadcastStats(ctx, tx, b.ID)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(ctx, `UPDATE broadcasts SET status = 'completed', updated_at = now() WHERE id = $1`, b.ID); err != nil {
+		return false, fmt.Errorf("complete broadcast: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, b.ProjectID, "broadcast.completed", "broadcast", b.ID, map[string]any{
+		"name": b.Name, "recipients": st.Recipients, "suppressed": st.Suppressed, "failed": st.Failed,
+	}, EventActor{}); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return false, fmt.Errorf("commit broadcast completion: %w", err)
+	}
+	return true, nil
+}
+
+// FlattenProperties renders contact properties as template variables:
+// scalars verbatim in their natural text form, anything else as JSON.
+func FlattenProperties(raw json.RawMessage) map[string]string {
+	out := map[string]string{}
+	if len(raw) == 0 {
+		return out
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return out
+	}
+	for k, v := range m {
+		switch v := v.(type) {
+		case string:
+			out[k] = v
+		case bool:
+			out[k] = strconv.FormatBool(v)
+		case float64:
+			out[k] = strconv.FormatFloat(v, 'f', -1, 64)
+		case nil:
+			out[k] = ""
+		default:
+			b, _ := json.Marshal(v)
+			out[k] = string(b)
+		}
+	}
+	return out
+}
