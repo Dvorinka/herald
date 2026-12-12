@@ -207,6 +207,59 @@ func emailRow(t *testing.T, f fixture, count *int, id, subject, text *string) er
 		f.project).Scan(count, id, subject, text)
 }
 
+const messageWithAttachment = "From: Alice <alice@example.com>\r\nTo: bob@example.net\r\nSubject: with file\r\nMessage-ID: <sub-att-1@example.com>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"bb\"\r\n\r\n--bb\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nsee attached\r\n--bb\r\nContent-Type: text/plain; name=\"note.txt\"\r\nContent-Disposition: attachment; filename=\"note.txt\"\r\nContent-Transfer-Encoding: base64\r\n\r\ncGxhaW4gYXR0YWNobWVudA==\r\n--bb--\r\n"
+
+func TestSubmissionAttachmentIsStored(t *testing.T) {
+	f := start(t)
+	c := dial(t, f.addr, f.sendKey)
+	if err := c.Mail("alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Rcpt("bob@example.net"); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := c.Data()
+	w.Write([]byte(messageWithAttachment))
+	if err := w.Close(); err != nil {
+		t.Fatalf("data: %v", err)
+	}
+	c.Quit()
+	var count int
+	var id, subject, text string
+	if err := emailRow(t, f, &count, &id, &subject, &text); err != nil {
+		t.Fatal(err)
+	}
+	var fn, ct string
+	var content []byte
+	if err := f.pool.QueryRow(context.Background(),
+		`SELECT filename, content_type, content FROM email_attachments WHERE email_id = $1`, id).Scan(&fn, &ct, &content); err != nil {
+		t.Fatal(err)
+	}
+	if fn != "note.txt" || ct != "text/plain" || string(content) != "plain attachment" {
+		t.Fatalf("attachment fn=%q ct=%q content=%q", fn, ct, content)
+	}
+}
+
+func TestParseMessageAttachmentLimits(t *testing.T) {
+	many := "From: a@example.com\r\nTo: b@example.net\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=\"bb\"\r\n\r\n--bb\r\nContent-Type: text/plain\r\n\r\nbody\r\n"
+	for range 11 {
+		many += "--bb\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\"f.bin\"\r\n\r\nx\r\n"
+	}
+	many += "--bb--\r\n"
+	if _, err := parseMessage([]byte(many)); err == nil || !strings.Contains(err.Error(), "too many") {
+		t.Fatalf("11 attachments err=%v", err)
+	}
+	// A filename with a path falls back to a generated bare name.
+	unsafe := strings.Replace(messageWithAttachment, `filename="note.txt"`, `filename="../evil.txt"`, 1)
+	p, err := parseMessage([]byte(unsafe))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.attachments) != 1 || p.attachments[0].Filename != "attachment-1" {
+		t.Fatalf("unsafe filename attachments=%+v", p.attachments)
+	}
+}
+
 func TestSubmissionSuppressedRecipientIsDropped(t *testing.T) {
 	f := start(t)
 	ctx := context.Background()

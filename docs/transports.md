@@ -306,8 +306,10 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 - **Bodies:** plain-text and HTML parts (including `multipart/alternative`)
   become the email's text/HTML, `Reply-To` and other non-controlled headers
   carry over, and envelope recipients are classified to/cc by the `Cc`
-  header. Attachment parts are refused with `552` for now — send those via
-  `POST /v1/emails` until submission carries attachments end to end.
+  header. Attachment parts (`Content-Disposition: attachment`) are carried
+  onto the email under the same caps as `POST /v1/emails` (at most 10, 5 MiB
+  each decoded, 10 MiB together; other dispositions such as inline images
+  are still refused with `552`).
 
 ## Feedback: how delivery status comes back
 
