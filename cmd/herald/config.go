@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Dvorinka/herald/internal/bounce"
+	"github.com/Dvorinka/herald/internal/telemetry"
 )
 
 // config is everything herald reads from the environment. Secrets come only
@@ -62,6 +63,8 @@ type config struct {
 	softBounceThreshold int    // HERALD_SOFT_BOUNCE_THRESHOLD, default 3 in 7 days
 	bounceDomain        string // HERALD_BOUNCE_DOMAIN: exact domain receiving recipient-bound DSNs
 	publicURL           string // HERALD_PUBLIC_URL: base URL for public pages (preference center, opt-in links); empty disables them
+
+	otel telemetry.Config // HERALD_OTLP_ENDPOINT (fallback OTEL_EXPORTER_OTLP_*), HERALD_OTLP_SAMPLE_RATIO; empty endpoint disables tracing
 }
 
 // parseTrustedProxies validates the reverse proxies whose forwarded-client
@@ -221,5 +224,10 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return c, fmt.Errorf("HERALD_LOG_LEVEL %q: use debug, info, warn or error", lvl)
 		}
 	}
+	otelCfg, err := telemetry.ConfigFromEnv(getenv)
+	if err != nil {
+		return config{}, err
+	}
+	c.otel = otelCfg
 	return c, nil
 }
