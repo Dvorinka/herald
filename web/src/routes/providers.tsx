@@ -35,6 +35,10 @@ export interface ProviderForm {
   region: string;
   accessKeyId: string;
   secretAccessKey: string;
+  serverToken: string;
+  messageStream: string;
+  webhookUsername: string;
+  webhookPassword: string;
   host: string;
   port: string;
   security: ProviderSecurity;
@@ -45,12 +49,14 @@ export interface ProviderForm {
 
 export const emptyProviderForm: ProviderForm = {
   name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
+  serverToken: "", messageStream: "", webhookUsername: "", webhookPassword: "",
   host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
 };
 
-/** One-line routing summary: the SES region, or the SMTP host, port and security. */
+/** One-line routing summary: the SES region, the Postmark API, or the SMTP host, port and security. */
 export function routingSummary(p: Provider): string {
   if (p.type === "ses") return p.region ?? "SES";
+  if (p.type === "postmark") return p.host ? `Postmark API (${p.host})` : "Postmark API";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -65,6 +71,15 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
   if (f.type === "ses") {
     // SAFETY: port/security are required by the generated type but ignored for ses by the API.
     return { name, type: "ses", region: f.region.trim(), access_key_id: f.accessKeyId, secret_access_key: f.secretAccessKey, port: 587, security: "starttls" };
+  }
+  if (f.type === "postmark") {
+    // SAFETY: port/security are required by the generated type but ignored for postmark by the API.
+    return {
+      name, type: "postmark", server_token: f.serverToken, port: 587, security: "starttls",
+      ...(f.messageStream.trim() !== "" ? { message_stream: f.messageStream.trim() } : {}),
+      ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
   }
   return {
     name, type: "smtp", host: f.host.trim(), port: portOf(f.port) ?? 587, security: f.security,
@@ -82,6 +97,12 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.region.trim() !== "" && f.region.trim() !== (p.region ?? "")) out.region = f.region.trim();
     if (f.accessKeyId !== "") out.access_key_id = f.accessKeyId;
     if (f.secretAccessKey !== "") out.secret_access_key = f.secretAccessKey;
+  } else if (p.type === "postmark") {
+    if (f.serverToken !== "") out.server_token = f.serverToken;
+    if (f.messageStream.trim() !== "") out.message_stream = f.messageStream.trim();
+    if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
+    if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
   } else {
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
     const port = portOf(f.port);
@@ -242,7 +263,9 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
 
   const canSubmit = !pending && form.name.trim() !== "" && (editing || (form.type === "ses"
     ? form.region.trim() !== "" && form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""
-    : form.host.trim() !== "" && portOf(form.port) !== undefined));
+    : form.type === "postmark"
+      ? form.serverToken.trim() !== ""
+      : form.host.trim() !== "" && portOf(form.port) !== undefined));
 
   const credHelp = editing ? "Leave blank to keep the stored credentials." : undefined;
 
@@ -264,7 +287,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }]} />
             </div>
           )}
           {form.type === "ses" ? (
@@ -277,6 +300,24 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
               </Field>
               <Field id="provider-secret-access-key" label="Secret access key" help={credHelp}>
                 <Input id="provider-secret-access-key" type="password" required={!editing} autoComplete="new-password" value={form.secretAccessKey} onChange={(e) => set({ secretAccessKey: e.target.value })} data-testid="provider-secret-access-key" />
+              </Field>
+            </>
+          ) : form.type === "postmark" ? (
+            <>
+              <Field id="provider-server-token" label="Server token" help={credHelp}>
+                <Input id="provider-server-token" type="password" required={!editing} autoComplete="new-password" value={form.serverToken} onChange={(e) => set({ serverToken: e.target.value })} data-testid="provider-server-token" />
+              </Field>
+              <Field id="provider-message-stream" label="Message stream (optional)" help="Blank uses Postmark's default outbound stream.">
+                <Input id="provider-message-stream" maxLength={128} value={form.messageStream} onChange={(e) => set({ messageStream: e.target.value })} placeholder="outbound" data-testid="provider-message-stream" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.postmarkapp.com. Set an EU endpoint here when needed.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.eu.postmarkapp.com" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Postmark event webhook."}>
+                <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
+              </Field>
+              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+                <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
               </Field>
             </>
           ) : (
@@ -787,7 +828,7 @@ export default function Providers() {
         <InboundSourcesTab domains={domainList} creating={creatingInbound} onCloseCreating={() => setCreatingInbound(false)} />
       ) : list.length === 0 ? (
         <Empty title="No providers yet" action={<Button onClick={() => setCreating(true)}><Plus />Add provider</Button>}>
-          Domains without a selection still send through the instance provider from the environment. Add a provider row to give a domain its own SES or SMTP credentials.
+          Domains without a selection still send through the instance provider from the environment. Add a provider row to give a domain its own SES, SMTP or Postmark credentials.
         </Empty>
       ) : (
         <section className="section" aria-labelledby="providers-heading">

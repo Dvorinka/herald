@@ -252,6 +252,35 @@ Email Service, Resend and the SES v2 API. Their APIs already work through
 webhook, so delivered, bounced and complained events arrive without DSN
 parsing.
 
+#### `postmark` (v0.5, shipped)
+
+Postmark through its REST API (`POST /email`, `X-Postmark-Server-Token`
+from the provider's sealed `server_token`). The outbox's MIME is parsed
+into `From`/`To`/`Cc`/`Bcc`/`Subject`/`TextBody`/`HtmlBody`/`ReplyTo`,
+custom headers, and attachments; `Tag` carries the herald email id for
+event correlation, and an optional `message_stream` credential sets
+`MessageStream`. Postmark signs with the sender domain's DKIM configured
+in Postmark, so herald adds no signature for Postmark domains (the SES
+rule) and stores no herald DKIM key for them; an optional `host` value
+overrides the API base URL (for example the EU endpoint). HTTP `429` and
+`5xx` (and network failures) are transient; other `4xx` responses are
+permanent, and a permanent response naming an envelope recipient
+auto-suppresses it, as with SMTP. The `test-connection` probe calls
+`GET /server` with the stored token and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/postmark/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group. Postmark
+webhooks are unsigned by default: when the row stores
+`webhook_username`/`webhook_password`, requests must carry matching HTTP
+Basic Auth (configure the same credentials in Postmark); without them the
+unguessable provider row id in the path is the only credential, so
+configuring Basic Auth is recommended. `Delivery`, `Bounce`,
+`SpamComplaint`, `Open` and `Click` records apply through the same
+feedback path as SES SNS (hard bounces and complaints suppress, soft
+bounces count toward the threshold), correlated by `Tag` or by Postmark
+`MessageID`, scoped to the provider row's project. A repeated Postmark
+`MessageID` does not apply twice.
+
 ### `cloudflare`: Email Service (v0.5)
 
 Cloudflare's sending service (public beta since April 2026) through its REST
@@ -317,7 +346,7 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 |---|---|---|
 | `ses` | SNS notifications, signature-verified | v0.2 |
 | `smtp` | DSNs to the VERP return path, through any inbound source | v0.2 |
-| `http:*` | The provider's event webhook | v0.5 |
+| `http:*` (`postmark` shipped) | The provider's event webhook | v0.5 |
 | `direct` | The SMTP reply at once, then DSNs for anything later | v0.5 |
 | any | Complaint reports (ARF) through an inbound source | v0.5 |
 
@@ -353,8 +382,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
-- **Providers shipped (v0.2):** `POST/GET/PATCH/DELETE /v1/providers` manage
-  project-scoped `ses`/`smtp` rows with AES-GCM-encrypted, write-only
+- **Providers shipped (v0.2, Postmark v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
+  project-scoped `ses`/`smtp`/`postmark` rows with AES-GCM-encrypted, write-only
   credentials; a domain selects one with `provider_id` (create or
   `PATCH /v1/domains/:id`) and sends through it. A project may also name a
   default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,

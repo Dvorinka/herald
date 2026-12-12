@@ -126,6 +126,22 @@ func (s *Store) EmailByProviderMessageID(ctx context.Context, provider, messageI
 	return e, err
 }
 
+// DeliveryEventExists reports whether an event of this kind carrying this
+// provider message id is already stored for the email. Provider webhooks
+// retry, so feedback handlers use it to apply one provider event once.
+func (s *Store) DeliveryEventExists(ctx context.Context, emailID, kind, providerMessageID string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow(ctx, `
+		SELECT EXISTS (SELECT 1 FROM events
+		WHERE subject_type = 'email' AND subject_id = $1 AND type = $2
+		  AND data->>'provider_message_id' = $3)`,
+		emailID, "email."+kind, providerMessageID).Scan(&exists)
+	if err != nil {
+		return false, fmt.Errorf("check delivery event: %w", err)
+	}
+	return exists, nil
+}
+
 // CountRecentBounces counts stored bounce events for one recipient and
 // class inside the window — the soft-bounce suppression signal.
 func (s *Store) CountRecentBounces(ctx context.Context, projectID, recipient, class string, since time.Time) (int, error) {

@@ -273,14 +273,28 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
+	case "postmark":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewPostmark(provider.PostmarkConfig{
+			ServerToken: creds.ServerToken, MessageStream: creds.MessageStream, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
 	default:
 		return nil, fmt.Errorf("%w: unknown provider type %q", errProviderUnusable, row.Type)
 	}
 }
 
 func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, resolved resolvedProvider) ([]byte, error) {
-	// SES signs with Easy DKIM itself; herald never adds a second signature.
-	if strings.EqualFold(resolved.name, "ses") {
+	// SES signs with Easy DKIM itself and Postmark signs with the sender
+	// domain's DKIM configured in Postmark; herald never adds a second
+	// signature for either.
+	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") {
 		return raw, nil
 	}
 	d := resolved.domain

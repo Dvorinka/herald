@@ -41,6 +41,14 @@ type ProviderCredentials struct {
 	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	Username        string `json:"username,omitempty"`
 	Password        string `json:"password,omitempty"`
+	// Postmark fields. ServerToken is the API credential; MessageStream is
+	// routing config kept in the sealed blob to avoid a new column;
+	// WebhookUsername/WebhookPassword are the optional HTTP Basic Auth
+	// pair for the Postmark event webhook (both set or both empty).
+	ServerToken     string `json:"server_token,omitempty"`
+	MessageStream   string `json:"message_stream,omitempty"`
+	WebhookUsername string `json:"webhook_username,omitempty"`
+	WebhookPassword string `json:"webhook_password,omitempty"`
 }
 
 func (c ProviderCredentials) Marshal() ([]byte, error) {
@@ -105,6 +113,22 @@ func (s *Store) GetProvider(ctx context.Context, projectID, providerID string) (
 	}
 	if err != nil {
 		return Provider{}, fmt.Errorf("read provider: %w", err)
+	}
+	return p, err
+}
+
+// ProviderByID reads a provider without a project scope. The Postmark
+// event webhook is unauthenticated by API key, so the unguessable row id
+// in its path is the lookup key; callers must still check the row's type
+// and, for webhook events, that the matched email belongs to the row's
+// project.
+func (s *Store) ProviderByID(ctx context.Context, providerID string) (Provider, error) {
+	p, err := scanProvider(s.db.QueryRow(ctx, `SELECT `+providerColumns+` FROM providers WHERE id = $1`, providerID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Provider{}, ErrNotFound
+	}
+	if err != nil {
+		return Provider{}, fmt.Errorf("read provider by id: %w", err)
 	}
 	return p, err
 }
