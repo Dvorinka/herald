@@ -273,7 +273,7 @@ export default function Emails() {
                       <td><Mark status={e.status} /></td>
                       <td>
                         <a className="two" href={`/p/${project}/emails/${e.id}${isTest ? "?mode=test" : ""}`} onClick={(ev) => ev.preventDefault()} tabIndex={-1}>
-                          <span>{e.to.join(", ")}</span>
+                          <span>{e.to[0]}{e.to.length > 1 ? ` +${e.to.length - 1}` : ""}</span>
                           <span className="s">{e.subject}</span>
                         </a>
                       </td>
