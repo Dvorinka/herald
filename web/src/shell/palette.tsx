@@ -83,6 +83,8 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
       hint: "POST /v1/webhook-endpoints",
       icon: Webhook,
       run: () => go(`/p/${project}/webhooks?new=1`),
+    },
+    {
       value: "toggle live test mode sandbox",
       label: `Switch to ${mode === "test" ? "Live" : "Test"} mode`,
       hint: mode === "test" ? "Live traffic" : "Sandbox traffic",

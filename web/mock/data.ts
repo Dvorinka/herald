@@ -755,44 +755,6 @@ function seedApiKeys(store: ProjectStore) {
   );
 }
 
-// ---------- Providers ----------
-export const SES_PROVIDER_ID = "pv_7SesAcme01xY";
-export const SMTP_PROVIDER_ID = "pv_3SmtpRelay9Qw";
-
-function seedProviders(store: ProjectStore) {
-  store.providers.push(
-    {
-      id: SES_PROVIDER_ID,
-      name: "Amazon SES (eu-west-1)",
-      type: "ses",
-      region: "eu-west-1",
-      host: null,
-      port: null,
-      security: null,
-      helo: null,
-      credentials_set: true,
-      created_at: iso(T0 - 200 * DAY),
-      updated_at: iso(T0 - 30 * DAY),
-    },
-    {
-      id: SMTP_PROVIDER_ID,
-      name: "Local relay",
-      type: "smtp",
-      region: null,
-      host: "relay.example.net",
-      port: 587,
-      security: "starttls",
-      helo: "mail.acme.test",
-      credentials_set: true,
-      created_at: iso(T0 - 60 * DAY),
-      updated_at: iso(T0 - 12 * DAY),
-    },
-  );
-  store.providerCreds.set(SES_PROVIDER_ID, { access_key_id: "AKIAEXAMPLEMOCK", secret_access_key: "mock-secret" });
-  store.providerCreds.set(SMTP_PROVIDER_ID, { username: "relay-user", password: "mock-password" });
-}
-
-// ---------- Webhooks ----------
 function seedWebhooks(store: ProjectStore) {
   const failingSince = T0 - 2 * HOUR - 14 * MIN;
   const billing: S["WebhookEndpoint"] = {
