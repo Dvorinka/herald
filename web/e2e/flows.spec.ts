@@ -258,6 +258,74 @@ test("the palette opens an id", async ({ page }) => {
   await expect(page).toHaveURL(`${P}/inbound/in_5Tg8wQ2nHk3c`);
 });
 
+test("overview stats filter by domain and tag", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  const hero = page.getByTestId("hero-figure");
+  const heroValue = async () => parseInt((await hero.innerText()).replace(/\D/g, "") || "0", 10);
+  // The figure counts up; only a value that stops moving is the answer.
+  const settledHero = async () => {
+    let value = -1;
+    await expect
+      .poll(async () => {
+        const a = await heroValue();
+        await page.waitForTimeout(250);
+        value = await heroValue();
+        return value === a ? value : -1;
+      })
+      .not.toBe(-1);
+    return value;
+  };
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-domain").fill("absent.example");
+  await page.getByTestId("stats-domain").press("Enter");
+  await expect(page.getByText(/absent\.example/)).toBeVisible();
+  expect(await settledHero()).toBe(0);
+
+  await page.getByTestId("stats-tag").fill("kind=receipt");
+  await page.getByTestId("stats-tag").press("Enter");
+  expect(await settledHero()).toBe(0);
+
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-domain").fill("mail.acme.test");
+  await page.getByTestId("stats-domain").press("Enter");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-tag").fill("kind=absent");
+  await page.getByTestId("stats-tag").press("Enter");
+  expect(await settledHero()).toBe(0);
+
+  await page.getByTestId("stats-tag").fill("");
+  await page.getByTestId("stats-tag").press("Enter");
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  const groupSeg = page.getByRole("group", { name: "Group by" });
+  await groupSeg.getByRole("button", { name: "Domain", exact: true }).click();
+  await expect(page.getByTestId("stats-groups")).toBeVisible();
+  const domainRow = page.getByTestId("stats-group-row").filter({ hasText: "mail.acme.test" });
+  await expect(domainRow).toBeVisible();
+  await domainRow.getByRole("button").click();
+  await expect(page.getByTestId("stats-domain")).toHaveValue("mail.acme.test");
+  expect(await settledHero()).toBeGreaterThan(0);
+
+  await page.getByTestId("stats-domain").fill("");
+  await page.getByTestId("stats-domain").press("Enter");
+  await groupSeg.getByRole("button", { name: "Tag", exact: true }).click();
+  await expect(page.getByTestId("stats-groups")).toBeVisible();
+  const tagRow = page.getByTestId("stats-group-row").filter({ hasText: "kind=receipt" });
+  await expect(tagRow).toBeVisible();
+  await tagRow.getByRole("button").click();
+  await expect(page.getByTestId("stats-tag")).toHaveValue("kind=receipt");
+
+  await groupSeg.getByRole("button", { name: "No grouping" }).click();
+  await expect(page.getByTestId("stats-groups")).toBeHidden();
+});
+
 test("the palette searches emails and suppressions by address", async ({ page }) => {
   await page.goto(`${P}/overview`);
   await page.keyboard.press("Control+k");
