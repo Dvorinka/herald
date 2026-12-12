@@ -6,7 +6,7 @@
 -- +goose Up
 ALTER TABLE providers DROP CONSTRAINT providers_type_check;
 ALTER TABLE providers ADD CONSTRAINT providers_type_check
-    CHECK (type IN ('ses', 'smtp', 'postmark', 'sendgrid'));
+    CHECK (type IN ('ses', 'smtp', 'postmark', 'mailgun', 'sendgrid', 'brevo'));
 
 -- +goose Down
 -- +goose StatementBegin

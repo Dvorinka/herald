@@ -349,6 +349,144 @@ func TestDNSDriftAlertFiresOnceClearsAndRefires(t *testing.T) {
 	}
 }
 
+func TestDomainBlocklistedAlertFiresOnceClearsAndRefires(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "acme", "Acme Inc", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := "test-public-key"
+	d, err := st.CreateDomain(ctx, p.ID, "mail.acme.test", nil, nil, nil, []byte("sealed"), &publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	capture := &webhookCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
+	t.Cleanup(srv.Close)
+
+	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
+		BounceRate: 0.02, ComplaintRate: 0.001,
+		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "")
+
+	alertEmails := func() (count int, subject, text string) {
+		t.Helper()
+		err := pool.QueryRow(ctx, `
+			SELECT count(*), coalesce(max(subject), ''), coalesce(max(text), '')
+			FROM emails WHERE project_id = $1 AND tags ->> 'alert' = 'domain_blocklisted'`, p.ID).
+			Scan(&count, &subject, &text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count, subject, text
+	}
+
+	now := time.Now().UTC().Truncate(time.Hour).Add(30 * time.Minute)
+
+	// Clean: no state, no notices.
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.GetAlertState(ctx, p.ID, KindDomainBlocklisted); err == nil {
+		t.Fatal("domain_blocklisted state exists before any listing")
+	}
+	if capture.count() != 0 {
+		t.Fatalf("webhook posts before listing: %d, want 0", capture.count())
+	}
+
+	// The blocklist checker lists the domain: one notice per episode.
+	if err := st.SetDomainBlocklist(ctx, d.ID, []string{"zen.spamhaus.org"}, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.GetAlertState(ctx, p.ID, KindDomainBlocklisted)
+	if err != nil {
+		t.Fatalf("domain_blocklisted state: %v", err)
+	}
+	if state.ClearedAt != nil {
+		t.Fatalf("state after listing: %+v, want active", state)
+	}
+	if n, subject, text := alertEmails(); n != 1 {
+		t.Fatalf("blocklisted alert emails: %d, want 1", n)
+	} else if !strings.Contains(subject, "Domain blocklisted") || !strings.Contains(text, "mail.acme.test") {
+		t.Fatalf("blocklisted alert mail:\nsubject: %s\nbody:\n%s", subject, text)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts: %d, want 1", capture.count())
+	}
+	got := capture.payload(t, 0)
+	if got["kind"] != KindDomainBlocklisted || got["project_id"] != p.ID {
+		t.Fatalf("webhook payload: %v, want domain_blocklisted/%s", got, p.ID)
+	}
+	domains, _ := got["domains"].([]any)
+	if len(domains) != 1 || domains[0] != "mail.acme.test" {
+		t.Fatalf("webhook domains %v, want [mail.acme.test]", got["domains"])
+	}
+	if _, err := st.GetAlertState(ctx, p.ID, KindDNSDrift); err == nil {
+		t.Fatal("dns_drift state exists, want none (blocklist only)")
+	}
+
+	// Still listed: no duplicate firing.
+	if err := e.EvaluateOnce(ctx, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _ := alertEmails(); n != 1 {
+		t.Fatalf("alert emails after second pass: %d, want 1 (no duplicate)", n)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts after second pass: %d, want 1 (no duplicate)", capture.count())
+	}
+
+	// Delisted: episode clears silently.
+	if err := st.SetDomainBlocklist(ctx, d.ID, []string{}, now.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(time.Hour)
+	if err := e.EvaluateOnce(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.GetAlertState(ctx, p.ID, KindDomainBlocklisted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.ClearedAt == nil {
+		t.Fatalf("state after delisting: %+v, want cleared", state)
+	}
+	if n, _, _ := alertEmails(); n != 1 {
+		t.Fatalf("alert emails after clear: %d, want 1 (no recovery notice)", n)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts after clear: %d, want 1 (no recovery notice)", capture.count())
+	}
+
+	// A fresh listing episode fires again.
+	if err := st.SetDomainBlocklist(ctx, d.ID, []string{"bl.spamhaus.org"}, later); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.EvaluateOnce(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _ := alertEmails(); n != 2 {
+		t.Fatalf("alert emails after re-listing: %d, want 2", n)
+	}
+	if capture.count() != 2 {
+		t.Fatalf("webhook posts after re-listing: %d, want 2", capture.count())
+	}
+}
+
 func TestNoTargetsNoEvaluation(t *testing.T) {
 	pool := testdb.New(t)
 	ctx := context.Background()

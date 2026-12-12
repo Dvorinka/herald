@@ -28,7 +28,8 @@ type createProviderRequest struct {
 	WebhookUsername *string `json:"webhook_username"`
 	WebhookPassword *string `json:"webhook_password"`
 	APIKey          *string `json:"api_key"`
-	PublicKey       *string `json:"public_key"`
+	SigningKey      *string `json:"signing_key"`
+	Domain          *string `json:"domain"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -48,7 +49,8 @@ type updateProviderRequest struct {
 	WebhookUsername *string `json:"webhook_username"`
 	WebhookPassword *string `json:"webhook_password"`
 	APIKey          *string `json:"api_key"`
-	PublicKey       *string `json:"public_key"`
+	SigningKey      *string `json:"signing_key"`
+	Domain          *string `json:"domain"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -99,7 +101,7 @@ func (h *handlers) providerJSON(p store.Provider) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
-			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.WebhookPublicKey != ""
+			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != ""
 		}
 	}
 	return gin.H{"id": p.ID, "name": p.Name, "type": p.Type, "region": p.Region, "host": p.Host,
@@ -131,8 +133,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "sendgrid") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark or sendgrid are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "brevo") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun or brevo are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -165,19 +167,37 @@ func (h *handlers) createProvider(c *gin.Context) {
 			ServerToken: *token, MessageStream: strPtrValue(stream),
 			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
 		}
-	} else if typ == "sendgrid" {
+	} else if typ == "mailgun" {
 		key, okKey := rawPtr(req.APIKey, 512)
-		pub, okPub := rawPtr(req.PublicKey, 1024)
+		signing, okSigning := rawPtr(req.SigningKey, 512)
+		domain, okDomain := trimmedPtr(req.Domain, 253)
 		host, okHost := trimmedPtr(req.Host, 253)
-		if !okKey || !okPub || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
-			fail(c, http.StatusBadRequest, "invalid_request", "A sendgrid provider needs api_key; public_key is optional and host must be an API base URL without spaces.")
+		if !okKey || !okSigning || !okDomain || !okHost || key == nil || strings.TrimSpace(*key) == "" || (domain != nil && strings.ContainsAny(*domain, " \t\r\n/")) || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A mailgun provider needs api_key; signing_key is optional and domain must be a domain name.")
 			return
 		}
 		if host != nil && *host != "" {
 			p.Host = host
 		}
 		creds = store.ProviderCredentials{
-			APIKey: *key, WebhookPublicKey: strPtrValue(pub),
+			APIKey: *key, SigningKey: strPtrValue(signing), Domain: strPtrValue(domain),
+		}
+	} else if typ == "brevo" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		whUser, okUser := rawPtr(req.WebhookUsername, 512)
+		whPass, okPass := rawPtr(req.WebhookPassword, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
+		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A brevo provider needs api_key; webhook_username and webhook_password must be sent together.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIKey:          *key,
+			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
 		}
 	} else {
 		host, okHost := trimmedPtr(req.Host, 253)
@@ -370,31 +390,84 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
-	} else if p.Type == "sendgrid" {
+	} else if p.Type == "mailgun" {
 		if req.APIKey != nil {
 			v, ok := rawPtr(req.APIKey, 512)
 			if !ok || strings.TrimSpace(*v) == "" {
-				invalid("A sendgrid provider needs a non-empty api_key.")
+				invalid("A mailgun provider needs a non-empty api_key.")
 				return
 			}
 			creds.APIKey = *v
 		}
-		if req.PublicKey != nil {
-			v, ok := rawPtr(req.PublicKey, 1024)
+		if req.SigningKey != nil {
+			v, ok := rawPtr(req.SigningKey, 512)
 			if !ok {
-				invalid("public_key must be at most 1024 characters.")
+				invalid("signing_key must be at most 512 characters.")
 				return
 			}
-			creds.WebhookPublicKey = *v
+			creds.SigningKey = *v
+		}
+		if req.Domain != nil {
+			v, ok := trimmedPtr(req.Domain, 253)
+			if !ok || strings.ContainsAny(*v, " \t\r\n/") {
+				invalid("domain must be a domain name without spaces or slashes.")
+				return
+			}
+			creds.Domain = *v
 		}
 		if creds.APIKey == "" {
-			invalid("A sendgrid provider needs api_key.")
+			invalid("A mailgun provider needs api_key.")
 			return
 		}
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
 			if !ok || strings.ContainsAny(*host, " \t\r\n") {
-				invalid("host must be a SendGrid API base URL without spaces.")
+				invalid("host must be a Mailgun API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
+	} else if p.Type == "brevo" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A brevo provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if req.WebhookUsername != nil {
+			v, ok := rawPtr(req.WebhookUsername, 512)
+			if !ok {
+				invalid("webhook_username must be at most 512 characters.")
+				return
+			}
+			creds.WebhookUsername = *v
+		}
+		if req.WebhookPassword != nil {
+			v, ok := rawPtr(req.WebhookPassword, 512)
+			if !ok {
+				invalid("webhook_password must be at most 512 characters.")
+				return
+			}
+			creds.WebhookPassword = *v
+		}
+		if (creds.WebhookUsername == "") != (creds.WebhookPassword == "") {
+			invalid("webhook_username and webhook_password must be set together or both cleared.")
+			return
+		}
+		if creds.APIKey == "" {
+			invalid("A brevo provider needs api_key.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Brevo API base URL without spaces.")
 				return
 			}
 			if *host == "" {
@@ -496,7 +569,7 @@ func (h *handlers) deleteProvider(c *gin.Context) {
 }
 
 // postmarkBaseURL is the row's optional API base-URL override (host),
-// empty for the provider's default endpoint (Postmark, SendGrid).
+// empty for the provider's default endpoint (Postmark, Mailgun, Brevo).
 func postmarkBaseURL(p store.Provider) string {
 	if p.Host != nil {
 		return strings.TrimSpace(*p.Host)
@@ -538,8 +611,12 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		return provider.NewPostmark(provider.PostmarkConfig{
 			ServerToken: creds.ServerToken, MessageStream: creds.MessageStream, BaseURL: postmarkBaseURL(p),
 		})
-	case "sendgrid":
-		return provider.NewSendGrid(provider.SendGridConfig{
+	case "mailgun":
+		return provider.NewMailgun(provider.MailgunConfig{
+			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: postmarkBaseURL(p),
+		})
+	case "brevo":
+		return provider.NewBrevo(provider.BrevoConfig{
 			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
 		})
 	default:

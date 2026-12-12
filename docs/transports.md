@@ -246,8 +246,8 @@ sends whatever credentials it has in cleartext.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
-Adapters for Postmark and SendGrid (shipped), Mailgun, Brevo, Scaleway TEM, Cloudflare
-Email Service, Resend and the SES v2 API. Their APIs already work through
+Adapters for Postmark, Mailgun and Brevo (shipped), SendGrid, Scaleway TEM,
+Cloudflare Email Service, Resend and the SES v2 API. Their APIs already work through
 `smtp`. An adapter adds native message ids, tags, and the provider's event
 webhook, so delivered, bounced and complained events arrive without DSN
 parsing.
@@ -281,44 +281,78 @@ bounces count toward the threshold), correlated by `Tag` or by Postmark
 `MessageID`, scoped to the provider row's project. A repeated Postmark
 `MessageID` does not apply twice.
 
-#### `sendgrid` (v0.5, shipped)
+#### `mailgun` (v0.5, shipped)
 
-SendGrid through its v3 Mail Send API (`POST /v3/mail/send`, Bearer auth
-with the provider's sealed `api_key`). The outbox's MIME is parsed into
-one personalization (`to`/`cc`/`bcc`, custom headers) plus `from`,
-`reply_to`, `subject`, and `content` parts (`text/plain`/`text/html`),
-with attachments as base64 `attachments` entries; the
-personalization's `custom_args.herald_email_id` carries the herald
-email id for event correlation. SendGrid signs with the sender
-domain's DKIM from SendGrid domain authentication, so herald adds no
-signature for SendGrid domains (the SES/Postmark rule) and stores no
-herald DKIM key for them; an optional `host` value overrides the API
-base URL (for example a test fake). The accepted message id comes
-back in the `X-Message-Id` response header of the `202`. HTTP `429`
-and `5xx` (and network failures) are transient; other `4xx` responses
-are permanent, and a permanent response naming an envelope recipient
-auto-suppresses it, as with SMTP. The `test-connection` probe calls
-`GET /v3/scopes` with the stored key and sends no mail.
+Mailgun through its REST API (`POST /v3/{domain}/messages`, HTTP Basic
+auth with user `api` and the provider's sealed `api_key`). The outbox's
+MIME is parsed into `from`/`to`/`cc`/`bcc`/`subject`/`text`/`html`/
+`reply-to`, custom headers as `h:` fields, and attachments (which
+switch the request to multipart form data); `o:tag` and the
+`v:herald_email_id` user variable both carry the herald email id for
+event correlation. The sending domain in the path is the provider's
+sealed `domain` when set, else the sender address's domain (the
+Mailgun-verified domain herald sends from); an optional `host` value
+overrides the API base URL (for example the EU endpoint). Mailgun
+signs with the sender domain's DKIM configured in Mailgun, so herald
+adds no signature for Mailgun domains (the SES/Postmark rule) and
+stores no herald DKIM key for them. HTTP `429` and `5xx` (and network
+failures) are transient; other `4xx` responses are permanent, and a
+permanent response naming an envelope recipient auto-suppresses it.
+The `test-connection` probe calls `GET /v3/domains` (or the configured
+domain's record) with the stored key and sends no mail.
 
-Delivery events arrive at `POST /v1/providers/sendgrid/webhook/{id}`
-(`{id}` is the provider row id), outside the API-key group, as a JSON
-array of event objects. When the row stores a `public_key`, the
-`X-Twilio-Email-Event-Webhook-Signature` header (base64 ECDSA P-256
-over `X-Twilio-Email-Event-Webhook-Timestamp` + body) must verify
-against it, with no freshness window; without one the unguessable
-provider row id is the only credential, so configuring a public key
-is recommended. `delivered`, `deferred`, `bounce`, `blocked`,
-`dropped`, `spamreport`, `open` and `click` map to
-`email.delivered`/`email.delayed`/`email.bounced`/`email.complained`/
-`email.opened`/`email.clicked` and apply through the same feedback
-path as SES SNS (hard and block bounces and complaints suppress, soft
-bounces count toward the threshold), correlated by
-`custom_args.herald_email_id` or by `sg_message_id`, scoped to the
-provider row's project. A repeated `sg_event_id` does not apply
-twice. `processed` and the unsubscribe events are accepted and
-ignored: they carry no topic, so they cannot suppress without
-over-blocking transactional mail, and herald's own unsubscribe state
-owns consent.
+Delivery events arrive at `POST /v1/providers/mailgun/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group. When the
+row stores a `signing_key`, the Mailgun signature (hex HMAC-SHA256 of
+`timestamp`+`token`, constant-time compared) must verify; without one
+the unguessable provider row id is the only credential, so configuring
+a signing key is recommended. `delivered`, `opened` and `clicked` map
+to `email.delivered`/`email.opened`/`email.clicked`; `failed` maps by
+severity — temporary failures are `email.delayed` (Mailgun is still
+retrying) and permanent failures are `email.bounced` with the bounce
+class from the delivery status; `complained` maps to
+`email.complained`. All of them apply through the same feedback path
+as SES SNS (hard bounces and complaints suppress, soft bounces count
+toward the threshold), correlated by the `herald_email_id` user
+variable, an `em_` tag, or the Mailgun message id, scoped to the
+provider row's project. A repeated Mailgun event id does not apply
+twice. `unsubscribed` is accepted and ignored: it carries no topic,
+so it cannot suppress without over-blocking transactional mail, and
+herald's own unsubscribe state owns consent.
+
+#### `brevo` (v0.5, shipped)
+
+Brevo through its transactional REST API (`POST /v3/smtp/email`, the
+provider's sealed `api_key` sent as the `api-key` header). The outbox's
+MIME is parsed into `sender`/`to`/`cc`/`bcc`/`replyTo` contacts
+(`replyTo` takes the first parsed reply address), `subject`,
+`textContent`/`htmlContent`, custom headers, and base64 attachments;
+`tags` carries the herald email id for event correlation (tags, not
+`params`: Brevo params are template parameters for template sends and
+are not echoed reliably on transactional events). An optional `host`
+value overrides the API base URL (for example a test fake). Brevo
+signs with the sender domain's DKIM configured in Brevo, so herald
+adds no signature for Brevo domains (the SES/Postmark rule) and stores
+no herald DKIM key for them. HTTP `429` and `5xx` (and network
+failures) are transient; other `4xx` responses are permanent, and a
+permanent response naming an envelope recipient auto-suppresses it.
+The `test-connection` probe calls `GET /v3/account` with the stored
+key and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/brevo/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group. When the
+row stores `webhook_username`/`webhook_password`, requests must carry
+matching HTTP Basic Auth (configure the same credentials in Brevo
+where the plan supports it); without them the unguessable provider row
+id is the only credential, so configuring Basic Auth is recommended.
+`delivered`, `hard_bounce`, `soft_bounce`, `blocked`, `invalid_email`,
+`spam`, `opened` and `clicked` apply through the same feedback path as
+SES SNS (hard bounces and complaints suppress, soft bounces count
+toward the threshold), correlated by the herald email id in
+`tag`/`tags` or by Brevo `message-id`, scoped to the provider row's
+project. A repeated Brevo event — same `uuid` when the payload carries
+one, else the same message id for the same event kind — does not apply
+twice. Unknown event types are accepted and ignored.
 
 ### `cloudflare`: Email Service (v0.5)
 
@@ -385,7 +419,7 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 |---|---|---|
 | `ses` | SNS notifications, signature-verified | v0.2 |
 | `smtp` | DSNs to the VERP return path, through any inbound source | v0.2 |
-| `http:*` (`postmark`, `sendgrid` shipped) | The provider's event webhook | v0.5 |
+| `http:*` (`postmark`, `mailgun` shipped) | The provider's event webhook | v0.5 |
 | `direct` | The SMTP reply at once, then DSNs for anything later | v0.5 |
 | any | Complaint reports (ARF) through an inbound source | v0.5 |
 
@@ -398,7 +432,7 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
 |---|---|---|
 | Laptop or home lab, no public IP | `push` from a Cloudflare Worker, or `imap` | `ses` or `smtp` |
 | A VPS, and no third party on the inbound path | `smtp` (MX) | `ses` or `smtp` |
-| Already on Mailgun, Postmark or SendGrid | `provider`, or `push` | `smtp`, or the shipped `postmark`/`sendgrid` adapters |
+| Already on Mailgun, Postmark or SendGrid | `provider`, or `push` | `smtp`, or the shipped `mailgun`/`postmark` adapters |
 | Can't change the MX | `imap` | `smtp` through that mailbox's server |
 | A tool that only speaks SMTP | n/a | `submission` into herald, then any provider |
 | Clean IP, low volume, no providers at all | `smtp` (MX) | `direct` |
@@ -421,8 +455,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
-- **Providers shipped (v0.2, Postmark/SendGrid v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
-  project-scoped `ses`/`smtp`/`postmark`/`sendgrid` rows with AES-GCM-encrypted, write-only
+- **Providers shipped (v0.2, Postmark/Mailgun v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
+  project-scoped `ses`/`smtp`/`postmark`/`mailgun` rows with AES-GCM-encrypted, write-only
   credentials; a domain selects one with `provider_id` (create or
   `PATCH /v1/domains/:id`) and sends through it. A project may also name a
   default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,

@@ -49,12 +49,21 @@ type ProviderCredentials struct {
 	MessageStream   string `json:"message_stream,omitempty"`
 	WebhookUsername string `json:"webhook_username,omitempty"`
 	WebhookPassword string `json:"webhook_password,omitempty"`
-	// SendGrid fields. APIKey is the API credential (sent as a Bearer
-	// token); WebhookPublicKey is the optional ECDSA P-256 public key
-	// for Event Webhook signature verification (empty leaves the
-	// provider row id in the webhook path as the only credential,
+	// Mailgun and Brevo fields. APIKey is the API credential (Mailgun
+	// HTTP Basic auth user "api"; Brevo's api-key header); Domain is the
+	// Mailgun sending domain used in the API path (empty derives it from
+	// the sender address); SigningKey is the optional Mailgun webhook
+	// signing key (empty leaves the provider row id in the webhook path
+	// as the only credential, like Postmark without Basic Auth). Brevo
+	// rows reuse the WebhookUsername/WebhookPassword Basic Auth pair
+	// above for their event webhook, the Postmark pattern.
+	APIKey     string `json:"api_key,omitempty"`
+	SigningKey string `json:"signing_key,omitempty"`
+	Domain     string `json:"domain,omitempty"`
+	// SendGrid fields. WebhookPublicKey is the optional ECDSA P-256
+	// public key for Event Webhook signature verification (empty leaves
+	// the provider row id in the webhook path as the only credential,
 	// like Postmark without Basic Auth).
-	APIKey           string `json:"api_key,omitempty"`
 	WebhookPublicKey string `json:"public_key,omitempty"`
 }
 

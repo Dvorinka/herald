@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/emersion/go-msgauth/dkim"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/provider"
@@ -31,10 +34,29 @@ type Worker struct {
 	publicURL    string
 	interval     time.Duration
 	health       *providerHealth
+	tracer       trace.Tracer
 }
 
-func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string, publicURL string) *Worker {
-	return &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second, health: newProviderHealth()}
+// WorkerOption customizes a Worker at construction.
+type WorkerOption func(*Worker)
+
+// WithTracerProvider traces each claimed email's send (see ProcessOnce).
+// A nil provider leaves the no-op tracer in place, which is also the
+// default when no option is passed.
+func WithTracerProvider(tp trace.TracerProvider) WorkerOption {
+	return func(w *Worker) {
+		if tp != nil {
+			w.tracer = tp.Tracer("herald/outbox")
+		}
+	}
+}
+
+func NewWorker(st *store.Store, p provider.Provider, log *slog.Logger, secretKey secret.Key, bounceDomain string, publicURL string, opts ...WorkerOption) *Worker {
+	w := &Worker{store: st, provider: p, log: log, secretKey: secretKey, bounceDomain: bounceDomain, publicURL: publicURL, interval: time.Second, health: newProviderHealth(), tracer: trace.NewNoopTracerProvider().Tracer("herald/outbox")}
+	for _, opt := range opts {
+		opt(w)
+	}
+	return w
 }
 
 func (w *Worker) Run(ctx context.Context) {
@@ -71,7 +93,23 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if !claimed {
 		return false, nil
 	}
+	// One span per claimed email covers the suppression recheck, provider
+	// resolution and the handoff itself; the provider inherits this
+	// context. The no-op tracer (tracing unconfigured) ends spans that
+	// record nothing.
+	ctx, span := w.tracer.Start(ctx, "herald.outbox.send")
+	defer span.End()
+	if span.IsRecording() {
+		span.SetAttributes(
+			attribute.String("herald.email_id", e.ID),
+			attribute.String("herald.project_id", e.ProjectID),
+			attribute.String("herald.provider", label),
+			attribute.Int("herald.attempts", e.Attempts),
+		)
+	}
 	if err := w.send(ctx, e); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		span.RecordError(err)
 		return true, err
 	}
 	return true, nil
@@ -285,12 +323,24 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
-	case "sendgrid":
+	case "mailgun":
 		baseURL := ""
 		if row.Host != nil {
 			baseURL = strings.TrimSpace(*row.Host)
 		}
-		p, err := provider.NewSendGrid(provider.SendGridConfig{
+		p, err := provider.NewMailgun(provider.MailgunConfig{
+			APIKey: creds.APIKey, Domain: creds.Domain, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	case "brevo":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewBrevo(provider.BrevoConfig{
 			APIKey: creds.APIKey, BaseURL: baseURL,
 		})
 		if err != nil {
@@ -303,10 +353,10 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 }
 
 func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, resolved resolvedProvider) ([]byte, error) {
-	// SES signs with Easy DKIM itself and Postmark/SendGrid sign with the
-	// sender domain's DKIM configured there; herald never adds a second
-	// signature for any of them.
-	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "sendgrid") {
+	// SES signs with Easy DKIM itself and Postmark/Mailgun/Brevo sign with
+	// the sender domain's DKIM configured there; herald never adds a
+	// second signature for any of them.
+	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") {
 		return raw, nil
 	}
 	d := resolved.domain

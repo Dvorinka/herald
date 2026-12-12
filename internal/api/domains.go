@@ -87,7 +87,7 @@ var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-
 // dkimSelector is the stored selector only when herald holds the signing
 // key; SES-managed domains store the same default but sign in AWS.
 func dkimSelector(d store.Domain) *string {
-	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sendgrid")) {
+	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailgun") || strings.EqualFold(strings.TrimSpace(*d.Provider), "brevo")) {
 		return nil
 	}
 	if strings.TrimSpace(d.DKIMSelector) == "" {
@@ -119,10 +119,14 @@ func (h *handlers) domainJSON(d store.Domain, found int) gin.H {
 	if chain == nil {
 		chain = []string{}
 	}
+	blocklisted := d.Blocklisted
+	if blocklisted == nil {
+		blocklisted = []string{}
+	}
 	return gin.H{"id": d.ID, "name": d.Name, "status": d.Status, "sending": d.Sending, "receiving": d.Receiving,
 		"provider": d.Provider, "provider_id": d.ProviderID, "provider_chain": chain, "region": d.Region, "records_required": requiredRecordCount(dnsRecords(d, h.outboundProvider)), "records_found": found,
 		"dkim_selector": dkimSelector(d), "dkim_public_key": d.DKIMPublicKey,
-		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "mta_sts_mode": mtaStsMode, "created_at": d.CreatedAt}
+		"checked_at": d.CheckedAt, "dns_drift": d.DNSDrift, "dns_checked_at": d.DNSCheckedAt, "blocklisted": blocklisted, "blocklist_checked_at": d.BlocklistCheckedAt, "mta_sts_mode": mtaStsMode, "created_at": d.CreatedAt}
 }
 
 func (h *handlers) domainFoundCount(d store.Domain) int {
@@ -141,10 +145,16 @@ func dnsRecords(d store.Domain, instanceProvider string) []gin.H {
 }
 
 func domainInstructions(d store.Domain, instanceProvider string) []string {
-	if domainProvider(d, instanceProvider) == "sendgrid" {
+	if domainProvider(d, instanceProvider) == "brevo" {
 		return []string{
-			fmt.Sprintf("Verify the %s sender domain in SendGrid (domain authentication) and publish the SPF and DKIM records SendGrid shows for it. herald cannot know SendGrid's DKIM selectors through the send API, so it stores no DKIM key for SendGrid domains.", d.Name),
-			"SendGrid signs accepted mail with the domain's SendGrid DKIM; herald does not add a DKIM signature for SendGrid.",
+			fmt.Sprintf("Verify the %s sender domain in Brevo and publish the SPF and DKIM records Brevo shows for it. herald cannot know Brevo's DKIM selectors through the send API, so it stores no DKIM key for Brevo domains.", d.Name),
+			"Brevo signs accepted mail with the domain's Brevo DKIM; herald does not add a DKIM signature for Brevo.",
+		}
+	}
+	if domainProvider(d, instanceProvider) == "mailgun" {
+		return []string{
+			fmt.Sprintf("Verify the %s sender domain in Mailgun and publish the SPF and DKIM records Mailgun shows for it. herald cannot know Mailgun's DKIM selectors through the send API, so it stores no DKIM key for Mailgun domains.", d.Name),
+			"Mailgun signs accepted mail with the domain's Mailgun DKIM; herald does not add a DKIM signature for Mailgun.",
 		}
 	}
 	if domainProvider(d, instanceProvider) == "postmark" {
@@ -241,7 +251,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 	}
 	var sealed []byte
 	var publicKey *string
-	if providerName != "ses" && providerName != "postmark" && providerName != "sendgrid" {
+	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" {
 		generated, public, err := generateDKIM(h.secretKey)
 		if err != nil {
 			return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Domain keys cannot be generated with this configuration."}
@@ -307,8 +317,8 @@ func (h *handlers) createDomain(c *gin.Context) {
 	}
 	if req.Provider != nil {
 		requested := strings.ToLower(strings.TrimSpace(*req.Provider))
-		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "sendgrid" {
-			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, smtp, postmark or sendgrid.")
+		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "brevo" {
+			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, smtp, postmark, mailgun or brevo.")
 			return
 		}
 		if selected != nil {
@@ -523,7 +533,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			}
 			var sealed []byte
 			var publicKey *string
-			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "sendgrid")) && d.DKIMPrivateEncrypted == nil {
+			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo")) && d.DKIMPrivateEncrypted == nil {
 				generated, public, err := generateDKIM(h.secretKey)
 				if err != nil {
 					fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")

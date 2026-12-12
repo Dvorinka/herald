@@ -80,6 +80,43 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfigOtelTraces(t *testing.T) {
+	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	const url = "postgres://herald@localhost/herald"
+	base := map[string]string{"HERALD_DATABASE_URL": url}
+	with := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+	// Disabled by default.
+	c, err := loadConfig(env(base))
+	if err != nil || c.otel.Enabled() || c.otel.SampleRatio != 1 {
+		t.Fatalf("otel defaults: %+v, %v", c.otel, err)
+	}
+	c, err = loadConfig(env(with(map[string]string{"HERALD_OTLP_ENDPOINT": "collector:4318", "HERALD_OTLP_SAMPLE_RATIO": "0.25"})))
+	if err != nil || !c.otel.Enabled() || c.otel.Endpoint != "collector:4318" || c.otel.SampleRatio != 0.25 {
+		t.Fatalf("otel overrides: %+v, %v", c.otel, err)
+	}
+	// Standard fallback applies when the HERALD_ name is unset.
+	c, err = loadConfig(env(with(map[string]string{"OTEL_EXPORTER_OTLP_ENDPOINT": "http://collector:4318"})))
+	if err != nil || c.otel.Endpoint != "http://collector:4318" {
+		t.Fatalf("otel fallback: %+v, %v", c.otel, err)
+	}
+	// Invalid ratio and endpoint are config errors.
+	if _, err := loadConfig(env(with(map[string]string{"HERALD_OTLP_ENDPOINT": "collector:4318", "HERALD_OTLP_SAMPLE_RATIO": "1.5"}))); err == nil {
+		t.Fatal("out-of-range HERALD_OTLP_SAMPLE_RATIO accepted")
+	}
+	if _, err := loadConfig(env(with(map[string]string{"HERALD_OTLP_ENDPOINT": "ftp://collector:4318"}))); err == nil {
+		t.Fatal("invalid HERALD_OTLP_ENDPOINT accepted")
+	}
+}
+
 func TestOutboundProviderConfig(t *testing.T) {
 	// No instance provider is allowed: domains then select provider rows.
 	if p, err := outboundProvider(config{}); err != nil || p != nil {

@@ -38,9 +38,11 @@ export interface ProviderForm {
   serverToken: string;
   messageStream: string;
   apiKey: string;
-  publicKey: string;
+  signingKey: string;
+  domain: string;
   webhookUsername: string;
   webhookPassword: string;
+  publicKey: string;
   host: string;
   port: string;
   security: ProviderSecurity;
@@ -51,7 +53,7 @@ export interface ProviderForm {
 
 export const emptyProviderForm: ProviderForm = {
   name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
-  serverToken: "", messageStream: "", apiKey: "", publicKey: "", webhookUsername: "", webhookPassword: "",
+  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", webhookUsername: "", webhookPassword: "", publicKey: "",
   host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
 };
 
@@ -59,7 +61,8 @@ export const emptyProviderForm: ProviderForm = {
 export function routingSummary(p: Provider): string {
   if (p.type === "ses") return p.region ?? "SES";
   if (p.type === "postmark") return p.host ? `Postmark API (${p.host})` : "Postmark API";
-  if (p.type === "sendgrid") return p.host ? `SendGrid API (${p.host})` : "SendGrid API";
+  if (p.type === "mailgun") return p.host ? `Mailgun API (${p.host})` : "Mailgun API";
+  if (p.type === "brevo") return p.host ? `Brevo API (${p.host})` : "Brevo API";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -92,6 +95,23 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
   }
+  if (f.type === "mailgun") {
+    // SAFETY: port/security are required by the generated type but ignored for mailgun by the API.
+    return {
+      name, type: "mailgun", api_key: f.apiKey, port: 587, security: "starttls",
+      ...(f.signingKey !== "" ? { signing_key: f.signingKey } : {}),
+      ...(f.domain.trim() !== "" ? { domain: f.domain.trim() } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
+  if (f.type === "brevo") {
+    // SAFETY: port/security are required by the generated type but ignored for brevo by the API.
+    return {
+      name, type: "brevo", api_key: f.apiKey, port: 587, security: "starttls",
+      ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
   return {
     name, type: "smtp", host: f.host.trim(), port: portOf(f.port) ?? 587, security: f.security,
     ...(f.username !== "" ? { username: f.username } : {}),
@@ -115,6 +135,16 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
   } else if (p.type === "postmark") {
     if (f.serverToken !== "") out.server_token = f.serverToken;
     if (f.messageStream.trim() !== "") out.message_stream = f.messageStream.trim();
+    if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
+    if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "mailgun") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.signingKey !== "") out.signing_key = f.signingKey;
+    if (f.domain.trim() !== "") out.domain = f.domain.trim();
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "brevo") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
@@ -278,11 +308,11 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
 
   const canSubmit = !pending && form.name.trim() !== "" && (editing || (form.type === "ses"
     ? form.region.trim() !== "" && form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""
-    : form.type === "sendgrid"
-      ? form.apiKey.trim() !== ""
-      : form.type === "postmark"
-        ? form.serverToken.trim() !== ""
-      : form.host.trim() !== "" && portOf(form.port) !== undefined));
+    : form.type === "postmark"
+      ? form.serverToken.trim() !== ""
+      : form.type === "mailgun" || form.type === "brevo"
+        ? form.apiKey.trim() !== ""
+        : form.host.trim() !== "" && portOf(form.port) !== undefined));
 
   const credHelp = editing ? "Leave blank to keep the stored credentials." : undefined;
 
@@ -304,7 +334,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "sendgrid", label: "SendGrid" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }]} />
             </div>
           )}
           {form.type === "ses" ? (
@@ -343,6 +373,36 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.eu.postmarkapp.com" data-testid="provider-host" />
               </Field>
               <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Postmark event webhook."}>
+                <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
+              </Field>
+              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+                <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
+              </Field>
+            </>
+          ) : form.type === "mailgun" ? (
+            <>
+              <Field id="provider-api-key" label="API key" help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
+              </Field>
+              <Field id="provider-domain" label="Sending domain (optional)" help="Blank derives the Mailgun domain from the sender address.">
+                <Input id="provider-domain" maxLength={253} value={form.domain} onChange={(e) => set({ domain: e.target.value })} placeholder="mg.example.com" data-testid="provider-domain" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.mailgun.net. Set an EU endpoint here when needed.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.eu.mailgun.net" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-signing-key" label="Webhook signing key (optional)" help={editing ? credHelp : "When set, Mailgun event webhooks must carry a valid signature."}>
+                <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
+              </Field>
+            </>
+          ) : form.type === "brevo" ? (
+            <>
+              <Field id="provider-api-key" label="API key" help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.brevo.com.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.brevo.com/v3" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Brevo event webhook."}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
               <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>

@@ -16,6 +16,10 @@ import (
 	"strings"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/Dvorinka/herald/internal/inbound"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/secret"
@@ -29,13 +33,32 @@ type Dispatcher struct {
 	client    *http.Client
 	guard     *netguard.Guard
 	interval  time.Duration
+	tracer    trace.Tracer
 }
 
-func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key, guard *netguard.Guard) *Dispatcher {
+// DispatcherOption customizes a Dispatcher at construction.
+type DispatcherOption func(*Dispatcher)
+
+// WithTracerProvider traces each claimed webhook delivery (see
+// ProcessOnce). A nil provider leaves the no-op tracer in place, which is
+// also the default when no option is passed.
+func WithTracerProvider(tp trace.TracerProvider) DispatcherOption {
+	return func(d *Dispatcher) {
+		if tp != nil {
+			d.tracer = tp.Tracer("herald/webhook")
+		}
+	}
+}
+
+func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key, guard *netguard.Guard, opts ...DispatcherOption) *Dispatcher {
 	if guard == nil {
 		guard = netguard.NewDefault()
 	}
-	return &Dispatcher{store: st, log: log, secretKey: key, client: guard.HTTPClient(10 * time.Second), guard: guard, interval: time.Second}
+	d := &Dispatcher{store: st, log: log, secretKey: key, client: guard.HTTPClient(10 * time.Second), guard: guard, interval: time.Second, tracer: trace.NewNoopTracerProvider().Tracer("herald/webhook")}
+	for _, opt := range opts {
+		opt(d)
+	}
+	return d
 }
 
 func (d *Dispatcher) Run(ctx context.Context) {
@@ -84,6 +107,19 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 	delivery, endpoint, ok, err := d.store.ClaimWebhookDelivery(ctx)
 	if err != nil || !ok {
 		return ok, err
+	}
+	// One span per claimed delivery covers enrichment, signing and the
+	// POST. The no-op tracer (tracing unconfigured) ends spans that
+	// record nothing.
+	ctx, span := d.tracer.Start(ctx, "herald.webhook.deliver")
+	defer span.End()
+	if span.IsRecording() {
+		span.SetAttributes(
+			attribute.String("herald.delivery_id", delivery.ID),
+			attribute.String("herald.endpoint_id", endpoint.ID),
+			attribute.String("herald.project_id", delivery.ProjectID),
+			attribute.String("herald.event_type", delivery.EventType),
+		)
 	}
 	start := time.Now()
 	sec, err := secret.Open(d.secretKey, endpoint.SecretEncrypted)
@@ -145,6 +181,15 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 				}
 			}
 		}
+	}
+	if span.IsRecording() {
+		if status != nil {
+			span.SetAttributes(attribute.Int("herald.response_status_code", *status))
+		}
+	}
+	if deliverErr != nil {
+		span.SetStatus(codes.Error, deliverErr.Error())
+		span.RecordError(deliverErr)
 	}
 	if err := d.store.FinishWebhookDelivery(ctx, delivery.ID, status, responseBody, deliverErr, time.Since(start)); err != nil {
 		return true, err

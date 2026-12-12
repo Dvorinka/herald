@@ -46,7 +46,7 @@ export interface ProjectStore {
   deliveries: S["WebhookDelivery"][];
   providers: S["Provider"][];
   /** Mock-only credential store: the API never returns these, only credentials_set. */
-  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; public_key?: string }>;
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string }>;
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
   dmarc: S["DmarcReport"][];
@@ -808,6 +808,8 @@ function makeDomain(store: ProjectStore, name: string, created: number, opts: { 
     dkim_selector: null,
     dkim_public_key: null,
     checked_at: iso(T0 - 40_000),
+    blocklisted: [],
+    blocklist_checked_at: null,
     mta_sts_mode: opts.mtaStsMode ?? "off",
     created_at: iso(created),
   };

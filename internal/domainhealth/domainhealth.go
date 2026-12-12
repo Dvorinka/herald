@@ -1,13 +1,20 @@
-// Package domainhealth runs the daily DNS drift check (ROADMAP v0.5): for
-// every verified domain it re-resolves the expected records (the same
-// dnscheck the verify path uses) and persists dns_drift + dns_checked_at.
-// The alerts evaluator turns a drifting project into a dns_drift notice;
-// this package only records health, never delivers.
+// Package domainhealth runs the daily domain health checks (ROADMAP
+// v0.5): for every verified domain it re-resolves the expected records
+// (the same dnscheck the verify path uses) and persists dns_drift +
+// dns_checked_at, and for every verified sending domain it queries DNS
+// blocklists for the domain and the IPs it resolves to, persisting the
+// listed zones as blocklisted + blocklist_checked_at. The alerts
+// evaluator turns drift or a listing into a notice; this package only
+// records health, never delivers.
 package domainhealth
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"slices"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/dnscheck"
@@ -16,20 +23,60 @@ import (
 
 const defaultInterval = 24 * time.Hour
 
+// defaultLookupTimeout bounds one domain's blocklist pass (domain-zone
+// queries plus IP expansion and IP-zone queries).
+const defaultLookupTimeout = 10 * time.Second
+
+// Blocklist zones queried daily. The domain zones take the domain name
+// itself; the IP zones take each IPv4 the domain resolves to and the
+// IPv4s of its MX hosts, reversed.
+var (
+	domainBlocklistZones = []string{"bl.spamhaus.org", "dnsbl.sorbs.net"}
+	ipBlocklistZones     = []string{"zen.spamhaus.org"}
+)
+
+// maxBlocklistIPs caps the IPs expanded per domain so a domain with many
+// A/MX addresses cannot fan out unbounded DNSBL queries.
+const maxBlocklistIPs = 16
+
+// BlocklistResolver is the resolver surface the blocklist pass needs; a
+// nil func falls back to the system resolver (dnscheck defaults).
+// LookupA answers a DNSBL query: any address back means listed, a
+// not-found error means clean.
+type BlocklistResolver struct {
+	LookupIP func(context.Context, string) ([]net.IP, error)
+	LookupMX func(context.Context, string) ([]*net.MX, error)
+	LookupA  func(context.Context, string) ([]net.IP, error)
+}
+
 type Checker struct {
 	store            *store.Store
 	log              *slog.Logger
 	interval         time.Duration
 	instanceProvider string
 	lookupTXT        func(context.Context, string) ([]string, error)
+	lookupIP         func(context.Context, string) ([]net.IP, error)
+	lookupMX         func(context.Context, string) ([]*net.MX, error)
+	lookupA          func(context.Context, string) ([]net.IP, error)
+	lookupTimeout    time.Duration
 	now              func() time.Time
 }
 
-// New builds a checker. A nil lookupTXT uses the system resolver; tests
-// inject a fake so no external network is touched.
-func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error)) *Checker {
+// New builds a checker. A nil lookupTXT or nil BlocklistResolver funcs
+// use the system resolver; tests inject fakes so no external network is
+// touched.
+func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error), br BlocklistResolver) *Checker {
 	if lookupTXT == nil {
 		lookupTXT = dnscheck.LookupTXT
+	}
+	if br.LookupIP == nil {
+		br.LookupIP = dnscheck.LookupIP
+	}
+	if br.LookupMX == nil {
+		br.LookupMX = dnscheck.LookupMX
+	}
+	if br.LookupA == nil {
+		br.LookupA = dnscheck.LookupIP
 	}
 	return &Checker{
 		store:            st,
@@ -37,6 +84,10 @@ func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT f
 		interval:         defaultInterval,
 		instanceProvider: instanceProvider,
 		lookupTXT:        lookupTXT,
+		lookupIP:         br.LookupIP,
+		lookupMX:         br.LookupMX,
+		lookupA:          br.LookupA,
+		lookupTimeout:    defaultLookupTimeout,
 		now:              time.Now,
 	}
 }
@@ -65,9 +116,10 @@ func (c *Checker) once(ctx context.Context) {
 
 // CheckOnce runs one pass at `now` over every verified domain. Drift is a
 // required record resolving to anything other than its expected value (or
-// not resolving at all). A failed lookup persists nothing for that domain:
-// a resolver outage is not evidence of drift, mirroring the verify path.
-// Per-domain failures are logged and never fail the pass for the rest.
+// not resolving at all). A failed lookup persists nothing for that check:
+// a resolver outage is not evidence of drift or of a listing, mirroring
+// the verify path. The two checks fail independently, and per-domain
+// failures never fail the pass for the rest.
 func (c *Checker) CheckOnce(ctx context.Context, now time.Time) error {
 	domains, err := c.store.ListVerifiedDomains(ctx)
 	if err != nil {
@@ -78,16 +130,168 @@ func (c *Checker) CheckOnce(ctx context.Context, now time.Time) error {
 		if lookupFailed {
 			c.log.WarnContext(ctx, "domain health lookup failed; keeping previous drift state",
 				"domain_id", d.ID, "domain", d.Name)
-			continue
+		} else {
+			drift := found < required
+			if err := c.store.SetDomainHealth(ctx, d.ID, drift, now); err != nil {
+				c.log.ErrorContext(ctx, "domain health check", "domain_id", d.ID, "domain", d.Name, "error", err)
+			} else if drift != d.DNSDrift {
+				c.log.InfoContext(ctx, "domain DNS drift changed", "domain_id", d.ID, "domain", d.Name, "dns_drift", drift)
+			}
 		}
-		drift := found < required
-		if err := c.store.SetDomainHealth(ctx, d.ID, drift, now); err != nil {
-			c.log.ErrorContext(ctx, "domain health check", "domain_id", d.ID, "domain", d.Name, "error", err)
-			continue
-		}
-		if drift != d.DNSDrift {
-			c.log.InfoContext(ctx, "domain DNS drift changed", "domain_id", d.ID, "domain", d.Name, "dns_drift", drift)
+		if d.Sending {
+			c.checkBlocklist(ctx, d, now)
 		}
 	}
 	return nil
+}
+
+// checkBlocklist runs one domain's DNSBL pass and persists its result. A
+// failed lookup keeps the previous listing and checked_at untouched.
+func (c *Checker) checkBlocklist(ctx context.Context, d store.Domain, now time.Time) {
+	bctx, cancel := context.WithTimeout(ctx, c.lookupTimeout)
+	defer cancel()
+	zones, failed := c.listedZones(bctx, d.Name)
+	if failed {
+		c.log.WarnContext(ctx, "domain blocklist lookup failed; keeping previous blocklist state",
+			"domain_id", d.ID, "domain", d.Name)
+		return
+	}
+	if err := c.store.SetDomainBlocklist(ctx, d.ID, zones, now); err != nil {
+		c.log.ErrorContext(ctx, "domain blocklist check", "domain_id", d.ID, "domain", d.Name, "error", err)
+		return
+	}
+	if !slices.Equal(zones, d.Blocklisted) {
+		c.log.InfoContext(ctx, "domain blocklist state changed", "domain_id", d.ID, "domain", d.Name, "blocklisted", zones)
+	}
+}
+
+// listedZones returns the zones the domain is listed on. failed reports a
+// non-not-found lookup error anywhere in the pass, in which case the
+// caller must keep the previous state rather than record a partial
+// answer (a SERVFAIL is not evidence of a clean domain).
+func (c *Checker) listedZones(ctx context.Context, name string) ([]string, bool) {
+	zones := []string{}
+	seen := map[string]bool{}
+	list := func(zone string) {
+		if !seen[zone] {
+			seen[zone] = true
+			zones = append(zones, zone)
+		}
+	}
+	for _, zone := range domainBlocklistZones {
+		listed, failed := c.queryListed(ctx, name+"."+zone)
+		if failed {
+			return nil, true
+		}
+		if listed {
+			list(zone)
+		}
+	}
+	ips, failed := c.resolveIPs(ctx, name)
+	if failed {
+		return nil, true
+	}
+	for _, ip := range ips {
+		for _, zone := range ipBlocklistZones {
+			listed, failed := c.queryListed(ctx, reverseIPv4(ip)+"."+zone)
+			if failed {
+				return nil, true
+			}
+			if listed {
+				list(zone)
+			}
+		}
+	}
+	return zones, false
+}
+
+// queryListed reports whether a DNSBL query host is listed: any A answer
+// back is a listing (the 127.x return codes), a not-found answer is
+// clean, and any other error fails the query.
+func (c *Checker) queryListed(ctx context.Context, host string) (listed, failed bool) {
+	if _, err := c.lookupA(ctx, host); err != nil {
+		if isNotFound(err) {
+			return false, false
+		}
+		return false, true
+	}
+	return true, false
+}
+
+// resolveIPs expands a domain to the IPv4 addresses the IP zones are
+// queried for: the domain's own A records, then its MX hosts' addresses
+// in MX preference order. A not-found answer contributes no addresses; a
+// genuine lookup failure fails the expansion. IPv6 addresses are skipped
+// (the configured IP zones answer IPv4 queries here).
+func (c *Checker) resolveIPs(ctx context.Context, name string) ([]net.IP, bool) {
+	ips := []net.IP{}
+	seen := map[string]bool{}
+	add := func(list []net.IP) {
+		for _, ip := range list {
+			ip4 := ip.To4()
+			if ip4 == nil {
+				continue
+			}
+			key := ip4.String()
+			if seen[key] || len(ips) >= maxBlocklistIPs {
+				continue
+			}
+			seen[key] = true
+			ips = append(ips, ip4)
+		}
+	}
+	own, err := c.lookupIP(ctx, name)
+	switch {
+	case err == nil:
+		add(own)
+	case !isNotFound(err):
+		return nil, true
+	}
+	mxs, err := c.lookupMX(ctx, name)
+	switch {
+	case err == nil:
+		slices.SortFunc(mxs, func(a, b *net.MX) int {
+			switch {
+			case a.Pref < b.Pref:
+				return -1
+			case a.Pref > b.Pref:
+				return 1
+			}
+			return 0
+		})
+		for _, mx := range mxs {
+			hostIPs, err := c.lookupIP(ctx, trimDot(mx.Host))
+			switch {
+			case err == nil:
+				add(hostIPs)
+			case !isNotFound(err):
+				return nil, true
+			}
+		}
+	case !isNotFound(err):
+		return nil, true
+	}
+	return ips, false
+}
+
+func isNotFound(err error) bool {
+	var dnsErr *net.DNSError
+	return errors.As(err, &dnsErr) && dnsErr.IsNotFound
+}
+
+func trimDot(host string) string {
+	for len(host) > 0 && host[len(host)-1] == '.' {
+		host = host[:len(host)-1]
+	}
+	return host
+}
+
+// reverseIPv4 renders an IPv4 address octet-reversed for a DNSBL query
+// (192.0.2.1 becomes 1.2.0.192).
+func reverseIPv4(ip net.IP) string {
+	ip4 := ip.To4()
+	if ip4 == nil {
+		return ""
+	}
+	return fmt.Sprintf("%d.%d.%d.%d", ip4[3], ip4[2], ip4[1], ip4[0])
 }

@@ -325,6 +325,71 @@ func TestDomainReadExposesDNSHealth(t *testing.T) {
 	}
 }
 
+func TestDomainReadExposesBlocklist(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.OutboundProvider = "ses"
+	d.LookupTXT = missingTXT
+	ctx := context.Background()
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/v1/domains", key, map[string]any{"name": "listed.example.com", "provider": "ses"}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create domain: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID                 string     `json:"id"`
+		Blocklisted        *[]string  `json:"blocklisted"`
+		BlocklistCheckedAt *time.Time `json:"blocklist_checked_at"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
+		t.Fatal(err)
+	}
+	if created.Blocklisted == nil || len(*created.Blocklisted) != 0 {
+		t.Fatalf("new domain blocklisted %v, want present empty", created.Blocklisted)
+	}
+	if created.BlocklistCheckedAt != nil {
+		t.Fatalf("new domain blocklist_checked_at %v, want null before first check", created.BlocklistCheckedAt)
+	}
+
+	checkedAt := time.Date(2026, 12, 12, 9, 30, 0, 0, time.UTC)
+	if err := d.Store.SetDomainBlocklist(ctx, created.ID, []string{"zen.spamhaus.org"}, checkedAt); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"/v1/domains", "/v1/domains/" + created.ID + "/records"} {
+		rec := jsonRequest(t, r, "GET", path, key, nil, nil)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: %d %s", path, rec.Code, rec.Body)
+		}
+		var probe struct {
+			Data []struct {
+				Blocklisted        []string   `json:"blocklisted"`
+				BlocklistCheckedAt *time.Time `json:"blocklist_checked_at"`
+			} `json:"data"`
+			Domain *struct {
+				Blocklisted        []string   `json:"blocklisted"`
+				BlocklistCheckedAt *time.Time `json:"blocklist_checked_at"`
+			} `json:"domain"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &probe); err != nil {
+			t.Fatal(err)
+		}
+		var listed []string
+		var at *time.Time
+		if probe.Domain != nil {
+			listed, at = probe.Domain.Blocklisted, probe.Domain.BlocklistCheckedAt
+		} else if len(probe.Data) == 1 {
+			listed, at = probe.Data[0].Blocklisted, probe.Data[0].BlocklistCheckedAt
+		} else {
+			t.Fatalf("GET %s: no domain in body %s", path, rec.Body)
+		}
+		if len(listed) != 1 || listed[0] != "zen.spamhaus.org" || at == nil || !at.Equal(checkedAt) {
+			t.Fatalf("GET %s: blocklisted=%v blocklist_checked_at=%v, want [zen.spamhaus.org]/%v", path, listed, at, checkedAt)
+		}
+	}
+}
+
 func TestLegacyDomainWithoutProviderUsesTheInstanceProvider(t *testing.T) {
 	publicKey := "legacy-public-key"
 	d := store.Domain{Name: "legacy.example.com", DKIMSelector: "herald", DKIMPublicKey: &publicKey}

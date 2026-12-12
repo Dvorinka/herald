@@ -474,7 +474,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Domain health page: DNS records live-checked daily, alerts on drift
 - [ ] DMARC aggregate (`rua`) report ingestion via inbound route, parsed and charted
 - [x] TLS-RPT ingestion; MTA-STS policy hosting helper for receiving domains
-- [ ] Blocklist checks for sending domains and (if dedicated) IPs
+- [x] Blocklist checks for sending domains and (if dedicated) IPs
 - [ ] Provider failover chains per §4.3, provider health dashboard
 - [ ] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2
 - [ ] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first
