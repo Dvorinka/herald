@@ -17,6 +17,10 @@ import (
 
 var projectSlugShape = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+// brandColorShape is the only color ever interpolated into the hosted
+// pages' stylesheet, so it stays a strict six-digit hex color.
+var brandColorShape = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
 type createProjectRequest struct {
 	Slug   string   `json:"slug"`
 	Name   string   `json:"name"`
@@ -30,11 +34,16 @@ type updateProjectRequest struct {
 	Name              *string // nil when omitted
 	DefaultSet        bool
 	DefaultProviderID *string // nil when DefaultSet and explicit null (clear)
+	BrandColorSet     bool
+	BrandColor        *string // nil when BrandColorSet and explicit null (clear)
+	BrandNameSet      bool
+	BrandName         *string // nil when BrandNameSet and explicit null or empty (clear)
 }
 
 func projectJSON(p store.Project) gin.H {
 	return gin.H{"id": p.ID, "slug": p.Slug, "name": p.Name,
-		"default_provider_id": p.DefaultProviderID, "created_at": p.CreatedAt}
+		"default_provider_id": p.DefaultProviderID, "brand_color": p.BrandColor,
+		"brand_name": p.BrandName, "created_at": p.CreatedAt}
 }
 
 func validProjectName(name string) bool {
@@ -140,8 +149,32 @@ func decodeUpdateProject(c *gin.Context) (updateProjectRequest, bool) {
 			req.DefaultProviderID = &id
 		}
 	}
-	if req.Name == nil && !req.DefaultSet {
-		fail(c, http.StatusBadRequest, "invalid_request", "Provide name and/or default_provider_id.")
+	if field, present := probe["brand_color"]; present {
+		req.BrandColorSet = true
+		if string(field) != "null" {
+			var color string
+			if err := json.Unmarshal(field, &color); err != nil || !brandColorShape.MatchString(color) {
+				fail(c, http.StatusBadRequest, "invalid_request", "brand_color must be a #rrggbb hex color or null.")
+				return updateProjectRequest{}, false
+			}
+			req.BrandColor = &color
+		}
+	}
+	if field, present := probe["brand_name"]; present {
+		req.BrandNameSet = true
+		if string(field) != "null" {
+			var name string
+			if err := json.Unmarshal(field, &name); err != nil || utf8.RuneCountInString(name) > 120 {
+				fail(c, http.StatusBadRequest, "invalid_request", "brand_name must be a string of at most 120 characters or null.")
+				return updateProjectRequest{}, false
+			}
+			if trimmed := strings.TrimSpace(name); trimmed != "" {
+				req.BrandName = &trimmed
+			}
+		}
+	}
+	if req.Name == nil && !req.DefaultSet && !req.BrandColorSet && !req.BrandNameSet {
+		fail(c, http.StatusBadRequest, "invalid_request", "Provide name and/or default_provider_id and/or brand_color and/or brand_name.")
 		return updateProjectRequest{}, false
 	}
 	return req, true
@@ -182,7 +215,15 @@ func (h *handlers) updateProject(c *gin.Context) {
 			defaultProviderID = &p.ID
 		}
 	}
-	p, err := h.store.UpdateProject(ctx, c.Param("slug"), name, defaultProviderID)
+	brandColor := current.BrandColor
+	if req.BrandColorSet {
+		brandColor = req.BrandColor
+	}
+	brandName := current.BrandName
+	if req.BrandNameSet {
+		brandName = req.BrandName
+	}
+	p, err := h.store.UpdateProject(ctx, c.Param("slug"), name, defaultProviderID, brandColor, brandName)
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
 		return

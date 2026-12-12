@@ -1772,7 +1772,7 @@ export interface paths {
         put?: never;
         /**
          * Send an email (Resend shape)
-         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template`, `topic_id`, and a `reply_to` list of more than one address — are rejected with `422 unsupported_option` rather than silently dropped. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
+         * @description Resend's `POST /emails`. Requires the `send` scope on the `hk_` API key; dashboard sessions are not accepted on `/resend/*`. At least one of `html` or `text` must be non-empty. `Idempotency-Key` follows herald's semantics (canonical payload compare, 24 h). Fields herald cannot honor — `template` and `topic_id` — are rejected with `422 unsupported_option` rather than silently dropped. `reply_to` takes one address or a list; herald stores the joined RFC 5322 header value and returns the bare addresses on reads. `attachments` map onto herald's send attachments: Resend's `content` is herald's base64 `content` and Resend's `path` is herald's fetched `url`, under herald's per-email limits.
          */
         post: operations["resendSendEmail"];
         delete?: never;
@@ -1856,7 +1856,7 @@ export interface paths {
         put?: never;
         /**
          * Add a sending domain (Resend shape)
-         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain`, and `capabilities.receiving` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
+         * @description Resend's `POST /domains`. Requires the `admin` scope. `name` and `region` are honored (`region` is stored for setup instructions; the instance's configured provider region still governs sending, and it is ignored on SMTP instances). `capabilities.sending` and `capabilities.receiving` are honored onto herald's stored domain switches (omitted fields default to `enabled`; both `disabled` is `400 invalid_request`). Options herald does not implement — open/click tracking, `tls`, `custom_return_path`, `tracking_subdomain` — are accepted only at their Resend defaults; any other value is `422 unsupported_option`.
          */
         post: operations["resendCreateDomain"];
         delete?: never;
@@ -1874,7 +1874,7 @@ export interface paths {
         };
         /**
          * Retrieve one domain with its DNS records (Resend shape)
-         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities.receiving` is always `disabled` in v0.2.
+         * @description Resend's `GET /domains/{domain_id}`. Requires the `read` scope. The `records` array merges herald's local DNS view with provider-managed instructions; `capabilities` reflects the domain's stored sending/receiving switches.
          */
         get: operations["resendGetDomain"];
         put?: never;
@@ -2136,7 +2136,7 @@ export interface paths {
         head?: never;
         /**
          * Update a project
-         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. At least one of `name` or `default_provider_id` must be present.
+         * @description Requires the `admin` scope. Renames the project and/or sets its default provider: `default_provider_id` names a provider row in this project (resolution step 3 in ROADMAP §4.3, after the sending domain's own selection and before the instance env provider), and explicit `null` clears it back to the instance provider. An id that names no provider in this project is `400 invalid_provider_id`. It also sets the hosted-page branding (v0.3): `brand_color` is a `#rrggbb` accent color and `brand_name` the sender display name shown on the preference center and unsubscribe pages; explicit `null` clears either one. At least one of `name`, `default_provider_id`, `brand_color` or `brand_name` must be present.
          */
         patch: operations["updateProject"];
         trace?: never;
@@ -2337,6 +2337,10 @@ export interface components {
             /** @enum {string} */
             role: "owner" | "admin" | "developer" | "viewer";
             domains: number;
+            /** @description Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the project's hosted pages in place of the generic sender wording */
+            brand_name?: string | null;
             /**
              * Format: date-time
              * @description When the project was created.
@@ -3112,6 +3116,10 @@ export interface components {
             name: string;
             /** @description The project's default provider row */
             default_provider_id?: string | null;
+            /** @description Accent color (`#rrggbb`) for the project's hosted preference center and unsubscribe pages, or null for the default styling */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the project's hosted pages in place of the generic sender wording */
+            brand_name?: string | null;
             /** Format: date-time */
             created_at: string;
         };
@@ -3132,6 +3140,10 @@ export interface components {
             name?: string;
             /** @description Provider row in this project to use as the project default, or null to clear it. Omit to leave unchanged. */
             default_provider_id?: string | null;
+            /** @description Accent color (`#rrggbb`) for the hosted preference center and unsubscribe pages, or null to clear it back to the default styling. Omit to leave unchanged. A value that is not a six-digit hex color is `400 invalid_request`. */
+            brand_color?: string | null;
+            /** @description Sender display name shown on the hosted pages in place of the generic sender wording, or null to clear it. An empty string also clears it. Omit to leave unchanged. */
+            brand_name?: string | null;
         };
         /** @enum {string} */
         EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
@@ -3164,6 +3176,8 @@ export interface components {
         InboundStatus: "received" | "parsed" | "duplicate" | "routed" | "failed";
         /** @enum {string} */
         AuthResult: "pass" | "fail" | "softfail" | "none";
+        /** @enum {string} */
+        Verdict: "pass" | "fail" | "none";
         InboundSummary: {
             /** @example in_01JE6Y0B2K */
             id: string;
@@ -3232,6 +3246,11 @@ export interface components {
                 spf: components["schemas"]["AuthResult"];
                 dkim: components["schemas"]["AuthResult"];
                 dmarc: components["schemas"]["AuthResult"];
+            };
+            /** @description Spam/virus verdicts surfaced from the delivering source's own headers (SES `X-SES-Spam-Verdict`/`X-SES-Virus-Verdict`, else `X-Spam-Status`), derived at read time from the stored raw message. `none` when the source sent no verdict header or the raw body was swept. Herald does not scan mail itself; these are the source's verdicts, passed through. */
+            verdicts: {
+                spam: components["schemas"]["Verdict"];
+                virus: components["schemas"]["Verdict"];
             };
             parts: components["schemas"]["MimePart"][];
             /** @description First text/plain leaf body, transfer-decoded, derived from the stored raw message at read time. Empty when the message has no such part, the part is over 2 MiB, or the sweeper has nulled the raw body (`raw_present` false). */
@@ -3554,7 +3573,7 @@ export interface components {
             subject: string;
             bcc?: components["schemas"]["ResendAddressList"];
             cc?: components["schemas"]["ResendAddressList"];
-            /** @description Herald stores one reply-to address; a list of more than one is `422 unsupported_option`. */
+            /** @description One address or a list; herald stores the joined RFC 5322 header value. */
             reply_to?: components["schemas"]["ResendAddressList"];
             html?: string;
             text?: string;
@@ -3680,7 +3699,7 @@ export interface components {
             /** @enum {string} */
             sending: "enabled" | "disabled";
             /**
-             * @description Always `disabled` in v0.2 — herald inbound is not bound to domain verification.
+             * @description Mirrors the domain's stored receiving switch.
              * @enum {string}
              */
             receiving: "enabled" | "disabled";

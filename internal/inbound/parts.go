@@ -124,6 +124,43 @@ func AuthResults(raw []byte) (spf, dkim, dmarc string) {
 	return
 }
 
+// Verdicts reads the source's spam/virus verdicts from the message headers:
+// SES stamps X-SES-Spam-Verdict / X-SES-Virus-Verdict (PASS/FAIL); other
+// scanners set X-Spam-Status ("Yes, score=…" / "No, score=…"). First header
+// wins per kind; absent or unrecognized values read "none". Herald does not
+// scan mail itself — these are the delivering source's verdicts, surfaced
+// at read time like AuthResults.
+func Verdicts(raw []byte) (spam, virus string) {
+	spam, virus = "none", "none"
+	msg, err := mail.ReadMessage(bytes.NewReader(raw))
+	if err != nil {
+		return
+	}
+	verdict := func(v string) string {
+		switch strings.ToUpper(strings.TrimSpace(v)) {
+		case "PASS":
+			return "pass"
+		case "FAIL":
+			return "fail"
+		}
+		return "none"
+	}
+	if v := msg.Header.Get("X-SES-Spam-Verdict"); v != "" {
+		spam = verdict(v)
+	} else if v := msg.Header.Get("X-Spam-Status"); v != "" {
+		switch {
+		case strings.HasPrefix(strings.ToLower(v), "yes"):
+			spam = "fail"
+		case strings.HasPrefix(strings.ToLower(v), "no"):
+			spam = "pass"
+		}
+	}
+	if v := msg.Header.Get("X-SES-Virus-Verdict"); v != "" {
+		virus = verdict(v)
+	}
+	return
+}
+
 // PartBody returns the part at path with its transfer-decoded bytes in
 // Body. ok is false when no part carries that path or the part has no
 // filename — only attachments are downloadable.

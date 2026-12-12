@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/mail"
 	"regexp"
 	"sort"
 	"strconv"
@@ -97,9 +98,6 @@ func (r resendSendEmailRequest) unsupported() *requestError {
 	if r.TopicID != nil && *r.TopicID != "" {
 		return unsupportedOption("topic_id is not supported; herald has no topics.")
 	}
-	if len(r.ReplyTo) > 1 {
-		return unsupportedOption("reply_to takes a single address; herald stores one.")
-	}
 	return nil
 }
 
@@ -116,9 +114,19 @@ func (r resendSendEmailRequest) toHerald() (sendEmailRequest, *requestError) {
 		}
 		tags[t.Name] = t.Value
 	}
+	// Resend accepts a reply_to list; herald stores the RFC 5322 header
+	// value, so the addresses join with ", " (validated as a list by the
+	// shared send path) and split again on the Resend read below.
 	var replyTo *string
-	if len(r.ReplyTo) == 1 && r.ReplyTo[0] != "" {
-		replyTo = &r.ReplyTo[0]
+	var replyAddrs []string
+	for _, a := range r.ReplyTo {
+		if a = strings.TrimSpace(a); a != "" {
+			replyAddrs = append(replyAddrs, a)
+		}
+	}
+	if len(replyAddrs) > 0 {
+		joined := strings.Join(replyAddrs, ", ")
+		replyTo = &joined
 	}
 	attachments := make([]sendAttachment, 0, len(r.Attachments))
 	for _, a := range r.Attachments {
@@ -280,7 +288,15 @@ func resendEmailJSON(e store.Email) gin.H {
 	out["html"] = e.HTML
 	out["text"] = e.Text
 	if e.ReplyTo != nil && *e.ReplyTo != "" {
-		out["reply_to"] = []string{*e.ReplyTo}
+		if addrs, err := mail.ParseAddressList(*e.ReplyTo); err == nil {
+			list := make([]string, len(addrs))
+			for i, a := range addrs {
+				list[i] = a.Address
+			}
+			out["reply_to"] = list
+		} else {
+			out["reply_to"] = []string{*e.ReplyTo}
+		}
 	}
 	out["tags"] = resendTags(e.Tags)
 	atts := make([]gin.H, 0, len(e.Attachments))
@@ -384,15 +400,56 @@ func resendDomainRecord(r gin.H) gin.H {
 	return out
 }
 
-func resendCapabilities() gin.H {
-	return gin.H{"sending": "enabled", "receiving": "disabled"}
+func resendCapabilities(d store.Domain) gin.H {
+	sending, receiving := "disabled", "disabled"
+	if d.Sending {
+		sending = "enabled"
+	}
+	if d.Receiving {
+		receiving = "enabled"
+	}
+	return gin.H{"sending": sending, "receiving": receiving}
+}
+
+// resendDomainSwitches resolves Resend's capabilities onto herald's stored
+// sending/receiving switches. Omitted fields default to enabled, matching
+// herald's domain defaults and Resend's own defaults.
+func resendDomainSwitches(caps *resendCaps) (sending, receiving bool, rerr *requestError) {
+	sending, receiving = true, true
+	if caps == nil {
+		return sending, receiving, nil
+	}
+	parse := func(v *string, field string, dst *bool) *requestError {
+		if v == nil {
+			return nil
+		}
+		switch strings.ToLower(strings.TrimSpace(*v)) {
+		case "enabled":
+			*dst = true
+		case "disabled":
+			*dst = false
+		default:
+			return &requestError{status: http.StatusBadRequest, code: "invalid_request", msg: "capabilities." + field + " must be enabled or disabled."}
+		}
+		return nil
+	}
+	if rerr := parse(caps.Sending, "sending", &sending); rerr != nil {
+		return false, false, rerr
+	}
+	if rerr := parse(caps.Receiving, "receiving", &receiving); rerr != nil {
+		return false, false, rerr
+	}
+	if !sending && !receiving {
+		return false, false, &requestError{status: http.StatusBadRequest, code: "invalid_request", msg: "capabilities must enable sending or receiving."}
+	}
+	return sending, receiving, nil
 }
 
 func resendDomainJSON(d store.Domain, records []gin.H) gin.H {
 	out := gin.H{
 		"object": "domain", "id": d.ID, "name": d.Name,
 		"status": resendDomainStatus(d), "created_at": d.CreatedAt,
-		"region": d.Region, "capabilities": resendCapabilities(),
+		"region": d.Region, "capabilities": resendCapabilities(d),
 		"open_tracking": false, "click_tracking": false, "tracking_subdomain": nil,
 	}
 	if records != nil {
@@ -410,7 +467,7 @@ func resendDomainListItem(d store.Domain) gin.H {
 		"id": d.ID, "name": d.Name, "status": resendDomainStatus(d),
 		"created_at": d.CreatedAt, "region": d.Region,
 		"open_tracking": false, "click_tracking": false,
-		"capabilities": resendCapabilities(),
+		"capabilities": resendCapabilities(d),
 	}
 }
 
@@ -460,12 +517,6 @@ func (r resendCreateDomainRequest) unsupported() *requestError {
 	if r.TrackingSubdomain != nil && *r.TrackingSubdomain != "" {
 		return unsupportedOption("tracking_subdomain is not supported; herald does not track in v0.2.")
 	}
-	if r.Capabilities != nil {
-		c := r.Capabilities
-		if (c.Sending != nil && *c.Sending == "disabled") || (c.Receiving != nil && *c.Receiving == "enabled") {
-			return unsupportedOption("capabilities must keep sending enabled and receiving disabled in v0.2.")
-		}
-	}
 	return nil
 }
 
@@ -493,10 +544,24 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 		}
 		region = &trimmed
 	}
+	sending, receiving, cerr := resendDomainSwitches(req.Capabilities)
+	if cerr != nil {
+		resendFail(c, cerr.status, cerr.code, cerr.msg)
+		return
+	}
 	d, rerr := h.insertDomain(c.Request.Context(), keyOf(c).ProjectID, name, h.outboundProvider, nil, region)
 	if rerr != nil {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
+	}
+	if d.Sending != sending || d.Receiving != receiving {
+		updated, err := h.store.UpdateDomainSwitches(c.Request.Context(), keyOf(c).ProjectID, d.ID, sending, receiving)
+		if err != nil {
+			h.log.ErrorContext(c.Request.Context(), "resend create domain switches", "error", err)
+			resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the domain capabilities. Try again shortly.")
+			return
+		}
+		d = updated
 	}
 	records := dnsRecords(d, h.outboundProvider)
 	c.JSON(http.StatusCreated, resendDomainJSON(d, records))

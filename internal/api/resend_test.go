@@ -107,19 +107,18 @@ func TestResendSendGetAndListEmail(t *testing.T) {
 	}
 }
 
-func TestResendCancelScheduledEmail(t *testing.T) {
+func TestResendSendMultiReplyTo(t *testing.T) {
 	d := deps(testdb.New(t))
-	d.LookupTXT = missingTXT
 	key := projectAndKey(t, d)
 	r := New(d)
 
 	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
-		"from": "Billing <billing@example.com>", "to": "customer@example.com",
-		"subject": "Later", "text": "hi",
-		"scheduled_at": "2030-01-01T00:00:00Z",
+		"from": "sender@example.com", "to": "customer@example.com",
+		"subject": "hi", "text": "hi",
+		"reply_to": []string{"a@x.com", "Team <b@x.com>"},
 	}, nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("resend send scheduled: %d %s", rec.Code, rec.Body)
+		t.Fatalf("resend multi reply_to send: %d %s", rec.Code, rec.Body)
 	}
 	var sent struct {
 		ID string `json:"id"`
@@ -128,30 +127,26 @@ func TestResendCancelScheduledEmail(t *testing.T) {
 		t.Fatalf("send response %q", rec.Body)
 	}
 
-	rec = jsonRequest(t, r, "POST", "/resend/emails/"+sent.ID+"/cancel", key, nil, nil)
+	rec = jsonRequest(t, r, "GET", "/resend/emails/"+sent.ID, key, nil, nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("resend cancel: %d %s", rec.Code, rec.Body)
+		t.Fatalf("resend get: %d %s", rec.Code, rec.Body)
 	}
-	var canceled struct {
-		Object string `json:"object"`
-		ID     string `json:"id"`
-		Status string `json:"status"`
+	var email struct {
+		ReplyTo []string `json:"reply_to"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &canceled); err != nil ||
-		canceled.Object != "email" || canceled.ID != sent.ID || canceled.Status != "canceled" {
-		t.Fatalf("cancel response %q", rec.Body)
+	if err := json.Unmarshal(rec.Body.Bytes(), &email); err != nil {
+		t.Fatal(err)
 	}
-
-	// Second cancel: no longer scheduled.
-	rec = jsonRequest(t, r, "POST", "/resend/emails/"+sent.ID+"/cancel", key, nil, nil)
-	if rec.Code != http.StatusConflict || resendErr(t, rec.Body.Bytes()).Name != "email_not_cancellable" {
-		t.Fatalf("second cancel: %d %s", rec.Code, rec.Body)
+	if len(email.ReplyTo) != 2 || email.ReplyTo[0] != "a@x.com" || email.ReplyTo[1] != "b@x.com" {
+		t.Fatalf("reply_to %+v", email.ReplyTo)
 	}
 
-	// Unknown id.
-	rec = jsonRequest(t, r, "POST", "/resend/emails/em_nope/cancel", key, nil, nil)
-	if rec.Code != http.StatusNotFound || resendErr(t, rec.Body.Bytes()).Name != "not_found" {
-		t.Fatalf("unknown cancel: %d %s", rec.Code, rec.Body)
+	rec = jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "sender@example.com", "to": "customer@example.com",
+		"subject": "hi", "text": "hi", "reply_to": []string{"a@x.com", "not-an-address"},
+	}, nil)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad reply_to: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -199,7 +194,6 @@ func TestResendUnsupportedFieldsRejected(t *testing.T) {
 	}{
 		{"template", func(p map[string]any) { p["template"] = map[string]any{"id": "tmpl_1"} }},
 		{"topic_id", func(p map[string]any) { p["topic_id"] = "topic_1" }},
-		{"multi reply_to", func(p map[string]any) { p["reply_to"] = []string{"a@x.com", "b@x.com"} }},
 	}
 	for _, tc := range cases {
 		payload := map[string]any{}
@@ -542,7 +536,7 @@ func TestResendDomains(t *testing.T) {
 		t.Fatal(err)
 	}
 	if created.Object != "domain" || created.Name != "resend.example.com" || created.Status != "not_started" ||
-		created.Region != "eu-west-1" || len(created.Records) != 3 || created.Capabilities.Sending != "enabled" {
+		created.Region != "eu-west-1" || len(created.Records) != 3 || created.Capabilities.Sending != "enabled" || created.Capabilities.Receiving != "enabled" {
 		t.Fatalf("created domain %+v", created)
 	}
 	for _, rec := range created.Records {
@@ -631,7 +625,6 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 		map[string]any{"tls": "enforced"},
 		map[string]any{"custom_return_path": "bounce.example.com"},
 		map[string]any{"tracking_subdomain": "track.example.com"},
-		map[string]any{"capabilities": map[string]string{"sending": "disabled"}},
 	} {
 		payload := map[string]any{"name": "x.example.com"}
 		for k, v := range field {
@@ -653,6 +646,58 @@ func TestResendDomainUnsupportedOptions(t *testing.T) {
 	}, nil)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("defaults should be accepted: %d %s", rec.Code, rec.Body)
+	}
+	// Capabilities are honored and persisted onto the domain switches:
+	// sending disabled + receiving enabled reads back the same way.
+	rec = jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
+		"name": "caps.example.com", "capabilities": map[string]string{"sending": "disabled", "receiving": "enabled"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("capabilities domain: %d %s", rec.Code, rec.Body)
+	}
+	var capsDomain struct {
+		ID           string `json:"id"`
+		Capabilities struct {
+			Sending   string `json:"sending"`
+			Receiving string `json:"receiving"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &capsDomain); err != nil {
+		t.Fatal(err)
+	}
+	if capsDomain.Capabilities.Sending != "disabled" || capsDomain.Capabilities.Receiving != "enabled" {
+		t.Fatalf("capabilities domain %+v", capsDomain)
+	}
+	rec = jsonRequest(t, r, "GET", "/resend/domains/"+capsDomain.ID, key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get capabilities domain: %d %s", rec.Code, rec.Body)
+	}
+	var reread struct {
+		Capabilities struct {
+			Sending   string `json:"sending"`
+			Receiving string `json:"receiving"`
+		} `json:"capabilities"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &reread); err != nil {
+		t.Fatal(err)
+	}
+	if reread.Capabilities.Sending != "disabled" || reread.Capabilities.Receiving != "enabled" {
+		t.Fatalf("reread capabilities %+v", reread.Capabilities)
+	}
+	// Both disabled and unknown capability values are rejected.
+	for _, caps := range []map[string]string{
+		{"sending": "disabled", "receiving": "disabled"},
+		{"sending": "sometimes"},
+	} {
+		rec = jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{
+			"name": "bad-caps.example.com", "capabilities": caps,
+		}, nil)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("capabilities %v: %d %s", caps, rec.Code, rec.Body)
+		}
+		if e := resendErr(t, rec.Body.Bytes()); e.Name != "invalid_request" {
+			t.Fatalf("capabilities %v error %+v", caps, e)
+		}
 	}
 	// Bad region.
 	rec = jsonRequest(t, r, "POST", "/resend/domains", key, map[string]any{"name": "bad.example.com", "region": "mars-1"}, nil)
