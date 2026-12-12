@@ -621,13 +621,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. `smtp`, `provider` and `imap` rows hold the encrypted configuration their transports consume (MX listener, provider adapters, mailbox poller).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`. Any `domain_id` must name a domain in this project. For a `push` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -694,8 +694,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a push source's token
-         * @description Requires the `admin` scope. Push sources only. The old token stops working at once; the new one is shown only in this response.
+         * Replace a push or ses source's token
+         * @description Requires the `admin` scope. Push and ses sources only. The old token stops working at once; the new one is shown only in this response.
          */
         post: operations["rotateInboundSourceToken"];
         delete?: never;
@@ -718,6 +718,26 @@ export interface paths {
          * @description Authenticated with the source's own token (an `ins_...` bearer token), not an API key — the token must belong to the source named in the path, and a disabled source refuses every push. The request shapes and the store-before-acknowledge rule are exactly those of `POST /v1/inbound`; the stored message's source names this inbound source.
          */
         post: operations["pushToInboundSource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/ses/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SES receipt notification over SNS for one ses source
+         * @description The endpoint an SES receipt rule's SNS topic subscription points at for one `ses` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation), and every request must carry a valid SNS signature. `SubscriptionConfirmation` messages are signature-checked and confirmed automatically. A `Notification` whose SES payload is a `Received` receipt with an S3 action (`receipt.action.bucketName`/`objectKey`) makes herald fetch the raw message from that bucket with the source's AWS credentials and store it through the one inbound accept path (source `ses`, envelope recipients `receipt.recipients`) before answering `200`; an S3 fetch failure answers `503` so SNS retries, and nothing is stored. The SES setup-test notification is answered `200` and ignored. Unknown, disabled or non-ses tokens answer `404`.
+         */
+        post: operations["sesInboundNotification"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3002,12 +3022,18 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap";
-        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret). Sealed at rest and never returned. */
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses";
+        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             password?: string;
             api_key?: string;
             signing_secret?: string;
+            /** @description AWS access key id a `ses` source reads its receipt bucket with */
+            access_key_id?: string;
+            /** @description AWS secret access key for a `ses` source */
+            secret_access_key?: string;
+            /** @description AWS region of the receipt bucket for a `ses` source; default `us-east-1` */
+            region?: string;
         };
         InboundSource: {
             id: string;
@@ -3019,7 +3045,7 @@ export interface components {
             port?: number | null;
             username?: string | null;
             credentials_set: boolean;
-            /** @description Display prefix of a push source's token; the token itself is never returned after creation or rotation */
+            /** @description Display prefix of a push or ses source's token; the token itself is never returned after creation or rotation */
             token_prefix?: string | null;
             /** @description The transport's resume position */
             cursor: string;
@@ -3044,7 +3070,7 @@ export interface components {
             credentials?: components["schemas"]["InboundSourceCredentials"];
         };
         CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
-            /** @description A push source's token */
+            /** @description A push or ses source's token */
             token: string | null;
         };
         UpdateInboundSourceRequest: {
@@ -5502,7 +5528,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created; a push source's `token` is shown only in this response */
+            /** @description Created; a push or ses source's `token` is shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -5676,6 +5702,44 @@ export interface operations {
                 };
             };
             default: components["responses"]["Error"];
+        };
+    };
+    sesInboundNotification: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The ses source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description Confirmed, stored, or ignored (setup test / non-Received) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                        /** @description Stored inbound message id */
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listInbound: {

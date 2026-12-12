@@ -50,7 +50,7 @@ export interface ProjectStore {
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
-  inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string }>;
+  inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
   contacts: S["Contact"][];
