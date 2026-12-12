@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
+import { EMAIL_QUERY_KEYS, parseQuery, tokensToParams } from "@/lib/query-syntax";
 import { useTheme } from "@/lib/theme";
 
 import { ALL_NAV, routeForId } from "./nav";
@@ -111,6 +112,24 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
               <Command.Group heading="Open" className="palette-group-wrap">
                 <Command.Item value={`open ${q.trim()}`} onSelect={() => go(`/p/${project}/${idRoute}${modeSuffix(mode)}`)} className="palette-item">
                   <ArrowRight size={18} /> <span className="mono">{q.trim()}</span><span className="s">Open</span>
+                </Command.Item>
+              </Command.Group>
+            )}
+            {q.trim().length > 1 && !idRoute && (
+              <Command.Group heading="Search" className="palette-group-wrap">
+                <Command.Item
+                  value={`search emails ${q}`}
+                  onSelect={() => {
+                    // Same query syntax as the list filter: tokens become params, the rest is q.
+                    const parsed = parseQuery(q.trim(), EMAIL_QUERY_KEYS);
+                    const next = tokensToParams(parsed.tokens);
+                    if (parsed.text) next.set("q", parsed.text);
+                    if (mode === "test") next.set("mode", "test");
+                    go(`/p/${project}/emails?${next.toString()}`);
+                  }}
+                  className="palette-item"
+                >
+                  <Search size={18} /> <span className="trunc">Emails matching “{q.trim()}”</span><span className="s">Recipient, subject, tag</span>
                 </Command.Item>
               </Command.Group>
             )}

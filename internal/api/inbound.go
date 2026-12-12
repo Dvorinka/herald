@@ -234,6 +234,10 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
+	filter := store.InboundFilter{
+		Status: c.Query("status"), Subject: c.Query("subject"), Q: c.Query("q"),
+		Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
 	from, ok := queryMailbox(c, "from")
 	if !ok {
 		return
@@ -256,11 +260,17 @@ func (h *handlers) listInbound(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list inbound mail. Try again shortly.")
 		return
 	}
+	counts, err := h.store.CountInboundByStatus(c.Request.Context(), keyOf(c).ProjectID, filter)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "count inbound by status", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not count inbound mail. Try again shortly.")
+		return
+	}
 	data := []gin.H{}
 	for _, m := range msgs {
 		data = append(data, inboundSummary(m))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next), "status_counts": counts})
 }
 
 func (h *handlers) getInbound(c *gin.Context) {

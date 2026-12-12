@@ -702,6 +702,9 @@ type EmailFilter struct {
 	To       string
 	From     string
 	Domain   string
+	Provider string
+	Subject  string
+	ID       string
 	After    *time.Time
 	Before   *time.Time
 	Cursor   string
@@ -759,14 +762,14 @@ func (s *Store) CancelScheduledEmail(ctx context.Context, projectID, emailID str
 	return e, err
 }
 
-// ListEmails pages newest first. Q is intentionally simple search over
-// sender, subject, recipient, tag values, herald id and provider message id;
-// it is not a search engine.
-func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
-	limit := filter.Limit
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
+// StatusCountCap caps the per-status facet counts: a count at the cap means
+// "10,000 or more", so clients never need an exact full-table count.
+const StatusCountCap = 10001
+
+// emailListWhere builds the shared list filter clause. Cursor and limit are
+// list-only concerns handled by ListEmails; includeStatus=false serves the
+// facet counts, which respect every filter except status itself.
+func emailListWhere(projectID string, filter EmailFilter, includeStatus bool) (string, []any) {
 	args := []any{projectID}
 	where := "project_id = $1"
 	mode := filter.Mode
@@ -775,7 +778,7 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	}
 	args = append(args, mode)
 	where += fmt.Sprintf(" AND mode = $%d", len(args))
-	if filter.Status != "" {
+	if includeStatus && filter.Status != "" {
 		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
@@ -797,6 +800,18 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 		args = append(args, filter.Domain)
 		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", senderMailbox, len(args))
 	}
+	if filter.Provider != "" {
+		args = append(args, filter.Provider)
+		where += fmt.Sprintf(" AND lower(provider) = lower($%d::text)", len(args))
+	}
+	if filter.Subject != "" {
+		args = append(args, "%"+filter.Subject+"%")
+		where += fmt.Sprintf(" AND subject ILIKE $%d", len(args))
+	}
+	if filter.ID != "" {
+		args = append(args, filter.ID)
+		where += fmt.Sprintf(" AND id = $%d", len(args))
+	}
 	if filter.After != nil {
 		args = append(args, *filter.After)
 		where += fmt.Sprintf(" AND created_at >= $%d", len(args))
@@ -814,6 +829,40 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
 		))`, n, n, n, n, n, n)
 	}
+	return where, args
+}
+
+// CountEmailsByStatus counts emails per status under the same filters as
+// ListEmails except status, cursor and limit. Counts cap at StatusCountCap.
+func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filter EmailFilter) (map[string]int, error) {
+	where, args := emailListWhere(projectID, filter, false)
+	rows, err := s.db.Query(ctx, fmt.Sprintf(
+		`SELECT status, LEAST(COUNT(*), %d) FROM emails WHERE %s GROUP BY status`, StatusCountCap, where), args...)
+	if err != nil {
+		return nil, fmt.Errorf("count emails by status: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var status string
+		var count int
+		if err := rows.Scan(&status, &count); err != nil {
+			return nil, fmt.Errorf("scan email status count: %w", err)
+		}
+		out[status] = count
+	}
+	return out, rows.Err()
+}
+
+// ListEmails pages newest first. Q is intentionally simple search over
+// sender, subject, recipient, tag values, herald id and provider message id;
+// it is not a search engine.
+func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFilter) ([]Email, string, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	where, args := emailListWhere(projectID, filter, true)
 	if filter.Cursor != "" {
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {

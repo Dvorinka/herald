@@ -1170,19 +1170,25 @@ const routes: Route[] = [
     if (toFilter !== null && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(toFilter)) throw new HttpError(400, "invalid_filter", "to must be one valid email address.");
     const fromFilter = mailboxFilter(url, "from");
     const domain = domainFilter(url);
+    const provider = url.searchParams.get("provider");
+    if (provider !== null && (provider.trim() === "" || /\s/.test(provider) || provider.length > 100)) throw new HttpError(400, "invalid_filter", "provider must be one provider name like ses.");
+    const subjectQ = (url.searchParams.get("subject") ?? "").toLowerCase();
+    const idFilter = url.searchParams.get("id");
     const after = createdBound(url, "after");
     const before = createdBound(url, "before");
     const modeParam = url.searchParams.get("mode");
     if (modeParam !== null && modeParam !== "live" && modeParam !== "test") throw new HttpError(400, "invalid_filter", "mode must be live or test.");
     const mode = modeParam ?? "live";
-    const list = s.emails
+    const matched = s.emails
       .map((e) => settle(s, e))
       .filter((e) => e.mode === mode)
-      .filter((e) => !status || e.status === status)
       .filter((e) => !tag || e.tags[tag[0]] === tag[1])
       .filter((e) => !toFilter || e.to.some((address) => address.toLowerCase() === toFilter.toLowerCase()))
       .filter((e) => !fromFilter || mailboxOf(e.from) === fromFilter)
       .filter((e) => !domain || domainOf(e.from) === domain)
+      .filter((e) => !provider || (e.provider ?? "").toLowerCase() === provider.toLowerCase())
+      .filter((e) => !subjectQ || e.subject.toLowerCase().includes(subjectQ))
+      .filter((e) => !idFilter || e.id === idFilter)
       .filter((e) => {
         const created = new Date(e.created_at).getTime();
         return (after === null || created >= after) && (before === null || created < before);
@@ -1192,8 +1198,12 @@ const routes: Route[] = [
         const extra = s.extraRecipients.get(e.id);
         return [e.id, e.from, e.subject, e.provider_message_id ?? "", ...e.to, ...(extra?.cc ?? []), ...(extra?.bcc ?? []), ...Object.values(e.tags)].some((x) => x.toLowerCase().includes(q));
       })
+    const statusCounts: Record<string, number> = {};
+    for (const e of matched) statusCounts[e.status] = Math.min((statusCounts[e.status] ?? 0) + 1, 10001);
+    const list = matched
+      .filter((e) => !status || e.status === status)
       .map(({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }): S["EmailSummary"] => ({ id, status: st, mode: m, from, to, subject, tags, created_at, last_event_at }));
-    return [200, page(list, url)];
+    return [200, { ...page(list, url), status_counts: statusCounts }];
   }],
   ["POST", /^\/v1\/emails$/, async (_m, req) => {
     const s = storeFor(req);
