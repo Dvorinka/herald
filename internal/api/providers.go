@@ -30,6 +30,7 @@ type createProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	PublicKey       *string `json:"public_key"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -51,6 +52,7 @@ type updateProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	PublicKey       *string `json:"public_key"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
