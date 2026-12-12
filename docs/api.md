@@ -312,7 +312,10 @@ The summary fields plus `reply_to`, `scheduled_at`, `sent_at`, `provider`,
 `provider_message_id`, `headers` (name/value pairs, in order), `html`, `text`,
 `template_id`/`template_version`/`variables` when the send used a template,
 `attachments` metadata (filename, content type, size — never the content),
-`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null), and
+`bounce` (`{ type, smtp_code, diagnostic, suppressed }` or null),
+`body_retention_days` (the project's outbound retention window at read time)
+and `body_present` (`false` once the retention sweeper has nulled html and
+text; metadata, recipients and events are kept), and
 `recipients`: the envelope recipients herald holds for this email, each
 `{ kind: "to" | "cc" | "bcc", address, status }` with a per-recipient status
 (`queued` until the provider accepts the message, then `sent`, following
@@ -327,10 +330,10 @@ the stored body size (html + text + attachment sizes). `api_key_id` and
 read time and survives revocation); both are null for dashboard-session
 sends and for rows stored before the fields existed.
 
-Status enum: `queued → sent → delivered | bounced | complained | failed`, plus
-`scheduled`, `sending`, `suppressed`, `canceled`, and `test` (test-mode sends
-only; terminal, never delivered). Every email also carries `mode`: `live` or
-`test`.
+Status enum (the contract's `EmailStatus`): `scheduled`, `queued`, `sending`,
+`sent`, `delayed`, `delivered`, `bounced`, `complained`, `failed`,
+`suppressed`, `canceled`, `test` (`test` is test-mode sends only; terminal,
+never delivered). Every email also carries `mode`: `live` or `test`.
 
 ### `GET /v1/emails?limit=&cursor=&status=&tag=&to=&from=&domain=&after=&before=&q=&provider=&subject=&id=`
 
@@ -397,8 +400,6 @@ confirmation. It requires the `admin` scope of a live key.
 
 Test-mode keys keep their scopes for sending and reading, but they cannot
 manage API keys, push inbound mail or clear the sandbox: all answer
-Test-mode keys keep their scopes for sending and reading, but they cannot
-manage API keys or push inbound mail: both answer
 `403 test_mode_forbidden`, so a sandbox credential cannot mint a live key or
 inject mail into the live inbound log.
 
@@ -425,6 +426,13 @@ message. Distinct content under the same Message-ID is accepted and processed as
 
 Messages are limited to 40 MiB by default. Operators can tune the byte limit
 with `HERALD_INBOUND_MAX_BYTES`. A push accepts at most 100 envelope recipients.
+
+When every recipient domain is registered in the project with receiving
+disabled (see Domains), the push is refused
+`403 domain_receiving_disabled` before anything is stored; the pusher
+retains the message and can retry it after the operator re-enables
+receiving. A message with at least one recipient outside a disabled domain
+is stored normally.
 
 ### `GET /v1/inbound/:id`
 
@@ -561,13 +569,17 @@ oldest first for that subject; without it they return newest first. `type`
 keeps one event type, or every type under a `prefix.*` filter (for example
 `email.*`), matching the webhook endpoint event filters. The public
 row carries `detail` and the verbatim `response` when one exists; webhook
-payloads carry the full event fields. Each row also carries `actor_api_key_id`
+payloads carry the full event fields, actor included (shape under Webhooks).
+Each row also carries `actor_api_key_id`
 and `actor_api_key_name`, or `actor_user_id` and `actor_user_name`, naming who
 performed the action the event records: the identity is snapshotted onto the
 event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+Webhook payloads carry the same four actor fields in `data`; there the names
+resolve when the delivery is queued, inside the event transaction, so a
+later key or user rename does not rewrite a queued body.
 
 ### `GET /v1/events/stream?type=&subject_id=&after=`
 
@@ -648,7 +660,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
   quotes or newlines are quoted, and a missing notes value is an empty
   field. Any other `format` value is `400 invalid_request`. The CSV needs
   the same `read` scope as the JSON list — it is the same data.
-- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason
+- `GET /v1/suppressions?type=bounce|complaint|manual&q=` — `q` matches the suppressed address, domain or reason, case-insensitively, and combines with `type`; over 200 characters is `400 invalid_filter`
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,
@@ -699,6 +711,15 @@ events fanned out after the update. A queued delivery keeps the event body fixed
 when it was created, but uses the endpoint URL and signing state visible when
 the delivery is claimed.
 
+Payload: `{ "type", "occurred_at", "data": { "event_id", "subject_type",
+"subject_id", "actor_api_key_id", "actor_api_key_name", "actor_user_id",
+"actor_user_name", "fields" } }`. `fields` is the event's stored data object.
+The actor fields name who performed the action the event records - the API
+key or dashboard user behind the request that wrote it - with the name
+resolved when the delivery was queued; all four are null for system events
+(worker claims and outcomes, provider feedback, `webhook.test` and
+`webhook.endpoint_disabled`).
+
 Webhook URLs must be public HTTP(S) destinations at creation or update time and
 again on every delivery attempt. Private, loopback, link-local, metadata-service
 and other non-public addresses are refused, including DNS answers that change
@@ -734,7 +755,7 @@ event.
 - `GET /v1/domains` — verified state per domain
 - `POST /v1/domains` — `{ "name": "invico.org" }`; optional `provider` must match the instance's single v0.1 outbound provider; `region` names the SES region for setup instructions
 - `POST /v1/domains` with `provider_id` (v0.2) — select a provider row in this project instead of the instance provider; its type becomes the domain's provider. An unknown id is `400 invalid_provider_id`; a `provider` string disagreeing with the row's type is `422 provider_mismatch`
-- `PATCH /v1/domains/:id` (v0.2, admin) — `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider. Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked
+- `PATCH /v1/domains/:id` (v0.2, admin) — partial update; at least one field must be present and omitted fields keep their values. `{ "provider_id": "pv_..." }` selects a provider row, `{ "provider_id": null }` clears back to the instance provider (omitted keeps the selection). Selecting an `smtp` provider for a domain with no herald DKIM key generates one; any selection change resets the domain to `pending` until DNS is re-checked. `{ "sending": false }` stops the domain sending live mail: a live-key send whose `from` domain is registered with sending disabled is refused `422 domain_sending_disabled` with no email created, and mail already queued or scheduled fails permanently at provider handoff with a `domain_sending_disabled` failure detail; test-mode sends are exempt (sandbox only, never delivered) and unregistered sender domains are unaffected. `{ "receiving": false }` stops pushed inbound for the domain: a push whose envelope recipients are all on receiving-disabled domains is refused `403 domain_receiving_disabled` before anything is stored, so the pusher keeps the message and can retry after re-enabling; any recipient outside a disabled domain stores normally. The domain `name` cannot be changed
 - `GET /v1/domains/:id/records` — the DNS values herald can know locally, plus setup instructions for provider-managed records
 - `POST /v1/domains/:id/verify` — re-check the DNS records herald can know locally
 - `DELETE /v1/domains/:id` — remove the domain and its herald DKIM key material (admin scope); `204` on success. Past emails and events keep their history and the name can be registered again with a fresh key. While mail from the domain is still `scheduled`, `queued` or `sending`, the delete is refused with `409 domain_in_use` so in-flight mail does not lose its DKIM signature
@@ -767,11 +788,18 @@ routing fields plus `credentials_set`, never the secrets.
   `username` clears it. The `type` cannot be changed
 - `DELETE /v1/providers/:id` (admin) — `204`; a provider a domain still
   selects, or that is its project's default, is `409 provider_in_use`
+- `POST /v1/providers/:id/test-connection` (admin) — connects with the
+  stored credentials (dial, greeting, EHLO, TLS per `security`, AUTH when
+  credentials are set; SES uses its SMTP interface) and quits without
+  sending mail. Answers `200 { "ok", "latency_ms", "detail"? }`: a failed
+  dial, TLS handshake or credential check is `ok: false` with the failure
+  in `detail` (never credential material), like domain verification.
+  Unknown ids are `404`
 
 Dashboard: Deliverability → Providers is a plain client of these endpoints —
 it creates and edits provider rows (blank credential fields on edit keep the
-stored ones), shows which domains select each row, and refuses deletes the
-API refuses. A domain's selection itself is changed on its Domains screen,
+stored ones), shows which domains select each row, tests connections from
+each row, and refuses deletes the API refuses. A domain's selection itself is changed on its Domains screen,
 which PATCHes `provider_id` (or `null` for the instance provider).
 
 An `smtp` provider may point at an internal relay (for example a local MTA
@@ -1009,4 +1037,4 @@ shown once), rename, open, and delete with the protections below.
 
 ## Retention settings
 
-`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.
+`GET`/`PATCH /v1/settings/retention` (`admin` scope) read and change a project's body-retention windows: raw inbound MIME (default 90 days) and outbound html/text bodies (default 30 days), each 0-36500 days (`0` expires on the next sweep). A nightly sweeper in `herald serve` nulls expired bodies and keeps metadata, hashes, recipients and events; emails still `scheduled`/`queued`/`sending` are never nulled. With object storage on, expired inbound raw additionally deletes the stored object and clears its pointer, so retention bounds storage as well as bytes in Postgres. A nulled raw message answers `410 raw_expired` from `GET /v1/inbound/:id/raw` and reprocess. The detail reads report the windows and what is still stored: `GET /v1/emails/:id` carries `body_retention_days`/`body_present` and `GET /v1/inbound/:id` carries `raw_retention_days`/`raw_present`, so clients can tell a swept body from one that was never there. New projects inherit `HERALD_RETENTION_INBOUND_DAYS`/`HERALD_RETENTION_OUTBOUND_DAYS` from `herald init`.

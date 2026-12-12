@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatBytes, formatCountdown, formatDateTime, formatFacetCount, formatPercent, formatRelative, formatTime, setDisplayTimeZone } from "./format";
+import { formatBytes, formatCountdown, formatDateTime, formatFacetCount, formatPercent, formatRelative, formatRetention, formatTime, setDisplayTimeZone } from "./format";
 
 const now = Date.parse("2026-12-08T17:00:00Z");
 const at = (seconds: number) => new Date(now + seconds * 1000).toISOString();
@@ -43,6 +43,16 @@ describe("formatFacetCount", () => {
     expect(formatFacetCount(42)).toBe("42");
     expect(formatFacetCount(10000)).toBe("10,000");
     expect(formatFacetCount(10001)).toBe("10,000+");
+  });
+});
+
+describe("formatRetention", () => {
+  it("reads the window while the body is stored, Removed after the sweep", () => {
+    expect(formatRetention(30, true)).toBe("30 days");
+    expect(formatRetention(1, true)).toBe("1 day");
+    expect(formatRetention(0, true)).toBe("0 days");
+    expect(formatRetention(30, false)).toBe("Removed");
+    expect(formatRetention(undefined, undefined)).toBe("—");
   });
 });
 

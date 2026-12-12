@@ -178,6 +178,8 @@ function makeEmail(id: string, status: S["EmailStatus"], created: number, to: st
     size_bytes: html.length + text.length,
     api_key_id: "key_7Hq2mPx4K9",
     api_key_name: "Billing app",
+    body_retention_days: 30,
+    body_present: true,
   };
   return e;
 }
@@ -216,6 +218,13 @@ function seedEmails(store: ProjectStore) {
   store.emails.push(pinned);
   // Pinned scheduled email: the cancel action on its detail page.
   store.emails.push(makeEmail("em_2xK9fQ7mRw4l", "scheduled", T0 - 5 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0143 is ready", { invoice: "INV-2026-0143", customer: "cus_8812" }));
+  // Pinned swept email: bodies nulled by the retention sweeper after 30 days.
+  const swept = makeEmail("em_2xK9fQ7mRw4m", "delivered", T0 - 45 * DAY, "jordan.lee@example.com", "Your invoice INV-2026-0099 is ready", { invoice: "INV-2026-0099", customer: "cus_8812" });
+  swept.html = null;
+  swept.text = null;
+  swept.size_bytes = 0;
+  swept.body_present = false;
+  store.emails.push(swept);
   // Sandbox fixtures: test-mode sends, recorded but never delivered (ui.md section 3.18).
   const sandbox: [string, number, string, string, S["Tags"]][] = [
     ["em_7TstBoxA1b2C", T0 - 26 * MIN, "jordan.lee@example.com", "Your invoice INV-2026-0151 is ready", { invoice: "INV-2026-0151" }],
@@ -451,6 +460,8 @@ function makeInbound(store: ProjectStore, id: string, at: number, from: string, 
     parts,
     headers,
     route: kind === "ok" ? (to.startsWith("support") ? "support-desk" : "billing-replies") : null,
+    raw_retention_days: 90,
+    raw_present: true,
     error:
       kind === "broken"
         ? { code: "parse_failed", message: "Part 1.2 says it is base64 but contains characters base64 does not use, starting at byte 1,184.", part: "1.2" }
@@ -494,6 +505,8 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
     parts: [{ path: "", content_type: "text/plain", size_bytes: Buffer.byteLength(raw), depth: 0, filename: null, error: null }],
     headers,
     route: null,
+    raw_retention_days: 90,
+    raw_present: true,
     error: null,
   };
   store.inbound.push(m);
@@ -505,6 +518,10 @@ export function acceptInbound(store: ProjectStore, raw: string, rcptTo: string) 
 
 function seedInbound(store: ProjectStore) {
   makeInbound(store, "in_5Tg8wQ2nHk3c", T0 - 47 * MIN, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0139", "broken");
+  // Pinned swept inbound: raw nulled by the retention sweeper after 90 days.
+  makeInbound(store, "in_5Tg8wQ2nHk3d", T0 - 120 * DAY, "Morgan Diaz <morgan.diaz@example.net>", "billing@in.acme.test", "Re: Invoice INV-2026-0101", "ok");
+  const sweptIn = store.inbound.find((m) => m.id === "in_5Tg8wQ2nHk3d");
+  if (sweptIn) sweptIn.raw_present = false;
   makeInbound(store, newId("in_"), T0 - 3 * HOUR - 12 * MIN, "Riley Chen <riley.chen@example.org>", "support@in.acme.test", "Can I change my billing email?", "route");
   const subjects = ["Re: Your invoice is ready", "Question about my plan", "Re: Payment received", "Update card details", "Re: Reset your password", "VAT number on invoices"];
   for (let k = 0; k < 34; k++) {
@@ -1083,6 +1100,48 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
   };
 }
 
+// ---------- Suppressions ----------
+function seedSuppressions(store: ProjectStore) {
+  store.suppressions.push(
+    {
+      id: "sup_2xK9fQ7mRw4k",
+      type: "bounce",
+      address: "jordan.lee@example.com",
+      domain: null,
+      reason: "550 5.1.1: the receiving server says the mailbox does not exist",
+      notes: "Created after the recipient permanently rejected invoice INV-2026-0142.",
+      created_at: iso(T0 - 2 * HOUR - 5 * MIN),
+    },
+    {
+      id: newId("sup_"),
+      type: "complaint",
+      address: "casey.nguyen@example.net",
+      domain: null,
+      reason: "The recipient marked invoice mail as spam",
+      notes: null,
+      created_at: iso(T0 - 6 * DAY),
+    },
+    {
+      id: newId("sup_"),
+      type: "manual",
+      address: null,
+      domain: "inactive.example",
+      reason: "Legacy customer domain no longer receives mail",
+      notes: "Imported from the old provider before cutover.",
+      created_at: iso(T0 - 18 * DAY),
+    },
+    {
+      id: newId("sup_"),
+      type: "manual",
+      address: "postmaster@example.com",
+      domain: null,
+      reason: "Role address was imported by mistake",
+      notes: null,
+      created_at: iso(T0 - 24 * DAY),
+    },
+  );
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4 }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -1093,10 +1152,7 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
-  s.suppressions.push(
-    { id: "sup_9Kx2mQ7wR4tA", type: "bounce", address: "jordan.lee@example.com", domain: null, reason: "Hard bounce from provider", notes: null, created_at: iso(T0 - 2 * HOUR) },
-    { id: "sup_3Bc8vN1pL6sD", type: "manual", address: null, domain: "blocked.example.net", reason: "Operator block", notes: null, created_at: iso(T0 - 5 * DAY) },
-  );
+  seedSuppressions(s);
   seedWebhooks(s);
   s.rateLimits = { slug: s.project.slug, key_per_minute: 120, project_per_minute: null };
   s.apiKeys.push(

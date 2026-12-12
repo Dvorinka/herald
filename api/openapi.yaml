@@ -936,7 +936,11 @@ paths:
         email is still validated, suppression-checked, persisted and evented
         (`email.test`), but it is never handed to a provider: the response
         status is `test` and the email appears only in the sandbox
-        (`GET /v1/emails?mode=test`). An attachment sent by `url` is fetched
+        (`GET /v1/emails?mode=test`). With a live key, a send whose `from`
+        domain is registered in this project with sending disabled
+        (`sending: false`, v0.2) is refused with
+        `422 domain_sending_disabled` and no email is created; senders on
+        unregistered domains are unaffected. An attachment sent by `url` is fetched
         once at acceptance (10 second timeout, at most 5 redirects,
         http/https only, SSRF-guarded like webhook URLs); the fetched bytes
         are stored with the email, so later sends and idempotent replays
@@ -1388,7 +1392,13 @@ paths:
         fingerprint both match; distinct content under the same Message-ID is
         accepted as new mail. Requires a live key (v0.2); a test-mode key is
         refused with `403 test_mode_forbidden`, so sandbox credentials cannot
-        inject mail into the live inbound log.
+        inject mail into the live inbound log. When every envelope recipient
+        domain is registered in this project with receiving disabled
+        (`receiving: false`, v0.2) the push is refused with
+        `403 domain_receiving_disabled` before anything is stored, so the
+        pusher retains the message and can retry it later; a message with at
+        least one recipient outside a receiving-disabled domain is stored
+        normally.
       x-herald-since: v0.1
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1635,13 +1645,28 @@ paths:
     patch:
       tags: [domains]
       operationId: updateDomain
-      summary: Change a domain's outbound provider selection
+      summary: Change a domain's provider selection, sending or receiving
       description: >-
-        Requires the `admin` scope. `provider_id` selects a provider row in
-        this project; `null` clears the selection so the domain falls back to
-        the instance provider. Selecting an `smtp` provider for a domain that
+        Requires the `admin` scope. Partial update: omitted fields keep their
+        values, and at least one of `provider_id`, `sending` or `receiving`
+        must be present. `provider_id` selects a provider row in this
+        project; `null` clears the selection so the domain falls back to the
+        instance provider. Selecting an `smtp` provider for a domain that
         has no herald DKIM key generates one; switching away from a verified
         provider resets the domain to `pending` until DNS is re-checked.
+        `sending: false` stops this domain sending live mail: a live-key
+        `POST /v1/emails` whose `from` domain is registered with sending
+        disabled is refused with `422 domain_sending_disabled`, and mail
+        already queued or scheduled for that domain fails permanently at
+        provider handoff instead of being sent. Test-mode keys are exempt:
+        their mail is recorded in the sandbox and never handed to a provider.
+        `receiving: false` stops pushed inbound for this domain: when every
+        envelope recipient domain is registered with receiving disabled the
+        push is refused with `403 domain_receiving_disabled` before anything
+        is stored, so the pusher keeps the message and can retry; a message
+        with at least one recipient outside a receiving-disabled domain is
+        stored normally. The domain `name` cannot be changed (it is the
+        DNS and DKIM identity).
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1774,6 +1799,33 @@ paths:
         - $ref: "#/components/parameters/Id"
       responses:
         "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/providers/{id}/test-connection:
+    post:
+      tags: [providers]
+      operationId: testProviderConnection
+      summary: Test a provider's connection and credentials without sending mail
+      description: >-
+        Requires the `admin` scope. Connects to the provider the same way a
+        send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the
+        provider's security setting, and AUTH PLAIN when credentials are
+        stored; SES providers use the SES SMTP interface with the
+        SigV4-derived password), then quits without MAIL, RCPT or DATA.
+        The probe outcome is a normal result, like domain verification:
+        `200` with `ok: false` and a `detail` naming the failure (dial,
+        TLS, greeting or credentials) instead of an error envelope.
+        Unknown and foreign-project ids are still `404`.
+      x-herald-since: v0.2
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: Connection test result (see `ok` and `detail`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ProviderTestResult" }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/domains/{id}/records:
@@ -3283,6 +3335,17 @@ components:
                 Display name of that API key, resolved at read time. Keys
                 are revoked, never deleted, so the name stays available
                 after revocation. Null whenever api_key_id is null.
+            body_retention_days:
+              type: integer
+              description: >-
+                This project's outbound body-retention window in days at
+                read time (see `GET /v1/settings/retention`). `0` means the
+                sweeper may null bodies of any age.
+            body_present:
+              type: boolean
+              description: >-
+                False once the retention sweeper has nulled html and text;
+                metadata, recipients and events are kept.
 
     EmailRecipient:
       type: object
@@ -3853,7 +3916,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/InboundSummary"
         - type: object
-          required: [message_id, in_reply_to, sha256, auth, parts, headers]
+          required: [message_id, in_reply_to, sha256, auth, parts, headers, raw_retention_days, raw_present]
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
@@ -3893,6 +3956,18 @@ components:
             parts: { type: array, items: { $ref: "#/components/schemas/MimePart" } }
             headers: { type: array, items: { $ref: "#/components/schemas/Header" } }
             route: { type: [string, "null"], description: The route that took the message, if any }
+            raw_retention_days:
+              type: integer
+              description: >-
+                This project's raw inbound retention window in days at read
+                time (see `GET /v1/settings/retention`). `0` means the
+                sweeper may null raw bodies of any age.
+            raw_present:
+              type: boolean
+              description: >-
+                False once the retention sweeper has nulled the raw MIME;
+                metadata and events are kept, and the raw and reprocess
+                endpoints answer `410 raw_expired`.
             error:
               type: [object, "null"]
               required: [code, message]
@@ -3979,11 +4054,27 @@ components:
 
     UpdateDomainRequest:
       type: object
-      required: [provider_id]
+      description: >-
+        Partial update: at least one field must be present; omitted fields
+        keep their values.
       properties:
         provider_id:
           type: [string, "null"]
-          description: Provider row to select, or null to fall back to the instance provider.
+          description: Provider row to select, or null to fall back to the instance provider. Omit to keep the current selection.
+        sending:
+          type: boolean
+          description: >-
+            Whether this domain may send live mail. `false` refuses live-key
+            sends from this domain (`422 domain_sending_disabled`) and fails
+            already-queued mail at provider handoff; test-mode sends are
+            exempt.
+        receiving:
+          type: boolean
+          description: >-
+            Whether pushed inbound for this domain is stored. `false`
+            refuses a push whose envelope recipients are all on
+            receiving-disabled domains (`403 domain_receiving_disabled`)
+            before anything is stored.
 
     ProviderType:
       type: string
@@ -4006,6 +4097,14 @@ components:
           description: Whether secret credentials are stored. The credentials themselves are write-only and never returned.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+
+    ProviderTestResult:
+      type: object
+      required: [ok, latency_ms]
+      properties:
+        ok: { type: boolean, description: Whether the connection (and credential check, when credentials are stored) succeeded }
+        latency_ms: { type: integer, minimum: 0, description: Round-trip time of the connection test in milliseconds }
+        detail: { type: string, description: Failure detail when `ok` is false (for example the SMTP reply or dial error); never contains credentials }
 
     ProviderList:
       type: object

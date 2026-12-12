@@ -1,6 +1,6 @@
 import { RotateCw } from "lucide-react";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
@@ -12,7 +12,7 @@ import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } f
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { addressOf, formatBytes, formatDateTime, formatRelative, formatTime } from "@/lib/format";
+import { addressOf, formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
 import { statusOf, type Tincture } from "@/lib/status";
@@ -60,23 +60,36 @@ export function emailJourney(e: Email, events: Ev[]): JourneyStep[] {
   }
 }
 
-function Diagnosis({ e, events }: { e: Email; events: Ev[] }) {
+function Diagnosis({ e, events, project }: { e: Email; events: Ev[]; project: string }) {
   const to = e.to[0] ?? "the recipient";
   const host = to.split("@")[1] ?? "The receiving server";
   const last = (t: Ev["type"]) => events.filter((x) => x.type === t).at(-1);
+  // Removal stays on the Suppressions screen, where the complaint warning
+  // lives; the notice only carries the reader to the matching row.
+  const viewSuppression = (q: string) => (
+    <Link className="link" data-testid="view-suppression" to={`/p/${project}/suppressions?q=${encodeURIComponent(q)}`}>
+      View suppression
+    </Link>
+  );
   if (e.status === "bounced" && e.bounce) {
     const hard = e.bounce.type === "hard";
     return (
       <Notice tincture="gules" status="bounced" title={e.bounce.smtp_code.includes("5.1.1") ? "The mailbox does not exist" : hard ? "The receiving server refused it for good" : "The receiving server could not take it"}>
         {host} rejected {to} {hard ? "for good" : "for now"} ({e.bounce.smtp_code}).{" "}
-        {e.bounce.suppressed ? "herald suppressed the address, so later sends to it are skipped and your bounce rate stays clean." : "herald will not retry a hard bounce."}
+        {e.bounce.suppressed ? (
+          <>
+            herald suppressed the address, so later sends to it are skipped and your bounce rate stays clean. {viewSuppression(to)}
+          </>
+        ) : (
+          "herald will not retry a hard bounce."
+        )}
       </Notice>
     );
   }
   if (e.status === "complained") {
     return (
       <Notice tincture="purpure" status="complained" title={`${to} marked this as spam`}>
-        herald suppressed the address, so they will not hear from you again. Complaint rates above 0.1% put your sending at risk.
+        herald suppressed the address, so they will not hear from you again. Complaint rates above 0.1% put your sending at risk. {viewSuppression(to)}
       </Notice>
     );
   }
@@ -97,9 +110,12 @@ function Diagnosis({ e, events }: { e: Email; events: Ev[] }) {
     );
   }
   if (e.status === "suppressed") {
+    // The blocking rule may be the address or its domain; the domain query
+    // matches both kinds of row.
     return (
       <Notice tincture="argent" status="suppressed" title="herald did not send this">
-        {to} is on the suppression list, so herald stopped before the provider. Sending to it again would hurt your reputation.
+        {to} is on the suppression list, so herald stopped before the provider. Sending to it again would hurt your reputation.{" "}
+        {host !== "The receiving server" && viewSuppression(host)}
       </Notice>
     );
   }
@@ -117,6 +133,14 @@ export function Preview({ e }: { e: Email }) {
   const [part, setPart] = useState<"html" | "text">(e.html ? "html" : "text");
   const [width, setWidth] = useState<"desktop" | "mobile">("desktop");
   const [remote, setRemote] = useState(false);
+  if (e.body_present === false) {
+    const days = e.body_retention_days;
+    return (
+      <p className="subtle py-6" data-testid="body-expired-notice">
+        Content removed{days != null && days > 0 ? ` after ${days} ${days === 1 ? "day" : "days"}` : ""} by the retention policy. Metadata and events are kept.
+      </p>
+    );
+  }
   // No scripts and no same origin either way; remote images stay off until
   // the reader asks, so simply opening the preview never phones home.
   const csp = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src ${remote ? "https: " : ""}data:">`;
@@ -249,6 +273,7 @@ function Recipients({ e }: { e: Email }) {
 
 export default function EmailDetail() {
   const { id = "" } = useParams();
+  const project = useProject();
   const email = useEmail(id);
   const events = useEvents(id);
   const streamState = useLiveDetail(id, "email");
@@ -286,7 +311,7 @@ export default function EmailDetail() {
         }
       />
       {events.data && <Journey steps={emailJourney(e, evs)} play={play} />}
-      <div className="mb-10"><Diagnosis e={e} events={evs} /></div>
+      <div className="mb-10"><Diagnosis e={e} events={evs} project={project} /></div>
       <div className="grid-2">
         <div className="min-w-0">
           <Tabs
@@ -324,6 +349,8 @@ export default function EmailDetail() {
             <dd><span className="mono trunc">{e.id}</span><CopyButton value={e.id} label="Copy id" /></dd>
             <dt>Created</dt>
             <dd className="tabular">{formatDateTime(e.created_at)}</dd>
+            <dt>Body retention</dt>
+            <dd className="tabular">{formatRetention(e.body_retention_days, e.body_present)}</dd>
             {e.sent_at && (<><dt>Sent</dt><dd className="tabular">{formatDateTime(e.sent_at)}</dd></>)}
             {e.provider && (<><dt>Provider</dt><dd>{e.provider.toUpperCase()}</dd></>)}
             {e.api_key_id && (<><dt>API key</dt><dd>{e.api_key_name ? <span className="trunc">{e.api_key_name}</span> : <span className="mono trunc">{e.api_key_id}</span>}<CopyButton value={e.api_key_id} label="Copy API key id" /></dd></>)}

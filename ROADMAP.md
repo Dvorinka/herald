@@ -360,7 +360,7 @@ detail MIME tree with raw viewer wrap/go-to-line and all-fields aside, the
 inbound pusher fact (key and peer IP at accept), email-detail
 completion (recipients, all-fields aside, Sending journey step, late-event
 notes, remote-image preview toggle, sending API key fact, event actor
-snapshot), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
+snapshot and its webhook payload fields), and packaging. The one v0.2 lane with no PR yet is the SMTP MX listener:
 its recipient-routing contract is tracked in
 [#110](https://github.com/Dvorinka/herald/issues/110). Exit criteria
 below are post-merge verification (docs-only operator run, Resend swap
@@ -405,8 +405,7 @@ test, 14-day Invico run on the tagged release).
 - [x] Generated TypeScript SDK (`@herald/sdk`) and Go client package
 - [x] `herald` CLI: config check, send, SSE-streaming tail events, replay webhooks, manage keys
 - [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test`, with the dashboard Live/Test switch (`?mode=test`, hatched test band) and Sandbox screen against it (see §6)
-- [x] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox visibility via `GET /v1/emails?mode=test` (the dashboard Live/Test switch and sandbox screen follow against this API, see §6)
-- [ ] Test-mode keys (`hk_test_…`): accepted and evented, never delivered — sandbox inbox in UI
+
 
 **Transports** ([docs/transports.md](docs/transports.md))
 - [ ] SMTP MX listener on port 25, opt-in: store before `250`, `451` when storage fails, no relaying, recipient checks at `RCPT`, STARTTLS, SPF/DKIM/DMARC/ARC results kept as metadata
@@ -536,14 +535,14 @@ developer-tool layout, keyboard first, dark mode as a peer of light mode.
 |---|---|---|
 | **Onboarding** | First-run setup, create project, add domain with DNS copy-paste + live verify, first test send | v0.2 |
 | **Overview** | Volume and health at a glance, recent failures, setup checklist | v0.2 |
-| **Emails** | Searchable log, filters (status/tag/domain/date) as query-syntax tokens with removable chips, status facet counts (capped at "10,000+"), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled | v0.2 |
-| **Inbound** | Log with query-syntax token filters, status facet counts and a live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched | v0.2 → v0.4 |
-| **Domains** | List, DNS records with copy buttons, verification state, provider per domain, health | v0.2 → v0.5 |
+| **Emails** | Searchable log, filters (status/tag/domain/date) as query-syntax tokens with removable chips, status facet counts (capped at "10,000+"), live-arrivals bar over the SSE event stream, message detail with event timeline, per-recipient status, rendered preview, raw headers, resend, cancel while scheduled, body-retention fact and swept-body notice | v0.2 |
+| **Inbound** | Log with query-syntax token filters, status facet counts and a live-arrivals bar over the SSE event stream, message detail with parsed view (MIME tree with charset and per-part errors) / raw MIME viewer (wrap, go-to-line) / attachments, all-fields aside (pusher key and peer IP, envelope recipients, Message-ID), whose timeline follows the same stream live, reprocess, route that matched, raw-retention fact | v0.2 → v0.4 |
+| **Domains** | List, DNS records with copy buttons, verification state, provider per domain, sending/receiving switches, health | v0.2 → v0.5 |
 | **API keys & ingest tokens** | Create (shown once), scopes, last used, revoke | v0.2 |
-| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation | v0.2 |
+| **Webhooks** | Endpoints, event filters, delivery log with request/response, replay, secret rotation, actor fields in event payloads | v0.2 |
 | **Suppressions** | List by reason, add/remove, bulk import, CSV export | v0.2 |
 | **Templates** | Editor with preview (desktop/mobile width), variables panel, versions list, test send, delete | v0.2 |
-| **Providers** | Outbound providers and inbound sources, credentials (write-only), setup snippets, health, project-default provider | v0.2 → v0.5 |
+| **Providers** | Outbound providers and inbound sources, credentials (write-only, connection test), setup snippets, health, project-default provider | v0.2 → v0.5 |
 | **Contacts** | Table with property columns, contact timeline, import wizard | v0.3 |
 | **Segments & topics** | Filter builder with live count, topic management | v0.3 |
 | **Broadcasts** | Composer (template + segment + topic + schedule), progress, results | v0.3 |
