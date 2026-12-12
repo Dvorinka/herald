@@ -246,7 +246,7 @@ sends whatever credentials it has in cleartext.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
-Adapters for Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare
+Adapters for Postmark and SendGrid (shipped), Mailgun, Brevo, Scaleway TEM, Cloudflare
 Email Service, Resend and the SES v2 API. Their APIs already work through
 `smtp`. An adapter adds native message ids, tags, and the provider's event
 webhook, so delivered, bounced and complained events arrive without DSN
@@ -280,6 +280,45 @@ feedback path as SES SNS (hard bounces and complaints suppress, soft
 bounces count toward the threshold), correlated by `Tag` or by Postmark
 `MessageID`, scoped to the provider row's project. A repeated Postmark
 `MessageID` does not apply twice.
+
+#### `sendgrid` (v0.5, shipped)
+
+SendGrid through its v3 Mail Send API (`POST /v3/mail/send`, Bearer auth
+with the provider's sealed `api_key`). The outbox's MIME is parsed into
+one personalization (`to`/`cc`/`bcc`, custom headers) plus `from`,
+`reply_to`, `subject`, and `content` parts (`text/plain`/`text/html`),
+with attachments as base64 `attachments` entries; the
+personalization's `custom_args.herald_email_id` carries the herald
+email id for event correlation. SendGrid signs with the sender
+domain's DKIM from SendGrid domain authentication, so herald adds no
+signature for SendGrid domains (the SES/Postmark rule) and stores no
+herald DKIM key for them; an optional `host` value overrides the API
+base URL (for example a test fake). The accepted message id comes
+back in the `X-Message-Id` response header of the `202`. HTTP `429`
+and `5xx` (and network failures) are transient; other `4xx` responses
+are permanent, and a permanent response naming an envelope recipient
+auto-suppresses it, as with SMTP. The `test-connection` probe calls
+`GET /v3/scopes` with the stored key and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/sendgrid/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group, as a JSON
+array of event objects. When the row stores a `public_key`, the
+`X-Twilio-Email-Event-Webhook-Signature` header (base64 ECDSA P-256
+over `X-Twilio-Email-Event-Webhook-Timestamp` + body) must verify
+against it, with no freshness window; without one the unguessable
+provider row id is the only credential, so configuring a public key
+is recommended. `delivered`, `deferred`, `bounce`, `blocked`,
+`dropped`, `spamreport`, `open` and `click` map to
+`email.delivered`/`email.delayed`/`email.bounced`/`email.complained`/
+`email.opened`/`email.clicked` and apply through the same feedback
+path as SES SNS (hard and block bounces and complaints suppress, soft
+bounces count toward the threshold), correlated by
+`custom_args.herald_email_id` or by `sg_message_id`, scoped to the
+provider row's project. A repeated `sg_event_id` does not apply
+twice. `processed` and the unsubscribe events are accepted and
+ignored: they carry no topic, so they cannot suppress without
+over-blocking transactional mail, and herald's own unsubscribe state
+owns consent.
 
 ### `cloudflare`: Email Service (v0.5)
 
@@ -346,7 +385,7 @@ Grafana and Keycloak. Herald accepts SMTP AUTH on 587 (STARTTLS) and 465
 |---|---|---|
 | `ses` | SNS notifications, signature-verified | v0.2 |
 | `smtp` | DSNs to the VERP return path, through any inbound source | v0.2 |
-| `http:*` (`postmark` shipped) | The provider's event webhook | v0.5 |
+| `http:*` (`postmark`, `sendgrid` shipped) | The provider's event webhook | v0.5 |
 | `direct` | The SMTP reply at once, then DSNs for anything later | v0.5 |
 | any | Complaint reports (ARF) through an inbound source | v0.5 |
 
@@ -359,7 +398,7 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
 |---|---|---|
 | Laptop or home lab, no public IP | `push` from a Cloudflare Worker, or `imap` | `ses` or `smtp` |
 | A VPS, and no third party on the inbound path | `smtp` (MX) | `ses` or `smtp` |
-| Already on Mailgun, Postmark or SendGrid | `provider`, or `push` | `smtp` now, `http:*` later |
+| Already on Mailgun, Postmark or SendGrid | `provider`, or `push` | `smtp`, or the shipped `postmark`/`sendgrid` adapters |
 | Can't change the MX | `imap` | `smtp` through that mailbox's server |
 | A tool that only speaks SMTP | n/a | `submission` into herald, then any provider |
 | Clean IP, low volume, no providers at all | `smtp` (MX) | `direct` |
@@ -382,8 +421,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
-- **Providers shipped (v0.2, Postmark v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
-  project-scoped `ses`/`smtp`/`postmark` rows with AES-GCM-encrypted, write-only
+- **Providers shipped (v0.2, Postmark/SendGrid v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
+  project-scoped `ses`/`smtp`/`postmark`/`sendgrid` rows with AES-GCM-encrypted, write-only
   credentials; a domain selects one with `provider_id` (create or
   `PATCH /v1/domains/:id`) and sends through it. A project may also name a
   default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,

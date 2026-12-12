@@ -49,6 +49,13 @@ type ProviderCredentials struct {
 	MessageStream   string `json:"message_stream,omitempty"`
 	WebhookUsername string `json:"webhook_username,omitempty"`
 	WebhookPassword string `json:"webhook_password,omitempty"`
+	// SendGrid fields. APIKey is the API credential (sent as a Bearer
+	// token); WebhookPublicKey is the optional ECDSA P-256 public key
+	// for Event Webhook signature verification (empty leaves the
+	// provider row id in the webhook path as the only credential,
+	// like Postmark without Basic Auth).
+	APIKey           string `json:"api_key,omitempty"`
+	WebhookPublicKey string `json:"public_key,omitempty"`
 }
 
 func (c ProviderCredentials) Marshal() ([]byte, error) {

@@ -192,6 +192,12 @@ func New(d Deps) *gin.Engine {
 	// the path, plus Basic Auth when configured, are the credentials.
 	r.POST("/v1/providers/postmark/webhook/:id", h.postmarkWebhook)
 
+	// SendGrid delivery events arrive signed (ECDSA P-256 over
+	// timestamp+body with the row's configured public key when one is
+	// stored), not keyed: the provider row id in the path, plus the
+	// signature when configured, are the credentials.
+	r.POST("/v1/providers/sendgrid/webhook/:id", h.sendgridWebhook)
+
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.

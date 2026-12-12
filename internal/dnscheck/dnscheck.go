@@ -34,16 +34,18 @@ func Provider(d store.Domain, instanceProvider string) string {
 }
 
 // Records returns the records a domain is expected to publish. SES manages
-// its own DKIM identity in AWS and Postmark manages its in Postmark, so
-// neither gets a herald DKIM record here.
+// its own DKIM identity in AWS, Postmark in Postmark and SendGrid in
+// SendGrid, so none of them gets a herald DKIM record here.
 func Records(d store.Domain, instanceProvider string) []Record {
 	spf := "v=spf1 mx ~all"
-	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark"
+	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "sendgrid"
 	switch Provider(d, instanceProvider) {
 	case "ses":
 		spf = "v=spf1 include:amazonses.com ~all"
 	case "postmark":
 		spf = "v=spf1 include:spf.postmarkapp.com ~all"
+	case "sendgrid":
+		spf = "v=spf1 include:sendgrid.net ~all"
 	}
 	records := []Record{
 		{Purpose: "SPF sender policy", Type: "TXT", Host: d.Name, Value: spf, Required: true},

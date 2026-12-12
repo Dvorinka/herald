@@ -114,6 +114,7 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
   const done = left.length === 0;
   const ses = d.provider === "ses";
   const postmark = d.provider === "postmark";
+  const sendgrid = d.provider === "sendgrid";
   return (
     <>
       <h1>{done ? `${d.name} is verified` : "Add these records at your DNS host"}</h1>
@@ -123,11 +124,15 @@ function Records({ id, onBack, onContinue }: { id: string; onBack: () => void; o
             ? "Every record herald can check resolves. SES signs after its identity and Easy DKIM setup are complete in AWS."
             : postmark
               ? "Every record herald can check resolves. Postmark signs after its sender-domain setup is complete in Postmark."
+            : sendgrid
+              ? "Every record herald can check resolves. SendGrid signs after its domain authentication setup is complete in SendGrid."
               : "Every required record resolves. herald can sign and send from it now."
           : ses
             ? `These are the records herald can check for ${d.name}. SES owns identity verification and DKIM signing; finish that setup with the steps below.`
             : postmark
               ? `These are the records herald can check for ${d.name}. Postmark owns sender verification and DKIM signing; finish that setup with the steps below.`
+            : sendgrid
+              ? `These are the records herald can check for ${d.name}. SendGrid owns domain authentication and DKIM signing; finish that setup with the steps below.`
               : `They prove you own ${d.name} and let your provider sign mail for it. Keep this page open while you add them; herald notices each one on its own.`}
       </p>
       <div className="poll">
