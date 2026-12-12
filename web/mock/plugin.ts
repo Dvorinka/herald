@@ -488,6 +488,22 @@ const routes: Route[] = [
     return [202, { id: m.id, status: m.status, source: m.source, from: m.from, to: m.to, cc: m.cc, recipients: m.recipients, subject: m.subject, date: m.date, size_bytes: m.size_bytes, received_at: m.received_at } satisfies S["InboundSummary"]];
   }],
   ["GET", /^\/v1\/api-keys$/, (_m, req) => [200, { data: storeFor(req).apiKeys }]],
+  ["POST", /^\/v1\/api-keys$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    const rawName = isObj(body) ? field(body, "name") : undefined;
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    const rawScopes = isObj(body) ? field(body, "scopes") : undefined;
+    const scopes = Array.isArray(rawScopes) ? rawScopes.filter((x: unknown): x is string => typeof x === "string") : [];
+    if (!name || scopes.length === 0) throw new HttpError(400, "invalid_request", "name and at least one valid scope are required.");
+    const test = isObj(body) && field(body, "test") === true;
+    const pfx = test ? "hk_test_" : "hk_live_";
+    const key = newId(pfx);
+    // SAFETY: scopes were filtered to strings above; mock mirrors the API validation result.
+    const rec = { id: newId("key_"), name, prefix: key.slice(0, pfx.length + 4), mode: test ? "test" as const : "live" as const, scopes: scopes as ("send" | "read" | "inbound" | "admin")[], created_at: new Date().toISOString() };
+    s.apiKeys.unshift(rec);
+    return [201, { ...rec, key }];
+  }],
   ["GET", /^\/v1\/domains$/, (_m, req) => {
     const s = storeFor(req);
     for (const d of s.domains) if (s.dnsClock.has(d.id)) checkDns(s, d);

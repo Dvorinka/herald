@@ -25,16 +25,25 @@ const (
 )
 
 const live = "hk_live_"
+const testPrefix = "hk_test_"
+
+// IsTestPrefix reports whether a stored display prefix belongs to a test-mode key.
+func IsTestPrefix(prefix string) bool { return strings.HasPrefix(prefix, testPrefix) }
 
 var enc = base32.NewEncoding("abcdefghijklmnopqrstuvwxyz234567").WithPadding(base32.NoPadding)
 
 // New returns a fresh key, the prefix that is safe to show again, and the
 // hash to store.
-func New() (key, prefix string, hash []byte) {
+func New() (key, prefix string, hash []byte) { return mint(live) }
+
+// NewTest is New for a test-mode key: accepted and evented, never delivered.
+func NewTest() (key, prefix string, hash []byte) { return mint(testPrefix) }
+
+func mint(p string) (key, prefix string, hash []byte) {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b) // never fails on supported platforms (crypto/rand panics instead)
-	key = live + enc.EncodeToString(b)
-	return key, key[:len(live)+4], Hash(key)
+	key = p + enc.EncodeToString(b)
+	return key, key[:len(p)+4], Hash(key)
 }
 
 // Hash is what herald stores and looks keys up by.

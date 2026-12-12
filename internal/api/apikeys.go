@@ -15,10 +15,15 @@ import (
 type createAPIKeyRequest struct {
 	Name   string   `json:"name"`
 	Scopes []string `json:"scopes"`
+	Test   bool     `json:"test"`
 }
 
 func apiKeyJSON(k store.APIKey) gin.H {
-	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "scopes": k.Scopes,
+	mode := "live"
+	if k.Test {
+		mode = "test"
+	}
+	return gin.H{"id": k.ID, "name": k.Name, "prefix": k.Prefix, "scopes": k.Scopes, "mode": mode,
 		"created_at": k.CreatedAt, "last_used_at": k.LastUsedAt, "revoked_at": k.RevokedAt}
 }
 
@@ -45,7 +50,14 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "name and at least one valid scope are required.")
 		return
 	}
-	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes)
+	var k store.APIKey
+	var plain string
+	var err error
+	if req.Test {
+		k, plain, err = h.store.CreateTestAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes)
+	} else {
+		k, plain, err = h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes)
+	}
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the API key. Try again shortly.")
 		return

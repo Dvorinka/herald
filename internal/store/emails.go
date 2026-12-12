@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/id"
 )
 
@@ -59,6 +60,9 @@ type Email struct {
 	// pre-migration rows). APIKeyName is resolved on detail reads only.
 	APIKeyID   *string
 	APIKeyName *string
+	// APIKeyTest is true when the sending key was test-mode: the worker
+	// accepts the email without any provider handoff. Claim reads only.
+	APIKeyTest bool
 	// BodyRetentionDays is the project's outbound retention window at read
 	// time and BodyPresent reports whether html/text are still stored (the
 	// sweeper nulls both). Detail reads only.
@@ -787,6 +791,13 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 	if err != nil {
 		return Email{}, false, fmt.Errorf("read claimed email: %w", err)
 	}
+	if e.APIKeyID != nil {
+		var prefix string
+		if err := s.db.QueryRow(ctx, `SELECT prefix FROM api_keys WHERE id = $1`, *e.APIKeyID).Scan(&prefix); err != nil {
+			return Email{}, false, fmt.Errorf("read claimed email key: %w", err)
+		}
+		e.APIKeyTest = apikey.IsTestPrefix(prefix)
+	}
 	e.Recipients, err = s.emailRecipients(ctx, emailID)
 	if err != nil {
 		return e, true, err
@@ -840,6 +851,12 @@ func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, res
 		}
 	}
 	return tx.Commit(ctx)
+}
+
+// MarkEmailTestAccepted settles a test-mode send: status sent (so it shows
+// in the sandbox/list reads) with no provider recorded, since none was called.
+func (s *Store) MarkEmailTestAccepted(ctx context.Context, emailID string) error {
+	return transitionEmail(ctx, s, emailID, "sent", "Test-mode key: accepted without delivery; no provider was called", "", nil, nil, nil)
 }
 
 func (s *Store) MarkEmailSent(ctx context.Context, emailID, provider, providerMessageID, response string) error {

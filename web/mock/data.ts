@@ -747,8 +747,9 @@ function seedAcme(): ProjectStore {
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });
   seedWebhooks(s);
   s.apiKeys.push(
-    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
-    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+    { id: "key_7Hq2mPx4K9", name: "Billing app", prefix: "hk_live_9f2c1a", mode: "live", scopes: ["send", "read", "inbound"], created_at: iso(T0 - 120 * DAY), last_used_at: iso(T0 - 5 * MIN) },
+    { id: "key_3Bc8wQl6N1", name: "Old CI key", prefix: "hk_live_44be9d", mode: "live", scopes: ["send"], created_at: iso(T0 - 200 * DAY), last_used_at: iso(T0 - 60 * DAY), revoked_at: iso(T0 - 60 * DAY) },
+    { id: "key_9TstK8mQ2x", name: "Nightly sandbox checks", prefix: "hk_test_7aa10c", mode: "test", scopes: ["send"], created_at: iso(T0 - 30 * DAY), last_used_at: iso(T0 - 1 * DAY) },
   );
   seedSuppressions(s);
   return s;

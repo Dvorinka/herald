@@ -1426,6 +1426,11 @@ export interface components {
             id: string;
             name: string;
             prefix: string;
+            /**
+             * @description Test keys (`hk_test_…`) are accepted and evented but never delivered to a provider.
+             * @enum {string}
+             */
+            mode: "live" | "test";
             scopes: ("send" | "read" | "inbound" | "admin")[];
             /** Format: date-time */
             created_at: string;
@@ -1440,6 +1445,11 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             scopes: ("send" | "read" | "inbound" | "admin")[];
+            /**
+             * @description When true, mint an `hk_test_…` key: sends through it are accepted, stored and evented, never handed to a provider.
+             * @default false
+             */
+            test: boolean;
         };
         CreateApiKeyResponse: components["schemas"]["ApiKey"] & {
             /** @description Shown once */

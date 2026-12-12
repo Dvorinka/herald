@@ -2398,11 +2398,12 @@ components:
 
     ApiKey:
       type: object
-      required: [id, name, prefix, scopes, created_at]
+      required: [id, name, prefix, scopes, mode, created_at]
       properties:
         id: { type: string }
         name: { type: string }
         prefix: { type: string }
+        mode: { type: string, enum: [live, test], description: "Test keys (`hk_test_…`) are accepted and evented but never delivered to a provider." }
         scopes: { type: array, items: { type: string, enum: [send, read, inbound, admin] } }
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
@@ -2420,6 +2421,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
         scopes: { type: array, minItems: 1, items: { type: string, enum: [send, read, inbound, admin] } }
+        test: { type: boolean, default: false, description: "When true, mint an `hk_test_…` key: sends through it are accepted, stored and evented, never handed to a provider." }
 
     CreateApiKeyResponse:
       allOf:

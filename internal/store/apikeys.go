@@ -22,7 +22,12 @@ type APIKey struct {
 	CreatedAt   time.Time
 	LastUsedAt  *time.Time
 	RevokedAt   *time.Time
+	// Test marks a test-mode key (hk_test_… prefix): sends are accepted and
+	// evented but never handed to a provider.
+	Test bool
 }
+
+func (k *APIKey) finish() { k.Test = apikey.IsTestPrefix(k.Prefix) }
 
 // Authenticate finds the live key with this hash and notes that it was used.
 // Revoked and unknown keys are both ErrNotFound.
@@ -45,12 +50,25 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 			return APIKey{}, fmt.Errorf("mark key used: %w", err)
 		}
 	}
+	k.finish()
 	return k, nil
 }
 
 // CreateAPIKey stores only the hash and returns the plaintext key once.
 func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope) (APIKey, string, error) {
+	return s.createAPIKey(ctx, projectID, name, scopes, false)
+}
+
+// CreateTestAPIKey is CreateAPIKey for a test-mode key (hk_test_…).
+func (s *Store) CreateTestAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope) (APIKey, string, error) {
+	return s.createAPIKey(ctx, projectID, name, scopes, true)
+}
+
+func (s *Store) createAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope, test bool) (APIKey, string, error) {
 	plain, prefix, hash := apikey.New()
+	if test {
+		plain, prefix, hash = apikey.NewTest()
+	}
 	k := APIKey{ID: id.New("key"), ProjectID: projectID, Name: name, Prefix: prefix}
 	for _, sc := range scopes {
 		k.Scopes = append(k.Scopes, string(sc))
@@ -63,6 +81,7 @@ func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("create api key: %w", err)
 	}
+	k.finish()
 	return k, plain, nil
 }
 
@@ -80,6 +99,7 @@ func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, er
 		if err := rows.Scan(&k.ID, &k.ProjectID, &k.Name, &k.Prefix, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
 			return nil, fmt.Errorf("scan api key: %w", err)
 		}
+		k.finish()
 		out = append(out, k)
 	}
 	return out, rows.Err()

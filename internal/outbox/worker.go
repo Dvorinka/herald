@@ -179,6 +179,9 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 	}); err != nil {
 		return fmt.Errorf("record suppression check: %w", err)
 	}
+	if e.APIKeyTest {
+		return w.store.MarkEmailTestAccepted(ctx, e.ID)
+	}
 	raw, err := provider.BuildMIME(e, to, cc)
 	if err != nil {
 		return w.store.MarkEmailFailed(ctx, e.ID, err.Error(), "invalid_message")
