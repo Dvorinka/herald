@@ -65,7 +65,7 @@ func TestListSuppressionsSearchesAddressDomainAndReason(t *testing.T) {
 
 	list := func(q string) []Suppression {
 		t.Helper()
-		got, err := st.ListSuppressions(ctx, project.ID, "", q)
+		got, _, err := st.ListSuppressions(ctx, project.ID, "", q, "", 50)
 		if err != nil {
 			t.Fatal(err)
 		}
