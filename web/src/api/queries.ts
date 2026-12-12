@@ -161,11 +161,12 @@ export function useHealth() {
   });
 }
 
-export function useStats(range: Schemas["StatsRange"]) {
+export function useStats(range: Schemas["StatsRange"], filter: { domain?: string | undefined; tag?: string | undefined; groupBy?: "domain" | "tag" | undefined } = {}) {
   const p = useProject();
   return useQuery({
-    queryKey: [p, "stats", range],
-    queryFn: () => unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range } } })),
+    queryKey: [p, "stats", range, filter],
+    queryFn: () =>
+      unwrap(api.GET("/v1/stats", { params: { header: scoped(p), query: { range, domain: filter.domain || undefined, tag: filter.tag || undefined, group_by: filter.groupBy || undefined } } })),
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });
@@ -729,16 +730,22 @@ export function useDeleteDomain() {
 
 export function useSuppressions(filter: { type?: Schemas["SuppressionType"] | undefined; q?: string | undefined } = {}) {
   const p = useProject();
-  return useQuery({
+  return useInfiniteQuery({
     queryKey: [p, "suppressions", filter.type ?? "", filter.q?.trim() ?? ""],
     // SAFETY: never sends format=csv, so the response is always the JSON list
-    // shape (same cast as useSuppressionMatches).
-    queryFn: () =>
+    // shape; the cast selects that member of the JSON|CSV response union.
+    queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/v1/suppressions", {
-          params: { header: scoped(p), query: { type: filter.type, q: filter.q?.trim() || undefined } },
+          params: {
+            header: scoped(p),
+            query: { limit: 50, cursor: pageParam, type: filter.type, q: filter.q?.trim() || undefined },
+          },
         }),
-      ) as Promise<{ data: Schemas["Suppression"][] }>,
+      ) as Promise<Schemas["SuppressionList"]>,
+    // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
     placeholderData: keepPreviousData,
     refetchInterval: LIVE,
   });
