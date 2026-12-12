@@ -782,6 +782,16 @@ func emailListFilter(c *gin.Context) (store.EmailFilter, bool) {
 	} else {
 		filter.Domain = domain
 	}
+	if raw, present := c.GetQuery("provider"); present {
+		provider := strings.TrimSpace(raw)
+		if provider == "" || len(provider) > 100 || strings.ContainsAny(provider, " \t\r\n") {
+			fail(c, http.StatusBadRequest, "invalid_filter", "provider must be one provider name like ses.")
+			return filter, false
+		}
+		filter.Provider = provider
+	}
+	filter.Subject = c.Query("subject")
+	filter.ID = c.Query("id")
 	for _, param := range []string{"after", "before"} {
 		raw, present := c.GetQuery(param)
 		if !present {

@@ -403,6 +403,19 @@ func (s *Store) GetInboundRaw(ctx context.Context, projectID, messageID string) 
 	return raw, nil
 }
 
+// InboundFilter carries the exact inbound-list filters plus the free-text q.
+type InboundFilter struct {
+	Status  string
+	From    string
+	To      string
+	Subject string
+	Q       string
+	After   *time.Time
+	Before  *time.Time
+	Cursor  string
+	Limit   int
+}
+
 // ListInboundForReprocess returns up to limit oldest messages with the given
 // status plus the total number matching the filter in this project, so a
 // capped bulk reprocess can report how much is left for the next call.
@@ -442,12 +455,33 @@ func (s *Store) ListInbound(ctx context.Context, projectID, status, q, from, to,
 	}
 	args := []any{projectID}
 	where := "project_id = $1"
-	if status != "" {
-		args = append(args, status)
+	if filter.Status != "" {
+		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
-	if q != "" {
-		args = append(args, likeContains(q))
+	if filter.From != "" {
+		args = append(args, filter.From)
+		where += fmt.Sprintf(" AND lower(coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)) = lower($%d::text)", len(args))
+	}
+	if filter.To != "" {
+		args = append(args, filter.To)
+		n := len(args)
+		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
+	}
+	if filter.Subject != "" {
+		args = append(args, "%"+filter.Subject+"%")
+		where += fmt.Sprintf(" AND subject ILIKE $%d", len(args))
+	}
+	if filter.After != nil {
+		args = append(args, *filter.After)
+		where += fmt.Sprintf(" AND received_at >= $%d", len(args))
+	}
+	if filter.Before != nil {
+		args = append(args, *filter.Before)
+		where += fmt.Sprintf(" AND received_at < $%d", len(args))
+	}
+	if filter.Q != "" {
+		args = append(args, likeContains(filter.Q))
 		n := len(args)
 		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
 			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,

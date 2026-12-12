@@ -234,6 +234,10 @@ func (h *handlers) acceptInboundRaw(c *gin.Context, projectID, source string) {
 }
 
 func (h *handlers) listInbound(c *gin.Context) {
+	filter := store.InboundFilter{
+		Status: c.Query("status"), Subject: c.Query("subject"), Q: c.Query("q"),
+		Cursor: c.Query("cursor"), Limit: pageLimit(c),
+	}
 	from, ok := queryMailbox(c, "from")
 	if !ok {
 		return

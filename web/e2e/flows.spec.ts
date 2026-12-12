@@ -602,36 +602,57 @@ test("setup: add a domain, watch DNS verify, send the first email", async ({ pag
   await expect(page.getByRole("heading", { name: "Delivered. herald is ready." })).toBeVisible({ timeout: 15_000 });
 });
 
-test("emails filter by sender domain and exact from", async ({ page }) => {
+test("emails filter by query tokens", async ({ page }) => {
   await page.goto(`${P}/emails`);
-  await page.getByTestId("email-domain").fill("absent.example");
-  await page.getByTestId("email-domain").press("Enter");
+  await page.getByTestId("email-search").fill("domain:absent.example");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByText(/at domain “absent.example”/)).toBeVisible();
-  await page.getByTestId("email-domain").fill("MAIL.ACME.TEST");
-  await page.getByTestId("email-domain").press("Enter");
+  await expect(page.getByTestId("query-chip").filter({ hasText: "domain" })).toBeVisible();
+  await page.getByTestId("email-search").fill("domain:MAIL.ACME.TEST");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByTestId("emails-table")).toBeVisible();
-  await page.getByTestId("email-from").fill("billing@mail.acme.tes");
-  await page.getByTestId("email-from").press("Enter");
+  await page.getByTestId("email-search").fill("from:billing@mail.acme.tes");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByText(/from “billing@mail.acme.tes”/)).toBeVisible();
-  await page.getByTestId("email-from").fill("BILLING@MAIL.ACME.TEST");
-  await page.getByTestId("email-from").press("Enter");
+  await page.getByTestId("email-search").fill("from:BILLING@MAIL.ACME.TEST");
+  await page.getByTestId("email-search").press("Enter");
   await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByTestId("email-search").fill("provider:ses subject:invoice");
+  await page.getByTestId("email-search").press("Enter");
+  await expect(page.getByTestId("query-chip").filter({ hasText: "provider" })).toBeVisible();
+  await expect(page.getByTestId("emails-table")).toBeVisible();
+  await page.getByLabel("Remove filter provider:ses").click();
+  await expect(page.getByLabel("Remove filter provider:ses")).toHaveCount(0);
 });
 
-test("inbound filters by exact from and to", async ({ page }) => {
+test("inbound filters by query tokens", async ({ page }) => {
   await page.goto(`${P}/inbound`);
-  await page.getByTestId("inbound-from").fill("morgan.diaz@example.net");
-  await page.getByTestId("inbound-from").press("Enter");
+  await page.getByTestId("inbound-search").fill("from:morgan.diaz@example.net");
+  await page.getByTestId("inbound-search").press("Enter");
   await expect(page.getByTestId("inbound-table")).toBeVisible();
   await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
-  await page.getByTestId("inbound-to").fill("absent@in.acme.test");
-  await page.getByTestId("inbound-to").press("Enter");
+  await page.getByTestId("inbound-search").fill("to:absent@in.acme.test");
+  await page.getByTestId("inbound-search").press("Enter");
   await expect(page.getByText(/to “absent@in.acme.test”/)).toBeVisible();
-  await page.getByTestId("inbound-to").fill("billing@in.acme.test");
-  await page.getByTestId("inbound-to").press("Enter");
+  await page.getByTestId("inbound-search").fill("to:billing@in.acme.test");
+  await page.getByTestId("inbound-search").press("Enter");
+  await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
+  await page.getByTestId("inbound-search").fill("subject:invoice morgan");
+  await page.getByTestId("inbound-search").press("Enter");
+  await expect(page.getByTestId("query-chip").filter({ hasText: "subject" })).toBeVisible();
   await expect(page.getByText("Re: Invoice INV-2026-0139")).toBeVisible();
 });
 
+test("the palette opens a token search on the emails list", async ({ page }) => {
+  await page.goto(`${P}/overview`);
+  await page.keyboard.press("Control+k");
+  await expect(page.getByPlaceholder("Search emails, open an id, or type a command")).toBeFocused();
+  await page.keyboard.type("status:bounced");
+  await expect(page.getByText(/Emails matching/)).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(`${P}/emails?status=bounced`);
+  await expect(page.getByTestId("query-chip").filter({ hasText: "status" })).toBeVisible();
+});
 test("templates: preview renders variables and test send queues the rendered email", async ({ page }) => {
   await page.goto(`${P}/templates`);
   await expect(page.getByTestId("template-editor")).toBeVisible();
