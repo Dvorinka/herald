@@ -22,7 +22,7 @@ func TestGetEvent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, readKey, err := d.Store.CreateAPIKey(ctx, acme.ID, "reader", []apikey.Scope{apikey.Read})
+	_, readKey, err := d.Store.CreateAPIKey(ctx, acme.ID, "reader", []apikey.Scope{apikey.Read}, apikey.Live)
 	if err != nil {
 		t.Fatal(err)
 	}
