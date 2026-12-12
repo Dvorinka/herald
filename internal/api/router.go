@@ -187,6 +187,11 @@ func New(d Deps) *gin.Engine {
 	// configured topic ARN are the credentials.
 	r.POST("/feedback/ses", h.sesFeedback)
 
+	// Postmark delivery events arrive unsigned (or with the row's
+	// optional HTTP Basic Auth pair), not keyed: the provider row id in
+	// the path, plus Basic Auth when configured, are the credentials.
+	r.POST("/v1/providers/postmark/webhook/:id", h.postmarkWebhook)
+
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.

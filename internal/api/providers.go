@@ -23,6 +23,10 @@ type createProviderRequest struct {
 	Region          *string `json:"region"`
 	AccessKeyID     *string `json:"access_key_id"`
 	SecretAccessKey *string `json:"secret_access_key"`
+	ServerToken     *string `json:"server_token"`
+	MessageStream   *string `json:"message_stream"`
+	WebhookUsername *string `json:"webhook_username"`
+	WebhookPassword *string `json:"webhook_password"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -37,6 +41,10 @@ type updateProviderRequest struct {
 	Region          *string `json:"region"`
 	AccessKeyID     *string `json:"access_key_id"`
 	SecretAccessKey *string `json:"secret_access_key"`
+	ServerToken     *string `json:"server_token"`
+	MessageStream   *string `json:"message_stream"`
+	WebhookUsername *string `json:"webhook_username"`
+	WebhookPassword *string `json:"webhook_password"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -87,7 +95,7 @@ func (h *handlers) providerJSON(p store.Provider) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
-			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != ""
+			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != ""
 		}
 	}
 	return gin.H{"id": p.ID, "name": p.Name, "type": p.Type, "region": p.Region, "host": p.Host,
@@ -119,8 +127,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses or smtp are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp or postmark are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -135,6 +143,24 @@ func (h *handlers) createProvider(c *gin.Context) {
 		}
 		p.Region = region
 		creds = store.ProviderCredentials{AccessKeyID: *access, SecretAccessKey: *secretKey}
+	} else if typ == "postmark" {
+		token, okToken := rawPtr(req.ServerToken, 512)
+		stream, okStream := trimmedPtr(req.MessageStream, 128)
+		whUser, okUser := rawPtr(req.WebhookUsername, 512)
+		whPass, okPass := rawPtr(req.WebhookPassword, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
+		if !okToken || !okStream || !okUser || !okPass || !okHost || token == nil || strings.TrimSpace(*token) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A postmark provider needs server_token; webhook_username and webhook_password must be sent together.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			ServerToken: *token, MessageStream: strPtrValue(stream),
+			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
+		}
 	} else {
 		host, okHost := trimmedPtr(req.Host, 253)
 		username, okUser := rawPtr(req.Username, 512)
@@ -273,6 +299,59 @@ func (h *handlers) updateProvider(c *gin.Context) {
 			invalid("An ses provider needs access_key_id and secret_access_key.")
 			return
 		}
+	} else if p.Type == "postmark" {
+		if req.ServerToken != nil {
+			v, ok := rawPtr(req.ServerToken, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A postmark provider needs a non-empty server_token.")
+				return
+			}
+			creds.ServerToken = *v
+		}
+		if req.MessageStream != nil {
+			v, ok := trimmedPtr(req.MessageStream, 128)
+			if !ok {
+				invalid("message_stream must be at most 128 characters.")
+				return
+			}
+			creds.MessageStream = *v
+		}
+		if req.WebhookUsername != nil {
+			v, ok := rawPtr(req.WebhookUsername, 512)
+			if !ok {
+				invalid("webhook_username must be at most 512 characters.")
+				return
+			}
+			creds.WebhookUsername = *v
+		}
+		if req.WebhookPassword != nil {
+			v, ok := rawPtr(req.WebhookPassword, 512)
+			if !ok {
+				invalid("webhook_password must be at most 512 characters.")
+				return
+			}
+			creds.WebhookPassword = *v
+		}
+		if (creds.WebhookUsername == "") != (creds.WebhookPassword == "") {
+			invalid("webhook_username and webhook_password must be set together or both cleared.")
+			return
+		}
+		if creds.ServerToken == "" {
+			invalid("A postmark provider needs server_token.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Postmark API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else {
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
@@ -365,9 +444,18 @@ func (h *handlers) deleteProvider(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// postmarkBaseURL is the row's optional API base-URL override (host),
+// empty for the default Postmark endpoint.
+func postmarkBaseURL(p store.Provider) string {
+	if p.Host != nil {
+		return strings.TrimSpace(*p.Host)
+	}
+	return ""
+}
+
 // providerTransport builds the outbound transport for a stored row the
 // same way the outbox worker does (internal/outbox buildProvider).
-func providerTransport(p store.Provider, creds store.ProviderCredentials) (*provider.SMTP, error) {
+func providerTransport(p store.Provider, creds store.ProviderCredentials) (provider.Tester, error) {
 	switch p.Type {
 	case "ses":
 		region := ""
@@ -394,6 +482,10 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (*prov
 		}
 		return provider.NewSMTP("smtp", provider.SMTPConfig{
 			Host: host, Port: port, Username: creds.Username, Password: creds.Password, Security: security, HELO: helo,
+		})
+	case "postmark":
+		return provider.NewPostmark(provider.PostmarkConfig{
+			ServerToken: creds.ServerToken, MessageStream: creds.MessageStream, BaseURL: postmarkBaseURL(p),
 		})
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", p.Type)

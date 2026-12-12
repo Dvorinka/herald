@@ -1591,7 +1591,7 @@ export interface paths {
         put?: never;
         /**
          * Configure an outbound provider with encrypted credentials
-         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
          */
         post: operations["createProvider"];
         delete?: never;
@@ -1639,9 +1639,44 @@ export interface paths {
         put?: never;
         /**
          * Test a provider's connection and credentials without sending mail
-         * @description Requires the `admin` scope. Connects to the provider the same way a send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the provider's security setting, and AUTH PLAIN when credentials are stored; SES providers use the SES SMTP interface with the SigV4-derived password), then quits without MAIL, RCPT or DATA. The probe outcome is a normal result, like domain verification: `200` with `ok: false` and a `detail` naming the failure (dial, TLS, greeting or credentials) instead of an error envelope. Unknown and foreign-project ids are still `404`.
+         * @description Requires the `admin` scope. Connects to the provider the same way a send would (dial, greeting, EHLO, STARTTLS or implicit TLS per the provider's security setting, and AUTH PLAIN when credentials are stored; SES providers use the SES SMTP interface with the SigV4-derived password; Postmark providers call `GET /server` with the stored server token), then quits without sending mail. The probe outcome is a normal result, like domain verification: `200` with `ok: false` and a `detail` naming the failure (dial, TLS, greeting or credentials) instead of an error envelope. Unknown and foreign-project ids are still `404`.
          */
         post: operations["testProviderConnection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/postmark/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Postmark delivery-event webhook for one provider row
+         * @description The endpoint a Postmark server's delivery webhook points at for one
+         *     `postmark` provider row; `{id}` is the herald provider row id. It
+         *     is not called with an API key or session. When the provider row
+         *     stores `webhook_username`/`webhook_password`, requests must carry
+         *     matching HTTP Basic Auth (configure the same credentials on the
+         *     Postmark webhook); without them the unguessable provider row id
+         *     in the path is the only credential, so configuring Basic Auth is
+         *     recommended. `RecordType` values `Delivery`, `Bounce`,
+         *     `SpamComplaint`, `Open` and `Click` map onto `email.delivered`,
+         *     `email.bounced`, `email.complained`, `email.opened` and
+         *     `email.clicked`, correlated by `Tag` (the herald email id sent
+         *     with the message) or by Postmark `MessageID`; hard bounces and
+         *     complained recipients are suppressed through the same feedback
+         *     path as SES. Events for unknown emails or other projects are
+         *     accepted and ignored, and a repeated `MessageID` does not apply
+         *     twice.
+         */
+        post: operations["postPostmarkWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3799,7 +3834,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp";
+            provider?: "ses" | "smtp" | "postmark";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -3824,7 +3859,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp";
+        ProviderType: "ses" | "smtp" | "postmark";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -3871,7 +3906,15 @@ export interface components {
             access_key_id?: string;
             /** @description Required for `ses`. Write-only; stored encrypted, never returned. */
             secret_access_key?: string;
-            /** @description Required for `smtp` (the relay host). Ignored for `ses`. */
+            /** @description Required for `postmark` (the Postmark server token, sent as `X-Postmark-Server-Token`). Write-only; stored encrypted, never returned. */
+            server_token?: string;
+            /** @description Postmark only. Optional message stream slug sent as `MessageStream`; omitted uses Postmark's default outbound stream. */
+            message_stream?: string;
+            /** @description Postmark only. Optional HTTP Basic Auth username for `/v1/providers/postmark/webhook/{id}`; must be sent together with `webhook_password`. Write-only; stored encrypted, never returned. */
+            webhook_username?: string;
+            /** @description Postmark only. Optional HTTP Basic Auth password for the Postmark event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned. */
+            webhook_password?: string;
+            /** @description Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, an optional API base-URL override (for example an EU endpoint or a test fake). */
             host?: string;
             /**
              * @description SMTP only.
@@ -3896,11 +3939,20 @@ export interface components {
             /** @description Must equal the existing type; a provider's type cannot be changed */
             type?: components["schemas"]["ProviderType"];
             region?: string;
+            /** @description Postmark only. Write-only replacement; an empty value is refused (a postmark provider needs a token) */
+            server_token?: string;
+            /** @description Postmark only. Message stream slug; an empty value clears it back to the default stream */
+            message_stream?: string;
+            /** @description Postmark only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) */
+            webhook_username?: string;
+            /** @description Postmark only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) */
+            webhook_password?: string;
+            /** @description SMTP relay host */
+            host?: string;
             /** @description Write-only replacement */
             access_key_id?: string;
             /** @description Write-only replacement */
             secret_access_key?: string;
-            host?: string;
             port?: number;
             /** @description Write-only replacement; an empty value clears it */
             username?: string;
@@ -8030,6 +8082,40 @@ export interface operations {
                 };
             };
             default: components["responses"]["Error"];
+        };
+    };
+    postPostmarkWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `postmark` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     listDomainRecords: {

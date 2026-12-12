@@ -23,7 +23,7 @@ var ErrAuth = errors.New("sns authentication failed")
 
 // Event is one normalized delivery report from any channel.
 type Event struct {
-	Kind              string // delivered | delayed | bounced | complained
+	Kind              string // delivered | delayed | bounced | complained | opened | clicked
 	Class             Class  // bounce class; empty for non-bounce kinds
 	Recipient         string // affected address, lowercased when known
 	EmailID           string // herald email id when the channel carried it
