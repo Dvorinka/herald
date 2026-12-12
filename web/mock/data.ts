@@ -69,6 +69,7 @@ export interface ProjectStore {
   retention: S["RetentionSettings"];
   members: S["Member"][];
   invites: S["Invite"][];
+  inviteTokens: Map<string, string>;
   rateLimits: S["ProjectRateLimits"];
   record: S["ProjectRecord"];
 }
@@ -1212,6 +1213,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     retention: { inbound_days: 90, outbound_days: 30 },
     members: [],
     invites: [],
+    inviteTokens: new Map(),
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
     record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
@@ -1671,9 +1673,9 @@ function seedAcme(): ProjectStore {
     member("Tom Becker", "tom.becker@example.net", "developer", 90),
     member("Ana Ruiz", "ana.ruiz@example.org", "viewer", 12),
   ];
-  s.invites = [
-    { id: newId("inv_"), email: "jordan.lee@example.com", role: "developer", expires_at: iso(T0 + 5 * DAY), created_at: iso(T0 - 2 * DAY) },
-  ];
+  const seededInvite: S["Invite"] = { id: newId("inv_"), email: "jordan.lee@example.com", role: "developer", expires_at: iso(T0 + 5 * DAY), created_at: iso(T0 - 2 * DAY) };
+  s.invites = [seededInvite];
+  s.inviteTokens.set("mock-invite-token-acme-developer", seededInvite.id);
   makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
