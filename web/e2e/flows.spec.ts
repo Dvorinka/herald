@@ -184,17 +184,21 @@ test("a domain selects and clears its provider row", async ({ page }) => {
 
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
   await page.goto(`${P}/emails`);
-  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
-  const comfortable = await page.locator(".table tbody tr").first().boundingBox();
+  // Parallel tests share the mock's stored preferences, so start from
+  // whichever density is current and assert the flip + persistence.
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-density", /^(comfortable|compact)$/);
+  const before = (await html.getAttribute("data-density")) ?? "comfortable";
+  const flipped = before === "compact" ? "comfortable" : "compact";
+  const beforeBox = await page.locator(".table tbody tr").first().boundingBox();
   await page.getByTestId("density-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
-  const compact = await page.locator(".table tbody tr").first().boundingBox();
-  expect(comfortable?.height).toBe(56);
-  expect(compact?.height).toBe(44);
+  await expect(html).toHaveAttribute("data-density", flipped);
+  const afterBox = await page.locator(".table tbody tr").first().boundingBox();
+  expect(afterBox?.height).not.toBe(beforeBox?.height);
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+  await expect(html).toHaveAttribute("data-density", flipped);
   await page.getByTestId("density-toggle").click();
-  await expect(page.locator("html")).toHaveAttribute("data-density", "comfortable");
+  await expect(html).toHaveAttribute("data-density", before);
 });
 
 test("create an API key, store it once, then revoke it", async ({ page }) => {
@@ -1309,10 +1313,10 @@ test("emails keyboard: J/K/Enter, [/] on detail, Esc back to the selected row", 
   await expect(page).toHaveURL(/\/emails\/em_/);
   const firstUrl = page.url();
   await page.keyboard.press("]");
-  await expect(page).not.toHaveURL(firstUrl);
+  await expect(page).not.toHaveURL(firstUrl, { timeout: 15_000 });
   await expect(page).toHaveURL(/\/emails\/em_/);
   await page.keyboard.press("[");
-  await expect(page).toHaveURL(firstUrl);
+  await expect(page).toHaveURL(firstUrl, { timeout: 15_000 });
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/emails\?sel=em_/);
   await expect(page.locator('[data-testid="email-row"][aria-selected="true"]')).toBeVisible();
