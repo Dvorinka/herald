@@ -836,7 +836,6 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
   lifecycle) merged with emails sent to the contact's address (`kind` is `event` or
   `email`; email items carry sender/subject/current status). Cursor-paged with
   `next_cursor`; open an email item for its own event-by-event timeline
-
 ## Webhooks (outbound)
 
 - `POST /v1/webhook-endpoints` — `{ "url", "events": ["email.*"], "description" }`
