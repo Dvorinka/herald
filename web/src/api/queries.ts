@@ -731,7 +731,8 @@ export function useSuppressions(filter: { type?: Schemas["SuppressionType"] | un
   const p = useProject();
   return useInfiniteQuery({
     queryKey: [p, "suppressions", filter.type ?? "", filter.q?.trim() ?? ""],
-    // SAFETY: never sends format=csv, so the response is always the JSON list shape.
+    // SAFETY: never sends format=csv, so the response is always the JSON list
+    // shape; the cast selects that member of the JSON|CSV response union.
     queryFn: ({ pageParam }) =>
       unwrap(
         api.GET("/v1/suppressions", {
@@ -740,7 +741,7 @@ export function useSuppressions(filter: { type?: Schemas["SuppressionType"] | un
             query: { limit: 50, cursor: pageParam, type: filter.type, q: filter.q?.trim() || undefined },
           },
         }),
-      ),
+      ) as Promise<Schemas["SuppressionList"]>,
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
