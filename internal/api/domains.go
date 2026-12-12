@@ -273,6 +273,51 @@ func (h *handlers) verifyDomain(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"domain": h.domainJSON(d, found), "records": records, "instructions": domainInstructions(d, h.outboundProvider)})
 }
 
+type updateDomainRequest struct {
+	Sending   *bool `json:"sending"`
+	Receiving *bool `json:"receiving"`
+}
+
+// patchDomain is the ui.md section 7 domain-edit row: the sending and
+// receiving switches only. A domain doing neither is refused.
+func (h *handlers) patchDomain(c *gin.Context) {
+	var req updateDomainRequest
+	if err := c.ShouldBindJSON(&req); err != nil || (req.Sending == nil && req.Receiving == nil) {
+		fail(c, http.StatusBadRequest, "invalid_request", "Body must set at least one of sending or receiving.")
+		return
+	}
+	projectID, domainID := keyOf(c).ProjectID, c.Param("id")
+	d, err := h.store.GetDomain(c.Request.Context(), projectID, domainID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the domain. Try again shortly.")
+		return
+	}
+	if req.Sending != nil {
+		d.Sending = *req.Sending
+	}
+	if req.Receiving != nil {
+		d.Receiving = *req.Receiving
+	}
+	if !d.Sending && !d.Receiving {
+		fail(c, http.StatusBadRequest, "invalid_domain_switches", "A domain must send, receive, or both.")
+		return
+	}
+	updated, err := h.store.UpdateDomainSwitches(c.Request.Context(), projectID, domainID, d.Sending, d.Receiving)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the domain. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, h.domainJSON(updated, h.domainFoundCount(updated)))
+}
+
 func (h *handlers) deleteDomain(c *gin.Context) {
 	err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
 	if errors.Is(err, store.ErrNotFound) {
@@ -293,6 +338,7 @@ func (h *handlers) deleteDomain(c *gin.Context) {
 func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/domains", need(apikey.Admin), h.createDomain)
 	v1.GET("/domains", need(apikey.Read), h.listDomains)
+	v1.PATCH("/domains/:id", need(apikey.Admin), h.patchDomain)
 	v1.DELETE("/domains/:id", need(apikey.Admin), h.deleteDomain)
 	v1.GET("/domains/:id/records", need(apikey.Read), h.domainRecords)
 	v1.POST("/domains/:id/verify", need(apikey.Admin), h.verifyDomain)

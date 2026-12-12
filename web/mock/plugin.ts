@@ -516,6 +516,23 @@ const routes: Route[] = [
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];
   }],
+  ["PATCH", /^\/v1\/domains\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const d = find(s.domains, id, "domain");
+    const body = await readJson(req);
+    const sending = isObj(body) ? field(body, "sending") : undefined;
+    const receiving = isObj(body) ? field(body, "receiving") : undefined;
+    if ((sending !== undefined && typeof sending !== "boolean") || (receiving !== undefined && typeof receiving !== "boolean")) {
+      throw new HttpError(400, "invalid_json", "sending and receiving must be booleans.");
+    }
+    if (sending === undefined && receiving === undefined) throw new HttpError(400, "invalid_request", "Body must set at least one of sending or receiving.");
+    const nextSending = sending === undefined ? d.sending : sending;
+    const nextReceiving = receiving === undefined ? d.receiving : receiving;
+    if (!nextSending && !nextReceiving) throw new HttpError(400, "invalid_domain_switches", "A domain must send, receive, or both.");
+    d.sending = nextSending;
+    d.receiving = nextReceiving;
+    return [200, d] satisfies [number, S["Domain"]];
+  }],
   ["DELETE", /^\/v1\/domains\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const d = find(s.domains, id, "domain");

@@ -462,7 +462,11 @@ export interface paths {
         delete: operations["deleteDomain"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Edit a domain's sending and receiving switches
+         * @description Sets `sending` and/or `receiving` on the domain; omitted fields keep their stored values. The name, provider, region and DKIM material are not editable. A domain that would end up doing neither is refused with `400 invalid_domain_switches`; a body setting neither field is `400 invalid_request`.
+         */
+        patch: operations["updateDomain"];
         trace?: never;
     };
     "/v1/domains/{id}/records": {
@@ -1586,6 +1590,11 @@ export interface components {
             provider?: "ses" | "smtp";
             /** @description The provider region, when the provider has one (for SES, the AWS region). */
             region?: string;
+        };
+        /** @description At least one of `sending` or `receiving` must be set, and the merged result must not switch both off. */
+        UpdateDomainRequest: {
+            sending?: boolean;
+            receiving?: boolean;
         };
         DnsRecord: {
             /** @example DKIM key 1 */
@@ -2963,6 +2972,36 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateDomainRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Domain"];
+                };
             };
             default: components["responses"]["Error"];
         };
