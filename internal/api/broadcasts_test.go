@@ -185,7 +185,7 @@ func TestBroadcastEngagementStats(t *testing.T) {
 	}
 	r := New(d)
 	pub := "public-key"
-	dom, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, []byte("sealed"), &pub)
+	dom, err := d.Store.CreateDomain(ctx, proj.ID, "example.com", nil, nil, nil, []byte("sealed"), &pub)
 	if err != nil {
 		t.Fatal(err)
 	}
