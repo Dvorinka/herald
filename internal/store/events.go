@@ -206,24 +206,15 @@ func scanEvent(row pgx.Row) (Event, error) {
 	return e, nil
 }
 
-// GetEvent reads one event by id within a project.
-func (s *Store) GetEvent(ctx context.Context, projectID, eventID string) (Event, error) {
-	row := s.db.QueryRow(ctx, `
-		SELECT `+eventColumns+`
-		`+eventJoins+` WHERE e.project_id = $1 AND e.id = $2`, projectID, eventID)
-	e, err := scanEvent(row)
-	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			return Event{}, ErrNotFound
-		}
-		return Event{}, fmt.Errorf("get event: %w", err)
-	}
-	return e, nil
-}
-
-// ListEvents pages newest first, or oldest first when subjectID is set.
-// eventType is an exact match when non-empty.
-func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, eventType, cursor string, limit int) ([]Event, string, error) {
+// ListEventsAfter returns up to limit events oldest first with seq after
+// the `after` event id (all of them when after is empty), for the SSE
+// stream's poll loop. The typ filter keeps the ListEvents `prefix.*`
+// shape. Resume compares seq, the insertion order, like ListEvents paging:
+// ids minted in one millisecond sort randomly, so an id comparison could
+// skip or reorder same-millisecond events. An after id the project does
+// not know is ErrInvalidCursor, so a resume cursor from another project
+// cannot silently replay or skip this project's log.
+func (s *Store) ListEventsAfter(ctx context.Context, projectID, subjectID, typ, after string, limit int) ([]Event, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
@@ -233,24 +224,114 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, eventType,
 		args = append(args, subjectID)
 		where += fmt.Sprintf(" AND e.subject_id = $%d", len(args))
 	}
-	if eventType != "" {
-		args = append(args, eventType)
-		where += fmt.Sprintf(" AND e.type = $%d", len(args))
+	if typ != "" {
+		if strings.HasSuffix(typ, ".*") {
+			args = append(args, strings.TrimSuffix(typ, "*"))
+			where += fmt.Sprintf(" AND starts_with(e.type, $%d)", len(args))
+		} else {
+			args = append(args, typ)
+			where += fmt.Sprintf(" AND e.type = $%d", len(args))
+		}
+	}
+	if after != "" {
+		// The cursor stays the public event id; resume compares seq, the
+		// insertion order, because ids minted in one millisecond sort randomly.
+		var seq int64
+		if err := s.db.QueryRow(ctx, `SELECT seq FROM events WHERE project_id = $1 AND id = $2`, projectID, after).Scan(&seq); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return nil, ErrInvalidCursor
+			}
+			return nil, err
+		}
+		args = append(args, seq)
+		where += fmt.Sprintf(" AND e.seq > $%d", len(args))
+	}
+	args = append(args, limit)
+	rows, err := s.db.Query(ctx, `
+		SELECT `+eventColumns+`
+		`+eventJoins+` WHERE `+where+`
+		ORDER BY e.seq ASC LIMIT $`+fmt.Sprint(len(args)), args...)
+	if err != nil {
+		return nil, fmt.Errorf("list events after: %w", err)
+	}
+	defer rows.Close()
+	var out []Event
+	for rows.Next() {
+		var e Event
+		var raw []byte
+		if err := rows.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt, &e.ActorAPIKeyID, &e.ActorAPIKeyName, &e.ActorUserID, &e.ActorUserName); err != nil {
+			return nil, fmt.Errorf("scan event: %w", err)
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &e.Data); err != nil {
+				return nil, fmt.Errorf("event data json: %w", err)
+			}
+		}
+		if e.Data == nil {
+			e.Data = map[string]any{}
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// LatestEventID is the newest event id in the project, or "" when it has
+// none. The stream handler snapshots it so a fresh connection tails live
+// events instead of replaying the whole log.
+func (s *Store) LatestEventID(ctx context.Context, projectID string) (string, error) {
+	var id string
+	err := s.db.QueryRow(ctx, `SELECT id FROM events WHERE project_id = $1 ORDER BY seq DESC LIMIT 1`, projectID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("latest event: %w", err)
+	}
+	return id, nil
+}
+
+// ListEvents pages newest first, or oldest first when subjectID is set. A
+// typ of "prefix.*" matches every type under the prefix (the webhook filter
+// shape); any other typ matches exactly.
+func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, cursor string, limit int) ([]Event, string, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	args := []any{projectID}
+	where := "e.project_id = $1"
+	if subjectID != "" {
+		args = append(args, subjectID)
+		where += fmt.Sprintf(" AND e.subject_id = $%d", len(args))
+	}
+	if typ != "" {
+		if strings.HasSuffix(typ, ".*") {
+			args = append(args, strings.TrimSuffix(typ, "*"))
+			where += fmt.Sprintf(" AND starts_with(type, $%d)", len(args))
+		} else {
+			args = append(args, typ)
+			where += fmt.Sprintf(" AND type = $%d", len(args))
+		}
 	}
 	asc := subjectID != ""
 	if cursor != "" {
-		var ok bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM events WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&ok); err != nil {
-			return nil, "", err
-		}
-		if !ok {
+		// The cursor stays the public event id; paging compares seq, the
+		// insertion order, because ids minted in one millisecond sort randomly.
+		var seq int64
+		err := s.db.QueryRow(ctx, `SELECT seq FROM events WHERE project_id = $1 AND id = $2`, projectID, cursor).Scan(&seq)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
+		if err != nil {
+			return nil, "", err
+		}
+		args = append(args, seq)
 		if asc {
-			where += fmt.Sprintf(" AND e.id > $%d", len(args))
+			where += fmt.Sprintf(" AND e.seq > $%d", len(args))
 		} else {
-			where += fmt.Sprintf(" AND e.id < $%d", len(args))
+			where += fmt.Sprintf(" AND e.seq < $%d", len(args))
 		}
 	}
 	dir := "DESC"
@@ -261,7 +342,7 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, eventType,
 	rows, err := s.db.Query(ctx, `
 		SELECT `+eventColumns+`
 		`+eventJoins+` WHERE `+where+`
-		ORDER BY e.id `+dir+` LIMIT $`+fmt.Sprint(len(args)), args...)
+		ORDER BY e.seq `+dir+` LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list events: %w", err)
 	}

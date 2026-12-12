@@ -79,8 +79,9 @@ func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor 
 		where += fmt.Sprintf(" AND type = $%d", len(args))
 	}
 	if q != "" {
-		args = append(args, strings.ToLower(q))
-		where += fmt.Sprintf(" AND (strpos(lower(coalesce(address, '')), $%d) > 0 OR strpos(lower(coalesce(domain, '')), $%d) > 0)", len(args), len(args))
+		args = append(args, likeContains(q))
+		n := len(args)
+		where += fmt.Sprintf(" AND (address ILIKE $%d OR domain ILIKE $%d OR reason ILIKE $%d)", n, n, n)
 	}
 	if cursor != "" {
 		var exists bool

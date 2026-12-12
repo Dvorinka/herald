@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -259,50 +260,65 @@ type templateSource struct {
 // templateSource resolves the current version (version 0) or a pinned one,
 // writing the failure response itself. ok=false means stop.
 func (h *handlers) templateSource(c *gin.Context, projectID, templateID string, version int) (templateSource, bool) {
+	src, rerr := h.templateSourceCtx(c.Request.Context(), projectID, templateID, version)
+	if rerr != nil {
+		fail(c, rerr.status, rerr.code, rerr.msg)
+		return templateSource{}, false
+	}
+	return src, true
+}
+
+// templateSourceCtx is templateSource without an HTTP response: the shared
+// send path (emails.go queueEmail) serves both /v1 and /resend/*, so it
+// maps the returned requestError onto its own caller's error envelope.
+func (h *handlers) templateSourceCtx(ctx context.Context, projectID, templateID string, version int) (templateSource, *requestError) {
 	if version > 0 {
-		v, err := h.store.GetTemplateVersion(c.Request.Context(), projectID, templateID, version)
+		v, err := h.store.GetTemplateVersion(ctx, projectID, templateID, version)
 		if errors.Is(err, store.ErrNotFound) {
-			fail(c, http.StatusNotFound, "not_found", "There is no such version of that template in this project.")
-			return templateSource{}, false
+			return templateSource{}, &requestError{status: http.StatusNotFound, code: "not_found", msg: "There is no such version of that template in this project."}
 		}
 		if err != nil {
-			h.log.ErrorContext(c.Request.Context(), "get template version", "error", err)
-			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the template. Try again shortly.")
-			return templateSource{}, false
+			h.log.ErrorContext(ctx, "get template version", "error", err)
+			return templateSource{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the template. Try again shortly."}
 		}
-		return templateSource{Subject: v.Subject, HTML: v.HTML, Text: v.Text, Version: v.Version}, true
+		return templateSource{Subject: v.Subject, HTML: v.HTML, Text: v.Text, Version: v.Version}, nil
 	}
-	t, err := h.store.GetTemplate(c.Request.Context(), projectID, templateID)
+	t, err := h.store.GetTemplate(ctx, projectID, templateID)
 	if errors.Is(err, store.ErrNotFound) {
-		fail(c, http.StatusNotFound, "not_found", "There is no template with that id in this project.")
-		return templateSource{}, false
+		return templateSource{}, &requestError{status: http.StatusNotFound, code: "not_found", msg: "There is no template with that id in this project."}
 	}
 	if err != nil {
-		h.log.ErrorContext(c.Request.Context(), "get template", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the template. Try again shortly.")
-		return templateSource{}, false
+		h.log.ErrorContext(ctx, "get template", "error", err)
+		return templateSource{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not read the template. Try again shortly."}
 	}
-	return templateSource{Subject: t.Subject, HTML: t.HTML, Text: t.Text, Version: t.Version}, true
+	return templateSource{Subject: t.Subject, HTML: t.HTML, Text: t.Text, Version: t.Version}, nil
+}
+
+// renderRequestError maps a render error onto the caller's error envelope.
+// Nil means the render succeeded.
+func (h *handlers) renderRequestError(ctx context.Context, err error) *requestError {
+	if err == nil {
+		return nil
+	}
+	var missing *render.MissingError
+	if errors.As(err, &missing) {
+		return badRequest("missing_variables", "Send values for: "+strings.Join(missing.Names, ", ")+".")
+	}
+	if errors.Is(err, render.ErrMalformed) {
+		return badRequest("invalid_template", "The template contains a malformed {{placeholder}}.")
+	}
+	h.log.ErrorContext(ctx, "render template", "error", err)
+	return &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Could not render the template. Try again shortly."}
 }
 
 // failRender maps a render error to its client response. It reports whether
 // the caller should stop.
 func (h *handlers) failRender(c *gin.Context, err error) bool {
-	if err == nil {
-		return false
-	}
-	var missing *render.MissingError
-	if errors.As(err, &missing) {
-		fail(c, http.StatusBadRequest, "missing_variables", "Send values for: "+strings.Join(missing.Names, ", ")+".")
+	if rerr := h.renderRequestError(c.Request.Context(), err); rerr != nil {
+		fail(c, rerr.status, rerr.code, rerr.msg)
 		return true
 	}
-	if errors.Is(err, render.ErrMalformed) {
-		fail(c, http.StatusBadRequest, "invalid_template", "The template contains a malformed {{placeholder}}.")
-		return true
-	}
-	h.log.ErrorContext(c.Request.Context(), "render template", "error", err)
-	fail(c, http.StatusServiceUnavailable, "unavailable", "Could not render the template. Try again shortly.")
-	return true
+	return false
 }
 
 func (h *handlers) previewTemplate(c *gin.Context) {
@@ -344,7 +360,7 @@ func (h *handlers) testSendTemplate(c *gin.Context) {
 		ReplyTo: body.ReplyTo, Headers: body.Headers, Tags: body.Tags,
 		TemplateID: c.Param("id"), TemplateVersion: body.Version, Variables: body.Variables,
 	}
-	h.queueEmail(c, &req)
+	h.queueAndRespond(c, req, "")
 }
 
 func (h *handlers) registerTemplateRoutes(v1 *gin.RouterGroup) {

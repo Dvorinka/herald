@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { addDomain, checkDns, reprocess, stats, stores } from "./data";
+import { addDomain, bulkReprocess, checkDns, reprocess, stats, stores } from "./data";
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
@@ -27,6 +27,29 @@ describe("mock reprocess", () => {
     if (!broken || !unrouted) throw new Error("fixtures missing");
     expect(reprocess(acme, broken).status).toBe("failed");
     expect(reprocess(acme, unrouted)).toMatchObject({ status: "routed", error: null });
+  });
+
+  it("bulk-reprocesses the failed filter oldest first and reports the match count", () => {
+    const broken = acme.inbound.find((m) => m.error?.code === "parse_failed");
+    if (!broken) throw new Error("fixtures missing");
+    const out = bulkReprocess(acme, "failed");
+    expect(out.matched).toBe(1);
+    expect(out.results.map((m) => m.id)).toEqual([broken.id]);
+    expect(out.results[0]?.status).toBe("failed");
+    expect(bulkReprocess(acme, "duplicate")).toEqual({ matched: 0, results: [] });
+  });
+});
+
+describe("mock alert thresholds", () => {
+  it("carries the defaults into stats and keeps per-project edits", () => {
+    expect(acme.thresholds).toEqual({ bounce_rate: 0.02, complaint_rate: 0.001 });
+    expect(stats(acme, "24h").thresholds).toEqual(acme.thresholds);
+    const other = stores.get("northwind");
+    if (!other) throw new Error("mock store missing");
+    acme.thresholds.bounce_rate = 0.05;
+    expect(stats(acme, "7d").thresholds.bounce_rate).toBe(0.05);
+    expect(other.thresholds.bounce_rate).toBe(0.02);
+    acme.thresholds.bounce_rate = 0.02;
   });
 });
 
