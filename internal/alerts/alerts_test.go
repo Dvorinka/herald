@@ -1,0 +1,231 @@
+package alerts
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/id"
+	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+type webhookCapture struct {
+	mu     sync.Mutex
+	bodies [][]byte
+}
+
+func (c *webhookCapture) handler(w http.ResponseWriter, r *http.Request) {
+	body, _ := io.ReadAll(r.Body)
+	c.mu.Lock()
+	c.bodies = append(c.bodies, body)
+	c.mu.Unlock()
+	w.WriteHeader(http.StatusOK)
+}
+
+func (c *webhookCapture) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.bodies)
+}
+
+func (c *webhookCapture) payload(t *testing.T, i int) map[string]any {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if i >= len(c.bodies) {
+		t.Fatalf("webhook payload %d: only %d posts", i, len(c.bodies))
+	}
+	var m map[string]any
+	if err := json.Unmarshal(c.bodies[i], &m); err != nil {
+		t.Fatalf("webhook payload %d: %v (%s)", i, err, c.bodies[i])
+	}
+	return m
+}
+
+func TestThresholdAlertFiresOnceClearsAndRefires(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "acme", "Acme Inc", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := "test-public-key"
+	if _, err := st.CreateDomain(ctx, p.ID, "mail.acme.test", nil, nil, nil, []byte("sealed"), &publicKey); err != nil {
+		t.Fatal(err)
+	}
+
+	capture := &webhookCapture{}
+	srv := httptest.NewServer(http.HandlerFunc(capture.handler))
+	t.Cleanup(srv.Close)
+
+	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
+		BounceRate: 0.02, ComplaintRate: 0.001,
+		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), guard, "")
+
+	// seed inserts `sent` email.sent events and `bounced` email.bounced
+	// events at `at`, mirroring how EmailStats counts distinct subjects.
+	seed := func(at time.Time, sent, bounced int) {
+		t.Helper()
+		for i := 0; i < sent; i++ {
+			subject := fmt.Sprintf("seed_%d_%d", at.Unix(), i)
+			if _, err := pool.Exec(ctx, `
+				INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at)
+				VALUES ($1, $2, 'email.sent', 'email', $3, $4)`,
+				id.New("ev"), p.ID, subject, at); err != nil {
+				t.Fatal(err)
+			}
+			if i < bounced {
+				if _, err := pool.Exec(ctx, `
+					INSERT INTO events (id, project_id, type, subject_type, subject_id, created_at)
+					VALUES ($1, $2, 'email.bounced', 'email', $3, $4)`,
+					id.New("ev"), p.ID, subject, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+	alertEmails := func() (count int, sender, subject, text string) {
+		t.Helper()
+		err := pool.QueryRow(ctx, `
+			SELECT count(*), coalesce(max(sender), ''), coalesce(max(subject), ''), coalesce(max(text), '')
+			FROM emails WHERE project_id = $1 AND tags ->> 'alert' = 'bounce_rate'`, p.ID).
+			Scan(&count, &sender, &subject, &text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count, sender, subject, text
+	}
+
+	now := time.Now().UTC().Truncate(time.Hour).Add(30 * time.Minute)
+	seed(now.Add(-time.Hour), 10, 1) // bounce rate 1/10 = 10% > 2%
+
+	if err := e.EvaluateOnce(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	state, err := st.GetAlertState(ctx, p.ID, KindBounceRate)
+	if err != nil {
+		t.Fatalf("bounce alert state: %v", err)
+	}
+	if state.ClearedAt != nil || state.LastRate != 0.1 {
+		t.Fatalf("state after breach: %+v, want active at rate 0.1", state)
+	}
+	if _, err := st.GetAlertState(ctx, p.ID, KindComplaintRate); err == nil {
+		t.Fatal("complaint state exists, want none (0 complaints seeded)")
+	}
+	n, sender, subject, text := alertEmails()
+	if n != 1 {
+		t.Fatalf("alert emails queued: %d, want 1", n)
+	}
+	if sender != "Herald Alerts <alerts@mail.acme.test>" {
+		t.Fatalf("alert sender %q, want alerts@ on the sending domain", sender)
+	}
+	if !strings.Contains(subject, "Bounce rate alert") || !strings.Contains(text, "10.00%") || !strings.Contains(text, "Acme Inc") {
+		t.Fatalf("alert mail:\nsubject: %s\nbody:\n%s", subject, text)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts: %d, want 1", capture.count())
+	}
+	got := capture.payload(t, 0)
+	if got["kind"] != KindBounceRate || got["project_id"] != p.ID || got["threshold"] != 0.02 {
+		t.Fatalf("webhook payload: %v, want bounce_rate/%s/0.02", got, p.ID)
+	}
+	if rate, _ := got["rate"].(float64); rate != 0.1 {
+		t.Fatalf("webhook rate %v, want 0.1", got["rate"])
+	}
+	if got["fired_at"] == "" {
+		t.Fatalf("webhook payload missing fired_at: %v", got)
+	}
+
+	// Still breaching: no duplicate firing, no second notice on either leg.
+	if err := e.EvaluateOnce(ctx, now.Add(5*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if n, _, _, _ := alertEmails(); n != 1 {
+		t.Fatalf("alert emails after second pass: %d, want 1 (no duplicate)", n)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts after second pass: %d, want 1 (no duplicate)", capture.count())
+	}
+
+	// 25h later the seeded events fall out of the 24h window: the episode
+	// clears silently.
+	later := now.Add(25 * time.Hour)
+	if err := e.EvaluateOnce(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.GetAlertState(ctx, p.ID, KindBounceRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.ClearedAt == nil {
+		t.Fatalf("state after window passed: %+v, want cleared", state)
+	}
+	if n, _, _, _ := alertEmails(); n != 1 {
+		t.Fatalf("alert emails after clear: %d, want 1 (no recovery notice)", n)
+	}
+	if capture.count() != 1 {
+		t.Fatalf("webhook posts after clear: %d, want 1 (no recovery notice)", capture.count())
+	}
+
+	// A fresh breach after clearing fires again.
+	seed(later, 10, 2) // bounce rate 2/10 = 20%
+	if err := e.EvaluateOnce(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	state, err = st.GetAlertState(ctx, p.ID, KindBounceRate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state.ClearedAt != nil || state.LastRate != 0.2 {
+		t.Fatalf("state after re-breach: %+v, want active at rate 0.2", state)
+	}
+	if n, _, _, _ := alertEmails(); n != 2 {
+		t.Fatalf("alert emails after re-breach: %d, want 2", n)
+	}
+	if capture.count() != 2 {
+		t.Fatalf("webhook posts after re-breach: %d, want 2", capture.count())
+	}
+	if rate, _ := capture.payload(t, 1)["rate"].(float64); rate != 0.2 {
+		t.Fatalf("second webhook rate %v, want 0.2", capture.payload(t, 1)["rate"])
+	}
+}
+
+func TestNoTargetsNoEvaluation(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "quiet", "Quiet", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets, err := st.ListAlertTargets(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range targets {
+		if target.ProjectID == p.ID {
+			t.Fatal("project without targets listed as an alert target")
+		}
+	}
+}

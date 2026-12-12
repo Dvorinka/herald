@@ -4067,7 +4067,14 @@ paths:
         Requires the `admin` scope. The `bounce_rate` and `complaint_rate`
         levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as
         `thresholds` and the dashboard overview gauges compare against.
-        Defaults are 0.02 and 0.001.
+        Defaults are 0.02 and 0.001. `alert_emails` and `alert_webhook_url`
+        (v0.5) are the delivery targets for threshold alerts: herald's alert
+        evaluator compares each rate against its level over the trailing 24h
+        (the same `bounced / sent` and `complained / sent` definitions as the
+        overview gauges) and, on a breach, mails every `alert_emails` address
+        and POSTs a JSON notice to `alert_webhook_url` when one is set. One
+        alert fires per breach episode — it does not repeat while the rate
+        stays over its level, and clearing sends no recovery notice.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4082,7 +4089,14 @@ paths:
       tags: [settings]
       operationId: updateAlertThresholds
       summary: Change this project's stats alert thresholds
-      description: Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+      description: >-
+        Requires the `admin` scope. At least one field is required; each rate
+        is a fraction greater than 0 and at most 1. `alert_emails` replaces
+        the alert mail recipients (at most 20 plain addresses, stored
+        lowercased and deduplicated) and `alert_webhook_url` replaces the
+        alert webhook URL — an empty string clears it, and a non-empty value
+        must be an http or https URL that resolves only to public addresses,
+        like a webhook endpoint URL. Omitted fields keep their values.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -4199,16 +4213,34 @@ components:
         outbound_days: { type: integer, minimum: 0, maximum: 36500 }
     AlertThresholds:
       type: object
-      required: [bounce_rate, complaint_rate]
-      description: Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%).
+      required: [bounce_rate, complaint_rate, alert_emails, alert_webhook_url]
+      description: Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%), plus the v0.5 alert delivery targets.
       properties:
         bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Bounce-rate alert level; default 0.02 }
         complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1, description: Complaint-rate alert level; default 0.001 }
+        alert_emails:
+          type: array
+          maxItems: 20
+          items: { type: string, format: email, maxLength: 320 }
+          description: Addresses mailed when a threshold breach fires (v0.5); empty means no mail delivery
+        alert_webhook_url:
+          type: string
+          maxLength: 2048
+          description: http(s) URL POSTed a JSON alert notice on a breach (v0.5), Slack-compatible; empty means no webhook delivery
     AlertThresholdsUpdate:
       type: object
       properties:
         bounce_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
         complaint_rate: { type: number, exclusiveMinimum: 0, maximum: 1 }
+        alert_emails:
+          type: array
+          maxItems: 20
+          items: { type: string, format: email, maxLength: 320 }
+          description: Replacement alert recipients (v0.5); an empty array clears
+        alert_webhook_url:
+          type: string
+          maxLength: 2048
+          description: Replacement alert webhook URL (v0.5); an empty string clears
     Error:
       type: object
       required: [error]

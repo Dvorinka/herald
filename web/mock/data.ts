@@ -454,7 +454,7 @@ export function stats(store: ProjectStore, range: S["StatsRange"], domain?: stri
     range,
     totals,
     received,
-    thresholds: store.thresholds,
+    thresholds: { bounce_rate: store.thresholds.bounce_rate, complaint_rate: store.thresholds.complaint_rate },
     buckets,
     ...(groupBy === undefined ? {} : { groups: [...groupsByKey.values()].sort((a, b) => a.key.localeCompare(b.key)) }),
   };
@@ -1260,7 +1260,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     idempotency: new Map(),
     extraRecipients: new Map(),
     outcomes: new Map(),
-    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001 },
+    thresholds: { bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" },
     retention: { inbound_days: 90, outbound_days: 30 },
     members: [],
     invites: [],

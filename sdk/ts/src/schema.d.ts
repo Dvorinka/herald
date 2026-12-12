@@ -2266,7 +2266,7 @@ export interface paths {
         };
         /**
          * This project's stats alert thresholds
-         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001.
+         * @description Requires the `admin` scope. The `bounce_rate` and `complaint_rate` levels, as fractions (0.02 = 2%), that `GET /v1/stats` reports as `thresholds` and the dashboard overview gauges compare against. Defaults are 0.02 and 0.001. `alert_emails` and `alert_webhook_url` (v0.5) are the delivery targets for threshold alerts: herald's alert evaluator compares each rate against its level over the trailing 24h (the same `bounced / sent` and `complained / sent` definitions as the overview gauges) and, on a breach, mails every `alert_emails` address and POSTs a JSON notice to `alert_webhook_url` when one is set. One alert fires per breach episode — it does not repeat while the rate stays over its level, and clearing sends no recovery notice.
          */
         get: operations["getAlertThresholds"];
         put?: never;
@@ -2276,7 +2276,7 @@ export interface paths {
         head?: never;
         /**
          * Change this project's stats alert thresholds
-         * @description Requires the `admin` scope. At least one field is required; each value is a fraction greater than 0 and at most 1.
+         * @description Requires the `admin` scope. At least one field is required; each rate is a fraction greater than 0 and at most 1. `alert_emails` replaces the alert mail recipients (at most 20 plain addresses, stored lowercased and deduplicated) and `alert_webhook_url` replaces the alert webhook URL — an empty string clears it, and a non-empty value must be an http or https URL that resolves only to public addresses, like a webhook endpoint URL. Omitted fields keep their values.
          */
         patch: operations["updateAlertThresholds"];
         trace?: never;
@@ -2295,16 +2295,24 @@ export interface components {
             inbound_days?: number;
             outbound_days?: number;
         };
-        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%). */
+        /** @description Dashboard alert levels for `GET /v1/stats`, as fractions (0.02 = 2%), plus the v0.5 alert delivery targets. */
         AlertThresholds: {
             /** @description Bounce-rate alert level; default 0.02 */
             bounce_rate: number;
             /** @description Complaint-rate alert level; default 0.001 */
             complaint_rate: number;
+            /** @description Addresses mailed when a threshold breach fires (v0.5); empty means no mail delivery */
+            alert_emails: string[];
+            /** @description http(s) URL POSTed a JSON alert notice on a breach (v0.5), Slack-compatible; empty means no webhook delivery */
+            alert_webhook_url: string;
         };
         AlertThresholdsUpdate: {
             bounce_rate?: number;
             complaint_rate?: number;
+            /** @description Replacement alert recipients (v0.5); an empty array clears */
+            alert_emails?: string[];
+            /** @description Replacement alert webhook URL (v0.5); an empty string clears */
+            alert_webhook_url?: string;
         };
         Error: {
             error: {
