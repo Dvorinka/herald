@@ -62,6 +62,10 @@ func TestEventsCarrySubjectTypeAndTypeFilter(t *testing.T) {
 	if len(filtered) != 1 || filtered[0].ID != "ev_subj02" {
 		t.Errorf("type filter = %+v, want only ev_subj02", filtered)
 	}
+	prefixed, _ := list("/v1/events?type=email.*")
+	if len(prefixed) != 2 {
+		t.Errorf("type prefix filter = %+v, want both email events", prefixed)
+	}
 	rec := jsonRequest(t, r, "GET", "/v1/events?type=email.unknown", key, nil, nil)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown type: %d %s, want 400", rec.Code, rec.Body)
