@@ -307,7 +307,8 @@ request order. A created (or idempotent-duplicate) item is
 `{ "id": "em_…", "status": "queued" }`; a fully suppressed item reports
 status `suppressed`, exactly as in single sends. A rejected item is
 `{ "error": { "code": "…", "message": "…" } }` carrying the single-send
-error code (`invalid_subject`, `idempotency_conflict`, …) and never blocks
+error code (`invalid_subject`, `idempotency_conflict`,
+`domain_sending_disabled`, …) and never blocks
 its neighbours: valid items commit, invalid ones create nothing. Per-item
 idempotency uses the item's `idempotency_key` field with the same
 canonical-payload comparison as the header. An empty batch or one with more
