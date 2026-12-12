@@ -55,7 +55,12 @@ func (h *handlers) listSuppressions(c *gin.Context) {
 	for _, item := range items {
 		data = append(data, suppressionJSON(item))
 	}
-	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+	counts, err := h.store.SuppressionTypeCounts(c.Request.Context(), keyOf(c).ProjectID, q)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list suppressions. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next), "type_counts": counts})
 }
 
 // normalizeSuppressionRequest validates one suppression entry in place and

@@ -353,15 +353,12 @@ export default function Suppressions() {
   const [importing, setImporting] = useState(false);
   const [removing, setRemoving] = useState<Suppression | null>(null);
 
-  // Facet counts and the import-skip set cover the loaded pages; Load more
-  // extends both reads.
+  // Facet counts come from the server (type_counts on the unfiltered read,
+  // complete beyond loaded pages); the import-skip set still covers loaded pages.
   const allList = useMemo(() => all.data?.pages.flatMap((pg) => pg.data) ?? [], [all.data]);
   const rows = useMemo(() => filtered.data?.pages.flatMap((pg) => pg.data) ?? [], [filtered.data]);
-  const counts = useMemo(() => {
-    const out: Record<SuppressionType, number> = { bounce: 0, complaint: 0, manual: 0 };
-    for (const s of allList) out[s.type] += 1;
-    return out;
-  }, [allList]);
+  const counts: Record<SuppressionType, number> = all.data?.pages[0]?.type_counts ?? { bounce: 0, complaint: 0, manual: 0 };
+  const total = counts.bounce + counts.complaint + counts.manual;
 
   const setParam = (key: string, value: string) => {
     const next = new URLSearchParams(params);
@@ -430,7 +427,7 @@ export default function Suppressions() {
         </form>
         <div className="facets basis-full" role="group" aria-label="Suppression type">
           <button type="button" className="chip" aria-pressed={filter === undefined} onClick={() => setParam("type", "")}>
-            All <span className="n">{allList.length}</span>
+            All <span className="n">{total}</span>
           </button>
           {TYPES.map((type) => (
             <button key={type} type="button" className="chip" aria-pressed={filter === type} onClick={() => setParam("type", type)} data-testid={`filter-${type}`}>
@@ -440,7 +437,7 @@ export default function Suppressions() {
           ))}
         </div>
       </div>
-      {allList.length === 0 ? (
+      {total === 0 ? (
         <Empty
           title="No suppressions yet"
           action={
@@ -465,7 +462,7 @@ export default function Suppressions() {
           <div className="section-head">
             <h2 id="suppressions-heading">Blocked recipients</h2>
             <span className="meta">
-              {rows.length} shown{filter || q ? ` of ${allList.length}` : ""}
+              {rows.length} shown{filter || q ? ` of ${total}` : ""}
             </span>
           </div>
           <table className="table table-stack table-plain" aria-label="Suppressions" data-testid="suppressions-table">

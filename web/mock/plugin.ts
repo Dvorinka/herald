@@ -484,12 +484,13 @@ const routes: Route[] = [
     }
     const q = (url.searchParams.get("q") ?? "").toLowerCase();
     if ([...q].length > 200) throw new HttpError(400, "invalid_filter", "q must be at most 200 characters.");
-    const list = storeFor(req).suppressions.filter(
-      (s) =>
-        (type === null || s.type === type) &&
-        (q === "" || (s.address ?? "").toLowerCase().includes(q) || (s.domain ?? "").toLowerCase().includes(q)),
+    const scoped = storeFor(req).suppressions.filter(
+      (s) => q === "" || (s.address ?? "").toLowerCase().includes(q) || (s.domain ?? "").toLowerCase().includes(q),
     );
-    return [200, page(list, url)];
+    const type_counts: Record<typeof scoped[number]["type"], number> = { bounce: 0, complaint: 0, manual: 0 };
+    for (const s of scoped) type_counts[s.type] += 1;
+    const list = scoped.filter((s) => type === null || s.type === type);
+    return [200, { ...page(list, url), type_counts }];
   }],
   ["POST", /^\/v1\/suppressions$/, async (_m, req) => {
     const s = storeFor(req);

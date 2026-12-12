@@ -1295,6 +1295,12 @@ export interface components {
         SuppressionList: {
             data: components["schemas"]["Suppression"][];
             next_cursor: string | null;
+            /** @description Per-type totals for the project matching `q`, ignoring the `type` filter and pagination, so facet chips stay complete while paging. */
+            type_counts: {
+                bounce: number;
+                complaint: number;
+                manual: number;
+            };
         };
         CreateSuppressionRequest: {
             /** @description Optional. Omitted entries are created as manual suppressions. */

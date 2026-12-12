@@ -120,6 +120,36 @@ func (s *Store) ListSuppressions(ctx context.Context, projectID, typ, q, cursor 
 	return out, next, nil
 }
 
+// SuppressionTypeCounts totals suppressions per type for a project,
+// honouring the same q substring rule as the list read but ignoring any
+// type filter, so facet chips cover every row rather than loaded pages.
+func (s *Store) SuppressionTypeCounts(ctx context.Context, projectID, q string) (map[string]int, error) {
+	counts := map[string]int{"bounce": 0, "complaint": 0, "manual": 0}
+	where := "project_id = $1"
+	args := []any{projectID}
+	if q != "" {
+		args = append(args, strings.ToLower(q))
+		where += fmt.Sprintf(" AND (strpos(lower(coalesce(address, '')), $%d) > 0 OR strpos(lower(coalesce(domain, '')), $%d) > 0)", len(args), len(args))
+	}
+	rows, err := s.db.Query(ctx, `SELECT type, count(*) FROM suppressions WHERE `+where+` GROUP BY type`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("count suppressions by type: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var typ string
+		var n int
+		if err := rows.Scan(&typ, &n); err != nil {
+			return nil, fmt.Errorf("scan suppression type count: %w", err)
+		}
+		counts[typ] = n
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return counts, nil
+}
+
 func (s *Store) DeleteSuppression(ctx context.Context, projectID, suppressionID string) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM suppressions WHERE project_id = $1 AND id = $2`, projectID, suppressionID)
 	if err != nil {

@@ -302,7 +302,9 @@ not fire a second one. The response also carries the dashboard alert thresholds
 - `GET /v1/suppressions?type=bounce|complaint|manual&q=<substring>` — `q` matches the
   address or domain, case-insensitively, and combines with `type`; newest first,
   paginated like the other lists (`limit`/`cursor`, `next_cursor` in the response,
-  unknown or foreign cursor is a 400 `invalid_cursor`)
+  unknown or foreign cursor is a 400 `invalid_cursor`); the response also carries
+  `type_counts` — per-type totals for the project matching `q`, ignoring the
+  `type` filter and pagination, so facet chips stay complete while paging
 - `POST /v1/suppressions` — `{ "type"?, "address" | "domain", "reason", "notes"? }`;
   `type` defaults to `manual`
 - `POST /v1/suppressions/import` — `{ "entries": [ { "type"?, "address" | "domain", "reason", "notes"? }, … ] }`,

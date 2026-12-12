@@ -2135,10 +2135,18 @@ components:
 
     SuppressionList:
       type: object
-      required: [data, next_cursor]
+      required: [data, next_cursor, type_counts]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Suppression" } }
         next_cursor: { type: [string, "null"] }
+        type_counts:
+          type: object
+          description: Per-type totals for the project matching `q`, ignoring the `type` filter and pagination, so facet chips stay complete while paging.
+          required: [bounce, complaint, manual]
+          properties:
+            bounce: { type: integer }
+            complaint: { type: integer }
+            manual: { type: integer }
 
     CreateSuppressionRequest:
       type: object
