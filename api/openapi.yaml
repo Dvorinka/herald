@@ -3293,6 +3293,40 @@ paths:
               schema: { $ref: "#/components/schemas/ResendEmail" }
         default: { $ref: "#/components/responses/ResendError" }
 
+  /resend/emails/{email_id}/cancel:
+    post:
+      tags: [resend]
+      operationId: resendCancelEmail
+      summary: Cancel a scheduled email (Resend shape)
+      description: >-
+        Resend's `POST /emails/{email_id}/cancel`. Requires the `send` scope.
+        Cancels a still-`scheduled` email, mirroring
+        `POST /v1/emails/{id}/cancel`: `200` with the canceled email's id and
+        Resend-mapped status. Any other status returns
+        `409 email_not_cancellable`; an unknown or cross-project id returns
+        `404 not_found`.
+      x-herald-since: proposed
+      security:
+        - apiKey: []
+      parameters:
+        - name: email_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Canceled.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [object, id, status]
+                properties:
+                  object: { type: string, example: email }
+                  id: { type: string }
+                  status: { type: string, example: canceled }
+        default: { $ref: "#/components/responses/ResendError" }
+
   /resend/domains:
     get:
       tags: [resend]

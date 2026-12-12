@@ -614,11 +614,32 @@ func (h *handlers) resendDeleteAPIKey(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"object": "api_key", "id": id, "deleted": true})
 }
 
+// resendCancelEmail cancels a scheduled email through the same store path
+// as POST /v1/emails/:id/cancel, answering in Resend's envelope.
+func (h *handlers) resendCancelEmail(c *gin.Context) {
+	e, err := h.store.CancelScheduledEmail(c.Request.Context(), keyOf(c).ProjectID, c.Param("email_id"), actorOf(c))
+	if errors.Is(err, store.ErrNotFound) {
+		resendFail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrNotCancellable) {
+		resendFail(c, http.StatusConflict, "email_not_cancellable", "Only a scheduled email can be canceled.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "resend cancel email", "error", err)
+		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not cancel the email. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"object": "email", "id": e.ID, "status": resendLastEvent(e.Status)})
+}
+
 func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
 	g.POST("/emails", needWith(apikey.Send, resendFail), h.resendSendEmail)
 	g.GET("/emails", needWith(apikey.Read, resendFail), h.resendListEmails)
 	g.POST("/emails/batch", needWith(apikey.Send, resendFail), h.resendSendBatch)
 	g.GET("/emails/:email_id", needWith(apikey.Read, resendFail), h.resendGetEmail)
+	g.POST("/emails/:email_id/cancel", needWith(apikey.Send, resendFail), h.resendCancelEmail)
 	g.GET("/domains", needWith(apikey.Read, resendFail), h.resendListDomains)
 	g.POST("/domains", needWith(apikey.Admin, resendFail), h.resendCreateDomain)
 	g.GET("/domains/:domain_id", needWith(apikey.Read, resendFail), h.resendGetDomain)

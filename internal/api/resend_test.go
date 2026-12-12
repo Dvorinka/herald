@@ -107,6 +107,54 @@ func TestResendSendGetAndListEmail(t *testing.T) {
 	}
 }
 
+func TestResendCancelScheduledEmail(t *testing.T) {
+	d := deps(testdb.New(t))
+	d.LookupTXT = missingTXT
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	rec := jsonRequest(t, r, "POST", "/resend/emails", key, map[string]any{
+		"from": "Billing <billing@example.com>", "to": "customer@example.com",
+		"subject": "Later", "text": "hi",
+		"scheduled_at": "2030-01-01T00:00:00Z",
+	}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend send scheduled: %d %s", rec.Code, rec.Body)
+	}
+	var sent struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &sent); err != nil || sent.ID == "" {
+		t.Fatalf("send response %q", rec.Body)
+	}
+
+	rec = jsonRequest(t, r, "POST", "/resend/emails/"+sent.ID+"/cancel", key, nil, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("resend cancel: %d %s", rec.Code, rec.Body)
+	}
+	var canceled struct {
+		Object string `json:"object"`
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &canceled); err != nil ||
+		canceled.Object != "email" || canceled.ID != sent.ID || canceled.Status != "canceled" {
+		t.Fatalf("cancel response %q", rec.Body)
+	}
+
+	// Second cancel: no longer scheduled.
+	rec = jsonRequest(t, r, "POST", "/resend/emails/"+sent.ID+"/cancel", key, nil, nil)
+	if rec.Code != http.StatusConflict || resendErr(t, rec.Body.Bytes()).Name != "email_not_cancellable" {
+		t.Fatalf("second cancel: %d %s", rec.Code, rec.Body)
+	}
+
+	// Unknown id.
+	rec = jsonRequest(t, r, "POST", "/resend/emails/em_nope/cancel", key, nil, nil)
+	if rec.Code != http.StatusNotFound || resendErr(t, rec.Body.Bytes()).Name != "not_found" {
+		t.Fatalf("unknown cancel: %d %s", rec.Code, rec.Body)
+	}
+}
+
 func TestResendSendIdempotency(t *testing.T) {
 	d := deps(testdb.New(t))
 	key := resendKey(t, d, apikey.Send)

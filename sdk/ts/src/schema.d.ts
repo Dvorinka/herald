@@ -1821,6 +1821,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/resend/emails/{email_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a scheduled email (Resend shape)
+         * @description Resend's `POST /emails/{email_id}/cancel`. Requires the `send` scope. Cancels a still-`scheduled` email, mirroring `POST /v1/emails/{id}/cancel`: `200` with the canceled email's id and Resend-mapped status. Any other status returns `409 email_not_cancellable`; an unknown or cross-project id returns `404 not_found`.
+         */
+        post: operations["resendCancelEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/resend/domains": {
         parameters: {
             query?: never;
@@ -7781,6 +7801,35 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ResendEmail"];
+                };
+            };
+            default: components["responses"]["ResendError"];
+        };
+    };
+    resendCancelEmail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                email_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Canceled. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example email */
+                        object: string;
+                        id: string;
+                        /** @example canceled */
+                        status: string;
+                    };
                 };
             };
             default: components["responses"]["ResendError"];
