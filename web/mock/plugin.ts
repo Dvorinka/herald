@@ -1701,6 +1701,26 @@ const routes: Route[] = [
     // Event rows stay: the audit log is kept, like the real store.
     return [200, { deleted: cleared.size }];
   }],
+  ["POST", /^\/v1\/emails\/([\w-]+)\/resend$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const src = settle(s, find(s.emails, id, "email"));
+    const swept = src.body_present === false || (!src.html && !src.text);
+    if (swept) throw new HttpError(409, "email_body_swept", "That email's bodies were removed by the retention policy; there is nothing to resend.");
+    const auth = req.headers["authorization"];
+    const mode: S["Mode"] = typeof auth === "string" && auth.startsWith("Bearer hk_test_") ? "test" : "live";
+    const extra = s.extraRecipients.get(src.id);
+    const headers: Record<string, string> = {};
+    for (const hd of src.headers ?? []) headers[hd.name] = hd.value;
+    const e = addEmail(s, {
+      from: src.from, to: src.to, cc: extra?.cc ?? [], bcc: extra?.bcc ?? [],
+      subject: src.subject, html: src.html ?? undefined, text: src.text ?? undefined,
+      reply_to: src.reply_to ?? undefined, headers, tags: src.tags ?? {}, topic_id: src.topic_id ?? undefined,
+    }, mode);
+    // Attachment bytes are not mirrored into mock rows on sends; carry the
+    // metadata over so the copy lists the same files.
+    e.attachments = (src.attachments ?? []).map((a, i) => ({ index: i, filename: a.filename, content_type: a.content_type, size_bytes: a.size_bytes }));
+    return [202, { id: e.id, status: e.status, mode: e.mode } satisfies S["SendEmailResponse"]];
+  }],
   ["POST", /^\/v1\/emails\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
     const s = storeFor(req);
     const e = settle(s, find(s.emails, id, "email"));

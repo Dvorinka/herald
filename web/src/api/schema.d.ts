@@ -809,6 +809,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/emails/{id}/resend": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a stored email again
+         * @description Queues a new email copied from the stored one: sender, the to/cc/bcc recipient split, subject, bodies, reply-to, custom headers, tags, topic and attachment bytes all carry over, and the copy runs the same send path as `POST /v1/emails` (sender-domain gate, suppression and topic-unsubscribe drops, events). Bodies are the stored rendered ones, so a template send resends even after its template is gone; `scheduled_at` does not carry over. An email whose bodies the retention sweeper removed returns `409 email_body_swept`. Unknown ids, and ids from another project, return `404 not_found`. Honors `Idempotency-Key` like a fresh send.
+         */
+        post: operations["resendEmail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events": {
         parameters: {
             query?: never;
@@ -7118,6 +7138,41 @@ export interface operations {
                 };
             };
             /** @description The email is not scheduled (`email_not_cancellable`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    resendEmail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The copy was queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SendEmailResponse"];
+                };
+            };
+            /** @description The email's bodies were swept (`email_body_swept`). */
             409: {
                 headers: {
                     [name: string]: unknown;

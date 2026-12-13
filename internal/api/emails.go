@@ -1081,6 +1081,57 @@ func (h *handlers) getEmailReplies(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": data})
 }
 
+// resendEmail queues a new email copied from a stored one: sender, the
+// to/cc/bcc recipient split, subject, bodies, reply-to, custom headers,
+// tags, topic and attachment bytes all carry over, and the copy goes
+// through the same send path as POST /v1/emails (sender-domain gate,
+// suppression and topic-unsubscribe drops, events). Bodies are the stored
+// rendered ones, so a template send resends even after its template is
+// gone. An email whose bodies retention swept returns 409
+// email_body_swept instead of queueing an empty send.
+func (h *handlers) resendEmail(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	src, err := h.store.GetEmail(ctx, projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no email with that id in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "read email to resend", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the email. Try again shortly.")
+		return
+	}
+	if !src.BodyPresent {
+		fail(c, http.StatusConflict, "email_body_swept", "That email's bodies were removed by the retention policy; there is nothing to resend.")
+		return
+	}
+	req := sendEmailRequest{
+		From: src.Sender, Subject: src.Subject, HTML: src.HTML, Text: src.Text,
+		ReplyTo: src.ReplyTo, Headers: src.Headers, Tags: src.Tags,
+	}
+	for _, r := range src.Recipients {
+		switch r.Kind {
+		case "to":
+			req.To = append(req.To, r.Address)
+		case "cc":
+			req.CC = append(req.CC, r.Address)
+		case "bcc":
+			req.BCC = append(req.BCC, r.Address)
+		}
+	}
+	if src.TopicID != nil {
+		req.TopicID = *src.TopicID
+	}
+	for _, a := range src.Attachments {
+		req.Attachments = append(req.Attachments, sendAttachment{
+			Filename: a.Filename, ContentType: a.ContentType,
+			Content: base64.StdEncoding.EncodeToString(a.Content),
+		})
+	}
+	h.queueAndRespond(c, req, c.GetHeader("Idempotency-Key"))
+}
+
 func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/emails", need(apikey.EmailsSend), h.sendEmail)
 	v1.GET("/emails", need(apikey.EmailsRead), h.listEmails)
@@ -1089,5 +1140,6 @@ func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/emails/:id/replies", need(apikey.EmailsRead), h.getEmailReplies)
 	v1.POST("/emails/clear-sandbox", need(apikey.EmailsAdmin), needLiveKey(), h.clearSandbox)
 	v1.POST("/emails/:id/cancel", need(apikey.EmailsSend), h.cancelEmail)
+	v1.POST("/emails/:id/resend", need(apikey.EmailsSend), h.resendEmail)
 	v1.POST("/emails/batch", need(apikey.EmailsSend), h.sendEmailsBatch)
 }
