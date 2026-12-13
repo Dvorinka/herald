@@ -1,3 +1,4 @@
+// SendGrid Event Webhook receiver (see docs/transports.md).
 package api
 
 import (
