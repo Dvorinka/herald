@@ -40,7 +40,7 @@ type StatsGroup struct {
 
 // StatsFilter narrows the aggregation. Domain is the exact sender domain
 // (already lowercased by the handler); TagKey/TagValue is one exact tag pair.
-// GroupBy is "" (no groups), "domain", "tag" or "provider".
+// GroupBy is "" (no groups), "domain", "tag", "provider", "template" or "topic".
 type StatsFilter struct {
 	Domain   string
 	TagKey   string
@@ -245,6 +245,22 @@ func (s *Store) statsGroups(ctx context.Context, where string, args []any, group
 			  AND e.provider IS NOT NULL AND e.provider <> ''
 			GROUP BY e.provider, events.type
 			ORDER BY e.provider`
+	case "template", "topic":
+		// Email subjects only, like provider: group is the template/topic the
+		// send used (name when it still exists, else the stored id); sends
+		// without one land in no group; received stays zero.
+		col, tbl := "template_id", "templates"
+		if groupBy == "topic" {
+			col, tbl = "topic_id", "topics"
+		}
+		key := fmt.Sprintf("coalesce((SELECT name FROM %s WHERE id = e.%s AND project_id = $1), e.%s)", tbl, col, col)
+		query = `
+			SELECT ` + key + `, events.type, count(DISTINCT events.subject_id)
+			FROM events
+			JOIN emails e ON e.id = events.subject_id AND e.project_id = $1` + where + `
+			  AND e.` + col + ` IS NOT NULL AND e.` + col + ` <> ''
+			GROUP BY 1, events.type
+			ORDER BY 1`
 	default:
 		return nil, fmt.Errorf("unknown stats group_by %q", groupBy)
 	}

@@ -46,8 +46,8 @@ func (h *handlers) getStats(c *gin.Context) {
 		filter.TagKey, filter.TagValue = raw[:sep], raw[sep+1:]
 	}
 	if raw, present := c.GetQuery("group_by"); present {
-		if raw != "domain" && raw != "tag" && raw != "provider" {
-			fail(c, http.StatusBadRequest, "invalid_filter", "group_by must be domain, tag or provider.")
+		if raw != "domain" && raw != "tag" && raw != "provider" && raw != "template" && raw != "topic" {
+			fail(c, http.StatusBadRequest, "invalid_filter", "group_by must be domain, tag, provider, template or topic.")
 			return
 		}
 		filter.GroupBy = raw
