@@ -195,8 +195,8 @@ function Inspector({ d }: { d: Delivery }) {
           {replay.isPending ? t("Replaying") : d.status === "delivered" ? t("Replay") : t("Replay now")}
         </Button>
       </div>
-      <Tabs label={t("Attempt {count}", { count: formatNumber(d.attempts.length) })} value={tab} onChange={setTab} tabs={[{ value: "response", label: t("Response") }, { value: "request", label: t("Request") }]} />
-      <div role="tabpanel">
+      <Tabs label={t("Attempt {count}", { count: formatNumber(d.attempts.length) })} idPrefix="webhook-attempt" value={tab} onChange={setTab} tabs={[{ value: "response", label: t("Response") }, { value: "request", label: t("Request") }]} />
+      <div role="tabpanel" id={`webhook-attempt-panel-${tab}`} aria-labelledby={`webhook-attempt-${tab}`}>
         {tab === "response" ? (
           <>
             <dl className="kv">

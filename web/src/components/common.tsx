@@ -70,6 +70,7 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
           role="tab"
           type="button"
           id={`${id}-${tab.value}`}
+          aria-controls={`${id}-panel-${tab.value}`}
           aria-selected={tab.value === value}
           tabIndex={tab.value === value ? 0 : -1}
           onClick={() => onChange(tab.value)}
