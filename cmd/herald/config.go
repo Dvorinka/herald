@@ -70,6 +70,10 @@ type config struct {
 	oidcClientID     string // HERALD_OIDC_CLIENT_ID
 	oidcClientSecret string // HERALD_OIDC_CLIENT_SECRET, never logged
 
+	vapidPublicKey  string // HERALD_VAPID_PUBLIC_KEY: WebPush VAPID public key (PEM or raw base64url); empty disables push
+	vapidPrivateKey string // HERALD_VAPID_PRIVATE_KEY: WebPush VAPID private key (PEM or raw base64url), never logged; must be set together with the public key (keys must be stable - never generated)
+	vapidSubject    string // HERALD_VAPID_SUBJECT: mailto:/https `sub` claim; default HERALD_PUBLIC_URL, else mailto:herald@localhost
+
 	otel telemetry.Config // HERALD_OTLP_ENDPOINT (fallback OTEL_EXPORTER_OTLP_*), HERALD_OTLP_SAMPLE_RATIO; empty endpoint disables tracing
 }
 
@@ -128,6 +132,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		oidcIssuer:        strings.TrimRight(strings.TrimSpace(getenv("HERALD_OIDC_ISSUER")), "/"),
 		oidcClientID:      strings.TrimSpace(getenv("HERALD_OIDC_CLIENT_ID")),
 		oidcClientSecret:  getenv("HERALD_OIDC_CLIENT_SECRET"),
+		vapidPublicKey:    strings.TrimSpace(getenv("HERALD_VAPID_PUBLIC_KEY")),
+		vapidPrivateKey:   strings.TrimSpace(getenv("HERALD_VAPID_PRIVATE_KEY")),
+		vapidSubject:      strings.TrimSpace(getenv("HERALD_VAPID_SUBJECT")),
 		mxAddr:            getenv("HERALD_SMTP_MX_ADDR"), mxDomain: getenv("HERALD_SMTP_MX_DOMAIN"),
 		mxTLSCertFile: getenv("HERALD_SMTP_MX_TLS_CERT_FILE"), mxTLSKeyFile: getenv("HERALD_SMTP_MX_TLS_KEY_FILE"),
 	}
@@ -261,6 +268,16 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("HERALD_OIDC_ISSUER %q must not carry a query or fragment", c.oidcIssuer)
 		}
 		c.oidcIssuer = strings.TrimRight(u.String(), "/")
+	}
+	// VAPID is all-or-none like OIDC: a half-configured push channel would
+	// silently drop notifications. Both unset disables push entirely (the
+	// API answers push_not_configured; subscriptions can still register?
+	// No: see internal/api/push.go - sends are refused, reads still work).
+	if (c.vapidPublicKey == "") != (c.vapidPrivateKey == "") {
+		return config{}, errors.New("HERALD_VAPID_PUBLIC_KEY and HERALD_VAPID_PRIVATE_KEY must be set together (or both unset to disable push)")
+	}
+	if c.vapidSubject == "" {
+		c.vapidSubject = c.publicURL
 	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {

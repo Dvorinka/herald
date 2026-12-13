@@ -81,6 +81,12 @@ const (
 	SMSRead  Scope = "sms:read"
 	SMSSend  Scope = "sms:send"
 	SMSAdmin Scope = "sms:admin"
+	// Push scopes (v1.0) follow the same rule as SMS: legacy bundles never
+	// imply push:*. push:write manages subscriptions (create/delete),
+	// push:send queues and cancels messages, push:read reads both.
+	PushRead  Scope = "push:read"
+	PushSend  Scope = "push:send"
+	PushWrite Scope = "push:write"
 )
 
 // allScopes is the complete valid vocabulary: legacy bundles first, then the
@@ -101,6 +107,7 @@ var allScopes = []Scope{
 	StatsRead, SearchRead, DmarcRead, TlsrptRead, InstanceRead,
 	AuditAdmin, SettingsAdmin, ProjectsAdmin, MembersAdmin, ApiKeysAdmin,
 	SMSRead, SMSSend, SMSAdmin,
+	PushRead, PushSend, PushWrite,
 }
 
 // AllScopes returns every scope a key may carry, legacy and granular.
@@ -195,6 +202,9 @@ func PlausibleDeviceToken(token string) bool {
 	return strings.HasPrefix(token, deviceTokenPrefix) && len(token) <= 128
 }
 
+// The sms:* and push:* families are never implied by a legacy bundle
+// (see Allows): only admin or the exact granular scope passes them.
+//
 // sendActionScopes are the granular actions the legacy send bundle covers:
 // every route gated by send before v1.0 (email send/batch/cancel, template
 // test-send, custom-event ingest).
@@ -216,7 +226,7 @@ func Allows(scopes []string, s Scope) bool {
 		return true
 	}
 	switch {
-	case s == SMSRead || s == SMSSend || s == SMSAdmin:
+	case s == SMSRead || s == SMSSend || s == SMSAdmin || s == PushRead || s == PushSend || s == PushWrite:
 		return false
 	case strings.HasSuffix(string(s), ":read"):
 		return slices.Contains(scopes, string(Read))
