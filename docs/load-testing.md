@@ -96,7 +96,7 @@ not less). Commands: the longhand run above for the main table;
 | §7.4 path | Target | Measured (this machine) | Verdict |
 |---|---|---|---|
 | `POST /v1/emails` accept | p99 < 50 ms | n=3000, concurrency 16: p50 8.0 ms, **p99 28.1 ms**, max 49.7 ms, 0 errors (1773/s accepted with workers stopped) | **PASS** |
-| Sustained outbound | 100 msg/s | 1 worker: 46/s · 4 workers: 77/s steady (`-only outbound`, 3000 queued) · 8 workers: 227/s steady on this 16-core host. Full-sequence run with 4 workers after the inbound phase: 52/s | **MISS** at production-like worker counts; clears only with 8 claim loops here |
+| Sustained outbound | 100 msg/s | 1 worker: 46/s · 4 workers: 77/s steady (`-only outbound`, 3000 queued) · 8 workers: 227/s steady on this 16-core host. Full-sequence run with 4 workers after the inbound phase: 52/s. Follow-up after bounded-concurrency delivery landed (same host, interleaved before/after reps, 1525 queued): one sequential worker loop steady 50–65/s across 8 reps (mean ~57/s); one worker now delivering 8 at a time: 65–114/s across 4 reps (median ~76/s), 2 workers × 8: 140/s, 4 × 8: 191/s | **MISS** at one worker on this shared host (clears at 2 workers × pool 8); see the follow-up under [Bottlenecks](#bottlenecks-behind-the-misses) |
 | `POST /v1/inbound` 1 MB | p99 < 200 ms to 202 | n=200, 1 MiB each, concurrency 8: p50 32.4 ms, **p99 49.2 ms**, 0 errors | **PASS** |
 | Webhook fan-out lag | p95 < 5 s event → first attempt | n=200 burst, 1 dispatcher: p50 3.35 s, **p95 4.45 s**, max 4.61 s | **PASS, thin margin** |
 | Dashboard list views | < 300 ms on 10M emails | At **1M** seed: first page p95 128 ms, deep cursor 132 ms, status filter 137 ms — but `q` search p95 8.7 s. Query plans + extrapolation below | **MISS** (search outright; counts-dominated pages projected to miss at 10M) |
@@ -139,6 +139,29 @@ bounds break:
   100/s is unproven, and a real provider adds TLS setup and its own
   rate limit on top. A production-shaped fix would attack per-send
   transaction count or connection reuse, not loop count.
+
+  *Follow-up — bounded-concurrent delivery.* The outbox worker now
+  claims sequentially (ordering and the direct per-destination cap
+  are still evaluated claim-by-claim) and delivers up to 8 claimed
+  emails concurrently (`defaultDeliveryConcurrency` in
+  `internal/outbox`; pool 1 restores the sequential path exactly).
+  Per-email transaction boundaries, suppression-before-handoff,
+  per-email failover order and the lease-reclaim semantics on cancel
+  are unchanged. A component probe on this host (60 messages each)
+  put the chain at: claim-only ~5 ms/op, full chain with an instant
+  provider ~13.3 ms/op, full chain to the loopback SMTP sink
+  ~13.4 ms/op (provider latency ≈ 0 here), DKIM signing alone
+  ~1.0 ms/op — the rest is Postgres transactions and queries.
+  Interleaved before/after reps at one worker (1525 queued) moved
+  steady throughput from 50–65/s (mean ~57/s over 8 reps) to
+  65–114/s (median ~76/s over 4 reps); 2 workers × 8 measured
+  140/s and 4 × 8 measured 191/s in single reps the same session.
+  The host is shared and single reps swing ±2×, so read the ranges,
+  not the best rep. What remains after this fix: the single claim
+  loop's sequential claim rate (~200/s uncontended) and aggregate
+  Postgres commit throughput cap one worker below a reliable
+  100/s here; cutting either means faster claims or fewer
+  transactions per send, not more delivery goroutines.
 - **Every dashboard list call pays a full status count.** `GET
   /v1/emails` runs `CountEmailsByStatus` beside the page fetch. At
   1M rows its plan is a parallel seq scan + hash aggregate at
