@@ -1705,6 +1705,46 @@ const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
+  ["GET", /^\/v1\/settings\/tracking$/, (_m, req) => [200, storeFor(req).tracking]],
+  ["PATCH", /^\/v1\/settings\/tracking$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
+    const next = { ...s.tracking };
+    const hasEnabled = "tracking_enabled" in body;
+    const hasDomain = "tracking_domain" in body;
+    if (!hasEnabled && !hasDomain) throw new HttpError(400, "invalid_request", "Send tracking_enabled and/or tracking_domain.");
+    if (hasEnabled) {
+      const v = field(body, "tracking_enabled");
+      if (typeof v !== "boolean") throw new HttpError(400, "invalid_request", "tracking_enabled must be a boolean.");
+      next.tracking_enabled = v;
+    }
+    if (hasDomain) {
+      const v = field(body, "tracking_domain");
+      if (v === null) {
+        next.tracking_domain = null;
+        next.tracking_domain_status = "unset";
+        next.tracking_domain_checked_at = null;
+      } else if (typeof v === "string" && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v.trim().toLowerCase().replace(/\.$/, ""))) {
+        const domain = v.trim().toLowerCase().replace(/\.$/, "");
+        if (domain !== next.tracking_domain) {
+          next.tracking_domain_status = "pending";
+          next.tracking_domain_checked_at = null;
+        }
+        next.tracking_domain = domain;
+      } else {
+        throw new HttpError(400, "invalid_tracking_domain", "tracking_domain must be a lowercase DNS domain such as track.example.com.");
+      }
+    }
+    s.tracking = next;
+    return [200, s.tracking];
+  }],
+  ["POST", /^\/v1\/settings\/tracking\/verify$/, (_m, req) => {
+    const s = storeFor(req);
+    if (!s.tracking.tracking_domain) throw new HttpError(422, "tracking_domain_not_set", "Set tracking_domain before verifying it.");
+    s.tracking = { ...s.tracking, tracking_domain_status: "verified", tracking_domain_checked_at: new Date().toISOString() };
+    return [200, s.tracking];
+  }],
   ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], _req) => {
     const s = stores.get(slug);
     if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");

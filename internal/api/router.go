@@ -38,6 +38,9 @@ type Deps struct {
 	AttachmentGuard  *netguard.Guard
 	OutboundProvider string
 	LookupTXT        func(context.Context, string) ([]string, error)
+	// LookupCNAME resolves a custom tracking domain's CNAME target;
+	// nil uses the default resolver. Tests inject a fake.
+	LookupCNAME func(context.Context, string) (string, error)
 	// WebFS is the dashboard asset tree (its index.html at the root);
 	// nil embeds web/dist from the production build (web/webui.go).
 	WebFS               fs.FS
@@ -89,6 +92,7 @@ type handlers struct {
 	attachmentGuard     *netguard.Guard
 	outboundProvider    string
 	lookupTXT           func(context.Context, string) ([]string, error)
+	lookupCNAME         func(context.Context, string) (string, error)
 	throttle            *loginThrottle
 	sesTopicARN         string
 	softBounceThreshold int
@@ -156,11 +160,15 @@ func New(d Deps) *gin.Engine {
 	if lookupTXT == nil {
 		lookupTXT = lookupTXTs
 	}
+	lookupCNAME := d.LookupCNAME
+	if lookupCNAME == nil {
+		lookupCNAME = lookupCNAMEs
+	}
 	attachmentGuard := d.AttachmentGuard
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, throttle: newLoginThrottle(), sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL}
 	h.registerPublicRoutes(r)
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)

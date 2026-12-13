@@ -75,3 +75,63 @@ func TestApplyTracking(t *testing.T) {
 		t.Fatalf("caller's headers mutated")
 	}
 }
+
+// TestApplyTrackingCustomDomain proves a verified per-project tracking
+// domain replaces the instance host in rewritten links, and that pending
+// or failed domains silently fall back to the instance host.
+func TestApplyTrackingCustomDomain(t *testing.T) {
+	ctx := context.Background()
+	st := store.New(testdb.New(t))
+	proj, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key secret.Key
+	for i := range key {
+		key[i] = byte(i + 1)
+	}
+	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "https://mail.example.com")
+	htmlIn := `<html><body><a href="https://example.com/a">x</a></body></html>`
+	e := store.Email{ID: "em_x", ProjectID: proj.ID, HTML: &htmlIn, Headers: map[string]string{}}
+	if err := st.SetTrackingEnabled(ctx, proj.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	domain := "track.example.com"
+	if err := st.SetTrackingDomain(ctx, proj.ID, &domain); err != nil {
+		t.Fatal(err)
+	}
+	// Pending (never checked): instance host.
+	out := w.applyTracking(ctx, e)
+	if out.HTML == nil || !strings.Contains(*out.HTML, "https://mail.example.com/t/c/") || !strings.Contains(*out.HTML, "https://mail.example.com/t/o/") {
+		t.Fatalf("pending domain should fall back to instance host: %v", out.HTML)
+	}
+	// Verified: custom host, same /t/c/ and /t/o/ token formats.
+	if err := st.MarkTrackingDomainChecked(ctx, proj.ID, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	out = w.applyTracking(ctx, e)
+	if out.HTML == nil {
+		t.Fatal("html nil after tracking")
+	}
+	got := *out.HTML
+	if strings.Count(got, "https://track.example.com/t/c/") != 1 || !strings.Contains(got, "https://track.example.com/t/o/") {
+		t.Fatalf("verified domain links: %s", got)
+	}
+	if strings.Contains(got, "mail.example.com/t/") {
+		t.Fatalf("verified domain still used instance host: %s", got)
+	}
+	seg := got[strings.Index(got, "/t/c/")+len("/t/c/"):]
+	seg = strings.FieldsFunc(seg, func(r rune) bool { return r == '"' || r == '\'' })[0]
+	claims, err := optintoken.Parse(key[:], seg)
+	if err != nil || claims.Purpose != optintoken.PurposeClick || claims.URL != "https://example.com/a" || claims.EmailID != "em_x" {
+		t.Fatalf("click claims %+v %v", claims, err)
+	}
+	// Failed check: back to the instance host.
+	if err := st.MarkTrackingDomainChecked(ctx, proj.ID, "failed"); err != nil {
+		t.Fatal(err)
+	}
+	out = w.applyTracking(ctx, e)
+	if out.HTML == nil || !strings.Contains(*out.HTML, "https://mail.example.com/t/c/") {
+		t.Fatalf("failed domain should fall back to instance host: %v", out.HTML)
+	}
+}

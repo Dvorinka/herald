@@ -1599,7 +1599,7 @@ export interface paths {
         };
         /**
          * Tracking settings for this project
-         * @description Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+         * @description Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. A verified custom tracking domain (CNAME to the host of `HERALD_PUBLIC_URL`, TLS terminated by the operator's proxy) replaces the instance host in those links; tokens carry the project, so the same endpoints answer on either host.
          */
         get: operations["getTrackingSettings"];
         put?: never;
@@ -1607,8 +1607,31 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Enable or disable tracking for this project */
+        /**
+         * Update tracking for this project
+         * @description Partial update — omitted fields keep their values. A null `tracking_domain` clears the custom domain and its verification; a new domain starts `pending` until `POST /v1/settings/tracking/verify` finds its CNAME pointing at `tracking_target_host`.
+         */
         patch: operations["patchTrackingSettings"];
+        trace?: never;
+    };
+    "/v1/settings/tracking/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Re-check the custom tracking domain's CNAME
+         * @description Live DNS check, persisted like domain verification — `verified` when the domain's CNAME resolves to `tracking_target_host` (the host of `HERALD_PUBLIC_URL`), otherwise `failed`. A resolver failure changes nothing. Requires a configured `HERALD_PUBLIC_URL` (`422 public_url_not_configured`) and a set domain (`422 tracking_domain_not_set`). Unverified or absent domains fall back to the instance host in outgoing links, silently.
+         */
+        post: operations["verifyTrackingDomain"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/domains": {
@@ -3756,6 +3779,25 @@ export interface components {
         };
         TrackingSettings: {
             tracking_enabled: boolean;
+            /** @description Custom tracking hostname (CNAME to `tracking_target_host`), or null when unset. */
+            tracking_domain?: string | null;
+            /**
+             * @description `unset` when no domain is set; `pending` after a domain is saved but before a check finds its CNAME; `verified` when the last check matched; `failed` when it did not.
+             * @enum {string}
+             */
+            tracking_domain_status?: "unset" | "pending" | "verified" | "failed";
+            /**
+             * Format: date-time
+             * @description When the domain was last checked, or null.
+             */
+            tracking_domain_checked_at?: string | null;
+            /** @description Hostname of `HERALD_PUBLIC_URL` — the CNAME target operators point `tracking_domain` at. Null when no public URL is configured. */
+            tracking_target_host?: string | null;
+        };
+        TrackingSettingsUpdate: {
+            tracking_enabled?: boolean;
+            /** @description Custom tracking hostname, or null to clear it. Omitted leaves the domain unchanged. */
+            tracking_domain?: string | null;
         };
         IngestEventRequest: {
             /** @description Dotted lowercase event name, e.g. user.signed_up. Reserved system prefixes (email., inbound., contact., broadcast., webhook., domain.) are rejected. */
@@ -8606,9 +8648,33 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["TrackingSettings"];
+                "application/json": components["schemas"]["TrackingSettingsUpdate"];
             };
         };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrackingSettings"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    verifyTrackingDomain: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description OK */
             200: {
