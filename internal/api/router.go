@@ -213,6 +213,12 @@ func New(d Deps) *gin.Engine {
 	// Auth pair when set, are the credentials.
 	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
 
+	// SendGrid delivery events arrive signed (ECDSA over
+	// timestamp+body with the row's optional public key), not keyed:
+	// the provider row id in the path, plus the signature when a
+	// public key is stored, are the credentials.
+	r.POST("/v1/providers/sendgrid/webhook/:id", h.sendgridWebhook)
+
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.
