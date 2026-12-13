@@ -3088,7 +3088,7 @@ paths:
       tags: [session]
       operationId: getTrackingSettings
       summary: Tracking settings for this project
-      description: Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+      description: Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. A verified custom tracking domain (CNAME to the host of `HERALD_PUBLIC_URL`, TLS terminated by the operator's proxy) replaces the instance host in those links; tokens carry the project, so the same endpoints answer on either host.
       x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -3102,7 +3102,8 @@ paths:
     patch:
       tags: [session]
       operationId: patchTrackingSettings
-      summary: Enable or disable tracking for this project
+      summary: Update tracking for this project
+      description: Partial update — omitted fields keep their values. A null `tracking_domain` clears the custom domain and its verification; a new domain starts `pending` until `POST /v1/settings/tracking/verify` finds its CNAME pointing at `tracking_target_host`.
       x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -3110,7 +3111,24 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/TrackingSettings" }
+            schema: { $ref: "#/components/schemas/TrackingSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/tracking/verify:
+    post:
+      tags: [session]
+      operationId: verifyTrackingDomain
+      summary: Re-check the custom tracking domain's CNAME
+      description: Live DNS check, persisted like domain verification — `verified` when the domain's CNAME resolves to `tracking_target_host` (the host of `HERALD_PUBLIC_URL`), otherwise `failed`. A resolver failure changes nothing. Requires a configured `HERALD_PUBLIC_URL` (`422 public_url_not_configured`) and a set domain (`422 tracking_domain_not_set`). Unverified or absent domains fall back to the instance host in outgoing links, silently.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
       responses:
         "200":
           description: OK
@@ -3692,6 +3710,59 @@ paths:
               type: array
               items: { type: object }
               description: A SendGrid Event Webhook batch (event objects with `event`, `email`, `timestamp`, `sg_event_id`, `sg_message_id`, `custom_args`, event fields).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/providers/sparkpost/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postSparkPostWebhook
+      summary: SparkPost delivery-event webhook for one provider row
+      description: |
+        The endpoint a SparkPost event webhook points at for one
+        `sparkpost` provider row; `{id}` is the herald provider row id. It is
+        not called with an API key or session. When the provider row
+        stores `webhook_username`/`webhook_password`, requests must carry
+        matching HTTP Basic Auth; without them the unguessable provider
+        row id in the path is the only credential, so configuring Basic
+        Auth is recommended where the sender supports it. SparkPost posts
+        event objects (singly or in a batch array); `type` values
+        `delivery`, `bounce`, `policy_rejection`, `spam_complaint`, `open`
+        and `click` map onto `email.delivered`, `email.bounced`
+        (hard/soft/block class), `email.complained`, `email.opened` and
+        `email.clicked`, correlated by the herald email id echoed in
+        `metadata.herald_email_id` or by the SparkPost transmission id
+        (the id the send returned); hard bounces and complained
+        recipients are suppressed through the same feedback path as SES.
+        A repeated event does not apply twice. Events for unknown emails
+        or other projects are accepted and ignored, and unknown event
+        types are ignored safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `sparkpost` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A SparkPost event webhook payload (an event object or array of type/rcpt_to/transmission_id objects).
       responses:
         "200":
           description: The event was accepted (or safely ignored).
@@ -6397,6 +6468,32 @@ components:
       required: [tracking_enabled]
       properties:
         tracking_enabled: { type: boolean }
+        tracking_domain:
+          type: string
+          nullable: true
+          description: Custom tracking hostname (CNAME to `tracking_target_host`), or null when unset.
+        tracking_domain_status:
+          type: string
+          enum: [unset, pending, verified, failed]
+          description: "`unset` when no domain is set; `pending` after a domain is saved but before a check finds its CNAME; `verified` when the last check matched; `failed` when it did not."
+        tracking_domain_checked_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the domain was last checked, or null.
+        tracking_target_host:
+          type: string
+          nullable: true
+          description: Hostname of `HERALD_PUBLIC_URL` — the CNAME target operators point `tracking_domain` at. Null when no public URL is configured.
+
+    TrackingSettingsUpdate:
+      type: object
+      properties:
+        tracking_enabled: { type: boolean }
+        tracking_domain:
+          type: string
+          nullable: true
+          description: Custom tracking hostname, or null to clear it. Omitted leaves the domain unchanged.
 
     IngestEventRequest:
       type: object
@@ -7450,7 +7547,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -7511,7 +7608,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost]
 
     Provider:
       type: object
