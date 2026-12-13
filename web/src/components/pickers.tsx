@@ -1,4 +1,5 @@
 import type { Schemas } from "@/api/client";
+import { t } from "@/lib/i18n";
 
 /** Native select styled with the shared .select class; "" is the "none" choice where allowed. */
 export function Picker({
@@ -41,6 +42,6 @@ export function templateName(templates: Schemas["TemplateSummary"][], id: string
 }
 
 export function topicName(topics: Schemas["Topic"][], id: string | null | undefined): string {
-  if (!id) return "No topic";
+  if (!id) return t("No topic");
   return topics.find((t) => t.id === id)?.name ?? id;
 }

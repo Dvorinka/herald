@@ -1,6 +1,7 @@
 import type { Schemas } from "@/api/client";
 import { Mark } from "@/components/brand/marks";
 import { formatTime } from "@/lib/format";
+import { t, tText, useLocale } from "@/lib/i18n";
 import { statusOf } from "@/lib/status";
 
 type Ev = Schemas["Event"];
@@ -107,7 +108,7 @@ export function lateNotes(events: Ev[]): Map<string, string> {
     if (!target) continue;
     const cur = current.get(ev.subject_id);
     if (cur && !forward(cur, target)) {
-      notes.set(ev.id, `Arrived after a final status. Recorded; status stays ${statusOf(cur).label}.`);
+      notes.set(ev.id, t("Arrived after a final status. Recorded; status stays {status}.", { status: statusOf(cur).label }));
       continue;
     }
     current.set(ev.subject_id, target);
@@ -117,12 +118,13 @@ export function lateNotes(events: Ev[]): Map<string, string> {
 
 /** Who performed the action, snapshotted on the event at insert time. Accepts any row carrying the actor fields (events and audit-log entries alike). */
 export function actorLabel(ev: Pick<Ev, "actor_api_key_id" | "actor_api_key_name" | "actor_user_id" | "actor_user_name">): string | null {
-  if (ev.actor_api_key_id || ev.actor_api_key_name) return `by API key ${ev.actor_api_key_name ?? ev.actor_api_key_id}`;
-  if (ev.actor_user_id || ev.actor_user_name) return `by ${ev.actor_user_name ?? ev.actor_user_id}`;
+  if (ev.actor_api_key_id || ev.actor_api_key_name) return t("by API key {name}", { name: ev.actor_api_key_name ?? ev.actor_api_key_id ?? "" });
+  if (ev.actor_user_id || ev.actor_user_name) return t("by {name}", { name: ev.actor_user_name ?? ev.actor_user_id ?? "" });
   return null;
 }
 
 export function Timeline({ events }: { events: Ev[] }) {
+  useLocale();
   const late = lateNotes(events);
   return (
     <ol className="timeline" data-testid="timeline">
@@ -135,7 +137,7 @@ export function Timeline({ events }: { events: Ev[] }) {
             <div className="rail"><Mark status={status} /></div>
             <div className="min-w-0">
               <div className="head">
-                <span className="summary">{summary}</span>
+                <span className="summary">{tText(summary)}</span>
                 <span className="type">{ev.type}</span>
               </div>
               {ev.detail && <div className="detail">{ev.detail}</div>}

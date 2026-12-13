@@ -3,6 +3,7 @@ import { useState, type RefObject } from "react";
 import { useSearchParams } from "react-router";
 
 import { Kbd } from "@/components/brand/marks";
+import { t, useLocale } from "@/lib/i18n";
 import { paramsToTokens, parseQuery, queryTokenLabel } from "@/lib/query-syntax";
 
 /**
@@ -25,6 +26,7 @@ export function QueryInput({
   shortcut?: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
 }) {
+  useLocale();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
@@ -71,11 +73,11 @@ export function QueryInput({
         {shortcut && <Kbd>/</Kbd>}
       </form>
       {chips.length > 0 && (
-        <div className="query-chips basis-full" aria-label="Active filters">
+        <div className="query-chips basis-full" aria-label={t("Active filters")}>
           {chips.map((token) => (
             <span key={token.key} className="query-token" data-testid="query-chip">
               <i>{token.key}</i>:{token.value}
-              <button type="button" aria-label={`Remove filter ${queryTokenLabel(token)}`} onClick={() => remove(token.key)}>
+              <button type="button" aria-label={t("Remove filter {label}", { label: queryTokenLabel(token) })} onClick={() => remove(token.key)}>
                 <X size={12} />
               </button>
             </span>
