@@ -12,7 +12,7 @@ import type { JsonValue } from "./contacts";
  * the generated client without changing any call site here.
  */
 
-export type SmsSenderKind = "twilio" | "http" | "android";
+export type SmsSenderKind = "twilio" | "http" | "android" | "sns";
 export type SmsMessageStatus = "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
 
 /** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
@@ -103,6 +103,12 @@ export interface CreateSmsSenderForm {
   username?: string;
   password?: string;
   apiKey?: string;
+  region?: string;
+  accessKeyId?: string;
+  secretAccessKey?: string;
+  sessionToken?: string;
+  smsType?: string;
+  maxPrice?: string;
 }
 
 export interface CreateSmsMessageForm {
@@ -165,6 +171,19 @@ export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderB
     if (form.accountSid?.trim()) credentials.account_sid = form.accountSid.trim();
     if (form.authToken?.trim()) credentials.auth_token = form.authToken.trim();
     if (Object.keys(credentials).length > 0) body.credentials = credentials;
+    return body;
+  }
+  if (form.kind === "sns") {
+    const credentials: Record<string, string> = {};
+    if (form.accessKeyId?.trim()) credentials.access_key_id = form.accessKeyId.trim();
+    if (form.secretAccessKey?.trim()) credentials.secret_access_key = form.secretAccessKey.trim();
+    if (form.sessionToken?.trim()) credentials.session_token = form.sessionToken.trim();
+    if (Object.keys(credentials).length > 0) body.credentials = credentials;
+    const config: SmsConfig = {};
+    if (form.region?.trim()) config.region = form.region.trim();
+    if (form.smsType?.trim()) config.sms_type = form.smsType.trim();
+    if (form.maxPrice?.trim()) config.max_price = form.maxPrice.trim();
+    if (Object.keys(config).length > 0) body.config = config;
     return body;
   }
   const config: SmsConfig = {};

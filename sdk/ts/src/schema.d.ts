@@ -1911,8 +1911,8 @@ export interface paths {
         get: operations["listSMSSenders"];
         put?: never;
         /**
-         * Configure an SMS sender (twilio, http, or an Android device)
-         * @description Requires the `sms:admin` scope. `twilio` needs credentials.account_sid, credentials.auth_token and from_number. `http` needs config.endpoint, from_number and either credentials.api_key (auth_style bearer, the default) or credentials.username/password (auth_style basic). `android` needs neither credentials nor from_number; its device enrollment token is returned once in `token` (like an inbound source token) and only its hash and prefix are stored. config for android may set min_interval_seconds (default 6).
+         * Configure an SMS sender (twilio, http, sns, or an Android device)
+         * @description Requires the `sms:admin` scope. `twilio` needs credentials.account_sid, credentials.auth_token and from_number. `http` needs config.endpoint, from_number and either credentials.api_key (auth_style bearer, the default) or credentials.username/password (auth_style basic). `sns` needs credentials.access_key_id, credentials.secret_access_key (credentials.session_token optional for temporary credentials), config.region and from_number; config.sms_type (transactional, the default, or promotional) and config.max_price are sns-only passthroughs. `android` needs neither credentials nor from_number; its device enrollment token is returned once in `token` (like an inbound source token) and only its hash and prefix are stored. config for android may set min_interval_seconds (default 6). from_number rules are per kind: twilio and sns accept an E.164 number or an alphanumeric Sender ID of 1–11 characters (sns must start with a letter; twilio must contain a letter); http accepts E.164 or a short sender-id string up to 32 characters; android accepts E.164 only. An alphanumeric Sender ID is one-way — there is no number to reply to, so inbound keyword opt-outs do not apply.
          */
         post: operations["createSMSSender"];
         delete?: never;
@@ -1980,7 +1980,7 @@ export interface paths {
         put?: never;
         /**
          * Probe a provider sender without sending a message
-         * @description Requires the `sms:admin` scope. Twilio probes GET /2010-04-01/Accounts/{sid}.json; http probes GET on config.endpoint with the configured auth (405 counts as reachable). Android senders answer 400 invalid_request — the device heartbeat is their liveness signal.
+         * @description Requires the `sms:admin` scope. Twilio probes GET /2010-04-01/Accounts/{sid}.json; http probes GET on config.endpoint with the configured auth (405 counts as reachable); sns probes ListTopics with the stored SigV4 credentials. Android senders answer 400 invalid_request — the device heartbeat is their liveness signal.
          */
         post: operations["testSMSSender"];
         delete?: never;
@@ -5258,7 +5258,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        SMSSenderKind: "twilio" | "http" | "android";
+        SMSSenderKind: "twilio" | "http" | "android" | "sns";
         SMSConfig: {
             /** @description http kind only — the full POST URL the adapter sends to (operator-configured) */
             endpoint?: string;
@@ -5267,10 +5267,19 @@ export interface components {
              * @enum {string}
              */
             auth_style?: "bearer" | "basic";
-            /** @description twilio kind only — API base URL override (default https://api.twilio.com) */
+            /** @description twilio and sns kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com) */
             base_url?: string;
             /** @description android kind only — minimum seconds between completed sends on the device (default 6) */
             min_interval_seconds?: number;
+            /** @description sns kind only — AWS region of the SNS endpoint, e.g. eu-west-1 */
+            region?: string;
+            /**
+             * @description sns kind only — AWS.SNS.SMS.SMSType; transactional (the default) or promotional
+             * @enum {string}
+             */
+            sms_type?: "transactional" | "promotional";
+            /** @description sns kind only — optional AWS.SNS.SMS.MaxPrice passthrough in USD per message, e.g. "0.25" */
+            max_price?: string;
         } & {
             [key: string]: unknown;
         };
@@ -5285,6 +5294,12 @@ export interface components {
             username?: string;
             /** @description http basic auth */
             password?: string;
+            /** @description sns only — AWS access key ID */
+            access_key_id?: string;
+            /** @description sns only — AWS secret access key */
+            secret_access_key?: string;
+            /** @description sns only — optional AWS session token for temporary credentials */
+            session_token?: string;
         };
         SMSSender: {
             /** @example smsnd_01J */
@@ -5292,7 +5307,7 @@ export interface components {
             kind: components["schemas"]["SMSSenderKind"];
             name: string;
             enabled: boolean;
-            /** @description E.164 or sender-id string; null for android senders without one */
+            /** @description E.164 number or alphanumeric Sender ID, per kind (twilio/sns: 1–11 characters, letters/digits/spaces, e.g. INVICO; http: up to 32 characters; android: E.164 only); null for android senders without one. An alphanumeric Sender ID cannot receive replies. */
             from_number?: string | null;
             config?: components["schemas"]["SMSConfig"];
             /** @description Whether secret credentials are stored. Never returns them. */
@@ -5322,7 +5337,7 @@ export interface components {
             kind: components["schemas"]["SMSSenderKind"];
             /** @default true */
             enabled: boolean;
-            /** @description Required for twilio and http */
+            /** @description Required for twilio, http and sns. E.164, or an alphanumeric Sender ID per kind (twilio/sns 1–11 characters; http up to 32). For android, E.164 only when set. */
             from_number?: string;
             credentials?: components["schemas"]["SMSSenderCredentials"];
             config?: components["schemas"]["SMSConfig"];
@@ -5330,7 +5345,7 @@ export interface components {
         UpdateSMSSenderRequest: {
             name?: string;
             enabled?: boolean;
-            /** @description Empty string clears it */
+            /** @description Empty string clears it. Validated per kind like on create (twilio/sns E.164 or 1–11 char Sender ID; http E.164 or up to 32 chars; android E.164 only) */
             from_number?: string | null;
             credentials?: components["schemas"]["SMSSenderCredentials"];
             /** @description Keys merge onto the stored config; a null value removes the key */

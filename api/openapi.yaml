@@ -3598,17 +3598,28 @@ paths:
     post:
       tags: [sms]
       operationId: createSMSSender
-      summary: Configure an SMS sender (twilio, http, or an Android device)
+      summary: Configure an SMS sender (twilio, http, sns, or an Android device)
       description: >-
         Requires the `sms:admin` scope. `twilio` needs
         credentials.account_sid, credentials.auth_token and from_number.
         `http` needs config.endpoint, from_number and either
         credentials.api_key (auth_style bearer, the default) or
-        credentials.username/password (auth_style basic). `android`
+        credentials.username/password (auth_style basic). `sns` needs
+        credentials.access_key_id, credentials.secret_access_key
+        (credentials.session_token optional for temporary credentials),
+        config.region and from_number; config.sms_type (transactional,
+        the default, or promotional) and config.max_price are sns-only
+        passthroughs. `android`
         needs neither credentials nor from_number; its device enrollment
         token is returned once in `token` (like an inbound source token)
         and only its hash and prefix are stored. config for android may
-        set min_interval_seconds (default 6).
+        set min_interval_seconds (default 6). from_number rules are
+        per kind: twilio and sns accept an E.164 number or an
+        alphanumeric Sender ID of 1–11 characters (sns must start with
+        a letter; twilio must contain a letter); http accepts E.164 or
+        a short sender-id string up to 32 characters; android accepts
+        E.164 only. An alphanumeric Sender ID is one-way — there is no
+        number to reply to, so inbound keyword opt-outs do not apply.
       x-herald-since: v1.0
       requestBody:
         required: true
@@ -3705,7 +3716,8 @@ paths:
         Requires the `sms:admin` scope. Twilio probes GET
         /2010-04-01/Accounts/{sid}.json; http probes GET on
         config.endpoint with the configured auth (405 counts as
-        reachable). Android senders answer 400 invalid_request — the
+        reachable); sns probes ListTopics with the stored SigV4
+        credentials. Android senders answer 400 invalid_request — the
         device heartbeat is their liveness signal.
       x-herald-since: v1.0
       parameters:
@@ -8800,7 +8812,7 @@ components:
 
     SMSSenderKind:
       type: string
-      enum: [twilio, http, android]
+      enum: [twilio, http, android, sns]
 
     SMSConfig:
       type: object
@@ -8815,11 +8827,21 @@ components:
           description: http kind only; bearer (default) sends credentials.api_key, basic sends username/password
         base_url:
           type: string
-          description: twilio kind only — API base URL override (default https://api.twilio.com)
+          description: twilio and sns kinds only — API base URL override (twilio default https://api.twilio.com; sns default https://sns.{region}.amazonaws.com)
         min_interval_seconds:
           type: integer
           minimum: 0
           description: android kind only — minimum seconds between completed sends on the device (default 6)
+        region:
+          type: string
+          description: sns kind only — AWS region of the SNS endpoint, e.g. eu-west-1
+        sms_type:
+          type: string
+          enum: [transactional, promotional]
+          description: sns kind only — AWS.SNS.SMS.SMSType; transactional (the default) or promotional
+        max_price:
+          type: string
+          description: sns kind only — optional AWS.SNS.SMS.MaxPrice passthrough in USD per message, e.g. "0.25"
 
     SMSSenderCredentials:
       type: object
@@ -8829,6 +8851,9 @@ components:
         api_key: { type: string, description: http bearer auth }
         username: { type: string, description: http basic auth }
         password: { type: string, description: http basic auth }
+        access_key_id: { type: string, description: sns only — AWS access key ID }
+        secret_access_key: { type: string, description: sns only — AWS secret access key }
+        session_token: { type: string, description: sns only — optional AWS session token for temporary credentials }
 
     SMSSender:
       type: object
@@ -8840,7 +8865,12 @@ components:
         enabled: { type: boolean }
         from_number:
           type: [string, "null"]
-          description: E.164 or sender-id string; null for android senders without one
+          description: >-
+            E.164 number or alphanumeric Sender ID, per kind (twilio/sns:
+            1–11 characters, letters/digits/spaces, e.g. INVICO; http: up
+            to 32 characters; android: E.164 only); null for android
+            senders without one. An alphanumeric Sender ID cannot receive
+            replies.
         config: { $ref: "#/components/schemas/SMSConfig" }
         credentials_set:
           type: boolean
@@ -8869,7 +8899,12 @@ components:
         name: { type: string, maxLength: 120 }
         kind: { $ref: "#/components/schemas/SMSSenderKind" }
         enabled: { type: boolean, default: true }
-        from_number: { type: string, description: Required for twilio and http }
+        from_number:
+          type: string
+          description: >-
+            Required for twilio, http and sns. E.164, or an alphanumeric
+            Sender ID per kind (twilio/sns 1–11 characters; http up to
+            32). For android, E.164 only when set.
         credentials: { $ref: "#/components/schemas/SMSSenderCredentials" }
         config: { $ref: "#/components/schemas/SMSConfig" }
 
@@ -8878,7 +8913,12 @@ components:
       properties:
         name: { type: string, maxLength: 120 }
         enabled: { type: boolean }
-        from_number: { type: [string, "null"], description: Empty string clears it }
+        from_number:
+          type: [string, "null"]
+          description: >-
+            Empty string clears it. Validated per kind like on create
+            (twilio/sns E.164 or 1–11 char Sender ID; http E.164 or up
+            to 32 chars; android E.164 only)
         credentials: { $ref: "#/components/schemas/SMSSenderCredentials" }
         config:
           type: object

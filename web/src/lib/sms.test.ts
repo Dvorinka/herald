@@ -77,6 +77,16 @@ describe("create bodies", () => {
       credentials: { token: "tok" },
     });
   });
+  it("builds an sns sender with region config and aws credentials", () => {
+    expect(createSmsSenderBody({
+      kind: "sns", name: "SNS", fromNumber: "INVICO",
+      region: " eu-west-1 ", accessKeyId: " AKIAEXAMPLE ", secretAccessKey: "secret", smsType: "transactional",
+    })).toEqual({
+      kind: "sns", name: "SNS", from_number: "INVICO",
+      credentials: { access_key_id: "AKIAEXAMPLE", secret_access_key: "secret" },
+      config: { region: "eu-west-1", sms_type: "transactional" },
+    });
+  });
   it("builds an android sender with a name alone", () => {
     expect(createSmsSenderBody({ kind: "android", name: "Pixel", fromNumber: "+1555" }))
       .toEqual({ kind: "android", name: "Pixel" });

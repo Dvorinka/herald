@@ -30,6 +30,7 @@ import { SmsTokenDialog, canAdminSms, errorText, useProjectRole, useSmsSenders }
 
 const KINDS: { value: SmsSenderKind; label: string }[] = [
   { value: "twilio", label: "Twilio" },
+  { value: "sns", label: "AWS SNS" },
   { value: "http", label: "HTTP gateway" },
   { value: "android", label: "Android device" },
 ];
@@ -62,12 +63,19 @@ function CreateSenderDialog({
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [apiKey, setApiKey] = useState("");
+  const [region, setRegion] = useState("");
+  const [accessKeyId, setAccessKeyId] = useState("");
+  const [secretAccessKey, setSecretAccessKey] = useState("");
+  const [sessionToken, setSessionToken] = useState("");
+  const [smsType, setSmsType] = useState("transactional");
+  const [maxPrice, setMaxPrice] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const reset = () => {
     setKind("twilio");
     setName(""); setFromNumber(""); setAccountSid(""); setAuthToken("");
     setEndpoint(""); setAuthStyle("bearer"); setUsername(""); setPassword(""); setApiKey("");
+    setRegion(""); setAccessKeyId(""); setSecretAccessKey(""); setSessionToken(""); setSmsType("transactional"); setMaxPrice("");
     setError(null);
   };
   const close = (next: boolean) => {
@@ -80,6 +88,7 @@ function CreateSenderDialog({
     setBusy(true);
     const form: CreateSmsSenderForm = {
       kind, name, fromNumber, accountSid, authToken, endpoint, authStyle, username, password, apiKey,
+      region, accessKeyId, secretAccessKey, sessionToken, smsType, maxPrice,
     };
     try {
       const created = await createSmsSender(project, form);
@@ -95,7 +104,7 @@ function CreateSenderDialog({
   };
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="create-sms-sender-dialog">
+      <DialogContent className="max-h-[calc(100dvh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-lg" data-testid="create-sms-sender-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{t("Add SMS sender")}</DialogTitle>
           <DialogDescription>{t("Credentials are stored by herald and never shown again.")}</DialogDescription>
@@ -127,6 +136,43 @@ function CreateSenderDialog({
               <div className="field">
                 <Label htmlFor="sms-twilio-from">{t("From number")}</Label>
                 <Input id="sms-twilio-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-twilio-from" />
+                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. INVICO). An alphanumeric Sender ID cannot receive replies.")}</p>
+              </div>
+            </>
+          )}
+          {kind === "sns" && (
+            <>
+              <div className="field">
+                <Label htmlFor="sms-sns-region">{t("Region")}</Label>
+                <Input id="sms-sns-region" required value={region} onChange={(e) => setRegion(e.target.value)} placeholder="eu-west-1" data-testid="sms-sns-region" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-sns-access-key">{t("Access key ID")}</Label>
+                <Input id="sms-sns-access-key" required value={accessKeyId} onChange={(e) => setAccessKeyId(e.target.value)} data-testid="sms-sns-access-key" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-sns-secret-key">{t("Secret access key")}</Label>
+                <Input id="sms-sns-secret-key" type="password" required value={secretAccessKey} onChange={(e) => setSecretAccessKey(e.target.value)} data-testid="sms-sns-secret-key" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-sns-session-token">{t("Session token (optional)")}</Label>
+                <Input id="sms-sns-session-token" type="password" value={sessionToken} onChange={(e) => setSessionToken(e.target.value)} data-testid="sms-sns-session-token" />
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-sns-from">{t("From number")}</Label>
+                <Input id="sms-sns-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="INVICO" data-testid="sms-sns-from" />
+                <p className="field-help">{t("E.164 number, or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, e.g. INVICO). An alphanumeric Sender ID cannot receive replies.")}</p>
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-sns-sms-type">{t("SMS type")}</Label>
+                <select id="sms-sns-sms-type" className="h-9 rounded-md border border-border bg-bg px-3 text-sm" value={smsType} onChange={(e) => setSmsType(e.target.value)} data-testid="sms-sns-sms-type">
+                  <option value="transactional">{t("Transactional")}</option>
+                  <option value="promotional">{t("Promotional")}</option>
+                </select>
+              </div>
+              <div className="field">
+                <Label htmlFor="sms-sns-max-price">{t("Max price (optional)")}</Label>
+                <Input id="sms-sns-max-price" value={maxPrice} onChange={(e) => setMaxPrice(e.target.value)} placeholder="0.25" data-testid="sms-sns-max-price" />
               </div>
             </>
           )}
@@ -139,6 +185,7 @@ function CreateSenderDialog({
               <div className="field">
                 <Label htmlFor="sms-http-from">{t("From number")}</Label>
                 <Input id="sms-http-from" required value={fromNumber} onChange={(e) => setFromNumber(e.target.value)} placeholder="+15551234567" data-testid="sms-http-from" />
+                <p className="field-help">{t("E.164 number or a short sender-id string (up to 32 characters); the gateway decides which values it accepts.")}</p>
               </div>
               <div className="field">
                 <Label htmlFor="sms-http-auth-style">{t("Auth style")}</Label>
@@ -265,7 +312,7 @@ export default function SmsSenders() {
         <Loading rows={4} />
       ) : rows.length === 0 ? (
         <Empty title={t("No SMS senders yet")} action={canAdmin ? <Button onClick={() => setCreateOpen(true)} data-testid="open-create-sms-sender-empty"><Plus className="size-4" /> {t("Add sender")}</Button> : undefined}>
-          {t("Add a Twilio account, an HTTP gateway, or an Android phone to send text messages.")}
+          {t("Add a Twilio account, an AWS SNS sender, an HTTP gateway, or an Android phone to send text messages.")}
         </Empty>
       ) : (
         <div className="card card-flush overflow-hidden">
@@ -314,7 +361,7 @@ export default function SmsSenders() {
                     </td>
                     <td>
                       <div className="flex flex-wrap gap-1">
-                        {(s.kind === "twilio" || s.kind === "http") && (
+                        {(s.kind === "twilio" || s.kind === "http" || s.kind === "sns") && (
                           <Button
                             variant="ghost" size="sm" disabled={!canAdmin || busyId === s.id}
                             data-testid={`sms-test-${s.id}`}

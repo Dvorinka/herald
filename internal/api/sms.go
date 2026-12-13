@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -51,8 +52,81 @@ func normalizeE164(raw string) (string, bool) {
 	return s, true
 }
 
+// Sender-ID rules per provider kind. An E.164 number is accepted for
+// every kind (it is normalized first). Alphanumeric Sender IDs are
+// one-way: there is no number to reply to, so inbound keyword opt-outs
+// do not apply to them.
+//
+//	twilio:  1–11 chars, letters/digits/spaces, at least one letter
+//	         (Twilio alphanumeric Sender ID; e.g. "INVICO").
+//	sns:     1–11 chars starting with a letter, letters/digits/spaces
+//	         only (AWS SNS SenderID rules; e.g. "INVICO").
+//	http:    the legacy generic short string (≤32 chars); the far-end
+//	         gateway decides what it accepts.
+//	android: E.164 only — a device's SIM number; an alphanumeric
+//	         Sender ID is meaningless there and is rejected.
+//
+// The raw (untrimmed) value is validated for twilio/sns so a
+// leading/trailing space fails instead of being silently trimmed into
+// a valid ID. Rules apply on create and on a from_number patch; rows
+// stored before a rule change are not migrated and keep sending.
+var (
+	twilioSenderIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ]{0,10}$`)
+	snsSenderIDPattern    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9 ]{0,10}$`)
+	smsLetterPattern      = regexp.MustCompile(`[A-Za-z]`)
+	snsRegionPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,30}$`)
+)
+
+// validSMSFromForKind validates raw against the kind's Sender-ID rules
+// and returns the stored (E.164-normalized or trimmed) value.
+func validSMSFromForKind(kind, raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	if n, ok := normalizeE164(trimmed); ok {
+		return n, true
+	}
+	switch kind {
+	case "android":
+		return "", false
+	case "twilio":
+		if raw != trimmed || !twilioSenderIDPattern.MatchString(raw) || !smsLetterPattern.MatchString(raw) {
+			return "", false
+		}
+		return trimmed, true
+	case "sns":
+		if raw != trimmed || !snsSenderIDPattern.MatchString(raw) {
+			return "", false
+		}
+		return trimmed, true
+	default: // http and any legacy kind: the generic short-string allowance
+		if !validSMSFrom(trimmed) {
+			return "", false
+		}
+		return trimmed, true
+	}
+}
+
+// smsFromNumberError is the kind-specific from_number rejection message.
+func smsFromNumberError(kind string) string {
+	switch kind {
+	case "twilio":
+		return "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. INVICO)."
+	case "sns":
+		return "from_number must be an E.164 origination number or an alphanumeric Sender ID of 1–11 characters starting with a letter (letters, digits and spaces only, e.g. INVICO)."
+	case "android":
+		return "from_number must be an E.164 number; an Android device sends from its SIM number and cannot use an alphanumeric Sender ID."
+	case "http":
+		return "from_number must be E.164 or a short sender-id string (up to 32 characters)."
+	default:
+		return "from_number must be E.164 or a short sender-id string."
+	}
+}
+
 // validSMSFrom accepts an E.164 number or a short alphanumeric sender-id
 // (the string providers like Twilio accept as From for some accounts).
+// Kept as the http kind's generic allowance.
 func validSMSFrom(s string) bool {
 	if _, ok := normalizeE164(s); ok {
 		return true
@@ -71,11 +145,14 @@ func validSMSFrom(s string) bool {
 // --- request/response shapes ---
 
 type smsCredentialsRequest struct {
-	AccountSID *string `json:"account_sid"`
-	AuthToken  *string `json:"auth_token"`
-	APIKey     *string `json:"api_key"`
-	Username   *string `json:"username"`
-	Password   *string `json:"password"`
+	AccountSID      *string `json:"account_sid"`
+	AuthToken       *string `json:"auth_token"`
+	APIKey          *string `json:"api_key"`
+	Username        *string `json:"username"`
+	Password        *string `json:"password"`
+	AccessKeyID     *string `json:"access_key_id"`
+	SecretAccessKey *string `json:"secret_access_key"`
+	SessionToken    *string `json:"session_token"`
 }
 
 type createSMSSenderRequest struct {
@@ -135,7 +212,8 @@ func (h *handlers) smsCredsSet(snd store.SMSSender) bool {
 		return false
 	}
 	c, err := store.UnmarshalSMSCredentials(plain)
-	return err == nil && (c.AccountSID != "" || c.AuthToken != "" || c.APIKey != "" || c.Username != "" || c.Password != "")
+	return err == nil && (c.AccountSID != "" || c.AuthToken != "" || c.APIKey != "" || c.Username != "" || c.Password != "" ||
+		c.AccessKeyID != "" || c.SecretAccessKey != "" || c.SessionToken != "")
 }
 
 func (h *handlers) sealSMSCreds(c store.SMSCredentials) ([]byte, error) {
@@ -173,6 +251,7 @@ func smsCredsFromRequest(r *smsCredentialsRequest) store.SMSCredentials {
 	return store.SMSCredentials{
 		AccountSID: get(r.AccountSID), AuthToken: get(r.AuthToken),
 		APIKey: get(r.APIKey), Username: get(r.Username), Password: get(r.Password),
+		AccessKeyID: get(r.AccessKeyID), SecretAccessKey: get(r.SecretAccessKey), SessionToken: get(r.SessionToken),
 	}
 }
 
@@ -194,6 +273,15 @@ func smsCredsMerge(current store.SMSCredentials, r *smsCredentialsRequest) store
 	}
 	if r.Password != nil {
 		current.Password = *r.Password
+	}
+	if r.AccessKeyID != nil {
+		current.AccessKeyID = *r.AccessKeyID
+	}
+	if r.SecretAccessKey != nil {
+		current.SecretAccessKey = *r.SecretAccessKey
+	}
+	if r.SessionToken != nil {
+		current.SessionToken = *r.SessionToken
 	}
 	return current
 }
@@ -223,6 +311,28 @@ func smsConfigRaw(m map[string]any) (json.RawMessage, bool) {
 	return raw, err == nil
 }
 
+// validSNSConfig reports whether the sns config reads sanely: a region
+// that looks like an AWS region name, an sms_type the adapter knows,
+// and a max_price that parses as a non-negative number when set.
+func validSNSConfig(cfg store.SMSConfig) bool {
+	region := strings.TrimSpace(cfg.Region)
+	if region == "" || strings.HasSuffix(region, "-") || !snsRegionPattern.MatchString(region) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.SMSType)) {
+	case "", "transactional", "promotional":
+	default:
+		return false
+	}
+	if mp := strings.TrimSpace(cfg.MaxPrice); mp != "" {
+		f, err := strconv.ParseFloat(mp, 64)
+		if err != nil || f < 0 {
+			return false
+		}
+	}
+	return true
+}
+
 // validateSMSConfig checks the kind-shaped config the adapters will read.
 func validateSMSConfig(kind string, cfg store.SMSConfig, from *string) bool {
 	switch kind {
@@ -231,6 +341,8 @@ func validateSMSConfig(kind string, cfg store.SMSConfig, from *string) bool {
 	case "http":
 		return strings.TrimSpace(cfg.Endpoint) != "" && from != nil && strings.TrimSpace(*from) != "" &&
 			(cfg.AuthStyle == "" || cfg.AuthStyle == "bearer" || cfg.AuthStyle == "basic")
+	case "sns":
+		return from != nil && strings.TrimSpace(*from) != "" && validSNSConfig(cfg)
 	case "android":
 		return cfg.MinIntervalSeconds >= 0
 	}
@@ -245,20 +357,17 @@ func (h *handlers) createSMSSender(c *gin.Context) {
 	}
 	name := strings.TrimSpace(req.Name)
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
-	if name == "" || utf8.RuneCountInString(name) > 120 || (kind != "twilio" && kind != "http" && kind != "android") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a kind of twilio, http or android are required.")
+	if name == "" || utf8.RuneCountInString(name) > 120 || (kind != "twilio" && kind != "http" && kind != "android" && kind != "sns") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a kind of twilio, http, sns or android are required.")
 		return
 	}
 	var from *string
 	if req.FromNumber != nil {
-		v := strings.TrimSpace(*req.FromNumber)
-		if v != "" {
-			if !validSMSFrom(v) {
-				fail(c, http.StatusBadRequest, "invalid_request", "from_number must be E.164 or a short sender-id string.")
+		if strings.TrimSpace(*req.FromNumber) != "" {
+			v, ok := validSMSFromForKind(kind, *req.FromNumber)
+			if !ok {
+				fail(c, http.StatusBadRequest, "invalid_request", smsFromNumberError(kind))
 				return
-			}
-			if n, ok := normalizeE164(v); ok {
-				v = n
 			}
 			from = &v
 		}
@@ -275,6 +384,11 @@ func (h *handlers) createSMSSender(c *gin.Context) {
 	}
 	creds := smsCredsFromRequest(req.Credentials)
 	switch kind {
+	case "sns":
+		if strings.TrimSpace(creds.AccessKeyID) == "" || strings.TrimSpace(creds.SecretAccessKey) == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "An sns sender needs credentials.access_key_id, credentials.secret_access_key, config.region and from_number.")
+			return
+		}
 	case "twilio":
 		if strings.TrimSpace(creds.AccountSID) == "" || strings.TrimSpace(creds.AuthToken) == "" {
 			fail(c, http.StatusBadRequest, "invalid_request", "A twilio sender needs credentials.account_sid, credentials.auth_token and from_number.")
@@ -333,6 +447,8 @@ func smsKindRequirement(kind string) string {
 	switch kind {
 	case "twilio":
 		return "A twilio sender needs from_number."
+	case "sns":
+		return "An sns sender needs from_number and config.region; config.sms_type must be transactional or promotional and config.max_price, when set, a non-negative number."
 	case "http":
 		return "An http sender needs config.endpoint and from_number; config.auth_style must be bearer or basic."
 	default:
@@ -395,16 +511,13 @@ func (h *handlers) updateSMSSender(c *gin.Context) {
 		next.Enabled = *req.Enabled
 	}
 	if req.FromNumber != nil {
-		v := strings.TrimSpace(*req.FromNumber)
-		if v == "" {
+		if strings.TrimSpace(*req.FromNumber) == "" {
 			next.FromNumber = nil
 		} else {
-			if !validSMSFrom(v) {
-				fail(c, http.StatusBadRequest, "invalid_request", "from_number must be E.164 or a short sender-id string.")
+			v, ok := validSMSFromForKind(next.Kind, *req.FromNumber)
+			if !ok {
+				fail(c, http.StatusBadRequest, "invalid_request", smsFromNumberError(next.Kind))
 				return
-			}
-			if n, ok := normalizeE164(v); ok {
-				v = n
 			}
 			next.FromNumber = &v
 		}

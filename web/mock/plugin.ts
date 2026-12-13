@@ -184,6 +184,27 @@ const field = (v: object, k: string): unknown => (k in v ? Reflect.get(v, k) : u
 
 const controlledHeaders = new Set(["from", "to", "cc", "bcc", "subject", "date", "message-id", "reply-to", "mime-version", "content-type", "content-transfer-encoding", "dkim-signature"]);
 
+/** SMS from_number rules per kind, mirroring internal/api/sms.go messages. Returns the rejection, or null when valid. */
+function smsFromMockError(kind: string, raw: string): string | null {
+  const trimmed = raw.trim();
+  const e164 = /^\+[1-9][0-9]{6,14}$/.test(trimmed.replace(/[\s\-().]/g, "").replace(/^00/, "+"));
+  if (e164) return null;
+  if (kind === "android") return "from_number must be an E.164 number; an Android device sends from its SIM number and cannot use an alphanumeric Sender ID.";
+  if (kind === "twilio") {
+    return raw === trimmed && /^[A-Za-z0-9][A-Za-z0-9 ]{0,10}$/.test(raw) && /[A-Za-z]/.test(raw)
+      ? null
+      : "from_number must be an E.164 number or an alphanumeric Sender ID of 1–11 characters (letters, digits and spaces, at least one letter, e.g. INVICO).";
+  }
+  if (kind === "sns") {
+    return raw === trimmed && /^[A-Za-z][A-Za-z0-9 ]{0,10}$/.test(raw)
+      ? null
+      : "from_number must be an E.164 origination number or an alphanumeric Sender ID of 1–11 characters starting with a letter (letters, digits and spaces only, e.g. INVICO).";
+  }
+  return trimmed.length >= 1 && trimmed.length <= 32 && /^[A-Za-z0-9][A-Za-z0-9 ._-]*$/.test(trimmed)
+    ? null
+    : "from_number must be E.164 or a short sender-id string (up to 32 characters).";
+}
+
 function stringMap(v: unknown): Record<string, string> | undefined {
   if (v === undefined || v === null) return undefined;
   if (!isObj(v) || Array.isArray(v)) throw new HttpError(400, "invalid_request", "Headers and tags must be objects of strings.");
@@ -2410,11 +2431,37 @@ const routes: Route[] = [
     const v = await readJson(req);
     if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
     const kind = field(v, "kind");
-    if (kind !== "twilio" && kind !== "http" && kind !== "android") throw new HttpError(400, "invalid_request", "kind must be twilio, http or android.");
+    if (kind !== "twilio" && kind !== "http" && kind !== "android" && kind !== "sns") throw new HttpError(400, "invalid_request", "kind must be twilio, http, sns or android.");
     const name = field(v, "name");
     if (typeof name !== "string" || name.trim() === "") throw new HttpError(400, "invalid_request", "An SMS sender needs a name.");
+    const fromRaw = field(v, "from_number");
+    const fromStr = typeof fromRaw === "string" ? fromRaw : "";
+    if (fromStr.trim() !== "") {
+      const fromErr = smsFromMockError(String(kind), fromStr);
+      if (fromErr) throw new HttpError(400, "invalid_request", fromErr);
+    }
+    if (kind === "twilio" && fromStr.trim() === "") throw new HttpError(400, "invalid_request", "A twilio sender needs from_number.");
+    if (kind === "sns") {
+      const cfgObj = field(v, "config");
+      const credsObj = field(v, "credentials");
+      // Non-string config/credential values read as a sentinel that fails the checks below, like the server's typed decode.
+      const cfgStr = (k: string) => {
+        const raw = isObj(cfgObj) ? field(cfgObj, k) : undefined;
+        return raw === undefined ? "" : typeof raw === "string" ? raw : " bad";
+      };
+      const credStr = (k: string) => {
+        const raw = isObj(credsObj) ? field(credsObj, k) : undefined;
+        return typeof raw === "string" ? raw : "";
+      };
+      if (fromStr.trim() === "" || cfgStr("region").trim() === "") throw new HttpError(400, "invalid_request", "An sns sender needs from_number and config.region; config.sms_type must be transactional or promotional and config.max_price, when set, a non-negative number.");
+      const smsType = cfgStr("sms_type").trim().toLowerCase();
+      if (smsType !== "" && smsType !== "transactional" && smsType !== "promotional") throw new HttpError(400, "invalid_request", "An sns sender needs from_number and config.region; config.sms_type must be transactional or promotional and config.max_price, when set, a non-negative number.");
+      const maxPrice = cfgStr("max_price").trim();
+      if (maxPrice !== "" && !(Number(maxPrice) >= 0)) throw new HttpError(400, "invalid_request", "An sns sender needs from_number and config.region; config.sms_type must be transactional or promotional and config.max_price, when set, a non-negative number.");
+      if (credStr("access_key_id").trim() === "" || credStr("secret_access_key").trim() === "") throw new HttpError(400, "invalid_request", "An sns sender needs credentials.access_key_id, credentials.secret_access_key, config.region and from_number.");
+    }
     const now = iso(Date.now());
-    // SAFETY: kind was checked against the three contract values just above, so the narrowing holds.
+    // SAFETY: kind was checked against the four contract values just above, so the narrowing holds.
     const sender: SmsSender = {
       id: newId("smss_"), kind: kind as SmsSender["kind"], name: name.trim(), enabled: true,
       from_number: typeof field(v, "from_number") === "string" ? String(field(v, "from_number")) : null,
@@ -2458,7 +2505,14 @@ const routes: Route[] = [
     const enabledField = field(v, "enabled");
     if (typeof enabledField === "boolean") sender.enabled = enabledField;
     if (typeof field(v, "name") === "string" && String(field(v, "name")).trim()) sender.name = String(field(v, "name")).trim();
-    if ("from_number" in v) sender.from_number = field(v, "from_number") === null ? null : String(field(v, "from_number"));
+    if ("from_number" in v) {
+      const rawFrom = field(v, "from_number");
+      if (typeof rawFrom === "string" && rawFrom.trim() !== "") {
+        const fromErr = smsFromMockError(sender.kind, rawFrom);
+        if (fromErr) throw new HttpError(400, "invalid_request", fromErr);
+      }
+      sender.from_number = rawFrom === null ? null : String(rawFrom);
+    }
     const configField = stringMap(field(v, "config"));
     if (configField) sender.config = { ...sender.config, ...configField };
     if (isObj(field(v, "credentials"))) sender.credentials_set = true;

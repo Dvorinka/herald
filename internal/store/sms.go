@@ -38,13 +38,13 @@ func SMSBackoff(attempt int) time.Duration {
 }
 
 // SMSSender is one SMS sending identity in a project: a provider account
-// (twilio/http) or an enrolled Android device. CredentialsEncrypted is
+// (twilio/http/sns) or an enrolled Android device. CredentialsEncrypted is
 // sealed plaintext (see SMSCredentials) and never returned by the API;
 // device TokenHash authenticates /v1/sms-gateway/* only.
 type SMSSender struct {
 	ID                   string
 	ProjectID            string
-	Kind                 string // twilio | http | android
+	Kind                 string // twilio | http | android | sns
 	Name                 string
 	Enabled              bool
 	FromNumber           *string
@@ -64,13 +64,18 @@ type SMSSender struct {
 // SMSCredentials is the plaintext inside SMSSender.CredentialsEncrypted.
 // Twilio uses AccountSID/AuthToken; http uses APIKey (bearer, when
 // ConfigJSON auth_style is "bearer" or unset) or Username/Password
-// (basic, when auth_style is "basic"); android stores none.
+// (basic, when auth_style is "basic"); sns uses AccessKeyID /
+// SecretAccessKey (+ optional SessionToken for temporary credentials);
+// android stores none.
 type SMSCredentials struct {
-	AccountSID string `json:"account_sid,omitempty"`
-	AuthToken  string `json:"auth_token,omitempty"`
-	APIKey     string `json:"api_key,omitempty"`
-	Username   string `json:"username,omitempty"`
-	Password   string `json:"password,omitempty"`
+	AccountSID      string `json:"account_sid,omitempty"`
+	AuthToken       string `json:"auth_token,omitempty"`
+	APIKey          string `json:"api_key,omitempty"`
+	Username        string `json:"username,omitempty"`
+	Password        string `json:"password,omitempty"`
+	AccessKeyID     string `json:"access_key_id,omitempty"`
+	SecretAccessKey string `json:"secret_access_key,omitempty"`
+	SessionToken    string `json:"session_token,omitempty"`
 }
 
 func (c SMSCredentials) Marshal() ([]byte, error) { return json.Marshal(c) }
@@ -91,8 +96,11 @@ func UnmarshalSMSCredentials(plain []byte) (SMSCredentials, error) {
 type SMSConfig struct {
 	Endpoint           string `json:"endpoint,omitempty"`             // http only
 	AuthStyle          string `json:"auth_style,omitempty"`           // http: bearer (default) | basic
-	BaseURL            string `json:"base_url,omitempty"`             // twilio API base override (tests, regional endpoints)
+	BaseURL            string `json:"base_url,omitempty"`             // twilio/sns API base override (tests, regional endpoints)
 	MinIntervalSeconds int    `json:"min_interval_seconds,omitempty"` // android only, default 6
+	Region             string `json:"region,omitempty"`               // sns only: AWS region of the SNS endpoint
+	SMSType            string `json:"sms_type,omitempty"`             // sns only: transactional (default) | promotional
+	MaxPrice           string `json:"max_price,omitempty"`            // sns only: optional AWS.SNS.SMS.MaxPrice passthrough (USD per message, e.g. "0.25")
 }
 
 func ParseSMSConfig(raw json.RawMessage) SMSConfig {
@@ -113,7 +121,9 @@ func (snd SMSSender) MinInterval() time.Duration {
 	return time.Duration(n) * time.Second
 }
 
-func validSMSKind(k string) bool { return k == "twilio" || k == "http" || k == "android" }
+func validSMSKind(k string) bool {
+	return k == "twilio" || k == "http" || k == "android" || k == "sns"
+}
 
 // SMSMessage is one queued SMS in the outbox. SenderID is nullable until
 // assignment (suppressed messages with no enabled sender may stay null).
