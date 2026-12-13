@@ -6,7 +6,12 @@ const P = "/p/acme-billing";
 async function mockAuth(page: Page, value: "out") {
   const base = test.info().project.use.baseURL;
   if (!base) throw new Error("no baseURL in the dashboard project config");
-  await page.context().addCookies([{ name: "herald_mock_state", value, url: base }]);
+  // The prefs bucket cookie isolates this flow's cs switch from the
+  // default bucket every other worker hydrates from.
+  await page.context().addCookies([
+    { name: "herald_mock_state", value, url: base },
+    { name: "herald_mock_prefs", value: "locale-test", url: base },
+  ]);
 }
 
 test("switching language to Czech relabels the dashboard and persists", async ({ page }) => {

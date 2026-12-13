@@ -1172,9 +1172,21 @@ function versionNumber(body: unknown): number {
 }
 
 /** Mirrors GET/PUT /v1/me/preferences: closed key set, partial merge. */
-const myPreferences: S["Preferences"] = { theme: "system", density: "comfortable", timezone: "", locale: "" };
+// Preferences are bucketed by the herald_mock_prefs cookie (default
+// bucket when absent) so a test that flips locale/theme/density cannot
+// leak them into parallel workers sharing the default signed-in bucket.
+const prefsBuckets = new Map<string, S["Preferences"]>();
+function prefsFor(req: IncomingMessage): S["Preferences"] {
+  const key = cookieValue(req, "herald_mock_prefs") ?? "";
+  let prefs = prefsBuckets.get(key);
+  if (!prefs) {
+    prefs = { theme: "system", density: "comfortable", timezone: "", locale: "" };
+    prefsBuckets.set(key, prefs);
+  }
+  return prefs;
+}
 
-function preferencesUpdate(body: unknown): S["Preferences"] {
+function preferencesUpdate(body: unknown, myPreferences: S["Preferences"]): S["Preferences"] {
   if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
   const theme = field(body, "theme");
   const density = field(body, "density");
@@ -1540,8 +1552,8 @@ const routes: Route[] = [
     mockSessions = mockSessions.filter((s) => s.current);
     return [204, null];
   }],
-  ["GET", /^\/v1\/me\/preferences$/, () => [200, myPreferences]],
-  ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req))]],
+  ["GET", /^\/v1\/me\/preferences$/, (_m, req) => [200, prefsFor(req)]],
+  ["PUT", /^\/v1\/me\/preferences$/, async (_m, req) => [200, preferencesUpdate(await readJson(req), prefsFor(req))]],
   ["GET", /^\/v1\/instance\/health$/, () => [200, { status: "healthy", version: "0.2.0-dev", workers: { running: 4, total: 4 }, queue_depth: 12, oldest_job_seconds: 3 } satisfies S["InstanceHealth"]]],
   ["GET", /^\/v1\/stats$/, (_m, req, url) => {
     const r = url.searchParams.get("range");
