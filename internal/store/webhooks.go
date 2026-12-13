@@ -451,54 +451,163 @@ func (s *Store) loadActivePreviousWebhookSecrets(ctx context.Context, endpointID
 	return out, rows.Err()
 }
 
+// ClaimedWebhookDelivery is one leased delivery with its endpoint (incl.
+// active rotated secrets) as read just after the lease commit, exactly as
+// the single claim returned them.
+type ClaimedWebhookDelivery struct {
+	Delivery WebhookDelivery
+	Endpoint WebhookEndpoint
+}
+
 // ClaimWebhookDelivery atomically picks one due delivery. Attempt recording is
 // separate so a crash neither blocks the queue forever nor marks a remote call
 // that may not have happened as successful.
 func (s *Store) ClaimWebhookDelivery(ctx context.Context) (WebhookDelivery, WebhookEndpoint, bool, error) {
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
+	batch, err := s.ClaimWebhookDeliveries(ctx, 1)
+	if err != nil || len(batch) == 0 {
 		return WebhookDelivery{}, WebhookEndpoint{}, false, err
 	}
+	return batch[0].Delivery, batch[0].Endpoint, true, nil
+}
+
+// ClaimWebhookDeliveries atomically leases up to limit due deliveries in one
+// transaction (SKIP LOCKED, due order preserved), then loads the deliveries,
+// their endpoints and the endpoints' active rotated secrets in one bulk
+// query each — three reads for the batch instead of three per delivery, and
+// one commit instead of one per delivery. The lease is the same invisible
+// 30s hold on next_attempt_at as the single claim: there is no "sending"
+// delivery state in the API contract, and FinishWebhookDelivery replaces
+// the hold with a terminal state or the real backoff, so a crash mid-batch
+// leaves every claimed row reclaimable when its hold expires. A limit
+// below 1 claims nothing. Rows deleted between the lease commit and the
+// bulk reads are skipped (the lease expires harmlessly).
+func (s *Store) ClaimWebhookDeliveries(ctx context.Context, limit int) ([]ClaimedWebhookDelivery, error) {
+	if limit < 1 {
+		return nil, nil
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
 	defer tx.Rollback(ctx)
-	var deliveryID, endpointID string
-	err = tx.QueryRow(ctx, `
-		SELECT d.id, d.endpoint_id FROM webhook_deliveries d
+	rows, err := tx.Query(ctx, `
+		SELECT d.id FROM webhook_deliveries d
 		JOIN webhook_endpoints e ON e.id = d.endpoint_id
 		WHERE d.status IN ('pending', 'retrying') AND d.next_attempt_at <= now() AND e.status <> 'disabled'
 		ORDER BY d.next_attempt_at, d.created_at
-		LIMIT 1
-		FOR UPDATE OF d SKIP LOCKED`,
-	).Scan(&deliveryID, &endpointID)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return WebhookDelivery{}, WebhookEndpoint{}, false, nil
-	}
+		LIMIT $1
+		FOR UPDATE OF d SKIP LOCKED`, limit)
 	if err != nil {
-		return WebhookDelivery{}, WebhookEndpoint{}, false, fmt.Errorf("claim webhook delivery: %w", err)
+		return nil, fmt.Errorf("claim webhook deliveries: %w", err)
 	}
-	// There is no "sending" delivery state in the API contract, so the lease is
-	// a short invisible hold on next_attempt_at. FinishWebhookDelivery replaces
-	// it with either nothing (terminal) or the real backoff.
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("claim webhook deliveries: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("claim webhook deliveries: %w", err)
+	}
+	rows.Close()
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE webhook_deliveries SET next_attempt_at = now() + interval '30 seconds', updated_at = now()
-		WHERE id = $1`, deliveryID); err != nil {
-		return WebhookDelivery{}, WebhookEndpoint{}, false, fmt.Errorf("lease webhook delivery: %w", err)
+		WHERE id = ANY($1)`, ids); err != nil {
+		return nil, fmt.Errorf("lease webhook deliveries: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+		return nil, err
 	}
-	d, err := scanDelivery(s.db.QueryRow(ctx, `SELECT `+deliveryColumns+` FROM webhook_deliveries WHERE id = $1`, deliveryID))
+	deliveries := make(map[string]WebhookDelivery, len(ids))
+	drows, err := s.db.Query(ctx, `SELECT `+deliveryColumns+` FROM webhook_deliveries WHERE id = ANY($1)`, ids)
 	if err != nil {
-		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+		return nil, err
 	}
-	ep, err := scanEndpoint(s.db.QueryRow(ctx, `SELECT `+endpointColumns+` FROM webhook_endpoints WHERE id = $1`, endpointID))
-	if err != nil {
-		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+	for drows.Next() {
+		d, err := scanDelivery(drows)
+		if err != nil {
+			drows.Close()
+			return nil, err
+		}
+		deliveries[d.ID] = d
 	}
-	ep.PreviousSecrets, err = s.loadActivePreviousWebhookSecrets(ctx, endpointID)
-	if err != nil {
-		return WebhookDelivery{}, WebhookEndpoint{}, false, err
+	if err := drows.Err(); err != nil {
+		drows.Close()
+		return nil, err
 	}
-	return d, ep, true, nil
+	drows.Close()
+	endpointIDs := make([]string, 0, len(ids))
+	seen := make(map[string]bool)
+	for _, id := range ids {
+		if d, ok := deliveries[id]; ok && !seen[d.EndpointID] {
+			seen[d.EndpointID] = true
+			endpointIDs = append(endpointIDs, d.EndpointID)
+		}
+	}
+	endpoints := make(map[string]WebhookEndpoint, len(endpointIDs))
+	if len(endpointIDs) > 0 {
+		erows, err := s.db.Query(ctx, `SELECT `+endpointColumns+` FROM webhook_endpoints WHERE id = ANY($1)`, endpointIDs)
+		if err != nil {
+			return nil, err
+		}
+		for erows.Next() {
+			ep, err := scanEndpoint(erows)
+			if err != nil {
+				erows.Close()
+				return nil, err
+			}
+			endpoints[ep.ID] = ep
+		}
+		if err := erows.Err(); err != nil {
+			erows.Close()
+			return nil, err
+		}
+		erows.Close()
+		srows, err := s.db.Query(ctx, `
+			SELECT endpoint_id, secret_encrypted, expires_at FROM webhook_endpoint_previous_secrets
+			WHERE endpoint_id = ANY($1) AND expires_at > now()
+			ORDER BY created_at, id`, endpointIDs)
+		if err != nil {
+			return nil, fmt.Errorf("list previous webhook secrets: %w", err)
+		}
+		for srows.Next() {
+			var endpointID string
+			var rotated RotatedWebhookSecret
+			if err := srows.Scan(&endpointID, &rotated.SecretEncrypted, &rotated.ExpiresAt); err != nil {
+				srows.Close()
+				return nil, fmt.Errorf("scan previous webhook secret: %w", err)
+			}
+			if ep, ok := endpoints[endpointID]; ok {
+				ep.PreviousSecrets = append(ep.PreviousSecrets, rotated)
+				endpoints[endpointID] = ep
+			}
+		}
+		if err := srows.Err(); err != nil {
+			srows.Close()
+			return nil, err
+		}
+		srows.Close()
+	}
+	out := make([]ClaimedWebhookDelivery, 0, len(ids))
+	for _, id := range ids {
+		d, ok := deliveries[id]
+		if !ok {
+			continue
+		}
+		ep, ok := endpoints[d.EndpointID]
+		if !ok {
+			continue
+		}
+		out = append(out, ClaimedWebhookDelivery{Delivery: d, Endpoint: ep})
+	}
+	return out, nil
 }
 
 var webhookRetrySchedule = []time.Duration{5 * time.Second, 5 * time.Minute, 30 * time.Minute, 2 * time.Hour, 5 * time.Hour, 10 * time.Hour, 10 * time.Hour}

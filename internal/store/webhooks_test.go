@@ -321,3 +321,53 @@ func TestLateSuccessDoesNotResurrectDisabledEndpoint(t *testing.T) {
 		t.Fatalf("late success resurrected endpoint to %q, want disabled", got.Status)
 	}
 }
+
+func TestClaimWebhookDeliveriesLeasesBatchOnce(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := webhookProject(t, st)
+	ep := createEndpoint(t, st, projectID, []string{"email.sent"})
+	createEndpoint(t, st, projectID, []string{"email.sent"})
+	// A rotated predecessor on ep must ride along on its claimed deliveries.
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, []byte("sealed2"), time.Now().Add(time.Hour), store.EventActor{}); err != nil {
+		t.Fatal(err)
+	}
+	// Each recorded event fans out to both endpoints, so 3 events queue 6
+	// deliveries; the assertions below are about leasing, not fan-out.
+	for i := 0; i < 3; i++ {
+		queueWebhookDelivery(t, st, projectID, ep.ID, "em_batch_"+string(rune('a'+i)))
+	}
+	if got, err := st.ClaimWebhookDeliveries(ctx, 0); err != nil || len(got) != 0 {
+		t.Fatalf("limit 0: got %d err %v, want empty", len(got), err)
+	}
+	batch, err := st.ClaimWebhookDeliveries(ctx, 2)
+	if err != nil || len(batch) != 2 {
+		t.Fatalf("claim 2: got %d err %v", len(batch), err)
+	}
+	claimed := map[string]bool{}
+	for _, c := range batch {
+		if claimed[c.Delivery.ID] {
+			t.Fatalf("delivery %s claimed twice in one batch", c.Delivery.ID)
+		}
+		claimed[c.Delivery.ID] = true
+		if c.Endpoint.ID != c.Delivery.EndpointID {
+			t.Fatalf("endpoint mismatch: delivery %s endpoint %s, got %s", c.Delivery.ID, c.Delivery.EndpointID, c.Endpoint.ID)
+		}
+		if c.Endpoint.ID == ep.ID && len(c.Endpoint.PreviousSecrets) != 1 {
+			t.Fatalf("endpoint %s: previous secrets = %d, want 1", ep.ID, len(c.Endpoint.PreviousSecrets))
+		}
+	}
+	rest, err := st.ClaimWebhookDeliveries(ctx, 8)
+	if err != nil || len(rest) != 4 {
+		t.Fatalf("claim rest: got %d err %v, want the four unleased deliveries", len(rest), err)
+	}
+	for _, c := range rest {
+		if claimed[c.Delivery.ID] {
+			t.Fatalf("leased delivery %s reclaimed by next batch", c.Delivery.ID)
+		}
+	}
+	if again, err := st.ClaimWebhookDeliveries(ctx, 8); err != nil || len(again) != 0 {
+		t.Fatalf("claim all-leased: got %d err %v, want empty", len(again), err)
+	}
+}
