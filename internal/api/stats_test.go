@@ -363,6 +363,21 @@ func TestStatsGroupBy(t *testing.T) {
 	checkGroups("/v1/stats?range=24h&group_by=provider&domain=mail.acme.test", []wantGroup{
 		{key: "ses", sent: 1, delivered: 1},
 	})
+	for id, cols := range map[string][]string{receipt: {"welcome", "news"}, other: {"welcome", "news"}, auth: {"", "digest"}} {
+		if _, err := d.DB.Exec(ctx, `UPDATE emails SET template_id = NULLIF($2,''), topic_id = NULLIF($3,'') WHERE id = $1`, id, cols[0], cols[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkGroups("/v1/stats?range=24h&group_by=template", []wantGroup{
+		{key: "welcome", sent: 2, delivered: 1, bounced: 1},
+	})
+	checkGroups("/v1/stats?range=24h&group_by=topic", []wantGroup{
+		{key: "digest", sent: 1, suppressed: 1},
+		{key: "news", sent: 2, delivered: 1, bounced: 1},
+	})
+	checkGroups("/v1/stats?range=24h&group_by=topic&tag=kind=receipt", []wantGroup{
+		{key: "news", sent: 2, delivered: 1, bounced: 1},
+	})
 
 	_, ungrouped := getStats(t, r, "/v1/stats?range=24h", key)
 	if ungrouped.Groups != nil {

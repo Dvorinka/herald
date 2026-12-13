@@ -851,10 +851,14 @@ paths:
             send was handed to (`emails.provider`, e.g. `ses` or `smtp`);
             an email never handed to a provider (suppressed, test-mode, or
             still queued) counts in no group, and `received` is zero in
-            provider groups. An email whose sender has no domain, or an inbound
+            provider groups. `template` groups by the sending template's
+            name (or its id when the template was deleted), and `topic` by
+            the topic name (or id when deleted); emails sent without one
+            count in no group, and `received` is zero in template/topic
+            groups. An email whose sender has no domain, or an inbound
             message with an empty envelope sender, counts in the totals but
             in no group. Combines with `domain` and `tag` filters.
-          schema: { type: string, enum: [domain, tag, provider] }
+          schema: { type: string, enum: [domain, tag, provider, template, topic] }
       responses:
         "200":
           description: OK
@@ -5627,7 +5631,7 @@ components:
       properties:
         key:
           type: string
-          description: Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`.
+          description: Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`, a template or topic name (or id) for `group_by=template`/`group_by=topic`.
         totals: { $ref: "#/components/schemas/StatsCounts" }
         received: { type: integer, description: Inbound messages in the range for this group; zero in tag and provider groups }
 

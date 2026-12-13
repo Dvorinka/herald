@@ -730,7 +730,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Stats
 
-### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider`
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider|template|topic`
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -763,7 +763,10 @@ subjects first — and `received` is zero in tag groups.
 `group_by=provider` keys by the provider kind the send was handed to
 (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a
 provider (suppressed, test-mode, or still queued) counts in no group, and
-`received` is zero in provider groups. An email whose sender
+`received` is zero in provider groups. `group_by=template` keys by the
+sending template's name (or its id when the template was deleted) and
+`group_by=topic` by the topic name (or id when deleted); `received` is zero
+in those groups too. An email whose sender
 has no domain, or an inbound message with an empty envelope sender, counts
 in the totals but in no group. Any other `group_by` value is
 `400 invalid_filter`.

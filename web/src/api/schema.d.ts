@@ -3144,7 +3144,7 @@ export interface components {
             suppressed: number;
         };
         StatsGroup: {
-            /** @description Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`. */
+            /** @description Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`, a template or topic name (or id) for `group_by=template`/`group_by=topic`. */
             key: string;
             totals: components["schemas"]["StatsCounts"];
             /** @description Inbound messages in the range for this group; zero in tag and provider groups */
@@ -6114,8 +6114,8 @@ export interface operations {
                 domain?: string;
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
                 tag?: string;
-                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. `provider` groups email counts by the provider kind the send was handed to (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a provider (suppressed, test-mode, or still queued) counts in no group, and `received` is zero in provider groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
-                group_by?: "domain" | "tag" | "provider";
+                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. `provider` groups email counts by the provider kind the send was handed to (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a provider (suppressed, test-mode, or still queued) counts in no group, and `received` is zero in provider groups. `template` groups by the sending template's name (or its id when the template was deleted), and `topic` by the topic name (or id when deleted); emails sent without one count in no group, and `received` is zero in template/topic groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
+                group_by?: "domain" | "tag" | "provider" | "template" | "topic";
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
