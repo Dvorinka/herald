@@ -460,7 +460,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [x]] Threading: link replies to the outbound email they answer; conversation view in UI
 - [x]] Reply detection event `email.replied` on the original outbound message
 - [x] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself
-- [ ] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
+- [x]] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
 - [x] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete
 - [x] Packaged pushers and guides: Cloudflare Worker template, SES Lambda
 - [x] Inbound authentication results: parse `Authentication-Results` (SPF/DKIM/DMARC pass/fail) into metadata
