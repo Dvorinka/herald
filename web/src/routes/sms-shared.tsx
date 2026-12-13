@@ -60,13 +60,13 @@ export const SMS_STATUSES: { value: SmsMessageStatus; label: string }[] = [
   { value: "sending", label: "Sending" },
   { value: "sent", label: "Sent" },
   { value: "failed", label: "Failed" },
-  { value: "cancelled", label: "Cancelled" },
+  { value: "canceled", label: "Cancelled" },
 ];
 
 export function SmsStatusWord({ status }: { status: string }) {
   useLocale();
   const label = SMS_STATUSES.find((s) => s.value === status)?.label ?? status;
-  return <Status status={status === "cancelled" ? "canceled" : status}>{tText(label)}</Status>;
+  return <Status status={status === "canceled" ? "canceled" : status}>{tText(label)}</Status>;
 }
 
 export function senderName(senders: SmsSender[], id: string | null): string {

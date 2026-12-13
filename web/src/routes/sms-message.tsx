@@ -98,7 +98,7 @@ export default function SmsMessageDetail() {
               <span className="text-sm text-fg-subtle">{m.last_error ?? ""}</span>
             </li>
           )}
-          {m.status === "cancelled" && (
+          {m.status === "canceled" && (
             <li className="flex items-baseline gap-3">
               <span aria-hidden>●</span>
               <span>{t("Cancelled")}</span>

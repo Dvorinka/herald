@@ -33,6 +33,15 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "domain.degraded": ["Domain DNS is degraded", "delayed"],
   "webhook.test": ["Test event", "neutral"],
   "webhook.endpoint_disabled": ["Endpoint switched off after continuous failure", "disabled"],
+  "sms.queued": ["SMS accepted from the API", "queued"],
+  "sms.sent": ["SMS handed off / sent by device", "sent"],
+  "sms.failed": ["SMS send failed", "failed"],
+  "sms.suppressed": ["SMS not sent: the number is suppressed", "suppressed"],
+  "sms.canceled": ["SMS canceled before send", "canceled"],
+  "sms_sender.created": ["SMS sender created", "neutral"],
+  "sms_sender.updated": ["SMS sender updated", "neutral"],
+  "sms_sender.deleted": ["SMS sender deleted", "neutral"],
+  "sms_sender.token_rotated": ["SMS device token rotated", "neutral"],
 };
 
 // Routine bookkeeping reads quieter than the steps that matter.

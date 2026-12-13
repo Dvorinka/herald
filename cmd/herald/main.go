@@ -48,6 +48,7 @@ import (
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
 	"github.com/Dvorinka/herald/internal/retention"
 	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/smsworker"
 	"github.com/Dvorinka/herald/internal/smtpd"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/submission"
@@ -390,7 +391,7 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 // outbox, webhook dispatcher, retention sweeper, broadcast fan-out,
 // the threshold alert evaluator, the daily domain health checker and
 // the IMAP mailbox poller. The instance health endpoint reports it.
-const backgroundLoops = 7
+const backgroundLoops = 8
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
@@ -411,6 +412,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 		poller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
 	}
 	go poller.Run(ctx)
+	go smsworker.New(b.store, b.secret, log).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook

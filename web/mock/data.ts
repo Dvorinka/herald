@@ -1810,7 +1810,7 @@ function seedSms(store: ProjectStore) {
     msg({ id: "sms_3QueuedMock1", sender_id: SMS_ANDROID_ID, body: "Delivery code 482 913", status: "queued", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - 6 * MIN), updated_at: iso(T0 - 6 * MIN) }),
     msg({ id: "sms_4FailedMock1", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "Twilio 21211: the destination number is invalid", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
     msg({ id: "sms_5SendingMock1", sender_id: SMS_ANDROID_ID, body: "Gate code changed to 5519", status: "sending", attempts: 1, provider_message_id: null, sent_at: null, created_at: iso(T0 - 90_000), updated_at: iso(T0 - 60_000) }),
-    msg({ id: "sms_6CancelMock1", body: "This one was cancelled before sending", status: "cancelled", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - DAY), updated_at: iso(T0 - DAY + 120_000) }),
+    msg({ id: "sms_6CancelMock1", body: "This one was cancelled before sending", status: "canceled", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - DAY), updated_at: iso(T0 - DAY + 120_000) }),
   );
 }
 

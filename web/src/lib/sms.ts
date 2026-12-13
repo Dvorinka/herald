@@ -11,7 +11,7 @@ import { ApiError, csrfToken, scoped } from "@/api/client";
  */
 
 export type SmsSenderKind = "twilio" | "http" | "android";
-export type SmsMessageStatus = "queued" | "sending" | "sent" | "failed" | "cancelled";
+export type SmsMessageStatus = "queued" | "sending" | "sent" | "failed" | "canceled";
 
 /** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
 export type SmsConfigValue = string | number | boolean | null;

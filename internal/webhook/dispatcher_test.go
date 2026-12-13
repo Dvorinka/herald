@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -537,6 +538,69 @@ func TestDispatcherEnrichesInboundPayload(t *testing.T) {
 			t.Fatalf("attachment entry %+v", entry)
 		}
 	})
+}
+
+// TestDispatcherRunDeliversConcurrently: with WithConcurrency(8) a slow
+// sink (150ms per hit) sees several deliveries in flight at once and a
+// batch of 8 drains far faster than the sequential 8x150ms floor. This
+// pins the §7.4 webhook-tail fix: one slow endpoint must not serialise
+// every other delivery behind it.
+func TestDispatcherRunDeliversConcurrently(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := testProjectID(t, pool, st)
+	key := secret.Key{}
+	const n = 8
+	var inFlight, maxInFlight, hits atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := inFlight.Add(1)
+		for {
+			m := maxInFlight.Load()
+			if cur <= m || maxInFlight.CompareAndSwap(m, cur) {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+		inFlight.Add(-1)
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+	guard, err := netguard.New("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// queueEndpointEvent records one event per call; each fans out one delivery.
+	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
+	for range n {
+		queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, sec))
+	}
+	d := NewDispatcher(st, slog.New(slog.NewTextHandler(io.Discard, nil)), key, guard, WithConcurrency(n))
+	runCtx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		d.Run(runCtx)
+	}()
+	start := time.Now()
+	deadline := time.Now().Add(10 * time.Second)
+	for hits.Load() < n && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	elapsed := time.Since(start)
+	cancel()
+	wg.Wait()
+	if hits.Load() != n {
+		t.Fatalf("delivered %d of %d", hits.Load(), n)
+	}
+	if maxInFlight.Load() < 3 {
+		t.Fatalf("max concurrent deliveries = %d, want >= 3 (sequential dispatcher would be 1)", maxInFlight.Load())
+	}
+	if elapsed > 800*time.Millisecond {
+		t.Fatalf("batch of %d x 150ms took %v; sequential floor is %v", n, elapsed, n*150*time.Millisecond)
+	}
 }
 
 func TestHmacKeyRejectsMalformedSecret(t *testing.T) {

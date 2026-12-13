@@ -395,6 +395,15 @@ bounds break:
   slow endpoint (each delivery's HTTP attempt blocks the queue) or a
   larger burst. Parallel dispatchers would need `SKIP LOCKED` claim
   concurrency (which the claim already has) wired into `serve`.
+  *(Follow-up: done — one Dispatcher now runs up to 8 claim loops in
+  `Run` (`WithConcurrency`, default 8; 1 restores the sequential loop
+  exactly), the claim's `SKIP LOCKED` keeping concurrent loops off the
+  same row and the overdue-endpoint sweep serialised behind a mutex.
+  Covered by `TestDispatcherRunDeliversConcurrently`: 8 deliveries to a
+  150 ms sink run concurrently instead of serialising. The harness
+  pins each spawned dispatcher to concurrency 1, so `-webhook-workers`
+  still counts goroutines exactly. §7.4 stays unticked: no constrained
+  re-run yet, and send-accept/outbound still miss there.)*
 
 ## The 10M caveat, honestly
 
