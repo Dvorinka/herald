@@ -24,7 +24,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { statusOf } from "@/lib/status";
 import { useProject } from "@/lib/project";
 
@@ -249,8 +250,8 @@ export const emptyInboundSourceForm: InboundSourceForm = {
 
 /** One-line routing summary: a push source's token prefix, or host:port for the configured transports. */
 export function inboundSummary(src: InboundSource): string {
-  if (src.type === "push") return src.token_prefix ? `Push token ${src.token_prefix}...` : "Push token";
-  if (!src.host) return "No host set";
+  if (src.type === "push") return src.token_prefix ? t("Push token {prefix}...", { prefix: src.token_prefix }) : t("Push token");
+  if (!src.host) return t("No host set");
   return src.port ? `${src.host}:${src.port}` : src.host;
 }
 
@@ -312,7 +313,7 @@ export function formFromInboundSource(src: InboundSource): InboundSourceForm {
 }
 
 function errText(err: unknown): string {
-  return err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.";
+  return err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed.");
 }
 
 function Field({ id, label, help, children }: { id: string; label: string; help?: string; children: ReactNode }) {
@@ -328,6 +329,7 @@ function Field({ id, label, help, children }: { id: string; label: string; help?
 const selectClass = "h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50";
 
 function ProviderDialog({ provider, open, onClose }: { provider: Provider | null; open: boolean; onClose: () => void }) {
+  useLocale();
   const create = useCreateProvider();
   const update = useUpdateProvider();
   const editing = provider !== null;
@@ -343,15 +345,15 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
       if (provider) {
         const body = updateProviderBody(provider, form);
         if (Object.keys(body).length === 0) {
-          toast("No changes to save");
+          toast(t("No changes to save"));
           onClose();
           return;
         }
         const saved = await update.mutateAsync({ id: provider.id, body });
-        toast.success("Provider updated", { description: `${saved.name} - ${routingSummary(saved)}` });
+        toast.success(t("Provider updated"), { description: `${saved.name} - ${routingSummary(saved)}` });
       } else {
         const saved = await create.mutateAsync(createProviderBody(form));
-        toast.success("Provider created", { description: `${saved.name} - ${routingSummary(saved)}` });
+        toast.success(t("Provider created"), { description: `${saved.name} - ${routingSummary(saved)}` });
       }
       onClose();
     } catch (err) {
@@ -373,196 +375,196 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ? true
           : form.host.trim() !== "" && portOf(form.port) !== undefined));
 
-  const credHelp = editing ? "Leave blank to keep the stored credentials." : undefined;
+  const credHelp = editing ? t("Leave blank to keep the stored credentials.") : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="provider-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">{editing ? `Edit ${provider.name}` : "Add a provider"}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: provider?.name ?? "" }) : t("Add a provider")}</DialogTitle>
           <DialogDescription>
-            Credentials are encrypted with the instance key and write-only: herald never returns them after this.
+            {t("Credentials are encrypted with the instance key and write-only: herald never returns them after this.")}
           </DialogDescription>
         </DialogHeader>
         <form id="provider-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
-          <Field id="provider-name" label="Name">
+          <Field id="provider-name" label={t("Name")}>
             <Input id="provider-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Amazon SES (eu-west-1)" data-testid="provider-name" />
           </Field>
           {editing ? (
-            <p className="text-sm text-fg-muted">Type <b>{provider.type.toUpperCase()}</b> - a provider's type cannot be changed; create a new provider instead.</p>
+            <p className="text-sm text-fg-muted">{t("Type ")}<b>{provider.type.toUpperCase()}</b>{t(" - a provider's type cannot be changed; create a new provider instead.")}</p>
           ) : (
             <div className="field">
-              <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "sparkpost", label: "SparkPost" }, { value: "scaleway", label: "Scaleway" }, { value: "mailjet", label: "Mailjet" }]} />
+              <span className="field-label">{t("Type")}</span>
+              <Seg label={t("Provider type")} value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "sparkpost", label: "SparkPost" }, { value: "scaleway", label: "Scaleway" }, { value: "mailjet", label: "Mailjet" }]} />
             </div>
           )}
           {form.type === "ses" || form.type === "sesv2" ? (
             <>
-              <Field id="provider-region" label="Region">
+              <Field id="provider-region" label={t("Region")}>
                 <Input id="provider-region" required={!editing} maxLength={64} value={form.region} onChange={(e) => set({ region: e.target.value })} placeholder="eu-west-1" data-testid="provider-region" />
               </Field>
-              <Field id="provider-access-key-id" label="Access key ID" help={credHelp}>
+              <Field id="provider-access-key-id" label={t("Access key ID")} help={credHelp}>
                 <Input id="provider-access-key-id" required={!editing} autoComplete="off" value={form.accessKeyId} onChange={(e) => set({ accessKeyId: e.target.value })} data-testid="provider-access-key-id" />
               </Field>
-              <Field id="provider-secret-access-key" label="Secret access key" help={credHelp}>
+              <Field id="provider-secret-access-key" label={t("Secret access key")} help={credHelp}>
                 <Input id="provider-secret-access-key" type="password" required={!editing} autoComplete="new-password" value={form.secretAccessKey} onChange={(e) => set({ secretAccessKey: e.target.value })} data-testid="provider-secret-access-key" />
               </Field>
               {form.type === "sesv2" ? (
-                <Field id="provider-host" label="API base URL (optional)" help="Blank uses the regional SES endpoint.">
+                <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses the regional SES endpoint.")}>
                   <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://email.eu-west-1.amazonaws.com" data-testid="provider-host" />
                 </Field>
               ) : null}
             </>
           ) : form.type === "sendgrid" ? (
             <>
-              <Field id="provider-api-key" label="API key" help={credHelp}>
+              <Field id="provider-api-key" label={t("API key")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.sendgrid.com. Set a test fake here when needed.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.sendgrid.com. Set a test fake here when needed.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.sendgrid.com" data-testid="provider-host" />
               </Field>
-              <Field id="provider-public-key" label="Event Webhook public key (optional)" help={editing ? credHelp : "When set, SendGrid event webhooks must carry a valid ECDSA signature."}>
+              <Field id="provider-public-key" label={t("Event Webhook public key (optional)")} help={editing ? credHelp : t("When set, SendGrid event webhooks must carry a valid ECDSA signature.")}>
                 <Input id="provider-public-key" type="password" autoComplete="new-password" value={form.publicKey} onChange={(e) => set({ publicKey: e.target.value })} data-testid="provider-public-key" />
               </Field>
             </>
           ) : form.type === "postmark" ? (
             <>
-              <Field id="provider-server-token" label="Server token" help={credHelp}>
+              <Field id="provider-server-token" label={t("Server token")} help={credHelp}>
                 <Input id="provider-server-token" type="password" required={!editing} autoComplete="new-password" value={form.serverToken} onChange={(e) => set({ serverToken: e.target.value })} data-testid="provider-server-token" />
               </Field>
-              <Field id="provider-message-stream" label="Message stream (optional)" help="Blank uses Postmark's default outbound stream.">
+              <Field id="provider-message-stream" label={t("Message stream (optional)")} help={t("Blank uses Postmark's default outbound stream.")}>
                 <Input id="provider-message-stream" maxLength={128} value={form.messageStream} onChange={(e) => set({ messageStream: e.target.value })} placeholder="outbound" data-testid="provider-message-stream" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.postmarkapp.com. Set an EU endpoint here when needed.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.postmarkapp.com. Set an EU endpoint here when needed.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.eu.postmarkapp.com" data-testid="provider-host" />
               </Field>
-              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Postmark event webhook."}>
+              <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the Postmark event webhook.")}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
-              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+              <Field id="provider-webhook-password" label={t("Webhook password (optional)")} help={credHelp}>
                 <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
               </Field>
             </>
           ) : form.type === "mailgun" ? (
             <>
-              <Field id="provider-api-key" label="API key" help={credHelp}>
+              <Field id="provider-api-key" label={t("API key")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-domain" label="Sending domain (optional)" help="Blank derives the Mailgun domain from the sender address.">
+              <Field id="provider-domain" label={t("Sending domain (optional)")} help={t("Blank derives the Mailgun domain from the sender address.")}>
                 <Input id="provider-domain" maxLength={253} value={form.domain} onChange={(e) => set({ domain: e.target.value })} placeholder="mg.example.com" data-testid="provider-domain" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.mailgun.net. Set an EU endpoint here when needed.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.mailgun.net. Set an EU endpoint here when needed.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.eu.mailgun.net" data-testid="provider-host" />
               </Field>
-              <Field id="provider-signing-key" label="Webhook signing key (optional)" help={editing ? credHelp : "When set, Mailgun event webhooks must carry a valid signature."}>
+              <Field id="provider-signing-key" label={t("Webhook signing key (optional)")} help={editing ? credHelp : t("When set, Mailgun event webhooks must carry a valid signature.")}>
                 <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
               </Field>
             </>
           ) : form.type === "resend" ? (
             <>
-              <Field id="provider-api-key" label="API key" help={credHelp}>
+              <Field id="provider-api-key" label={t("API key")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.resend.com.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.resend.com.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.resend.com" data-testid="provider-host" />
               </Field>
-              <Field id="provider-signing-key" label="Webhook signing key (optional)" help={editing ? credHelp : "When set, Resend event webhooks must carry a valid Svix signature."}>
+              <Field id="provider-signing-key" label={t("Webhook signing key (optional)")} help={editing ? credHelp : t("When set, Resend event webhooks must carry a valid Svix signature.")}>
                 <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
               </Field>
             </>
           ) : form.type === "brevo" ? (
             <>
-              <Field id="provider-api-key" label="API key" help={credHelp}>
+              <Field id="provider-api-key" label={t("API key")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.brevo.com.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.brevo.com.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.sparkpost.com/api/v1" data-testid="provider-host" />
               </Field>
-              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Brevo event webhook."}>
+              <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the Brevo event webhook.")}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
-              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+              <Field id="provider-webhook-password" label={t("Webhook password (optional)")} help={credHelp}>
                 <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
               </Field>
             </>
           ) : form.type === "mailjet" ? (
             <>
-              <Field id="provider-api-key" label="Public key (API key)" help={credHelp}>
+              <Field id="provider-api-key" label={t("Public key (API key)")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-signing-key" label="Secret key" help={credHelp}>
+              <Field id="provider-signing-key" label={t("Secret key")} help={credHelp}>
                 <Input id="provider-signing-key" type="password" required={!editing} autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.mailjet.com.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.mailjet.com.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.mailjet.com/v3.1" data-testid="provider-host" />
               </Field>
-              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Mailjet event webhook."}>
+              <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the Mailjet event webhook.")}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
-              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+              <Field id="provider-webhook-password" label={t("Webhook password (optional)")} help={credHelp}>
                 <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
               </Field>
             </>
           ) : form.type === "sparkpost" ? (
             <>
-              <Field id="provider-api-key" label="API key" help={credHelp}>
+              <Field id="provider-api-key" label={t("API key")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.sparkpost.com/api/v1.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.sparkpost.com/api/v1.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.sparkpost.com/v3" data-testid="provider-host" />
               </Field>
-              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the SparkPost event webhook."}>
+              <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the SparkPost event webhook.")}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
-              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+              <Field id="provider-webhook-password" label={t("Webhook password (optional)")} help={credHelp}>
                 <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
               </Field>
             </>
           ) : form.type === "scaleway" ? (
             <>
-              <Field id="provider-api-key" label="Secret key (IAM)" help={credHelp}>
+              <Field id="provider-api-key" label={t("Secret key (IAM)")} help={credHelp}>
                 <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-project-id" label="Project ID" help={credHelp}>
+              <Field id="provider-project-id" label={t("Project ID")} help={credHelp}>
                 <Input id="provider-project-id" required={!editing} maxLength={128} value={form.projectId} onChange={(e) => set({ projectId: e.target.value })} data-testid="provider-project-id" />
               </Field>
-              <Field id="provider-region" label="Region (optional)" help="Blank uses fr-par, the TEM region.">
+              <Field id="provider-region" label={t("Region (optional)")} help={t("Blank uses fr-par, the TEM region.")}>
                 <Input id="provider-region" maxLength={64} value={form.region} onChange={(e) => set({ region: e.target.value })} placeholder="fr-par" data-testid="provider-region" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.scaleway.com.">
+              <Field id="provider-host" label={t("API base URL (optional)")} help={t("Blank uses api.scaleway.com.")}>
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.scaleway.com/transactional-email/v1alpha1" data-testid="provider-host" />
               </Field>
-              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Scaleway TEM event webhook (via Scaleway Topics)."}>
+              <Field id="provider-webhook-username" label={t("Webhook username (optional)")} help={editing ? credHelp : t("Set both fields to require HTTP Basic Auth on the Scaleway TEM event webhook (via Scaleway Topics).")}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
-              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+              <Field id="provider-webhook-password" label={t("Webhook password (optional)")} help={credHelp}>
                 <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
               </Field>
             </>
           ) : (
             <>
-              <Field id="provider-host" label="SMTP host">
+              <Field id="provider-host" label={t("SMTP host")}>
                 <Input id="provider-host" required={!editing} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="smtp.example.net" data-testid="provider-host" />
               </Field>
               <div className="grid grid-cols-2 gap-4">
-                <Field id="provider-port" label="Port">
+                <Field id="provider-port" label={t("Port")}>
                   <Input id="provider-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="provider-port" />
                 </Field>
-                <Field id="provider-security" label="Security">
+                <Field id="provider-security" label={t("Security")}>
                   <select id="provider-security" className={selectClass} value={form.security} onChange={(e) => { const v = e.target.value; if (v === "starttls" || v === "tls" || v === "none") set({ security: v }); }} data-testid="provider-security">
                     <option value="starttls">STARTTLS</option>
                     <option value="tls">TLS</option>
-                    <option value="none">None</option>
+                    <option value="none">{t("None")}</option>
                   </select>
                 </Field>
               </div>
-              <Field id="provider-username" label="Username (optional)" help={editing ? credHelp : undefined}>
+              <Field id="provider-username" label={t("Username (optional)")} help={editing ? credHelp : undefined}>
                 <Input id="provider-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="provider-username" />
               </Field>
-              <Field id="provider-password" label="Password (optional)" help={credHelp}>
+              <Field id="provider-password" label={t("Password (optional)")} help={credHelp}>
                 <Input id="provider-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="provider-password" />
               </Field>
-              <Field id="provider-helo" label="HELO name (optional)">
+              <Field id="provider-helo" label={t("HELO name (optional)")}>
                 <Input id="provider-helo" maxLength={255} value={form.helo} onChange={(e) => set({ helo: e.target.value })} placeholder="mail.example.com" data-testid="provider-helo" />
               </Field>
             </>
@@ -570,9 +572,9 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button type="submit" form="provider-form" disabled={!canSubmit} data-testid={editing ? "save-provider-submit" : "create-provider-submit"}>
-            {pending ? "Saving" : editing ? "Save changes" : "Add provider"}
+            {pending ? t("Saving") : editing ? t("Save changes") : t("Add provider")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -581,6 +583,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
 }
 
 function DeleteProviderDialog({ provider, usedBy, onClose }: { provider: Provider | null; usedBy: string[]; onClose: () => void }) {
+  useLocale();
   const del = useDeleteProvider();
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
@@ -588,7 +591,7 @@ function DeleteProviderDialog({ provider, usedBy, onClose }: { provider: Provide
     setError(null);
     try {
       await del.mutateAsync(provider.id);
-      toast.success("Provider deleted", { description: provider.name });
+      toast.success(t("Provider deleted"), { description: provider.name });
       onClose();
     } catch (err) {
       setError(errText(err));
@@ -598,18 +601,18 @@ function DeleteProviderDialog({ provider, usedBy, onClose }: { provider: Provide
     <Dialog open={provider !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-provider-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Delete {provider?.name}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{t("Delete {name}", { name: provider?.name ?? "" })}</DialogTitle>
           <DialogDescription>
             {usedBy.length > 0
-              ? `Still selected by ${usedBy.join(", ")}. Change the domain's provider selection first, or herald refuses the delete.`
-              : "No domain selects this provider. Deleting removes its stored credentials for good."}
+              ? t("Still selected by {domains}. Change the domain's provider selection first, or herald refuses the delete.", { domains: usedBy.join(", ") })
+              : t("No domain selects this provider. Deleting removes its stored credentials for good.")}
           </DialogDescription>
         </DialogHeader>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button variant="danger" onClick={() => void submit()} disabled={del.isPending} data-testid="confirm-delete-provider">
-            {del.isPending ? "Deleting" : "Delete provider"}
+            {del.isPending ? t("Deleting") : t("Delete provider")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -618,19 +621,20 @@ function DeleteProviderDialog({ provider, usedBy, onClose }: { provider: Provide
 }
 
 function InboundTokenDialog({ token, title, sourceId, onClose }: { token: string; title: string; sourceId: string; onClose: () => void }) {
+  useLocale();
   return (
     <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="inbound-token-dialog">
         <DialogHeader>
           <DialogTitle className="text-lg font-semibold">{title}</DialogTitle>
           <DialogDescription>
-            Shown once. Store it in the pusher now - herald keeps only its hash, and this token is the only credential the push endpoint accepts for this source.
+            {t("Shown once. Store it in the pusher now - herald keeps only its hash, and this token is the only credential the push endpoint accepts for this source.")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-3">
           <code className="block rounded-md border border-border bg-bg-subtle px-3 py-2 font-mono text-sm break-all select-all" data-testid="inbound-token-value">{token}</code>
           <p className="text-sm text-fg-muted">
-            Push raw mail to <code className="font-mono">POST /v1/inbound-sources/{sourceId}/push</code> with{" "}
+            {t("Push raw mail to ")}<code className="font-mono">POST /v1/inbound-sources/{sourceId}/push</code> {t("with")}{" "}
             <code className="font-mono">Authorization: Bearer ins_...</code>.
           </p>
         </div>
@@ -639,12 +643,12 @@ function InboundTokenDialog({ token, title, sourceId, onClose }: { token: string
             variant="secondary"
             onClick={() => {
               void navigator.clipboard.writeText(token);
-              toast.success("Token copied");
+              toast.success(t("Token copied"));
             }}
           >
-            Copy token
+            {t("Copy token")}
           </Button>
-          <Button onClick={onClose} data-testid="inbound-token-done">Done</Button>
+          <Button onClick={onClose} data-testid="inbound-token-done">{t("Done")}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -664,6 +668,7 @@ function InboundSourceDialog({
   onClose: () => void;
   onToken: (token: string, source: InboundSource) => void;
 }) {
+  useLocale();
   const create = useCreateInboundSource();
   const update = useUpdateInboundSource();
   const editing = source !== null;
@@ -680,18 +685,18 @@ function InboundSourceDialog({
       if (source) {
         const body = updateInboundSourceBody(source, form);
         if (Object.keys(body).length === 0) {
-          toast("No changes to save");
+          toast(t("No changes to save"));
           onClose();
           return;
         }
         const saved = await update.mutateAsync({ id: source.id, body });
-        toast.success("Inbound source updated", { description: `${saved.name} - ${inboundSummary(saved)}` });
+        toast.success(t("Inbound source updated"), { description: `${saved.name} - ${inboundSummary(saved)}` });
       } else {
         const saved = await create.mutateAsync(createInboundSourceBody(form));
         if (saved.token) {
           onToken(saved.token, saved);
         } else {
-          toast.success("Inbound source created", { description: `${saved.name} - ${inboundSummary(saved)}` });
+          toast.success(t("Inbound source created"), { description: `${saved.name} - ${inboundSummary(saved)}` });
         }
       }
       onClose();
@@ -701,83 +706,83 @@ function InboundSourceDialog({
   };
 
   const canSubmit = !pending && form.name.trim() !== "" && (type !== "imap" || form.host.trim() !== "") && (form.port.trim() === "" || portOf(form.port) !== undefined);
-  const credHelp = editing ? "Leave blank to keep the stored credentials. Filling any field replaces the stored set." : undefined;
+  const credHelp = editing ? t("Leave blank to keep the stored credentials. Filling any field replaces the stored set.") : undefined;
 
   return (
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="inbound-source-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">{editing ? `Edit ${source.name}` : "Add an inbound source"}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: source?.name ?? "" }) : t("Add an inbound source")}</DialogTitle>
           <DialogDescription>
-            Credentials are encrypted with the instance key and write-only: herald never returns them after this.
+            {t("Credentials are encrypted with the instance key and write-only: herald never returns them after this.")}
           </DialogDescription>
         </DialogHeader>
         <form id="inbound-source-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
-          <Field id="inbound-source-name" label="Name">
+          <Field id="inbound-source-name" label={t("Name")}>
             <Input id="inbound-source-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Cloudflare Worker push" data-testid="inbound-source-name" />
           </Field>
           {editing ? (
-            <p className="text-sm text-fg-muted">Type <b>{source.type.toUpperCase()}</b> - a source's type cannot be changed; create a new source instead.</p>
+            <p className="text-sm text-fg-muted">{t("Type ")}<b>{source.type.toUpperCase()}</b>{t(" - a source's type cannot be changed; create a new source instead.")}</p>
           ) : (
             <div className="field">
-              <span className="field-label">Type</span>
+              <span className="field-label">{t("Type")}</span>
               <Seg
-                label="Inbound source type"
+                label={t("Inbound source type")}
                 value={form.type}
                 onChange={(t) => set({ type: t })}
                 options={[
                   { value: "push", label: "Push" },
                   { value: "smtp", label: "SMTP" },
-                  { value: "provider", label: "Provider" },
+                  { value: "provider", label: t("Provider") },
                   { value: "imap", label: "IMAP" },
                 ]}
               />
             </div>
           )}
           <div className="grid grid-cols-2 gap-4">
-            <Field id="inbound-source-domain" label="Domain (optional)">
+            <Field id="inbound-source-domain" label={t("Domain (optional)")}>
               <select id="inbound-source-domain" className={selectClass} value={form.domainId} onChange={(e) => set({ domainId: e.target.value })} data-testid="inbound-source-domain">
-                <option value="">Whole project</option>
+                <option value="">{t("Whole project")}</option>
                 {domains.map((d) => (
                   <option key={d.id} value={d.id}>{d.name}</option>
                 ))}
               </select>
             </Field>
-            <Field id="inbound-source-enabled" label="State">
+            <Field id="inbound-source-enabled" label={t("State")}>
               <select id="inbound-source-enabled" className={selectClass} value={form.enabled ? "enabled" : "disabled"} onChange={(e) => set({ enabled: e.target.value === "enabled" })} data-testid="inbound-source-enabled">
-                <option value="enabled">Enabled</option>
-                <option value="disabled">Disabled</option>
+                <option value="enabled">{t("Enabled")}</option>
+                <option value="disabled">{t("Disabled")}</option>
               </select>
             </Field>
           </div>
           {type === "push" ? (
             <p className="text-sm text-fg-muted">
-              Push sources post raw mail to herald's HTTP endpoint. Herald generates a token for this source and shows it once, when the source is created.
+              {t("Push sources post raw mail to herald's HTTP endpoint. Herald generates a token for this source and shows it once, when the source is created.")}
             </p>
           ) : (
             <>
-              <Field id="inbound-source-host" label={type === "imap" ? "Host" : "Host (optional)"} help={type === "imap" ? "An IMAP source polls this mailbox host." : undefined}>
+              <Field id="inbound-source-host" label={type === "imap" ? t("Host") : t("Host (optional)")} help={type === "imap" ? t("An IMAP source polls this mailbox host.") : undefined}>
                 <Input id="inbound-source-host" required={type === "imap"} maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="imap.example.net" data-testid="inbound-source-host" />
               </Field>
               <div className="grid grid-cols-2 gap-4">
-                <Field id="inbound-source-port" label="Port (optional)">
+                <Field id="inbound-source-port" label={t("Port (optional)")}>
                   <Input id="inbound-source-port" inputMode="numeric" value={form.port} onChange={(e) => set({ port: e.target.value })} data-testid="inbound-source-port" />
                 </Field>
-                <Field id="inbound-source-username" label="Username (optional)">
+                <Field id="inbound-source-username" label={t("Username (optional)")}>
                   <Input id="inbound-source-username" autoComplete="off" value={form.username} onChange={(e) => set({ username: e.target.value })} data-testid="inbound-source-username" />
                 </Field>
               </div>
               {type === "provider" ? (
                 <>
-                  <Field id="inbound-source-api-key" label="API key" help={credHelp}>
+                  <Field id="inbound-source-api-key" label={t("API key")} help={credHelp}>
                     <Input id="inbound-source-api-key" type="password" autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="inbound-source-api-key" />
                   </Field>
-                  <Field id="inbound-source-signing-secret" label="Signing secret" help={credHelp}>
+                  <Field id="inbound-source-signing-secret" label={t("Signing secret")} help={credHelp}>
                     <Input id="inbound-source-signing-secret" type="password" autoComplete="new-password" value={form.signingSecret} onChange={(e) => set({ signingSecret: e.target.value })} data-testid="inbound-source-signing-secret" />
                   </Field>
                 </>
               ) : (
-                <Field id="inbound-source-password" label="Password" help={credHelp}>
+                <Field id="inbound-source-password" label={t("Password")} help={credHelp}>
                   <Input id="inbound-source-password" type="password" autoComplete="new-password" value={form.password} onChange={(e) => set({ password: e.target.value })} data-testid="inbound-source-password" />
                 </Field>
               )}
@@ -786,9 +791,9 @@ function InboundSourceDialog({
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button type="submit" form="inbound-source-form" disabled={!canSubmit} data-testid={editing ? "save-inbound-source-submit" : "create-inbound-source-submit"}>
-            {pending ? "Saving" : editing ? "Save changes" : "Add source"}
+            {pending ? t("Saving") : editing ? t("Save changes") : t("Add source")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -797,6 +802,7 @@ function InboundSourceDialog({
 }
 
 function DeleteInboundSourceDialog({ source, onClose }: { source: InboundSource | null; onClose: () => void }) {
+  useLocale();
   const del = useDeleteInboundSource();
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
@@ -804,7 +810,7 @@ function DeleteInboundSourceDialog({ source, onClose }: { source: InboundSource 
     setError(null);
     try {
       await del.mutateAsync(source.id);
-      toast.success("Inbound source deleted", { description: source.name });
+      toast.success(t("Inbound source deleted"), { description: source.name });
       onClose();
     } catch (err) {
       setError(errText(err));
@@ -814,18 +820,18 @@ function DeleteInboundSourceDialog({ source, onClose }: { source: InboundSource 
     <Dialog open={source !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-inbound-source-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Delete {source?.name}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{t("Delete {name}", { name: source?.name ?? "" })}</DialogTitle>
           <DialogDescription>
             {source?.type === "push"
-              ? "Deleting revokes this source's push token at once. Messages it already delivered stay stored."
-              : "Deleting removes the source and its stored credentials. Messages it already delivered stay stored."}
+              ? t("Deleting revokes this source's push token at once. Messages it already delivered stay stored.")
+              : t("Deleting removes the source and its stored credentials. Messages it already delivered stay stored.")}
           </DialogDescription>
         </DialogHeader>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button variant="danger" onClick={() => void submit()} disabled={del.isPending} data-testid="confirm-delete-inbound-source">
-            {del.isPending ? "Deleting" : "Delete source"}
+            {del.isPending ? t("Deleting") : t("Delete source")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -842,6 +848,7 @@ function InboundSourcesTab({
   creating: boolean;
   onCloseCreating: () => void;
 }) {
+  useLocale();
   const project = useProject();
   const navigate = useNavigate();
   const { id } = useParams();
@@ -855,14 +862,14 @@ function InboundSourcesTab({
 
   const list = sources.data?.data ?? [];
   const domainName = (src: InboundSource) => domains.find((d) => d.id === src.domain_id)?.name;
-  const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: `${src.name} token`, sourceId: src.id });
+  const onToken = (token: string, src: InboundSource) => setTokenDialog({ token, title: t("{name} token", { name: src.name }), sourceId: src.id });
 
   const onRotate = async (src: InboundSource) => {
     try {
       const r = await rotate.mutateAsync(src.id);
-      setTokenDialog({ token: r.token, title: `${src.name} token rotated`, sourceId: src.id });
+      setTokenDialog({ token: r.token, title: t("{name} token rotated", { name: src.name }), sourceId: src.id });
     } catch (err) {
-      toast.error("Token rotation failed", { description: errText(err) });
+      toast.error(t("Token rotation failed"), { description: errText(err) });
     }
   };
 
@@ -888,16 +895,16 @@ function InboundSourcesTab({
   return (
     <>
       {list.length === 0 ? (
-        <Empty title="No inbound sources yet" action={<Button onClick={() => setCreatingLocal(true)}><Plus />Add inbound source</Button>}>
-          A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.
+        <Empty title={t("No inbound sources yet")} action={<Button onClick={() => setCreatingLocal(true)}><Plus />{t("Add inbound source")}</Button>}>
+          {t("A push source gives one pusher its own token and endpoint; SMTP, provider and IMAP sources hold the encrypted configuration their transports use to deliver mail into this project.")}
         </Empty>
       ) : (
         <section className="section" aria-labelledby="inbound-sources-heading">
           <div className="section-head">
-            <h2 id="inbound-sources-heading">Inbound sources</h2>
-            <span className="meta">{list.length} configured</span>
+            <h2 id="inbound-sources-heading">{t("Inbound sources")}</h2>
+            <span className="meta">{tn(list.length, "{count} configured")}</span>
           </div>
-          <table className="table table-stack" aria-label="Inbound sources" data-testid="inbound-sources-table">
+          <table className="table table-stack" aria-label={t("Inbound sources")} data-testid="inbound-sources-table">
             <colgroup>
               <col />
               <col style={{ width: 90 }} />
@@ -908,12 +915,12 @@ function InboundSourcesTab({
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Source</th>
-                <th scope="col">Type</th>
-                <th scope="col" data-sm="hide">Domain</th>
-                <th scope="col" data-sm="hide">Routing</th>
-                <th scope="col" data-sm="hide">Credentials</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">{t("Source")}</th>
+                <th scope="col">{t("Type")}</th>
+                <th scope="col" data-sm="hide">{t("Domain")}</th>
+                <th scope="col" data-sm="hide">{t("Routing")}</th>
+                <th scope="col" data-sm="hide">{t("Credentials")}</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -928,24 +935,24 @@ function InboundSourcesTab({
                   <td>
                     <div className="two">
                       <span className="tag">{src.type.toUpperCase()}</span>
-                      {!src.enabled && <span className="s subtle">Disabled</span>}
+                      {!src.enabled && <span className="s subtle">{t("Disabled")}</span>}
                     </div>
                   </td>
-                  <td data-sm="hide">{domainName(src) ?? <span className="subtle">Whole project</span>}</td>
+                  <td data-sm="hide">{domainName(src) ?? <span className="subtle">{t("Whole project")}</span>}</td>
                   <td data-sm="hide">
                     <div className="two">
                       <span className="mono subtle">{inboundSummary(src)}</span>
-                      <span className="s subtle">{src.last_used_at ? `Used ${formatRelative(src.last_used_at)}` : "Never used"}</span>
+                      <span className="s subtle">{src.last_used_at ? t("Used {when}", { when: formatRelative(src.last_used_at) }) : t("Never used")}</span>
                     </div>
                   </td>
-                  <td data-sm="hide">{src.type === "push" ? <span className="subtle">Token</span> : src.credentials_set ? <span className="tag">Set</span> : <span className="subtle">Not set</span>}</td>
+                  <td data-sm="hide">{src.type === "push" ? <span className="subtle">{t("Token")}</span> : src.credentials_set ? <span className="tag">{t("Set")}</span> : <span className="subtle">{t("Not set")}</span>}</td>
                   <td className="num" data-sm="end">
                     <span className="flex justify-end gap-2">
                       {src.type === "push" && (
-                        <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={`Rotate token for ${src.name}`} title="Rotate token - the old token stops working at once" data-testid={`rotate-${src.id}`}><RotateCw />Rotate</Button>
+                        <Button variant="secondary" size="sm" onClick={() => void onRotate(src)} aria-label={t("Rotate token for {name}", { name: src.name })} title={t("Rotate token - the old token stops working at once")} data-testid={`rotate-${src.id}`}><RotateCw />{t("Rotate")}</Button>
                       )}
-                      <Button variant="secondary" size="sm" onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil />Edit</Button>
-                      <Button variant="danger" size="sm" onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 />Delete</Button>
+                      <Button variant="secondary" size="sm" onClick={() => setEditing(src)} data-testid={`edit-${src.id}`}><Pencil />{t("Edit")}</Button>
+                      <Button variant="danger" size="sm" onClick={() => setDeleting(src)} data-testid={`delete-${src.id}`}><Trash2 />{t("Delete")}</Button>
                     </span>
                   </td>
                 </tr>
@@ -953,7 +960,7 @@ function InboundSourcesTab({
             </tbody>
           </table>
           <div className="list-foot">
-            <span>A push source receives raw mail at <code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code> with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.</span>
+            <span>{t("A push source receives raw mail at ")}<code className="font-mono">POST /v1/inbound-sources/{"{id}"}/push</code>{t(" with its token as a bearer credential. SMTP, provider and IMAP sources hold encrypted configuration for their transports.")}</span>
           </div>
         </section>
       )}
@@ -973,23 +980,24 @@ type ProviderHealth = Schemas["ProviderHealth"];
 
 /** Cooldown remainder as "45s left" or "4m left". */
 export function cooldownLabel(seconds: number): string {
-  return seconds < 60 ? `${seconds}s left` : `${Math.ceil(seconds / 60)}m left`;
+  return seconds < 60 ? t("{seconds}s left", { seconds: formatNumber(seconds) }) : t("{minutes}m left", { minutes: formatNumber(Math.ceil(seconds / 60)) });
 }
 
 function healthPill(h: ProviderHealth) {
   if (h.status === "cooldown") {
     const s = statusOf("delayed");
-    return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="delayed" label="" />Cooldown · {cooldownLabel(h.cooldown_remaining_seconds)}</span>;
+    return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="delayed" label="" />{t("Cooldown · {left}", { left: cooldownLabel(h.cooldown_remaining_seconds) })}</span>;
   }
   if (h.status === "degraded") {
     const s = statusOf("degraded");
-    return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="degraded" label="" />Degraded · {h.consecutive_failures} in a row</span>;
+    return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="degraded" label="" />{t("Degraded · {count} in a row", { count: formatNumber(h.consecutive_failures) })}</span>;
   }
   const s = statusOf("healthy");
-  return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="healthy" label="" />Healthy</span>;
+  return <span className={`pill t-${s.tincture}`} data-testid={`health-${h.provider_id}`}><Mark status="healthy" label="" />{t("Healthy")}</span>;
 }
 
 function ProviderHealthSection() {
+  useLocale();
   const health = useProviderHealth();
   if (health.isError) return <ErrorState error={health.error} retry={() => void health.refetch()} />;
   if (!health.data) return <Loading rows={2} />;
@@ -998,10 +1006,10 @@ function ProviderHealthSection() {
   return (
     <section className="section" aria-labelledby="provider-health-heading">
       <div className="section-head">
-        <h2 id="provider-health-heading">Provider health</h2>
-        <span className="meta">last 24 h</span>
+        <h2 id="provider-health-heading">{t("Provider health")}</h2>
+        <span className="meta">{t("last 24 h")}</span>
       </div>
-      <table className="table table-stack" aria-label="Provider health" data-testid="provider-health-table">
+      <table className="table table-stack" aria-label={t("Provider health")} data-testid="provider-health-table">
         <colgroup>
           <col />
           <col style={{ width: 230 }} />
@@ -1011,11 +1019,11 @@ function ProviderHealthSection() {
         </colgroup>
         <thead>
           <tr>
-            <th scope="col">Provider</th>
-            <th scope="col">Status</th>
-            <th scope="col" data-sm="hide">24 h sends · ok · failed</th>
-            <th scope="col" data-sm="hide">Last success</th>
-            <th scope="col" data-sm="hide">Last failure</th>
+            <th scope="col">{t("Provider")}</th>
+            <th scope="col">{t("Status")}</th>
+            <th scope="col" data-sm="hide">{t("24 h sends · ok · failed")}</th>
+            <th scope="col" data-sm="hide">{t("Last success")}</th>
+            <th scope="col" data-sm="hide">{t("Last failure")}</th>
           </tr>
         </thead>
         <tbody>
@@ -1028,21 +1036,22 @@ function ProviderHealthSection() {
                 </div>
               </td>
               <td>{healthPill(h)}</td>
-              <td className="mono subtle" data-sm="hide">{h.sends_24h} · {h.successes_24h} · {h.failures_24h}</td>
-              <td className="subtle" data-sm="hide" title={h.last_success_at ?? undefined}>{h.last_success_at ? formatRelative(h.last_success_at) : "Never"}</td>
-              <td className="subtle" data-sm="hide" title={h.last_failure_at ?? undefined}>{h.last_failure_at ? formatRelative(h.last_failure_at) : "Never"}</td>
+              <td className="mono subtle" data-sm="hide">{formatNumber(h.sends_24h)} · {formatNumber(h.successes_24h)} · {formatNumber(h.failures_24h)}</td>
+              <td className="subtle" data-sm="hide" title={h.last_success_at ?? undefined}>{h.last_success_at ? formatRelative(h.last_success_at) : t("Never")}</td>
+              <td className="subtle" data-sm="hide" title={h.last_failure_at ?? undefined}>{h.last_failure_at ? formatRelative(h.last_failure_at) : t("Never")}</td>
             </tr>
           ))}
         </tbody>
       </table>
       <div className="list-foot">
-        <span>A provider that fails transiently three times in a row cools down for five minutes; failover chains skip it meanwhile.</span>
+        <span>{t("A provider that fails transiently three times in a row cools down for five minutes; failover chains skip it meanwhile.")}</span>
       </div>
     </section>
   );
 }
 
 export default function Providers() {
+  useLocale();
   const project = useProject();
   const navigate = useNavigate();
   const { id } = useParams();
@@ -1062,10 +1071,10 @@ export default function Providers() {
     setTestingId(p.id);
     testConnection.mutate(p.id, {
       onSuccess: (r) => {
-        if (r.ok) toast.success("Connection succeeded", { description: `${p.name} - ${r.latency_ms} ms` });
-        else toast.error("Connection failed", { description: r.detail ?? `${p.name} could not be reached.` });
+        if (r.ok) toast.success(t("Connection succeeded"), { description: t("{name} - {latency} ms", { name: p.name, latency: formatNumber(r.latency_ms) }) });
+        else toast.error(t("Connection failed"), { description: r.detail ?? t("{name} could not be reached.", { name: p.name }) });
       },
-      onError: (err) => toast.error("Connection test failed", { description: errText(err) }),
+      onError: (err) => toast.error(t("Connection test failed"), { description: errText(err) }),
       onSettled: () => setTestingId(null),
     });
   };
@@ -1091,46 +1100,46 @@ export default function Providers() {
   return (
     <>
       <PageHead
-        title="Providers"
+        title={t("Providers")}
         sub={tab === "inbound"
-          ? "Ways mail enters this project. Credentials are encrypted at rest and write-only; a push source's token is shown once."
-          : "Outbound transports a domain can select. Credentials are encrypted at rest and write-only - herald never shows them again."}
+          ? t("Ways mail enters this project. Credentials are encrypted at rest and write-only; a push source's token is shown once.")
+          : t("Outbound transports a domain can select. Credentials are encrypted at rest and write-only - herald never shows them again.")}
         actions={tab === "inbound" ? (
           <>
             <CurlButton path="/v1/inbound-sources" />
-            <Button onClick={() => setCreatingInbound(true)} data-testid="open-create-inbound-source"><Plus />Add inbound source</Button>
+            <Button onClick={() => setCreatingInbound(true)} data-testid="open-create-inbound-source"><Plus />{t("Add inbound source")}</Button>
           </>
         ) : (
           <>
             <CurlButton path="/v1/providers" />
-            <Button onClick={() => setCreating(true)} data-testid="open-create-provider"><Plus />Add provider</Button>
+            <Button onClick={() => setCreating(true)} data-testid="open-create-provider"><Plus />{t("Add provider")}</Button>
           </>
         )}
       />
       <Tabs
-        label="Provider direction"
+        label={t("Provider direction")}
         idPrefix="provider-direction"
         value={tab}
         onChange={(t) => setSearchParams(t === "inbound" ? { tab: "inbound" } : {})}
         tabs={[
-          { value: "outbound", label: "Outbound" },
-          { value: "inbound", label: "Inbound" },
+          { value: "outbound", label: t("Outbound") },
+          { value: "inbound", label: t("Inbound") },
         ]}
       />
       <div role="tabpanel" id={`provider-direction-panel-${tab}`} aria-labelledby={`provider-direction-${tab}`}>
       {tab === "inbound" ? (
         <InboundSourcesTab domains={domainList} creating={creatingInbound} onCloseCreating={() => setCreatingInbound(false)} />
       ) : list.length === 0 ? (
-        <Empty title="No providers yet" action={<Button onClick={() => setCreating(true)}><Plus />Add provider</Button>}>
-          Domains without a selection still send through the instance provider from the environment. Add a provider row to give a domain its own SES, SMTP, Postmark or SendGrid credentials.
+        <Empty title={t("No providers yet")} action={<Button onClick={() => setCreating(true)}><Plus />{t("Add provider")}</Button>}>
+          {t("Domains without a selection still send through the instance provider from the environment. Add a provider row to give a domain its own SES, SMTP, Postmark or SendGrid credentials.")}
         </Empty>
       ) : (
         <section className="section" aria-labelledby="providers-heading">
           <div className="section-head">
-            <h2 id="providers-heading">Providers</h2>
-            <span className="meta">{list.length} configured</span>
+            <h2 id="providers-heading">{t("Providers")}</h2>
+            <span className="meta">{tn(list.length, "{count} configured")}</span>
           </div>
-          <table className="table table-stack" aria-label="Providers" data-testid="providers-table">
+          <table className="table table-stack" aria-label={t("Providers")} data-testid="providers-table">
             <colgroup>
               <col />
               <col style={{ width: 90 }} />
@@ -1142,13 +1151,13 @@ export default function Providers() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Provider</th>
-                <th scope="col">Type</th>
-                <th scope="col" data-sm="hide">Routing</th>
-                <th scope="col" data-sm="hide">Credentials</th>
-                <th scope="col" data-sm="hide">Used by</th>
-                <th scope="col" data-sm="hide">Updated</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">{t("Provider")}</th>
+                <th scope="col">{t("Type")}</th>
+                <th scope="col" data-sm="hide">{t("Routing")}</th>
+                <th scope="col" data-sm="hide">{t("Credentials")}</th>
+                <th scope="col" data-sm="hide">{t("Used by")}</th>
+                <th scope="col" data-sm="hide">{t("Updated")}</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -1164,14 +1173,14 @@ export default function Providers() {
                     </td>
                     <td><span className="tag">{p.type.toUpperCase()}</span></td>
                     <td className="mono subtle" data-sm="hide">{routingSummary(p)}</td>
-                    <td data-sm="hide">{p.credentials_set ? <span className="tag">Set</span> : <span className="subtle">Not set</span>}</td>
-                    <td data-sm="hide">{users.length > 0 ? users.join(", ") : <span className="subtle">Not selected</span>}</td>
+                    <td data-sm="hide">{p.credentials_set ? <span className="tag">{t("Set")}</span> : <span className="subtle">{t("Not set")}</span>}</td>
+                    <td data-sm="hide">{users.length > 0 ? users.join(", ") : <span className="subtle">{t("Not selected")}</span>}</td>
                     <td className="subtle" data-sm="hide" title={p.updated_at}>{formatRelative(p.updated_at)}</td>
                     <td className="num provider-actions" data-sm="end">
                       <span className="flex justify-end gap-2">
-                        <Button variant="secondary" size="sm" onClick={() => runTest(p)} disabled={testingId === p.id} data-testid={`test-connection-${p.id}`}><PlugZap />Test</Button>
-                        <Button variant="secondary" size="sm" onClick={() => setEditing(p)} data-testid={`edit-${p.id}`}><Pencil />Edit</Button>
-                        <Button variant="danger" size="sm" onClick={() => setDeleting(p)} data-testid={`delete-${p.id}`}><Trash2 />Delete</Button>
+                        <Button variant="secondary" size="sm" onClick={() => runTest(p)} disabled={testingId === p.id} data-testid={`test-connection-${p.id}`}><PlugZap />{t("Test")}</Button>
+                        <Button variant="secondary" size="sm" onClick={() => setEditing(p)} data-testid={`edit-${p.id}`}><Pencil />{t("Edit")}</Button>
+                        <Button variant="danger" size="sm" onClick={() => setDeleting(p)} data-testid={`delete-${p.id}`}><Trash2 />{t("Delete")}</Button>
                       </span>
                     </td>
                   </tr>
@@ -1180,7 +1189,7 @@ export default function Providers() {
             </tbody>
           </table>
           <div className="list-foot">
-            <span>A domain selects its provider on the <Link className="link" to={`/p/${project}/domains`}>Domains</Link> screen. Without a selection it uses the instance provider.</span>
+            <span>{t("A domain selects its provider on the ")}<Link className="link" to={`/p/${project}/domains`}>{t("Domains")}</Link>{t(" screen. Without a selection it uses the instance provider.")}</span>
           </div>
         </section>
       )}
