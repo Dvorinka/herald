@@ -253,12 +253,12 @@ export default function ApiKeys() {
             </colgroup>
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Name and prefix</th>
-                <th data-sm="hide">Scopes</th>
-                <th data-sm="hide">Created</th>
-                <th className="num" data-sm="hide">Last used</th>
-                <th className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">Status</th>
+                <th scope="col">Name and prefix</th>
+                <th scope="col" data-sm="hide">Scopes</th>
+                <th scope="col" data-sm="hide">Created</th>
+                <th scope="col" className="num" data-sm="hide">Last used</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>

@@ -77,7 +77,7 @@ export default function BroadcastNew() {
   return (
     <>
       <p className="text-sm">
-        <Link className="link inline-flex items-center gap-1" to={`/p/${project}/broadcasts`}>
+        <Link className="link inline-flex min-h-6 items-center gap-1" to={`/p/${project}/broadcasts`}>
           <ArrowLeft size={14} /> Broadcasts
         </Link>
       </p>

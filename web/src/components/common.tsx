@@ -41,9 +41,13 @@ export function Seg<T extends string>({ value, options, onChange, label }: { val
   );
 }
 
-/** Underline tabs with arrow-key navigation; the underline moves (layoutId). */
-export function Tabs<T extends string>({ value, tabs, onChange, label }: { value: T; tabs: { value: T; label: ReactNode; count?: number }[]; onChange: (v: T) => void; label: string }) {
-  const id = useId();
+/** Underline tabs with arrow-key navigation; the underline moves (layoutId).
+ *  Panels pair by convention: `idPrefix` names the tabs (`<prefix>-<value>`);
+ *  the panel for the active value renders
+ *  `<div role="tabpanel" id="<prefix>-panel-<value>" aria-labelledby="<prefix>-<value>">`. */
+export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix }: { value: T; tabs: { value: T; label: ReactNode; count?: number }[]; onChange: (v: T) => void; label: string; idPrefix?: string }) {
+  const autoId = useId().replace(/:/g, "");
+  const id = idPrefix ?? autoId;
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent, i: number) => {
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
@@ -65,6 +69,7 @@ export function Tabs<T extends string>({ value, tabs, onChange, label }: { value
           role="tab"
           type="button"
           id={`${id}-${t.value}`}
+          aria-controls={`${id}-panel-${t.value}`}
           aria-selected={t.value === value}
           tabIndex={t.value === value ? 0 : -1}
           onClick={() => onChange(t.value)}

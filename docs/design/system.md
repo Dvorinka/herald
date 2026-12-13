@@ -482,10 +482,12 @@ Target is WCAG 2.2 AA (ROADMAP v1.0); the system is built to it from v0.2.
   tick strips carry `role="img"` with a sentence as their name (for example
   "4 of 5 required records found"). Dither canvases are `aria-hidden`.
 - Live regions: the "N new emails" bar and DNS check results announce politely.
-- **Known gap:** input and secondary-button borders (`border-strong`) are
-  1.5 : 1. Inputs are identified by their label, which WCAG allows, but the v1.0
-  accessibility pass should decide whether to add a `border-input` token at
-  3 : 1 (`#949494` / `#6E6E6E`).
+- **Input borders resolved (v1.0 accessibility pass):** `border-strong` now
+  steps to `#949494` / `#6E6E6E` — 3.03 : 1 / 3.70 : 1 against `bg` (WCAG
+  1.4.11 for component boundaries) — so inputs and secondary buttons identify
+  themselves by boundary as well as by label. The hairline `border` token
+  stays decorative-only. Search fields carry their focus ring on the wrapper
+  (`.input:focus-within`), since the inner input suppresses its outline.
 
 ## 13. Components
 

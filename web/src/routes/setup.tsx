@@ -267,6 +267,9 @@ function SetupFlow() {
     if (verified && !wasVerified.current) setSounded(true);
     wasVerified.current = verified;
   }, [verified]);
+  useEffect(() => {
+    document.title = "Set up herald";
+  }, []);
   const current = stage === "domain" ? 2 : stage === "dns" ? (verified ? 4 : 3) : 4;
   const page = stage === "domain" ? 3 : stage === "dns" ? 4 : 5;
   const projectName = me.data?.projects.find((p) => p.slug === project)?.name;

@@ -147,11 +147,30 @@ export function AppShell() {
     return () => window.clearTimeout(t);
   }, []);
 
-  // A new page starts at the top.
+  // A new page starts at the top, and the tab title names the screen (2.4.2).
   useEffect(() => {
     document.querySelector("main")?.scrollTo({ top: 0 });
-    // The path is the trigger, not an input.
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies
+    const parts = location.pathname.split("/");
+    const section = parts[3] ?? "";
+    const navLabel = ALL_NAV.find((n) => n.path === section)?.label ?? "";
+    const detailTitle = (s: string): string | undefined => {
+      switch (s) {
+        case "emails": return "Email";
+        case "inbound": return "Inbound message";
+        case "broadcasts": return "Broadcast";
+        case "triggers": return "Trigger";
+        case "webhooks": return "Webhook";
+        case "domains": return "Domain";
+        case "providers": return "Provider";
+        case "templates": return "Template";
+        case "organizations": return "Organization";
+        case "segments": return "Segment";
+        case "projects": return "Project";
+        default: return undefined;
+      }
+    };
+    const named = parts[4] ? (section === "broadcasts" && parts[4] === "new" ? "New broadcast" : (detailTitle(section) ?? navLabel)) : navLabel;
+    document.title = named ? `${named} · herald` : "herald";
   }, [location.pathname]);
 
   // Once mounted, a dialog stays mounted so it can animate closed.
@@ -172,6 +191,7 @@ export function AppShell() {
   return (
     <ProjectContext.Provider value={project}>
       <ShellContext.Provider value={actions}>
+        <a className="skip-link" href="#main">Skip to content</a>
         <div className="app">
           <Sidebar />
           <div className="main-col">
@@ -194,7 +214,7 @@ export function AppShell() {
               </div>
             </header>
             {mode === "test" && <div className="test-band" data-testid="test-band" />}
-            <main className="main" id="main">
+            <main className="main" id="main" tabIndex={-1}>
               <div className="main-inner">
                 <Suspense fallback={<Skeleton className="h-40 w-full rounded-[20px]" />}>
                   <Outlet />
@@ -204,7 +224,7 @@ export function AppShell() {
           </div>
         </div>
         <Sheet open={menu} onOpenChange={setMenu}>
-          <SheetContent side="left" className="w-[280px] p-0" showCloseButton={false}>
+          <SheetContent side="left" className="w-[280px] p-0">
             <SheetTitle className="sr-only">Navigation</SheetTitle>
             <div className="sheet-nav h-full">
               {menu && <Sidebar onNavigate={() => setMenu(false)} />}

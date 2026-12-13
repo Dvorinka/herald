@@ -168,7 +168,7 @@ export default function EventLog() {
             onBlur={() => draft.trim() !== subject && setFilter("subject", draft.trim())}
             placeholder="Subject id, e.g. em_…"
             aria-label="Filter by subject id"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="event-subject"
           />
         </form>

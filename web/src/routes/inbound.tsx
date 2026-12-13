@@ -235,11 +235,11 @@ export default function Inbound() {
             </colgroup>
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Sender and subject</th>
-                <th>To</th>
-                <th className="num">Size</th>
-                <th className="num">Received</th>
+                <th scope="col">Status</th>
+                <th scope="col">Sender and subject</th>
+                <th scope="col">To</th>
+                <th scope="col" className="num">Size</th>
+                <th scope="col" className="num">Received</th>
               </tr>
             </thead>
             <tbody>

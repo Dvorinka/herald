@@ -279,9 +279,9 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
           </colgroup>
           <thead>
             <tr>
-              <th>{groupBy === "domain" ? "Domain" : groupBy === "tag" ? "Tag" : "Provider"}</th>
-              {cols.map((c) => <th key={c.field} className="num">{c.label}</th>)}
-              <th className="num">Received</th>
+              <th scope="col">{groupBy === "domain" ? "Domain" : groupBy === "tag" ? "Tag" : "Provider"}</th>
+              {cols.map((c) => <th scope="col" key={c.field} className="num">{c.label}</th>)}
+              <th scope="col" className="num">Received</th>
             </tr>
           </thead>
           <tbody>
@@ -363,7 +363,7 @@ export default function Overview() {
             onBlur={() => domainDraft.trim() !== domain && setDomain(domainDraft.trim())}
             placeholder="Sender domain mail.acme.test"
             aria-label="Sender domain"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="stats-domain"
           />
         </form>
@@ -381,7 +381,7 @@ export default function Overview() {
             onBlur={() => tagDraft.trim() !== tag && setTag(tagDraft.trim())}
             placeholder="Tag kind=receipt"
             aria-label="Tag"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="stats-tag"
           />
         </form>

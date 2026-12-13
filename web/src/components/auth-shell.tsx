@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import { Call } from "@/components/brand/call";
 import { Glyph } from "@/components/brand/marks";
@@ -6,6 +6,9 @@ import { Glyph } from "@/components/brand/marks";
 /** Full-screen shell for the unauthenticated pages (login, bootstrap): the setup wizard's ink rail, without the steps. */
 export function AuthShell({ title, sub, children }: { title: string; sub: string; children: ReactNode }) {
   const bell = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    document.title = title;
+  }, [title]);
   return (
     <div className="ob" data-testid="auth">
       <aside className="ob-rail" aria-label="herald">

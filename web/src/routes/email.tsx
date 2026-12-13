@@ -296,7 +296,7 @@ function Recipients({ e }: { e: Email }) {
   return (
     <table className="table table-plain recipients" aria-label="Recipients" data-testid="recipients-table">
       <colgroup><col /><col style={{ width: 90 }} className="hide-sm" /><col style={{ width: 144 }} /></colgroup>
-      <thead><tr><th>Address</th><th className="hide-sm">Kind</th><th>Status</th></tr></thead>
+      <thead><tr><th scope="col">Address</th><th scope="col" className="hide-sm">Kind</th><th scope="col">Status</th></tr></thead>
       <tbody>
         {rows.map((r) => {
           const s = statusOf(r.status);
@@ -375,6 +375,7 @@ export default function EmailDetail() {
         <div className="min-w-0">
           <Tabs
             label="Email sections"
+            idPrefix="email-sections"
             value={tab}
             onChange={setTab}
             tabs={[
@@ -385,7 +386,7 @@ export default function EmailDetail() {
               { value: "json", label: "API object" },
             ]}
           />
-          <div role="tabpanel">
+          <div role="tabpanel" id={`email-sections-panel-${tab}`} aria-labelledby={`email-sections-${tab}`}>
             {tab === "timeline" && (events.isError ? <ErrorState error={events.error} retry={() => void events.refetch()} /> : events.data ? <Timeline events={evs} /> : <Loading />)}
             {tab === "preview" && <Preview e={e} />}
             {tab === "headers" && (
