@@ -172,11 +172,20 @@ func (c *Checker) CheckOnce(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
-	sem := make(chan struct{}, c.concurrency)
+	n := c.concurrency
+	if n < 1 {
+		n = 1
+	}
+	sem := make(chan struct{}, n)
 	var wg sync.WaitGroup
 	for _, d := range domains {
+		select {
+		case sem <- struct{}{}:
+		case <-ctx.Done():
+			wg.Wait()
+			return nil
+		}
 		wg.Add(1)
-		sem <- struct{}{}
 		go func(d store.Domain) {
 			defer wg.Done()
 			defer func() { <-sem }()
