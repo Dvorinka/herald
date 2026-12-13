@@ -1807,7 +1807,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/providers/sendgrid/webhook/{id}": {
+    "/v1/providers/resend/webhook/{id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -1817,33 +1817,29 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * SendGrid Event Webhook for one provider row
-         * @description The endpoint a SendGrid Event Webhook points at for one
-         *     `sendgrid` provider row; `{id}` is the herald provider row id. It
-         *     is not called with an API key or session. SendGrid posts a JSON
-         *     array of event objects. When the provider row stores a
-         *     `public_key`, the ECDSA signature must verify: the
-         *     `X-Twilio-Email-Event-Webhook-Signature` header (base64) over
-         *     `X-Twilio-Email-Event-Webhook-Timestamp` + the raw request body,
-         *     verified with that P-256 public key (base64 DER or PEM); no
-         *     timestamp freshness window is enforced, and a repeated
-         *     `sg_event_id` does not apply twice. Without a public key the
-         *     unguessable provider row id in the path is the only credential,
-         *     so configuring one is recommended. Event objects `delivered`,
-         *     `bounce`, `blocked`, `dropped`, `spamreport`, `open` and
-         *     `click` map onto `email.delivered`, `email.bounced` (hard/block
-         *     bounces suppress, soft bounces count toward the threshold),
-         *     `email.complained`, `email.opened` and `email.clicked`;
-         *     `deferred` maps to `email.delayed` (SendGrid is still
-         *     retrying). All apply through the same feedback path as SES.
-         *     Correlation is by the `herald_email_id` custom arg sent with
-         *     the message, falling back to `sg_message_id`. `processed`,
-         *     `unsubscribe`, `group_unsubscribe` and related unsubscribe
-         *     events are accepted and ignored: they carry no topic, and
-         *     herald's own unsubscribe state owns consent. Events for
-         *     unknown emails or other projects are accepted and ignored.
+         * Resend delivery-event webhook for one provider row
+         * @description The endpoint a Resend webhook points at for one `resend` provider
+         *     row; `{id}` is the herald provider row id. It is not called with
+         *     an API key or session. When the provider row stores a
+         *     `signing_key`, the Svix signature (`svix-id`, `svix-timestamp`
+         *     and `svix-signature` headers: base64 HMAC-SHA256 of
+         *     `svix-id.svix-timestamp.body` keyed with the signing secret)
+         *     must verify in constant time and the timestamp must be within
+         *     five minutes of now; a repeated `svix-id` does not apply twice.
+         *     Without a signing key the unguessable provider row id in the
+         *     path is the only credential, so configuring one is recommended.
+         *     Event `type` values `email.delivered`, `email.bounced`,
+         *     `email.complained`, `email.delivery_delayed`, `email.opened`
+         *     and `email.clicked` map onto `email.delivered`, `email.bounced`,
+         *     `email.complained`, `email.delayed`, `email.opened` and
+         *     `email.clicked`, correlated by the `herald_email_id` tag sent
+         *     with the message or by Resend's `data.email_id`; hard bounces
+         *     and complained recipients are suppressed through the same
+         *     feedback path as SES. Events for unknown emails or other
+         *     projects are accepted and ignored, and unknown event types are
+         *     ignored safely.
          */
-        post: operations["postSendGridWebhook"];
+        post: operations["postResendWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8594,19 +8590,19 @@ export interface operations {
             503: components["responses"]["Error"];
         };
     };
-    postSendGridWebhook: {
+    postResendWebhook: {
         parameters: {
             query?: never;
             header?: never;
             path: {
-                /** @description The herald `sendgrid` provider row id. */
+                /** @description The herald `resend` provider row id. */
                 id: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": Record<string, never>[];
+                "application/json": Record<string, never>;
             };
         };
         responses: {

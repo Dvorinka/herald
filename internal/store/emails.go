@@ -982,6 +982,17 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	return out, next, nil
 }
 
+// DirectPerDestinationConcurrency caps how many direct-delivery emails may
+// be in flight (status 'sending', not yet stale) to the same destination
+// domain at once, across every worker claiming from this outbox. Three is
+// deliberately conservative for port-25 delivery to a recipient's MX: many
+// receiving MTAs throttle or defer senders that open many parallel sessions
+// to one domain, and a single herald worker hands off one email at a time,
+// so the cap only binds when several workers (or processes) claim at once.
+// It is a named constant like the other store caps (MaxProviderChainLength);
+// there is no env or API override yet.
+const DirectPerDestinationConcurrency = 3
+
 // ClaimEmail atomically moves one due outbound row to sending. A crashed
 // sending row becomes claimable again after two minutes; the provider handoff
 // is idempotent because SMTP either accepts the message or the retry is a new
@@ -995,6 +1006,27 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 // transactional mail inserted behind a draining broadcast is claimed
 // next instead of queueing behind the whole campaign; broadcast rows
 // still drain in order whenever no transactional work is due.
+//
+// Direct rows (the sending domain's selected provider row, its failover
+// chain's first entry, the project's default row, or the instance provider
+// is 'direct') get two extra rules, evaluated against the destination
+// domains of the email's recipients:
+//
+//   - Cap: a direct candidate is skipped while DirectPerDestinationConcurrency
+//     or more direct emails to any of its destination domains are already
+//     sending (fresh rows only; a stale 'sending' row past the two-minute
+//     reclaim window no longer counts). Other destination domains and other
+//     providers are never blocked by a capped domain — the claim moves on
+//     to the next due row, so one busy destination cannot starve the rest.
+//     The count is taken at selection time, so workers claiming in the
+//     same instant can overshoot briefly; the next claim sees the cap.
+//   - Fairness: direct candidates order by that same in-flight count
+//     before FIFO, so a destination with nothing in flight is claimed
+//     ahead of one already sending (round-robin-ish across domains).
+//     Non-direct rows count as zero and keep their relative FIFO order.
+//
+// The retry schedule is untouched: a capped row simply stays queued and is
+// reconsidered on the next claim, like any not-yet-due row.
 func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -1008,21 +1040,53 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 	// passed in. The sender domain is the text after the last '@' up to
 	// any '>' (senders are validated addresses at insert, so this is the
 	// envelope domain).
-	err = tx.QueryRow(ctx, `
+	//
+	// Effective provider type (for the direct rules in the func comment):
+	// the failover chain's first entry wins when the domain has a chain,
+	// else the selected/default row, else the instance provider ($1) —
+	// the same precedence the worker resolves at handoff. The event
+	// columns below keep naming p as before. destDomain is a recipient's
+	// destination domain; directInflight counts fresh 'sending' direct
+	// emails sharing any destination domain with the candidate email e.
+	destDomain := func(recipientAlias string) string {
+		return fmt.Sprintf("lower(regexp_replace(split_part(%s.address, '@', 2), '[^a-zA-Z0-9.-].*$', ''))", recipientAlias)
+	}
+	effectiveType := func(domainAlias, providerAlias, chainAlias string) string {
+		return fmt.Sprintf("CASE WHEN coalesce(cardinality(%s.provider_chain), 0) > 0 THEN coalesce(%s.type, '') ELSE coalesce(%s.type, $1) END", domainAlias, chainAlias, providerAlias)
+	}
+	directInflight := fmt.Sprintf(`(SELECT count(DISTINCT e2.id)
+		FROM emails e2
+		LEFT JOIN domains d2 ON d2.project_id = e2.project_id
+			AND lower(d2.name) = lower(split_part(regexp_replace(e2.sender, '^.*@', ''), '>', 1))
+		LEFT JOIN projects pr2 ON pr2.id = e2.project_id
+		LEFT JOIN providers p2 ON p2.id = coalesce(d2.provider_id, pr2.default_provider_id)
+		LEFT JOIN providers pc2 ON pc2.id = d2.provider_chain[1]
+		WHERE e2.status = 'sending' AND e2.updated_at >= now() - interval '2 minutes' AND e2.id <> e.id
+		  AND %s = 'direct'
+		  AND EXISTS (SELECT 1 FROM email_recipients r2
+			JOIN email_recipients r1 ON r1.email_id = e.id
+			WHERE r2.email_id = e2.id AND %s = %s))`,
+		effectiveType("d2", "p2", "pc2"), destDomain("r2"), destDomain("r1"))
+	claimQuery := fmt.Sprintf(`
 		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, '')
 		FROM emails e
 		LEFT JOIN domains d ON d.project_id = e.project_id
 			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
 		LEFT JOIN projects pr ON pr.id = e.project_id
 		LEFT JOIN providers p ON p.id = coalesce(d.provider_id, pr.default_provider_id)
+		LEFT JOIN providers pc ON pc.id = d.provider_chain[1]
 		WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
 		  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
 		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
 		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
-		ORDER BY (e.tags ? 'broadcast'), e.next_attempt_at, e.created_at
+		  AND (%s <> 'direct' OR %s < $2)
+		ORDER BY (e.tags ? 'broadcast'),
+			CASE WHEN %s = 'direct' THEN %s ELSE 0 END,
+			e.next_attempt_at, e.created_at
 		LIMIT 1
 		FOR UPDATE OF e SKIP LOCKED`,
-	).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)
+		effectiveType("d", "p", "pc"), directInflight, effectiveType("d", "p", "pc"), directInflight)
+	err = tx.QueryRow(ctx, claimQuery, providerName, DirectPerDestinationConcurrency).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
 	}

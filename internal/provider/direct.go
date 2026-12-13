@@ -54,9 +54,10 @@ type DirectConfig struct {
 // Queueing: the Postgres outbox is the per-destination queue substitute
 // for this MVP. The worker claims one email at a time; this adapter
 // groups that email's recipients by domain and shares one SMTP session
-// per domain. A dedicated per-destination queue table and claim
-// ordering by destination domain are follow-ups (see
-// docs/transports.md).
+// per domain. Per-destination claim ordering and the in-flight cap live
+// in the store's claim query (store.DirectPerDestinationConcurrency,
+// docs/transports.md); a dedicated per-destination queue table remains
+// a follow-up if volume ever needs one.
 type Direct struct {
 	cfg DirectConfig
 }

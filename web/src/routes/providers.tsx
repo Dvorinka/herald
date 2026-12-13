@@ -428,6 +428,18 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
                 <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
               </Field>
             </>
+          ) : form.type === "resend" ? (
+            <>
+              <Field id="provider-api-key" label="API key" help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.resend.com.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.resend.com" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-signing-key" label="Webhook signing key (optional)" help={editing ? credHelp : "When set, Resend event webhooks must carry a valid Svix signature."}>
+                <Input id="provider-signing-key" type="password" autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
+              </Field>
+            </>
           ) : form.type === "brevo" ? (
             <>
               <Field id="provider-api-key" label="API key" help={credHelp}>
