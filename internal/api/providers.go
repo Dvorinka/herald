@@ -135,21 +135,25 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct or scaleway are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway or sesv2 are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
 	var creds store.ProviderCredentials
-	if typ == "ses" {
+	if typ == "ses" || typ == "sesv2" {
 		region, okRegion := trimmedPtr(req.Region, 64)
 		access, okAccess := rawPtr(req.AccessKeyID, 512)
 		secretKey, okSecret := rawPtr(req.SecretAccessKey, 512)
-		if !okRegion || !okAccess || !okSecret || region == nil || *region == "" || access == nil || strings.TrimSpace(*access) == "" || secretKey == nil || strings.TrimSpace(*secretKey) == "" {
-			fail(c, http.StatusBadRequest, "invalid_request", "An ses provider needs region, access_key_id and secret_access_key.")
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okRegion || !okAccess || !okSecret || !okHost || region == nil || *region == "" || access == nil || strings.TrimSpace(*access) == "" || secretKey == nil || strings.TrimSpace(*secretKey) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "An ses or sesv2 provider needs region, access_key_id and secret_access_key; host is an optional sesv2 API base URL override.")
 			return
 		}
 		p.Region = region
+		if typ == "sesv2" && host != nil && *host != "" {
+			p.Host = host
+		}
 		creds = store.ProviderCredentials{AccessKeyID: *access, SecretAccessKey: *secretKey}
 	} else if typ == "postmark" {
 		token, okToken := rawPtr(req.ServerToken, 512)
@@ -342,7 +346,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Provider credentials cannot be read with this instance key.")
 		return
 	}
-	if p.Type == "ses" {
+	if p.Type == "ses" || p.Type == "sesv2" {
 		if req.Region != nil {
 			region, ok := trimmedPtr(req.Region, 64)
 			if !ok {
@@ -352,7 +356,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 			p.Region = region
 		}
 		if p.Region == nil || *p.Region == "" {
-			invalid("An ses provider needs a region.")
+			invalid("An ses or sesv2 provider needs a region.")
 			return
 		}
 		if req.AccessKeyID != nil {
@@ -372,8 +376,20 @@ func (h *handlers) updateProvider(c *gin.Context) {
 			creds.SecretAccessKey = *v
 		}
 		if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-			invalid("An ses provider needs access_key_id and secret_access_key.")
+			invalid("An ses or sesv2 provider needs access_key_id and secret_access_key.")
 			return
+		}
+		if p.Type == "sesv2" && req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a SESv2 API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
 		}
 	} else if p.Type == "postmark" {
 		if req.ServerToken != nil {
@@ -703,6 +719,14 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 			region = *p.Region
 		}
 		return provider.NewSES(region, creds.AccessKeyID, creds.SecretAccessKey)
+	case "sesv2":
+		region := ""
+		if p.Region != nil {
+			region = *p.Region
+		}
+		return provider.NewSESv2(provider.SESv2Config{
+			Region: region, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, BaseURL: postmarkBaseURL(p),
+		})
 	case "smtp":
 		host := ""
 		if p.Host != nil {
