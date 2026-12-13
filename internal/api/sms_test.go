@@ -481,6 +481,12 @@ func TestSMSSenderIDRulesPerKind(t *testing.T) {
 			"credentials": map[string]any{"account_sid": "ACx", "auth_token": "tok-twilio-secret"},
 		}
 	}
+	vonageBody := func(from string) map[string]any {
+		return map[string]any{
+			"name": "von-" + from, "kind": "vonage", "from_number": from,
+			"credentials": map[string]any{"api_key": "vn-key", "api_secret": "vn-secret-value"},
+		}
+	}
 	snsBody := func(from string, cfg map[string]any) map[string]any {
 		if cfg == nil {
 			cfg = map[string]any{"region": "eu-west-1", "sms_type": "transactional"}
@@ -508,6 +514,11 @@ func TestSMSSenderIDRulesPerKind(t *testing.T) {
 		{"sns missing region", snsBody("INVICO", map[string]any{"sms_type": "transactional"}), http.StatusBadRequest},
 		{"sns bad sms_type", snsBody("INVICO", map[string]any{"region": "eu-west-1", "sms_type": "bulk"}), http.StatusBadRequest},
 		{"sns bad max_price", snsBody("INVICO", map[string]any{"region": "eu-west-1", "max_price": "-1"}), http.StatusBadRequest},
+		{"vonage INVICO", vonageBody("INVICO"), http.StatusCreated},
+		{"vonage E.164", vonageBody("+420777123456"), http.StatusCreated},
+		{"vonage 12-char sender-id", vonageBody("INVICOABCDEF"), http.StatusBadRequest},
+		{"vonage digits only sender-id", vonageBody("1234567"), http.StatusBadRequest},
+		{"vonage space-leading", vonageBody(" INVICO"), http.StatusBadRequest},
 		{"android alphanumeric", map[string]any{"name": "and-alpha", "kind": "android", "from_number": "INVICO"}, http.StatusBadRequest},
 		{"android E.164", map[string]any{"name": "and-e164", "kind": "android", "from_number": "+420777123456"}, http.StatusCreated},
 		{"http short sender-id", map[string]any{
@@ -528,7 +539,7 @@ func TestSMSSenderIDRulesPerKind(t *testing.T) {
 				t.Fatalf("create: %d %s (want %d)", rec.Code, rec.Body, tc.want)
 			}
 			// Credentials are write-only on every path.
-			if strings.Contains(rec.Body.String(), "tok-twilio-secret") || strings.Contains(rec.Body.String(), "sns-secret-value") {
+			if strings.Contains(rec.Body.String(), "tok-twilio-secret") || strings.Contains(rec.Body.String(), "sns-secret-value") || strings.Contains(rec.Body.String(), "vn-secret-value") {
 				t.Fatalf("credentials leaked in create response: %s", rec.Body)
 			}
 			if tc.want == http.StatusCreated && rec.Code == http.StatusCreated {
@@ -538,7 +549,7 @@ func TestSMSSenderIDRulesPerKind(t *testing.T) {
 					t.Fatalf("created sender should report credentials_set: %+v", out)
 				}
 				get := jsonRequest(t, r, "GET", "/v1/sms/senders/"+out.ID, key, nil, nil)
-				if strings.Contains(get.Body.String(), "sns-secret-value") || strings.Contains(get.Body.String(), "AKIAEXAMPLE") {
+				if strings.Contains(get.Body.String(), "sns-secret-value") || strings.Contains(get.Body.String(), "AKIAEXAMPLE") || strings.Contains(get.Body.String(), "vn-secret-value") {
 					t.Fatalf("credentials leaked in get response: %s", get.Body)
 				}
 			}

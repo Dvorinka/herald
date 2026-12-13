@@ -702,6 +702,26 @@ never imply them; only legacy `admin` passes). A sender is one of:
   callback on this path, so `sent` is terminal, like `http`. See
   [AWS SNS SMS pricing](https://aws.amazon.com/sns/sms-pricing/) for
   per-country rates (linked, not copied — they change).
+- **`vonage`** — Vonage (Nexmo) through its SMS API (`POST
+  https://rest.nexmo.com/sms/json`, Basic Auth with the sealed
+  `api_key`/`api_secret`, JSON body `{from, to, text, type: "text"}`).
+  `from_number` is the sender: an E.164 number or an alphanumeric
+  Sender ID. Vonage answers 200 with a per-message `status` string
+  even for rejections, so the body's code classifies the outcome:
+  `0` is sent (the `message-id` is the provider message id); `1`
+  (throttled), `5` (internal error), `9` (quota/insufficient credit —
+  top up and retry) and `10` (too many binds) are transient; `6`
+  (invalid message, e.g. an unrecognized number prefix), `7` (number
+  barred) and `33` (number de-activated) are permanent recipient
+  rejections and auto-suppress the number; everything else (`2`/`3`
+  request shape, `4`/`14` credentials, `15` invalid sender address,
+  `8` account barred, …) is permanent without suppressing — the
+  sender/config is at fault, not the number. HTTP 429/5xx (no
+  per-message status in the body) are transient. The test-connection
+  probe is `GET /account/get-balance` with the stored credentials and
+  sends nothing (assumption: Vonage has no free ping; the balance
+  lookup authenticates the same api_key/api_secret pair and reads a
+  harmless account fact).
 - **`http`** — a generic JSON webhook: `POST config.endpoint` with
   `{to, from, body, id}`, Bearer `api_key` by default or Basic Auth when
   `config.auth_style` is `basic`. The endpoint is operator-configured
@@ -728,6 +748,7 @@ left for the provider to reject at send time:
 |---|---|---|
 | `twilio` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
 | `sns` | yes — a dedicated origination number purchased in Pinpoint in the sender's region | 1–11 chars, starts with a letter, letters/digits/spaces only (e.g. `INVICO`) |
+| `vonage` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
 | `http` | yes | generic short string, up to 32 chars; the far-end gateway decides what it accepts |
 | `android` | yes — the only option (the device SIM number) | rejected with 400: alphanumeric is meaningless on a device |
 
@@ -782,7 +803,28 @@ through the same suppression pre-check and assignment as a fresh send
 Events are `sms.queued`, `sms.sent`, `sms.delivered`, `sms.failed`,
 `sms.suppressed`, `sms.canceled`.
 
-Delivery receipts are Twilio-only: point the message StatusCallback at
+Delivery receipts are Twilio- and Vonage-only. For Vonage, point the
+application's delivery receipt webhook (POST) at
+`POST /v1/sms-gateway/vonage/{sender_id}/status`. Vonage receipt
+webhooks are unsigned by default, so auth follows the house
+path-credential pattern (as for Postmark/Brevo webhooks without Basic
+Auth): the unguessable sender id in the path is the credential
+(unknown/non-vonage/disabled sender 404). A sender may additionally
+set `config.callback_secret`; when set, the callback must carry
+`?secret=<value>` (constant-time compared, 401 otherwise) — append it
+to the webhook URL configured in Vonage (`config.callback_secret` is
+never returned by the API). Params `messageId` (form or query) and
+`status` are required, `err-code` optional; the message resolves by
+`(sender_id, provider_message_id = messageId)`, unknown ids answer
+200 and are ignored, and the transition is stored before the 200
+(storage failure 503 so Vonage retries). Mapping: `delivered` →
+`delivered` + `sms.delivered`; `failed`/`rejected`/`expired` →
+`failed` + `sms.failed` (detail from `err-code`; permanent-recipient
+err-codes 3 absent-subscriber-permanent, 4 call-barred and 9
+illegal-number also suppress the number); `accepted` stamps
+`sent_at`; `buffered`/unknown are no-ops. Terminal states are sticky
+and duplicates idempotent, exactly like Twilio below. Point the
+Twilio message StatusCallback at
 `POST /v1/sms-gateway/twilio/{sender_id}/status`, authenticated exactly
 like the inbound webhook (path sender, `X-Twilio-Signature` HMAC-SHA1;
 unknown/disabled sender 404, bad signature 401). The message resolves
