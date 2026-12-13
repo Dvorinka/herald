@@ -561,6 +561,19 @@ three sends; a rejected DATA discards the connection). The §7.4 item
 stays unticked until a constrained re-run measures the outbound number
 against 100/s.
 
+**Follow-up (2026-12-13): materialized due-set claim.** The batch claim
+(`ClaimEmails`) no longer re-scans the due set per pick: the due rows, their
+effective provider type, destination domains and fresh-sending in-flight
+counts are materialized once (the due scan takes `FOR UPDATE SKIP LOCKED`),
+and the recursive picks walk that set applying the same broadcast /
+fairness / per-destination-cap / FIFO rules, augmented by earlier picks in
+the batch. This removes the per-pick seq scan + top-N sort over the due set
+named above (10.7 ms over 2,697 due rows on the first pick). Semantics are
+covered by the existing store claim tests (concurrent claimers disjoint,
+direct cap/fairness, broadcast ordering). The §7.4 item stays unticked
+until a constrained re-run measures send-accept p99 and outbound against
+their targets.
+
 ## Limitations
 
 - **Bigger machine than the target spec** for the original runs:
