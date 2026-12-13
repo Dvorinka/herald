@@ -405,6 +405,11 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	go domainhealth.New(b.store, log, instanceProvider, nil, domainhealth.BlocklistResolver{}).Run(ctx)
 	poller := imapSource.New(b.store, b.secret, log)
 	poller.MaxMessageBytes = b.inboundMaxBytes
+	if b.guard != nil {
+		// OAuth2 token exchanges ride the same operator-configured
+		// guard as webhooks and alerts.
+		poller.HTTPClient = b.guard.HTTPClient(30 * time.Second)
+	}
 	go poller.Run(ctx)
 }
 

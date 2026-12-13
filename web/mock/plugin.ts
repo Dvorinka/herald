@@ -865,7 +865,7 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string };
+type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
@@ -945,11 +945,12 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region"] as const) {
+    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
-      if (typeof raw !== "string" || [...raw].length > 512) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
-      creds[k] = raw;
+      const cap = k === "oauth_refresh_token" ? 4096 : 512;
+      if (typeof raw !== "string" || [...raw].length > cap) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
+      creds[k] = k === "oauth_provider" ? raw.trim().toLowerCase() : raw;
     }
     out.creds = creds;
   }
@@ -958,17 +959,20 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (!mergedUsername) {
       throw new HttpError(400, "invalid_request", "An imap source needs a username (the mailbox address to sign in as).");
     }
+    const imapCredsValid = (c: InboundSourceCreds | undefined) =>
+      !!c && (c.oauth_provider === undefined || c.oauth_provider === "" || c.oauth_provider === "google" || c.oauth_provider === "microsoft") &&
+      (c.oauth_refresh_token ? !!(c.oauth_client_id && c.oauth_client_secret) : !!c.password);
     if (!partial) {
-      if (!out.creds?.password) {
-        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      if (!imapCredsValid(out.creds ?? undefined)) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).");
       }
     } else if (credsRaw !== undefined) {
-      // Merge onto the stored blob like the Go handler: an omitted
-      // password keeps its current value.
+      // Merge onto the stored blob like the Go handler: omitted
+      // fields keep their current values.
       const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
       const merged = { ...stored, ...out.creds };
-      if (!merged.password) {
-        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      if (!imapCredsValid(merged)) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).");
       }
       out.creds = merged;
     }
