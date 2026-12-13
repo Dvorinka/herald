@@ -11,12 +11,17 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { t, tText, useLocale } from "@/lib/i18n";
-import { endpointHost, listPushMessages, listPushSubscriptions, pushRoleAllows, createPushMessage, type PushMessage, type PushMessageStatus, type PushSubscription } from "@/lib/push";
+import { endpointHost, listPushMessages, listPushSenders, listPushSubscriptions, pushRoleAllows, senderKindLabel, createPushMessage, type PushMessage, type PushMessageStatus, type PushSender, type PushSubscription } from "@/lib/push";
 import { useProject } from "@/lib/project";
 
 export function usePushSubscriptions() {
   const project = useProject();
   return useQuery({ queryKey: ["push-subscriptions", project], queryFn: () => listPushSubscriptions(project), staleTime: 10_000 });
+}
+
+export function usePushSenders() {
+  const project = useProject();
+  return useQuery({ queryKey: ["push-senders", project], queryFn: () => listPushSenders(project), staleTime: 10_000 });
 }
 
 export function usePushMessages(filters: { status?: string; subscriptionId?: string }) {
@@ -78,6 +83,8 @@ export function SendPushDialog({
   useLocale();
   const project = useProject();
   const qc = useQueryClient();
+  const senders = usePushSenders();
+  const senderRows: PushSender[] = senders.data?.data ?? [];
   const active = subscriptions.filter((s) => s.status === "active");
   const [subscriptionId, setSubscriptionId] = useState("");
   const [title, setTitle] = useState("");
@@ -92,8 +99,10 @@ export function SendPushDialog({
     setError(null);
     setBusy(true);
     try {
+      const chosen = active.find((s) => s.id === subscriptionId) ?? active[0];
       const created = await createPushMessage(project, {
-        subscriptionId: subscriptionId || (active[0]?.id ?? ""),
+        subscriptionId: chosen?.id ?? "",
+        senderId: chosen?.sender_id ?? undefined,
         title,
         body,
         url: url.trim() || undefined,
@@ -124,9 +133,9 @@ export function SendPushDialog({
               onChange={(e) => setSubscriptionId(e.target.value)}
               data-testid="push-subscription-select"
             >
-              <option value="">{active[0] ? endpointHost(active[0].endpoint) : t("No active subscription")}</option>
+              <option value="">{active[0] ? `${endpointHost(active[0].endpoint)} · ${senderKindLabel(active[0], senderRows)}` : t("No active subscription")}</option>
               {active.map((s) => (
-                <option key={s.id} value={s.id}>{endpointHost(s.endpoint)}{s.user_agent ? ` · ${s.user_agent.slice(0, 40)}` : ""}</option>
+                <option key={s.id} value={s.id}>{endpointHost(s.endpoint)} · {senderKindLabel(s, senderRows)}{s.user_agent ? ` · ${s.user_agent.slice(0, 40)}` : ""}</option>
               ))}
             </select>
             {active.length === 0 && (

@@ -37,6 +37,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "push", label: "Messages", path: "push", icon: Bell, hotkey: "" },
       { key: "push-subscriptions", label: "Subscriptions", path: "push/subscriptions", icon: BellRing, hotkey: "" },
+      { key: "push-senders", label: "Senders", path: "push/senders", icon: Smartphone, hotkey: "" },
     ],
   },
   {

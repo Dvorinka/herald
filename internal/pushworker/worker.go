@@ -30,8 +30,20 @@ type Worker struct {
 	lease       time.Duration
 	httpClient  *http.Client
 	vapid       pushprovider.Config
-	// newSender builds the sender; tests inject a fake client via WithHTTPClient or a fake sender.
+	// newSender builds the WebPush sender; tests inject a fake client via WithHTTPClient or a fake sender.
 	newSender func() (pushprovider.Sender, error)
+	// Endpoint overrides for FCM/APNs adapters (tests point these at
+	// httptest servers; production derives the real hosts).
+	fcmSendURL  string
+	fcmTokenURL string
+	apnsBaseURL string
+
+	mu sync.Mutex
+	// Per-sender adapter caches keep the FCM OAuth token / APNs JWT
+	// alive across messages, keyed by sender id + updated_at so a
+	// credential rotation rebuilds the adapter.
+	fcmCache  map[string]*pushprovider.FCMSender
+	apnsCache map[string]*pushprovider.APNSSender
 }
 
 type Option func(*Worker)
@@ -56,12 +68,23 @@ func WithConcurrency(n int) Option {
 	}
 }
 func WithHTTPClient(c *http.Client) Option { return func(w *Worker) { w.httpClient = c } }
+
+// WithFCMEndpoints overrides the FCM send URL and OAuth token URL
+// (tests). Empty keeps the production defaults (token_uri from the
+// sender's sealed credentials still applies when set).
+func WithFCMEndpoints(sendURL, tokenURL string) Option {
+	return func(w *Worker) { w.fcmSendURL = sendURL; w.fcmTokenURL = tokenURL }
+}
+
+// WithAPNSEndpoint overrides the APNs API base URL (tests).
+func WithAPNSEndpoint(baseURL string) Option { return func(w *Worker) { w.apnsBaseURL = baseURL } }
 func WithSender(s pushprovider.Sender) Option {
 	return func(w *Worker) { w.newSender = func() (pushprovider.Sender, error) { return s, nil } }
 }
 
 func New(st *store.Store, key secret.Key, vapid pushprovider.Config, log *slog.Logger, opts ...Option) *Worker {
-	w := &Worker{store: st, secretKey: key, vapid: vapid, log: log, interval: time.Second, batch: 10, lease: Lease}
+	w := &Worker{store: st, secretKey: key, vapid: vapid, log: log, interval: time.Second, batch: 10, lease: Lease,
+		fcmCache: map[string]*pushprovider.FCMSender{}, apnsCache: map[string]*pushprovider.APNSSender{}}
 	w.newSender = func() (pushprovider.Sender, error) {
 		return pushprovider.NewWebPushSender(w.vapid, w.httpClient)
 	}
@@ -133,6 +156,16 @@ func (w *Worker) deliver(ctx context.Context, m store.PushMessage) error {
 	if sub.Status != "active" {
 		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, Gone: true, ErrorDetail: "push subscription is gone"})
 	}
+	// Route by sender: a bound FCM/APNs sender (message sender wins,
+	// then the subscription's) delivers natively; NULL keeps the
+	// instance WebPush path below.
+	senderID := m.SenderID
+	if senderID == nil {
+		senderID = sub.SenderID
+	}
+	if senderID != nil {
+		return w.deliverDevice(ctx, m, sub, *senderID)
+	}
 	plain, err := secret.Open(w.secretKey, sub.KeysEncrypted)
 	if err != nil {
 		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "push subscription keys cannot be read"})
@@ -174,6 +207,136 @@ func (w *Worker) deliver(ctx context.Context, m store.PushMessage) error {
 		oc.Transient = true
 	}
 	return w.store.RecordPushOutcome(ctx, oc)
+}
+
+// deliverDevice sends one message through its bound FCM/APNs sender:
+// sealed credentials are unsealed at send time (like the SMS worker)
+// and the adapter is cached per sender so OAuth/JWT tokens persist.
+func (w *Worker) deliverDevice(ctx context.Context, m store.PushMessage, sub store.PushSubscription, senderID string) error {
+	snd, err := w.store.GetPushSender(ctx, m.ProjectID, senderID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "push sender no longer exists"})
+		}
+		return err
+	}
+	if !snd.Enabled {
+		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "push sender is disabled"})
+	}
+	creds, err := w.openCreds(snd)
+	if err != nil {
+		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "push sender credentials cannot be read"})
+	}
+	cfg := store.ParsePushSenderConfig(snd.ConfigJSON)
+	var providerID string
+	switch snd.Kind {
+	case "fcm":
+		s, err := w.fcmSender(snd, cfg, creds)
+		if err != nil {
+			return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: err.Error()})
+		}
+		providerID, err = s.Send(ctx, pushprovider.FCMMessage{
+			Token: sub.Endpoint, Title: m.Title, Body: m.Body, URL: strOrEmpty(m.URL), MessageID: m.ID,
+		})
+		return w.recordDeviceOutcome(ctx, m, providerID, err)
+	case "apns":
+		s, err := w.apnsSender(snd, cfg, creds)
+		if err != nil {
+			return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: err.Error()})
+		}
+		providerID, err = s.Send(ctx, pushprovider.APNSMessage{
+			Token: sub.Endpoint, Title: m.Title, Body: m.Body, URL: strOrEmpty(m.URL), MessageID: m.ID,
+		})
+		return w.recordDeviceOutcome(ctx, m, providerID, err)
+	default:
+		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Permanent: true, ErrorDetail: "unknown push sender kind"})
+	}
+}
+
+func (w *Worker) recordDeviceOutcome(ctx context.Context, m store.PushMessage, providerID string, serr error) error {
+	if serr == nil {
+		return w.store.RecordPushOutcome(ctx, store.PushOutcome{MessageID: m.ID, Sent: true, ProviderMessageID: providerID})
+	}
+	oc := store.PushOutcome{MessageID: m.ID, ErrorDetail: serr.Error()}
+	switch {
+	case pushprovider.IsGone(serr):
+		oc.Gone = true
+		oc.Permanent = true
+	case pushprovider.IsTransient(serr):
+		oc.Transient = true
+	case pushprovider.IsPermanent(serr):
+		oc.Permanent = true
+	default:
+		oc.Transient = true
+	}
+	return w.store.RecordPushOutcome(ctx, oc)
+}
+
+func (w *Worker) openCreds(snd store.PushSender) (store.PushCredentials, error) {
+	if len(snd.CredentialsEncrypted) == 0 {
+		return store.PushCredentials{}, nil
+	}
+	plain, err := secret.Open(w.secretKey, snd.CredentialsEncrypted)
+	if err != nil {
+		return store.PushCredentials{}, err
+	}
+	return store.UnmarshalPushCredentials(plain)
+}
+
+func senderCacheKey(snd store.PushSender) string {
+	return snd.ID + "@" + snd.UpdatedAt.Format("2006-01-02T15:04:05.999999999Z07:00")
+}
+
+func (w *Worker) fcmSender(snd store.PushSender, cfg store.PushSenderConfig, creds store.PushCredentials) (*pushprovider.FCMSender, error) {
+	key := senderCacheKey(snd)
+	w.mu.Lock()
+	if w.fcmCache == nil {
+		w.fcmCache = map[string]*pushprovider.FCMSender{}
+	}
+	if s, ok := w.fcmCache[key]; ok {
+		w.mu.Unlock()
+		return s, nil
+	}
+	w.mu.Unlock()
+	tokenURI := creds.TokenURI
+	if w.fcmTokenURL != "" {
+		tokenURI = w.fcmTokenURL
+	}
+	s, err := pushprovider.NewFCMSender(pushprovider.FCMConfig{
+		ProjectID: cfg.ProjectID, Email: creds.Email(), PrivateKeyPEM: creds.PrivateKey,
+		TokenURI: tokenURI, SendURL: w.fcmSendURL,
+	}, w.httpClient)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	w.fcmCache[key] = s
+	w.mu.Unlock()
+	return s, nil
+}
+
+func (w *Worker) apnsSender(snd store.PushSender, cfg store.PushSenderConfig, creds store.PushCredentials) (*pushprovider.APNSSender, error) {
+	key := senderCacheKey(snd)
+	w.mu.Lock()
+	if w.apnsCache == nil {
+		w.apnsCache = map[string]*pushprovider.APNSSender{}
+	}
+	if s, ok := w.apnsCache[key]; ok {
+		w.mu.Unlock()
+		return s, nil
+	}
+	w.mu.Unlock()
+	s, err := pushprovider.NewAPNSSender(pushprovider.APNSConfig{
+		TeamID: cfg.TeamID, KeyID: cfg.KeyID, BundleID: cfg.BundleID,
+		Production: cfg.Production, PrivateKeyPEM: creds.PrivateKey, BaseURL: w.apnsBaseURL,
+	}, w.httpClient)
+	if err != nil {
+		return nil, err
+	}
+	w.mu.Lock()
+	w.apnsCache[key] = s
+	w.mu.Unlock()
+	return s, nil
 }
 
 func strOrEmpty(p *string) string {

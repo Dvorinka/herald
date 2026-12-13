@@ -7,9 +7,9 @@ import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { formatRelative } from "@/lib/format";
 import { t, useLocale } from "@/lib/i18n";
-import { deletePushSubscription, endpointHost, subscribeThisBrowser } from "@/lib/push";
+import { deletePushSubscription, endpointHost, senderKindLabel, subscribeThisBrowser } from "@/lib/push";
 import { useProject } from "@/lib/project";
-import { canWritePush, errorText, useProjectRole, usePushSubscriptions } from "./push-shared";
+import { canWritePush, errorText, useProjectRole, usePushSenders, usePushSubscriptions } from "./push-shared";
 
 export default function PushSubscriptions() {
   useLocale();
@@ -22,6 +22,8 @@ export default function PushSubscriptions() {
   const [deleting, setDeleting] = useState("");
   const subs = usePushSubscriptions();
   const rows = subs.data?.data ?? [];
+  const senders = usePushSenders();
+  const senderRows = senders.data?.data ?? [];
 
   const enableHere = async () => {
     setError(null);
@@ -84,6 +86,7 @@ export default function PushSubscriptions() {
             <thead>
               <tr>
                 <th>{t("Push service")}</th>
+                <th>{t("Sender")}</th>
                 <th>{t("Browser")}</th>
                 <th>{t("Status")}</th>
                 <th>{t("Created")}</th>
@@ -95,6 +98,7 @@ export default function PushSubscriptions() {
               {rows.map((s) => (
                 <tr key={s.id} data-testid="push-subscription-row">
                   <td className="font-mono text-sm">{endpointHost(s.endpoint)}</td>
+                  <td>{senderKindLabel(s, senderRows)}</td>
                   <td>{s.user_agent ?? "—"}</td>
                   <td>{s.status === "gone" ? t("Gone") : t("Active")}</td>
                   <td title={s.created_at}>{formatRelative(s.created_at)}</td>
