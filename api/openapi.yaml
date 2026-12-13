@@ -1466,7 +1466,7 @@ paths:
       tags: [inbound sources]
       operationId: listInboundSources
       summary: Inbound sources in this project, without their secrets
-      description: Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (`INBOX`, unseen mail flagged `\Seen` after it is stored). `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
+      description: Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1481,7 +1481,7 @@ paths:
       tags: [inbound sources]
       operationId: createInboundSource
       summary: Create an inbound source
-      description: Requires the `admin` scope. An `imap` source needs `host`, `username` and `credentials.password` (the mailbox or app password; `port` defaults to 993). Herald polls the INBOX over TLS, stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+      description: Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -1542,7 +1542,7 @@ paths:
       tags: [inbound sources]
       operationId: updateInboundSource
       summary: Update an inbound source
-      description: Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+      description: Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -3110,11 +3110,12 @@ paths:
         `webhook_username`/`webhook_password` (optional HTTP Basic Auth
         pair for the Brevo event webhook) and `host` (optional Brevo API
         base-URL override, for example a test fake) are optional. For
-        `resend`, `api_key` is required; `signing_key` (optional Svix
-        webhook signing secret) and `host` (optional Resend API base-URL
-        override, for example a test fake) are optional. Secret
-        fields are encrypted at rest with the instance key and are never
-        returned afterwards.
+        `cloudflare`, `api_token` and `account_id` are required;
+        `webhook_username`/`webhook_password` (optional HTTP Basic Auth
+        pair for the Cloudflare event webhook) and `host` (optional
+        Cloudflare API base-URL override, for example a test fake) are
+        optional. Secret fields are encrypted at rest with the instance
+        key and are never returned afterwards.
       x-herald-since: v0.2
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -3362,32 +3363,36 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
-  /v1/providers/resend/webhook/{id}:
+  /v1/providers/cloudflare/webhook/{id}:
     post:
       tags: [providers]
-      operationId: postResendWebhook
-      summary: Resend delivery-event webhook for one provider row
+      operationId: postCloudflareWebhook
+      summary: Cloudflare Email Sending event webhook for one provider row
       description: |
-        The endpoint a Resend webhook points at for one `resend` provider
-        row; `{id}` is the herald provider row id. It is not called with
-        an API key or session. When the provider row stores a
-        `signing_key`, the Svix signature (`svix-id`, `svix-timestamp`
-        and `svix-signature` headers: base64 HMAC-SHA256 of
-        `svix-id.svix-timestamp.body` keyed with the signing secret)
-        must verify in constant time and the timestamp must be within
-        five minutes of now; a repeated `svix-id` does not apply twice.
-        Without a signing key the unguessable provider row id in the
-        path is the only credential, so configuring one is recommended.
-        Event `type` values `email.delivered`, `email.bounced`,
-        `email.complained`, `email.delivery_delayed`, `email.opened`
-        and `email.clicked` map onto `email.delivered`, `email.bounced`,
-        `email.complained`, `email.delayed`, `email.opened` and
-        `email.clicked`, correlated by the `herald_email_id` tag sent
-        with the message or by Resend's `data.email_id`; hard bounces
-        and complained recipients are suppressed through the same
-        feedback path as SES. Events for unknown emails or other
-        projects are accepted and ignored, and unknown event types are
-        ignored safely.
+        The endpoint a forwarder posts Cloudflare Email Sending events
+        to for one `cloudflare` provider row; `{id}` is the herald
+        provider row id. Cloudflare publishes lifecycle events to
+        Queues via event subscriptions rather than signing an HTTP
+        webhook, so there is no Cloudflare signature to verify: a
+        Worker forwarder configured with the event subscription posts
+        each event here. It is not called with an API key or session.
+        When the provider row stores `webhook_username`/`webhook_password`,
+        requests must carry matching HTTP Basic Auth; without them the
+        unguessable provider row id in the path is the only credential,
+        so configuring Basic Auth is recommended. `cf.email.sending.message.*`
+        types `delivered`, `deferred`, `bounced`, `failed`, `rejected`
+        and `complained` (and tolerant `opened`/`clicked` aliases) map
+        onto `email.delivered`, `email.delayed`, `email.bounced`
+        (hard/soft class from the bounce detail), `email.complained`,
+        `email.opened` and `email.clicked`, correlated by Cloudflare
+        `messageId` (the id the send returned) or by the herald email id
+        in the `X-Herald-Email-Id` header when a forwarder surfaces it;
+        hard bounces and complained recipients are suppressed through
+        the same feedback path as SES. A repeated Cloudflare event
+        (same `eventId` when present, else the same message id) does
+        not apply twice. Events for unknown emails or other projects
+        are accepted and ignored, and unknown event types are ignored
+        safely.
       x-herald-since: v0.5
       security: []
       parameters:
@@ -3395,14 +3400,14 @@ paths:
           in: path
           required: true
           schema: { type: string }
-          description: The herald `resend` provider row id.
+          description: The herald `cloudflare` provider row id.
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              description: A Resend webhook payload (`type`, `created_at`, `data` with `email_id`, `to`, `tags`, event fields).
+              description: A Cloudflare Email Sending event payload (`type`, `payload.eventId`, `payload.messageId`, `payload.recipient`, `payload.delivery`, `payload.bounce`, `metadata`).
       responses:
         "200":
           description: The event was accepted (or safely ignored).
@@ -6003,9 +6008,13 @@ components:
 
     InboundSourceCredentials:
       type: object
-      description: Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned.
+      description: Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned.
       properties:
-        password: { type: string, maxLength: 512, description: Mailbox or app password for an `imap` source }
+        password: { type: string, maxLength: 512, description: Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set }
+        oauth_client_id: { type: string, maxLength: 512, description: OAuth2 client id for an `imap` source signing in with XOAUTH2 (Google or Microsoft 365); required together with `oauth_client_secret` and `oauth_refresh_token` }
+        oauth_client_secret: { type: string, maxLength: 512, description: OAuth2 client secret for an `imap` XOAUTH2 source }
+        oauth_refresh_token: { type: string, maxLength: 4096, description: OAuth2 refresh token for an `imap` XOAUTH2 source; herald exchanges it for an access token at sign-in and persists a rotated refresh token when the provider returns one }
+        oauth_provider: { type: string, enum: [google, microsoft], description: OAuth2 token endpoint for an `imap` XOAUTH2 source (`google` or `microsoft`); inferred from the host (Gmail/Google or Outlook/Microsoft 365) when omitted }
         api_key: { type: string, maxLength: 512 }
         signing_secret: { type: string, maxLength: 512 }
         access_key_id: { type: string, maxLength: 512, description: AWS access key id a `ses` source reads its receipt bucket with }
@@ -6918,7 +6927,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -6979,7 +6988,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare]
 
     Provider:
       type: object
@@ -7098,6 +7107,14 @@ components:
           type: string
           maxLength: 512
           description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header) and for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`). Write-only; stored encrypted, never returned.
+        api_token:
+          type: string
+          maxLength: 512
+          description: Required for `cloudflare` (the Cloudflare API token, sent as a Bearer token). Write-only; stored encrypted, never returned.
+        account_id:
+          type: string
+          maxLength: 128
+          description: Required for `cloudflare` (the Cloudflare account id the token is scoped to, used in the Email Sending API path). Stored encrypted with the other credentials, never returned.
         signing_key:
           type: string
           maxLength: 512
@@ -7150,6 +7167,8 @@ components:
         webhook_username: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
         webhook_password: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
         api_key: { type: string, maxLength: 512, description: Mailgun, brevo and scaleway only. Write-only replacement; an empty value is refused (a mailgun, brevo or scaleway provider needs an API key) }
+        api_token: { type: string, maxLength: 512, description: Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an API token) }
+        account_id: { type: string, maxLength: 128, description: Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an account id) }
         signing_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         project_id: { type: string, maxLength: 128, description: Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) }
         domain: { type: string, maxLength: 253, description: Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address }

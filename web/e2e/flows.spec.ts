@@ -235,6 +235,31 @@ test("a domain selects and clears its provider row", async ({ page }) => {
   await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
 });
 
+test("tlsrpt reports show on the domain detail, expand to failures and filter by domain", async ({ page }) => {
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").getByText("acme.test", { exact: true }).click();
+  const section = page.getByTestId("tlsrpt-reports");
+  await expect(section).toBeVisible();
+  await expect(section).toContainText("Google LLC");
+  await expect(section).toContainText("Microsoft Corporation");
+  await expect(section).toContainText("tlsa-invalid");
+  await expect(page.getByTestId("tlsrpt-row")).toHaveCount(2);
+
+  const google = page.getByTestId("tlsrpt-row").filter({ hasText: "Google LLC" });
+  await google.getByTestId("tlsrpt-toggle").click();
+  await expect(google.getByTestId("tlsrpt-toggle")).toHaveAttribute("aria-expanded", "true");
+  const failures = page.getByTestId("tlsrpt-failures");
+  await expect(failures).toContainText("mx1.acme.test:25");
+  await expect(failures).toContainText("sender 203.0.113.10");
+  await expect(failures).toContainText("receiver 198.51.100.20");
+  await expect(failures).toContainText("cert-expired");
+
+  // Switching domain re-filters the section; in.acme.test has no reports.
+  await page.getByTestId("domain-chip").filter({ hasText: "in.acme.test" }).click();
+  await expect(page.getByTestId("tlsrpt-empty")).toContainText("No TLS-RPT reports for in.acme.test yet");
+  await expect(page.getByTestId("tlsrpt-row")).toHaveCount(0);
+});
+
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
   await page.goto(`${P}/emails`);
   // Parallel tests share the mock's stored preferences, so start from

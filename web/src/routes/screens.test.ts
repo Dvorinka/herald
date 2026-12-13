@@ -4,7 +4,7 @@ import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from
 
 import type { Schemas } from "../api/client";
 import { propertiesOf, propertyColumns } from "../lib/contacts";
-import { verifyCopy } from "./domains";
+import { tlsrptBreakdown, tlsrptFailureTotal, tlsrptPeriodLabel, verifyCopy } from "./domains";
 import { canManageMember, rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
@@ -543,6 +543,50 @@ describe("analytics rates", () => {
       bounceRate: 0.02, bounceBreached: false, complaintBreached: false, breached: false,
     });
     expect(thresholdState({ ...counts, sent: 0, bounced: 0, complained: 0 }, thresholds).breached).toBe(false);
+  });
+});
+
+describe("tlsrpt helpers", () => {
+  const report: Schemas["TlsrptReport"] = {
+    id: "tlr_1",
+    policy_domain: "acme.test",
+    org_name: "Google LLC",
+    report_id: "mock-google-tls-1",
+    period_start: "2026-12-11T00:00:00Z",
+    period_end: "2026-12-12T00:00:00Z",
+    inbound_id: null,
+    policy_string: ["v=TLSRPTv1; rua=mailto:tlsrpt@acme.test"],
+    failure_count: 4,
+    failures_by_result_type: { "tlsa-invalid": 1, "starttls-received": 2, "cert-expired": 1 },
+    failures: [],
+    created_at: "2026-12-12T01:00:00Z",
+  };
+
+  it("breaks failures down by result type, largest first with the name breaking ties", () => {
+    expect(tlsrptBreakdown(report)).toEqual([
+      { resultType: "starttls-received", count: 2 },
+      { resultType: "cert-expired", count: 1 },
+      { resultType: "tlsa-invalid", count: 1 },
+    ]);
+  });
+
+  it("tallies the failure rows when the report carries no breakdown", () => {
+    const bare: Schemas["TlsrptReport"] = {
+      ...report,
+      failures_by_result_type: {},
+      failures: [
+        { sending_mta_ip: "203.0.113.10", receiving_mta_ip: "198.51.100.20", mx_host: "mx1.acme.test", receiving_mx_port: 25, result_type: "starttls-no-certificate" },
+        { sending_mta_ip: "203.0.113.10", receiving_mta_ip: "198.51.100.20", mx_host: "mx1.acme.test", receiving_mx_port: null, result_type: "starttls-no-certificate" },
+      ],
+    };
+    expect(tlsrptBreakdown(bare)).toEqual([{ resultType: "starttls-no-certificate", count: 2 }]);
+    expect(tlsrptBreakdown({ ...bare, failures: [] })).toEqual([]);
+  });
+
+  it("labels the reporting period by its calendar dates and totals failures across reports", () => {
+    expect(tlsrptPeriodLabel(report)).toBe("2026-12-11 – 2026-12-12");
+    expect(tlsrptFailureTotal([report, { ...report, failure_count: 1 }])).toBe(5);
+    expect(tlsrptFailureTotal([])).toBe(0);
   });
 });
 

@@ -583,11 +583,11 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
-type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string };
+type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string ; api_token?: string; account_id?: string };
 
 function providerOut(s: ProjectStore, p: S["Provider"]): S["Provider"] {
   const c = s.providerCreds.get(p.id);
-  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password || c?.api_key || c?.signing_key || c?.project_id) };
+  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password || c?.api_key || c?.signing_key || c?.project_id || c?.api_token || c?.account_id) };
 }
 
 function strField(v: object, k: string): string | undefined {
@@ -701,6 +701,24 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
       throw new HttpError(400, "invalid_request", "A brevo provider needs api_key; webhook_username and webhook_password must be sent together.");
     }
 
+  } else if (kind === "cloudflare") {
+    const apiToken = opt("api_token", 512, "api_token must be at most 512 characters.");
+    const accountId = opt("account_id", 128, "account_id must be at most 128 characters.");
+    const whUser = opt("webhook_username", 512, "webhook_username must be at most 512 characters.");
+    const whPass = opt("webhook_password", 512, "webhook_password must be at most 512 characters.");
+    if (apiToken !== undefined) out.creds.api_token = apiToken;
+    if (accountId !== undefined) out.creds.account_id = accountId.trim();
+    if (whUser !== undefined) out.creds.webhook_username = whUser;
+    if (whPass !== undefined) out.creds.webhook_password = whPass;
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a Cloudflare API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && ((apiToken ?? "").trim() === "" || (accountId ?? "").trim() === "" || /[ \t\r\n/]/.test(accountId ?? "") || Boolean(whUser) !== Boolean(whPass))) {
+      throw new HttpError(400, "invalid_request", "A cloudflare provider needs api_token and account_id; webhook_username and webhook_password must be sent together.");
+    }
   } else if (kind === "scaleway") {
     const apiKey = opt("api_key", 512, "api_key must be at most 512 characters.");
     const whUser = opt("webhook_username", 512, "webhook_username must be at most 512 characters.");
@@ -865,7 +883,7 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string };
+type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
@@ -945,11 +963,12 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region"] as const) {
+    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
-      if (typeof raw !== "string" || [...raw].length > 512) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
-      creds[k] = raw;
+      const cap = k === "oauth_refresh_token" ? 4096 : 512;
+      if (typeof raw !== "string" || [...raw].length > cap) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
+      creds[k] = k === "oauth_provider" ? raw.trim().toLowerCase() : raw;
     }
     out.creds = creds;
   }
@@ -958,17 +977,20 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (!mergedUsername) {
       throw new HttpError(400, "invalid_request", "An imap source needs a username (the mailbox address to sign in as).");
     }
+    const imapCredsValid = (c: InboundSourceCreds | undefined) =>
+      !!c && (c.oauth_provider === undefined || c.oauth_provider === "" || c.oauth_provider === "google" || c.oauth_provider === "microsoft") &&
+      (c.oauth_refresh_token ? !!(c.oauth_client_id && c.oauth_client_secret) : !!c.password);
     if (!partial) {
-      if (!out.creds?.password) {
-        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      if (!imapCredsValid(out.creds ?? undefined)) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).");
       }
     } else if (credsRaw !== undefined) {
-      // Merge onto the stored blob like the Go handler: an omitted
-      // password keeps its current value.
+      // Merge onto the stored blob like the Go handler: omitted
+      // fields keep their current values.
       const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
       const merged = { ...stored, ...out.creds };
-      if (!merged.password) {
-        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password (at most 512 characters).");
+      if (!imapCredsValid(merged)) {
+        throw new HttpError(400, "invalid_request", "An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).");
       }
       out.creds = merged;
     }
@@ -2098,8 +2120,10 @@ const routes: Route[] = [
     } else if (p.type === "brevo") {
       if (!creds.api_key || creds.api_key.trim() === "") throw new HttpError(400, "invalid_request", "A brevo provider needs api_key.");
       if (Boolean(creds.webhook_username) !== Boolean(creds.webhook_password)) throw new HttpError(400, "invalid_request", "webhook_username and webhook_password must be set together or both cleared.");
-    } else if (p.type === "resend") {
-      if (!creds.api_key || creds.api_key.trim() === "") throw new HttpError(400, "invalid_request", "A resend provider needs api_key.");
+    } else if (p.type === "cloudflare") {
+      if (!creds.api_token || creds.api_token.trim() === "") throw new HttpError(400, "invalid_request", "A cloudflare provider needs api_token.");
+      if (!creds.account_id || creds.account_id.trim() === "") throw new HttpError(400, "invalid_request", "A cloudflare provider needs account_id.");
+      if (Boolean(creds.webhook_username) !== Boolean(creds.webhook_password)) throw new HttpError(400, "invalid_request", "webhook_username and webhook_password must be set together or both cleared.");
     } else if ((parsed.host ?? p.host ?? "") === "") {
       throw new HttpError(400, "invalid_request", "An smtp provider needs a host.");
     }
