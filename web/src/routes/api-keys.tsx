@@ -17,6 +17,8 @@ type ApiKey = Schemas["ApiKey"];
 type CreateResponse = Schemas["CreateApiKeyResponse"];
 type Scope = Schemas["CreateApiKeyRequest"]["scopes"][number];
 
+// SAFETY: LEGACY_SCOPES values are the four legacy scope literals, all
+// members of the spec's scope enum (mirrored in lib/scopes.ts).
 const SCOPES: readonly { value: Scope; label: string; help: string }[] = LEGACY_SCOPES.map((s) => ({
   value: s.value as Scope,
   label: s.label,
@@ -133,6 +135,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                       <div className="flex flex-wrap gap-2">
                         {group.scopes.map((scope) => (
                           <div key={scope.value} className="flex items-start gap-2 rounded-md border border-border-strong px-2.5 py-1.5 text-sm has-checked:border-fg has-checked:bg-bg-hover">
+                            {/* SAFETY: scope.value comes only from lib/scopes.ts vocabulary (legacy literals + <resource>:<action> builders), every value a member of the spec scope enum. */}
                             <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(scope.value as Scope)} onChange={() => toggle(scope.value as Scope)} data-testid={`scope-${scope.value}`} />
                             <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                               <span className="font-medium">{scope.label} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>
