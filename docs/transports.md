@@ -267,7 +267,7 @@ sends whatever credentials it has in cleartext.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
-Adapters for Postmark, Mailgun, Brevo and Scaleway TEM (shipped), SendGrid,
+Adapters for Postmark, Mailgun, Brevo, Scaleway TEM and Mailjet (shipped), SendGrid,
 Cloudflare Email Service, Resend and the SES v2 API. Their APIs already work through
 `smtp`. An adapter adds native message ids, tags, and the provider's event
 webhook, so delivered, bounced and complained events arrive without DSN
@@ -374,6 +374,38 @@ toward the threshold), correlated by the herald email id in
 project. A repeated Brevo event — same `uuid` when the payload carries
 one, else the same message id for the same event kind — does not apply
 twice. Unknown event types are accepted and ignored.
+
+#### `mailjet` (v0.5, shipped)
+
+Mailjet through the v3.1 REST API (`POST /send`, sealed `api_key` —
+the Mailjet public key — and sealed `signing_key` — the Mailjet
+secret key — sent as HTTP Basic Auth). The outbox's MIME is parsed
+into `From`/`To`/`Cc`/`Bcc` contacts (`Reply-To` folds into
+`Headers`), `Subject`, `TextPart`/`HTMLPart`, custom headers, and
+base64 attachments with their MIME type. `CustomID` carries the
+herald email id (the send response's `MessageID` is the stored
+provider message id; Mailjet events echo both). An optional `host`
+value overrides the API base URL (for example a test fake). Mailjet
+signs with the sender domain's DKIM configured in Mailjet, so herald
+adds no signature for Mailjet domains (the SES/Postmark rule) and
+stores no herald DKIM key for them. HTTP `429` and `5xx` (and network
+failures) are transient; other `4xx` responses are permanent, and a
+permanent response naming an envelope recipient auto-suppresses it.
+The `test-connection` probe calls `GET /senderslist` with the stored
+keys and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/mailjet/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group, as a JSON
+array of event objects. When the row stores
+`webhook_username`/`webhook_password`, requests must carry matching
+HTTP Basic Auth; without them the unguessable provider row id is the
+only credential, so configuring Basic Auth is recommended.
+`delivered`, `bounced`, `blocked`, `spamcompl`, `open` and `click`
+apply through the same feedback path as SES SNS (hard bounces and
+complaints suppress, soft bounces count toward the threshold),
+correlated by the herald email id in `CustomID` or by Mailjet
+`MessageID`, scoped to the provider row's project. A repeated event
+does not apply twice. Unknown event types are accepted and ignored.
 
 #### `scaleway` (v0.5, shipped)
 
