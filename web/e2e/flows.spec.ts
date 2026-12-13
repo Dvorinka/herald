@@ -1731,3 +1731,25 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await page.getByTestId("sms-inbound-facet-opt_in").click();
   await expect(page.getByTestId("sms-inbound-row").filter({ hasText: "START" })).toContainText("Opted in");
 });
+
+test("push subscriptions list and send a push through the mock", async ({ page }) => {
+  await page.goto(`${P}/push/subscriptions`);
+  await expect(page.getByTestId("push-subscriptions-table")).toContainText("fcm.googleapis.com");
+  await expect(page.getByTestId("push-subscriptions-table")).toContainText("Active");
+  await expect(page.getByTestId("push-subscription-row").filter({ hasText: "Gone" })).toBeVisible();
+
+  const title = `E2E push ${Date.now().toString(36)}`;
+  await page.goto(`${P}/push`);
+  await expect(page.getByTestId("push-messages-table")).toBeVisible();
+  await expect(page.getByTestId("push-messages-table")).toContainText("Invoice ready");
+  await page.getByTestId("open-send-push").click();
+  await page.getByTestId("push-title").fill(title);
+  await page.getByTestId("push-body").fill("Hello from the push flow");
+  await page.getByTestId("push-url").fill("/inbox");
+  await page.getByTestId("send-push-submit").click();
+  const row = page.getByTestId("push-row").filter({ hasText: title });
+  await expect(row).toContainText("Sent");
+  await row.click();
+  await expect(page.getByTestId("push-detail")).toContainText("Hello from the push flow");
+  await expect(page.getByTestId("push-detail")).toContainText("/inbox");
+});

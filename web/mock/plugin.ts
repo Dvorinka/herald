@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, PUSH_VAPID_PUBLIC_KEY, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 import type { SmsSender } from "../src/lib/sms.ts";
 
 type S = components["schemas"];
@@ -2522,6 +2522,100 @@ const routes: Route[] = [
   ["GET", /^\/v1\/sms\/messages\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, find(s.smsMessages, id, "SMS message")];
+  }],
+  // --- Push channel (WebPush contract) ---
+  ["GET", /^\/v1\/push\/vapid-public-key$/, () => [200, { public_key: PUSH_VAPID_PUBLIC_KEY }]],
+  ["GET", /^\/v1\/push\/subscriptions$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const items = [...s.pushSubscriptions].toSorted((a, b) => b.created_at.localeCompare(a.created_at));
+    return [200, page(items, url)];
+  }],
+  ["POST", /^\/v1\/push\/subscriptions$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const endpoint = field(v, "endpoint");
+    const keys = field(v, "keys");
+    if (!isObj(keys)) throw new HttpError(400, "invalid_request", "endpoint and keys.p256dh/keys.auth are required.");
+    if (typeof endpoint !== "string" || !endpoint.trim() || typeof field(keys, "p256dh") !== "string" || typeof field(keys, "auth") !== "string") {
+      throw new HttpError(400, "invalid_request", "endpoint and keys.p256dh/keys.auth are required.");
+    }
+    const now = iso(Date.now());
+    const ua = typeof field(v, "user_agent") === "string" ? String(field(v, "user_agent")) : null;
+    const existing = s.pushSubscriptions.find((x) => x.endpoint === endpoint.trim());
+    if (existing) {
+      existing.user_agent = ua ?? existing.user_agent ?? null;
+      existing.status = "active";
+      existing.expires_at = null;
+      existing.updated_at = now;
+      return [200, existing];
+    }
+    const sub = {
+      id: newId("pushsub_"), endpoint: endpoint.trim(), user_agent: ua, status: "active",
+      last_used_at: null, expires_at: null, created_at: now, updated_at: now,
+    };
+    s.pushSubscriptions.unshift(sub);
+    return [201, sub];
+  }],
+  ["GET", /^\/v1\/push\/subscriptions\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find(s.pushSubscriptions, id, "Push subscription")];
+  }],
+  ["DELETE", /^\/v1\/push\/subscriptions\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.pushSubscriptions, id, "Push subscription");
+    if (s.pushMessages.some((m) => m.subscription_id === id && (m.status === "queued" || m.status === "sending"))) {
+      throw new HttpError(409, "push_subscription_in_use", "Queued or sending push messages still use this subscription; cancel them first.");
+    }
+    s.pushSubscriptions = s.pushSubscriptions.filter((x) => x.id !== id);
+    return [204, "", "text/plain"];
+  }],
+  ["GET", /^\/v1\/push\/messages$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const status = url.searchParams.get("status") ?? "";
+    const subId = url.searchParams.get("subscription_id") ?? "";
+    const items = [...s.pushMessages]
+      .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
+      .filter((m) => (!status || m.status === status) && (!subId || m.subscription_id === subId));
+    return [200, page(items, url)];
+  }],
+  ["POST", /^\/v1\/push\/messages$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const subId = field(v, "subscription_id");
+    const title = field(v, "title");
+    const body = field(v, "body");
+    if (typeof subId !== "string" || typeof title !== "string" || title.trim() === "" || typeof body !== "string" || body.trim() === "") {
+      throw new HttpError(400, "invalid_request", "A push needs subscription_id, title and body.");
+    }
+    const sub = s.pushSubscriptions.find((x) => x.id === subId);
+    if (!sub) throw new HttpError(404, "push_subscription_not_found", "No such push subscription in this project.");
+    if (sub.status === "gone") throw new HttpError(409, "push_subscription_gone", "That push subscription is gone.");
+    const now = iso(Date.now());
+    // Mock delivery: sent at once, like the SMS twilio mock (no worker in dev).
+    const m = {
+      id: newId("push_"), subscription_id: subId, title: title.trim(), body,
+      url: typeof field(v, "url") === "string" ? String(field(v, "url")) : null,
+      status: "sent", attempts: 1,
+      provider_message_id: `mock-location-${Date.now().toString(36)}`,
+      last_error: null, created_at: now, updated_at: now, sent_at: now,
+    };
+    sub.last_used_at = now;
+    s.pushMessages.unshift(m);
+    return [201, m];
+  }],
+  ["POST", /^\/v1\/push\/messages\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    const m = find(s.pushMessages, id, "Push message");
+    if (m.status !== "queued") throw new HttpError(409, "push_not_cancellable", `A ${m.status} push message cannot be cancelled.`);
+    m.status = "canceled";
+    m.updated_at = iso(Date.now());
+    return [200, m];
+  }],
+  ["GET", /^\/v1\/push\/messages\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find(s.pushMessages, id, "Push message")];
   }],
   ["POST", /^\/v1\/sms-gateway\/poll$/, () => [204, "", "text/plain"]],
   ["POST", /^\/v1\/sms-gateway\/heartbeat$/, async (_m, req) => {
