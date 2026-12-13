@@ -12,7 +12,6 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -40,8 +39,8 @@ const (
 )
 
 // Login throttling: well-formed attempts are counted per client IP and per
-// account email. In-memory is enough while herald is one binary; the v0.2
-// rate-limit track already plans Postgres token buckets for API keys.
+// account email in Postgres (store.AllowAttempt), so the limit is one
+// budget for the whole deployment, not one counter per replica.
 const (
 	loginIPLimit    = 30
 	loginEmailLimit = 10
@@ -355,45 +354,23 @@ func (h *handlers) bootstrap(c *gin.Context) {
 	c.JSON(http.StatusCreated, body)
 }
 
-// loginThrottle counts attempts in fixed one-minute windows.
-type loginThrottle struct {
-	mu      sync.Mutex
-	windows map[string]loginWindow
-}
-
-type loginWindow struct {
-	start time.Time
-	count int
-}
-
-func newLoginThrottle() *loginThrottle {
-	return &loginThrottle{windows: map[string]loginWindow{}}
-}
-
-// allow records one attempt against key and reports whether it is within
-// limit, plus how long to wait when it is not.
-func (t *loginThrottle) allow(key string, limit int) (bool, time.Duration) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	now := time.Now()
-	if len(t.windows) > 8192 { // bound memory; expired windows are swept first
-		for k, w := range t.windows {
-			if now.Sub(w.start) >= loginPeriod {
-				delete(t.windows, k)
-			}
-		}
+// allowAttempt records one throttled attempt against subject in the
+// shared Postgres windows. It reports whether the caller may proceed;
+// on refusal or store error it has already written the response (429,
+// or 503 when the count itself cannot be read — sign-in checks fail
+// closed rather than unthrottled).
+func (h *handlers) allowAttempt(c *gin.Context, subject string, limit int) bool {
+	ok, retry, err := h.store.AllowAttempt(c.Request.Context(), subject, limit, loginPeriod)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "login throttle", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check sign-in attempts. Try again shortly.")
+		return false
 	}
-	w, ok := t.windows[key]
-	if !ok || now.Sub(w.start) >= loginPeriod {
-		t.windows[key] = loginWindow{start: now, count: 1}
-		return true, 0
+	if !ok {
+		h.throttleReject(c, retry)
+		return false
 	}
-	w.count++
-	t.windows[key] = w
-	if w.count > limit {
-		return false, loginPeriod - now.Sub(w.start)
-	}
-	return true, 0
+	return true
 }
 
 func (h *handlers) throttleReject(c *gin.Context, retry time.Duration) {
@@ -412,12 +389,10 @@ func (h *handlers) login(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "A valid email and password are required.")
 		return
 	}
-	if ok, retry := h.throttle.allow("ip:"+c.ClientIP(), loginIPLimit); !ok {
-		h.throttleReject(c, retry)
+	if !h.allowAttempt(c, "ip:"+c.ClientIP(), loginIPLimit) {
 		return
 	}
-	if ok, retry := h.throttle.allow("email:"+email, loginEmailLimit); !ok {
-		h.throttleReject(c, retry)
+	if !h.allowAttempt(c, "email:"+email, loginEmailLimit) {
 		return
 	}
 	u, err := h.store.UserByEmail(c.Request.Context(), email)

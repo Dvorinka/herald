@@ -1,0 +1,37 @@
+# Two-replica example on top of the single-instance stack:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --build
+#
+# This adds a second `herald serve` replica (`api-2`, on
+# ${HERALD_API2_PORT:-8081}) sharing the same Postgres and the same
+# one-shot `migrate` completion. Front both replicas with your load
+# balancer (health-checking /readyz) for real traffic; this file only
+# proves the two-process shape locally. Why not `--scale api=2`: the
+# base stack publishes a fixed host port for `api`, which Compose
+# refuses to duplicate across scaled replicas. See the "High
+# availability" section of docs/deploy.md. The default
+# docker-compose.yml is unchanged by this file's existence.
+services:
+  api-2:
+    build: .
+    command: ["serve"]
+    # Keep in sync with the `api` service environment in
+    # docker-compose.yml.
+    environment:
+      HERALD_DATABASE_URL: postgres://herald:herald@db:5432/herald?sslmode=disable
+      HERALD_LOG_LEVEL: ${HERALD_LOG_LEVEL:-info}
+      HERALD_INBOUND_MAX_BYTES: ${HERALD_INBOUND_MAX_BYTES:-41943040}
+      HERALD_WEBHOOK_PRIVATE_ALLOWLIST: ${HERALD_WEBHOOK_PRIVATE_ALLOWLIST:-}
+      HERALD_SECRET_KEY: ${HERALD_SECRET_KEY:-}
+      HERALD_OUTBOUND_PROVIDER: ${HERALD_OUTBOUND_PROVIDER:-}
+      HERALD_SES_REGION: ${HERALD_SES_REGION:-}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      HERALD_SMTP_HOST: ${HERALD_SMTP_HOST:-}
+      HERALD_SMTP_PORT: ${HERALD_SMTP_PORT:-587}
+      HERALD_SMTP_USERNAME: ${HERALD_SMTP_USERNAME:-}
+      HERALD_SMTP_PASSWORD: ${HERALD_SMTP_PASSWORD:-}
+      HERALD_SMTP_SECURITY: ${HERALD_SMTP_SECURITY:-starttls}
+    ports: ["127.0.0.1:${HERALD_API2_PORT:-8081}:8080"]
+    depends_on:
+      migrate: { condition: service_completed_successfully }

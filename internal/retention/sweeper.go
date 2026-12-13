@@ -35,6 +35,20 @@ func (s *Sweeper) Run(ctx context.Context) {
 }
 
 func (s *Sweeper) once(ctx context.Context) {
+	// One replica per pass: the sweep and the rollup recompute are
+	// idempotent, but running them on every replica is wasted work (and
+	// lock contention on the rollup window). The advisory lock is the
+	// claim: the loser of the race simply waits for its next pass.
+	release, locked, err := s.store.TryAdvisoryLock(ctx, "herald.retention-sweep")
+	if err != nil {
+		s.log.ErrorContext(ctx, "retention sweep lock", "error", err)
+		return
+	}
+	if !locked {
+		s.log.InfoContext(ctx, "retention sweep skipped: another replica holds the sweep lock")
+		return
+	}
+	defer release()
 	// Refresh the materialized daily event rollups alongside the sweep
 	// (same nightly cadence; the window recompute includes today).
 	if err := s.store.RefreshEventRollups(ctx, time.Now()); err != nil {
