@@ -6,8 +6,8 @@
  */
 
 export const LEGACY_SCOPES = [
-  { value: "send", label: "Send (legacy)", help: "Queue email with POST /v1/emails. Covers emails:send, templates:send and events:send." },
-  { value: "read", label: "Read (legacy)", help: "Every per-resource :read action. Covers mail, events, domains and suppressions." },
+  { value: "send", label: "Send (legacy)", help: "Queue email with POST /v1/emails. Covers emails:send, templates:send and events:send — not sms:send." },
+  { value: "read", label: "Read (legacy)", help: "Every per-resource :read action except sms:read. Covers mail, events, domains and suppressions." },
   { value: "inbound", label: "Inbound (legacy)", help: "Push raw mail to POST /v1/inbound (inbound:write). Does not read inbound mail." },
   { value: "admin", label: "Admin (legacy)", help: "Passes every scope check, including key management." },
 ] as const;
@@ -64,6 +64,7 @@ export const SCOPE_GROUPS: readonly { resource: string; label: string; scopes: r
   { resource: "projects", label: "Projects", scopes: [admin("projects")] },
   { resource: "members", label: "Members & invites", scopes: [admin("members")] },
   { resource: "apikeys", label: "API keys", scopes: [admin("apikeys")] },
+  { resource: "sms", label: "SMS", scopes: [read("sms"), send("sms"), admin("sms")] },
 ];
 
 /** Every valid scope string: legacy bundles, then granular in spec order. */

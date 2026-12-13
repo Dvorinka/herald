@@ -1,0 +1,910 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/smsprovider"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+const ctxSMSSender = "herald.sms_sender"
+
+// maxSMSBodyRunes bounds one message body. Multipart segmentation into
+// 160-char segments (and its billing) is the provider's concern; herald
+// accepts up to this many characters in one API call.
+const maxSMSBodyRunes = 1600
+
+const maxSMSMetadataBytes = 8192
+
+var e164Pattern = regexp.MustCompile(`^\+[1-9][0-9]{6,14}$`)
+
+// normalizeE164 strips spaces, dashes, parentheses and dots, converts a
+// leading 00 international prefix, and requires E.164 (+, then 7–15
+// digits, first non-zero).
+func normalizeE164(raw string) (string, bool) {
+	s := strings.Map(func(r rune) rune {
+		switch r {
+		case ' ', '\t', '-', '(', ')', '.':
+			return -1
+		}
+		return r
+	}, strings.TrimSpace(raw))
+	if strings.HasPrefix(s, "00") {
+		s = "+" + s[2:]
+	}
+	if !e164Pattern.MatchString(s) {
+		return "", false
+	}
+	return s, true
+}
+
+// validSMSFrom accepts an E.164 number or a short alphanumeric sender-id
+// (the string providers like Twilio accept as From for some accounts).
+func validSMSFrom(s string) bool {
+	if _, ok := normalizeE164(s); ok {
+		return true
+	}
+	if len(s) == 0 || len(s) > 32 || utf8.RuneCountInString(s) > 32 {
+		return false
+	}
+	for _, r := range s {
+		if r < 32 || r == 127 {
+			return false
+		}
+	}
+	return regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._-]*$`).MatchString(s)
+}
+
+// --- request/response shapes ---
+
+type smsCredentialsRequest struct {
+	AccountSID *string `json:"account_sid"`
+	AuthToken  *string `json:"auth_token"`
+	APIKey     *string `json:"api_key"`
+	Username   *string `json:"username"`
+	Password   *string `json:"password"`
+}
+
+type createSMSSenderRequest struct {
+	Name        string                 `json:"name"`
+	Kind        string                 `json:"kind"`
+	Enabled     *bool                  `json:"enabled"`
+	FromNumber  *string                `json:"from_number"`
+	Credentials *smsCredentialsRequest `json:"credentials"`
+	Config      map[string]any         `json:"config"`
+}
+
+type updateSMSSenderRequest struct {
+	Name        *string                `json:"name"`
+	Enabled     *bool                  `json:"enabled"`
+	FromNumber  *string                `json:"from_number"`
+	Credentials *smsCredentialsRequest `json:"credentials"`
+	Config      map[string]any         `json:"config"`
+}
+
+func smsSenderJSON(snd store.SMSSender, credsSet bool) gin.H {
+	var cfg any = map[string]any{}
+	if len(snd.ConfigJSON) > 0 {
+		var decoded any
+		if json.Unmarshal(snd.ConfigJSON, &decoded) == nil {
+			cfg = decoded
+		}
+	}
+	out := gin.H{
+		"id": snd.ID, "kind": snd.Kind, "name": snd.Name, "enabled": snd.Enabled,
+		"from_number": nullablePtr(snd.FromNumber), "config": cfg,
+		"credentials_set": credsSet, "created_at": snd.CreatedAt, "updated_at": snd.UpdatedAt,
+	}
+	if snd.TokenPrefix != nil {
+		out["token_prefix"] = *snd.TokenPrefix
+	}
+	if snd.LastSeenAt != nil {
+		out["last_seen_at"] = snd.LastSeenAt
+	}
+	if snd.BatteryPercent != nil {
+		out["battery_percent"] = *snd.BatteryPercent
+	}
+	if snd.SignalDBM != nil {
+		out["signal_dbm"] = *snd.SignalDBM
+	}
+	if snd.AppVersion != nil {
+		out["app_version"] = *snd.AppVersion
+	}
+	return out
+}
+
+func (h *handlers) smsCredsSet(snd store.SMSSender) bool {
+	if len(snd.CredentialsEncrypted) == 0 {
+		return false
+	}
+	plain, err := secret.Open(h.secretKey, snd.CredentialsEncrypted)
+	if err != nil {
+		return false
+	}
+	c, err := store.UnmarshalSMSCredentials(plain)
+	return err == nil && (c.AccountSID != "" || c.AuthToken != "" || c.APIKey != "" || c.Username != "" || c.Password != "")
+}
+
+func (h *handlers) sealSMSCreds(c store.SMSCredentials) ([]byte, error) {
+	plain, err := c.Marshal()
+	if err != nil {
+		return nil, err
+	}
+	if c == (store.SMSCredentials{}) {
+		return nil, nil
+	}
+	return secret.Seal(h.secretKey, plain)
+}
+
+func (h *handlers) openSMSCreds(snd store.SMSSender) (store.SMSCredentials, error) {
+	if len(snd.CredentialsEncrypted) == 0 {
+		return store.SMSCredentials{}, nil
+	}
+	plain, err := secret.Open(h.secretKey, snd.CredentialsEncrypted)
+	if err != nil {
+		return store.SMSCredentials{}, err
+	}
+	return store.UnmarshalSMSCredentials(plain)
+}
+
+func smsCredsFromRequest(r *smsCredentialsRequest) store.SMSCredentials {
+	if r == nil {
+		return store.SMSCredentials{}
+	}
+	get := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+	return store.SMSCredentials{
+		AccountSID: get(r.AccountSID), AuthToken: get(r.AuthToken),
+		APIKey: get(r.APIKey), Username: get(r.Username), Password: get(r.Password),
+	}
+}
+
+func smsCredsMerge(current store.SMSCredentials, r *smsCredentialsRequest) store.SMSCredentials {
+	if r == nil {
+		return current
+	}
+	if r.AccountSID != nil {
+		current.AccountSID = *r.AccountSID
+	}
+	if r.AuthToken != nil {
+		current.AuthToken = *r.AuthToken
+	}
+	if r.APIKey != nil {
+		current.APIKey = *r.APIKey
+	}
+	if r.Username != nil {
+		current.Username = *r.Username
+	}
+	if r.Password != nil {
+		current.Password = *r.Password
+	}
+	return current
+}
+
+// mergeSMSConfig overlays patch keys onto the stored config object.
+func mergeSMSConfig(current json.RawMessage, patch map[string]any) (json.RawMessage, bool) {
+	base := map[string]any{}
+	if len(current) > 0 {
+		_ = json.Unmarshal(current, &base)
+	}
+	for k, v := range patch {
+		if v == nil {
+			delete(base, k)
+		} else {
+			base[k] = v
+		}
+	}
+	raw, err := json.Marshal(base)
+	return raw, err == nil
+}
+
+func smsConfigRaw(m map[string]any) (json.RawMessage, bool) {
+	if m == nil {
+		return json.RawMessage("{}"), true
+	}
+	raw, err := json.Marshal(m)
+	return raw, err == nil
+}
+
+// validateSMSConfig checks the kind-shaped config the adapters will read.
+func validateSMSConfig(kind string, cfg store.SMSConfig, from *string) bool {
+	switch kind {
+	case "twilio":
+		return from != nil && strings.TrimSpace(*from) != ""
+	case "http":
+		return strings.TrimSpace(cfg.Endpoint) != "" && from != nil && strings.TrimSpace(*from) != "" &&
+			(cfg.AuthStyle == "" || cfg.AuthStyle == "bearer" || cfg.AuthStyle == "basic")
+	case "android":
+		return cfg.MinIntervalSeconds >= 0
+	}
+	return false
+}
+
+func (h *handlers) createSMSSender(c *gin.Context) {
+	var req createSMSSenderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid SMS sender JSON.")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	kind := strings.ToLower(strings.TrimSpace(req.Kind))
+	if name == "" || utf8.RuneCountInString(name) > 120 || (kind != "twilio" && kind != "http" && kind != "android") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a kind of twilio, http or android are required.")
+		return
+	}
+	var from *string
+	if req.FromNumber != nil {
+		v := strings.TrimSpace(*req.FromNumber)
+		if v != "" {
+			if !validSMSFrom(v) {
+				fail(c, http.StatusBadRequest, "invalid_request", "from_number must be E.164 or a short sender-id string.")
+				return
+			}
+			if n, ok := normalizeE164(v); ok {
+				v = n
+			}
+			from = &v
+		}
+	}
+	cfgRaw, ok := smsConfigRaw(req.Config)
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_request", "config must be a JSON object.")
+		return
+	}
+	cfg := store.ParseSMSConfig(cfgRaw)
+	if !validateSMSConfig(kind, cfg, from) {
+		fail(c, http.StatusBadRequest, "invalid_request", smsKindRequirement(kind))
+		return
+	}
+	creds := smsCredsFromRequest(req.Credentials)
+	switch kind {
+	case "twilio":
+		if strings.TrimSpace(creds.AccountSID) == "" || strings.TrimSpace(creds.AuthToken) == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "A twilio sender needs credentials.account_sid, credentials.auth_token and from_number.")
+			return
+		}
+	case "http":
+		style := cfg.AuthStyle
+		if (style == "" || style == "bearer") && strings.TrimSpace(creds.APIKey) == "" {
+			fail(c, http.StatusBadRequest, "invalid_request", "An http sender with bearer auth needs credentials.api_key, config.endpoint and from_number.")
+			return
+		}
+		if style == "basic" && (strings.TrimSpace(creds.Username) == "" || creds.Password == "") {
+			fail(c, http.StatusBadRequest, "invalid_request", "An http sender with basic auth needs credentials.username, credentials.password, config.endpoint and from_number.")
+			return
+		}
+	case "android":
+		creds = store.SMSCredentials{}
+	}
+	sealed, err := h.sealSMSCreds(creds)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the sender credentials. Try again shortly.")
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	snd := store.SMSSender{
+		ProjectID: keyOf(c).ProjectID, Kind: kind, Name: name, Enabled: enabled,
+		FromNumber: from, CredentialsEncrypted: sealed, ConfigJSON: cfgRaw,
+	}
+	var token string
+	if kind == "android" {
+		var prefix string
+		token, prefix, snd.TokenHash = apikey.NewDeviceToken()
+		snd.TokenPrefix = &prefix
+	}
+	created, err := h.store.CreateSMSSender(c.Request.Context(), snd, actorOf(c))
+	if errors.Is(err, store.ErrExists) {
+		fail(c, http.StatusConflict, "sms_sender_exists", "That SMS sender already exists.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "create sms sender", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the SMS sender. Try again shortly.")
+		return
+	}
+	out := smsSenderJSON(created, creds != store.SMSCredentials{})
+	if token != "" {
+		out["token"] = token // shown once, like inbound source tokens
+	}
+	c.JSON(http.StatusCreated, out)
+}
+
+func smsKindRequirement(kind string) string {
+	switch kind {
+	case "twilio":
+		return "A twilio sender needs from_number."
+	case "http":
+		return "An http sender needs config.endpoint and from_number; config.auth_style must be bearer or basic."
+	default:
+		return "config.min_interval_seconds must not be negative."
+	}
+}
+
+func (h *handlers) listSMSSenders(c *gin.Context) {
+	senders, err := h.store.ListSMSSenders(c.Request.Context(), keyOf(c).ProjectID)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list SMS senders. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, snd := range senders {
+		data = append(data, smsSenderJSON(snd, h.smsCredsSet(snd)))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
+}
+
+func (h *handlers) getSMSSender(c *gin.Context) {
+	snd, err := h.store.GetSMSSender(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, smsSenderJSON(snd, h.smsCredsSet(snd)))
+}
+
+func (h *handlers) updateSMSSender(c *gin.Context) {
+	var req updateSMSSenderRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid SMS sender JSON.")
+		return
+	}
+	projectID := keyOf(c).ProjectID
+	current, err := h.store.GetSMSSender(c.Request.Context(), projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+		return
+	}
+	next := current
+	if req.Name != nil {
+		v := strings.TrimSpace(*req.Name)
+		if v == "" || utf8.RuneCountInString(v) > 120 {
+			fail(c, http.StatusBadRequest, "invalid_request", "name must be 1–120 characters.")
+			return
+		}
+		next.Name = v
+	}
+	if req.Enabled != nil {
+		next.Enabled = *req.Enabled
+	}
+	if req.FromNumber != nil {
+		v := strings.TrimSpace(*req.FromNumber)
+		if v == "" {
+			next.FromNumber = nil
+		} else {
+			if !validSMSFrom(v) {
+				fail(c, http.StatusBadRequest, "invalid_request", "from_number must be E.164 or a short sender-id string.")
+				return
+			}
+			if n, ok := normalizeE164(v); ok {
+				v = n
+			}
+			next.FromNumber = &v
+		}
+	}
+	if req.Config != nil {
+		merged, ok := mergeSMSConfig(current.ConfigJSON, req.Config)
+		if !ok {
+			fail(c, http.StatusBadRequest, "invalid_request", "config must be a JSON object.")
+			return
+		}
+		next.ConfigJSON = merged
+	}
+	if !validateSMSConfig(next.Kind, store.ParseSMSConfig(next.ConfigJSON), next.FromNumber) {
+		fail(c, http.StatusBadRequest, "invalid_request", smsKindRequirement(next.Kind))
+		return
+	}
+	if req.Credentials != nil && next.Kind != "android" {
+		creds, err := h.openSMSCreds(current)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored credentials. Try again shortly.")
+			return
+		}
+		merged := smsCredsMerge(creds, req.Credentials)
+		sealed, err := h.sealSMSCreds(merged)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the sender credentials. Try again shortly.")
+			return
+		}
+		next.CredentialsEncrypted = sealed
+	}
+	updated, err := h.store.UpdateSMSSender(c.Request.Context(), projectID, next, actorOf(c))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "update sms sender", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update the SMS sender. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, smsSenderJSON(updated, h.smsCredsSet(updated)))
+}
+
+func (h *handlers) deleteSMSSender(c *gin.Context) {
+	err := h.store.DeleteSMSSender(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
+	if errors.Is(err, store.ErrSMSInUse) {
+		fail(c, http.StatusConflict, "sms_sender_in_use", "This sender still has queued or sending messages; cancel or drain them first.")
+		return
+	}
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not delete the SMS sender. Try again shortly.")
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (h *handlers) rotateSMSToken(c *gin.Context) {
+	projectID := keyOf(c).ProjectID
+	snd, err := h.store.GetSMSSender(c.Request.Context(), projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+		return
+	}
+	if snd.Kind != "android" {
+		fail(c, http.StatusBadRequest, "invalid_request", "Only android senders have a device token to rotate.")
+		return
+	}
+	token, prefix, hash := apikey.NewDeviceToken()
+	updated, err := h.store.RotateSMSToken(c.Request.Context(), projectID, snd.ID, hash, prefix, actorOf(c))
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not rotate the device token. Try again shortly.")
+		return
+	}
+	out := smsSenderJSON(updated, false)
+	out["token"] = token
+	c.JSON(http.StatusOK, out)
+}
+
+func (h *handlers) testSMSSender(c *gin.Context) {
+	projectID := keyOf(c).ProjectID
+	snd, err := h.store.GetSMSSender(c.Request.Context(), projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+		return
+	}
+	if snd.Kind == "android" {
+		fail(c, http.StatusBadRequest, "invalid_request", "Android senders have no provider to probe; the device heartbeat is the liveness signal.")
+		return
+	}
+	creds, err := h.openSMSCreds(snd)
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the stored credentials. Try again shortly.")
+		return
+	}
+	adapter, err := smsprovider.NewForSender(snd, creds, nil)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_request", "This sender is not configured completely enough to probe: "+err.Error())
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 15*time.Second)
+	defer cancel()
+	if err := adapter.TestConnection(ctx); err != nil {
+		status := http.StatusServiceUnavailable
+		code := "sms_probe_failed"
+		if smsprovider.IsPermanent(err) {
+			status, code = http.StatusBadGateway, "sms_probe_rejected"
+		}
+		fail(c, status, code, "The provider probe failed: "+err.Error())
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"id": snd.ID, "kind": snd.Kind, "ok": true})
+}
+
+// --- messages ---
+
+type sendSMSRequest struct {
+	To             string          `json:"to"`
+	Body           string          `json:"body"`
+	SenderID       *string         `json:"sender_id"`
+	IdempotencyKey string          `json:"idempotency_key"`
+	Metadata       json.RawMessage `json:"metadata"`
+}
+
+func smsMessageJSON(m store.SMSMessage) gin.H {
+	out := gin.H{
+		"id": m.ID, "sender_id": nullablePtr(m.SenderID), "to": m.ToNumber,
+		"body": m.Body, "status": m.Status, "attempts": m.Attempts,
+		"next_attempt_at": m.NextAttemptAt, "created_at": m.CreatedAt, "updated_at": m.UpdatedAt,
+	}
+	if m.ProviderMessageID != nil {
+		out["provider_message_id"] = *m.ProviderMessageID
+	}
+	if m.LastError != nil {
+		out["last_error"] = *m.LastError
+	}
+	if m.SentAt != nil {
+		out["sent_at"] = m.SentAt
+	}
+	if len(m.Metadata) > 0 {
+		var meta any
+		if json.Unmarshal(m.Metadata, &meta) == nil {
+			out["metadata"] = meta
+		}
+	}
+	return out
+}
+
+func smsBodyHash(to, body, senderID string, metadata json.RawMessage) []byte {
+	var meta any
+	_ = json.Unmarshal(metadata, &meta)
+	canonical, _ := json.Marshal(map[string]any{"to": to, "body": body, "sender_id": senderID, "metadata": meta})
+	h := sha256.Sum256(canonical)
+	return h[:]
+}
+
+func (h *handlers) sendSMS(c *gin.Context) {
+	var req sendSMSRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid SMS JSON.")
+		return
+	}
+	to, ok := normalizeE164(req.To)
+	if !ok {
+		fail(c, http.StatusBadRequest, "invalid_request", "to must be an E.164 number like +14155550132.")
+		return
+	}
+	if n := utf8.RuneCountInString(req.Body); n < 1 || n > maxSMSBodyRunes {
+		fail(c, http.StatusBadRequest, "invalid_request", "body must be 1–1600 characters.")
+		return
+	}
+	metadata := req.Metadata
+	if len(metadata) > 0 {
+		if len(metadata) > maxSMSMetadataBytes {
+			fail(c, http.StatusBadRequest, "invalid_request", "metadata must be at most 8192 bytes.")
+			return
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(metadata, &obj); err != nil || obj == nil {
+			fail(c, http.StatusBadRequest, "invalid_request", "metadata must be a JSON object.")
+			return
+		}
+	}
+	// Idempotency-Key header takes precedence over the body field when
+	// both are sent (documented in the spec); either alone works.
+	idemKey := c.GetHeader("Idempotency-Key")
+	if idemKey == "" {
+		idemKey = req.IdempotencyKey
+	}
+	if utf8.RuneCountInString(idemKey) > 255 {
+		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
+		return
+	}
+	requestedSender := ""
+	if req.SenderID != nil {
+		requestedSender = strings.TrimSpace(*req.SenderID)
+	}
+	hash := smsBodyHash(to, req.Body, requestedSender, metadata)
+	projectID := keyOf(c).ProjectID
+	ctx := c.Request.Context()
+	if idemKey != "" {
+		if existing, found, err := h.store.FindIdempotentSMS(ctx, projectID, idemKey, hash); err != nil {
+			if errors.Is(err, store.ErrIdempotencyConflict) {
+				fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+				return
+			}
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the idempotency key. Try again shortly.")
+			return
+		} else if found {
+			c.JSON(http.StatusOK, smsMessageJSON(existing))
+			return
+		}
+	}
+	// Suppression check pre-queue: a suppressed number still returns 201
+	// with status suppressed (and an sms.suppressed event), mirroring
+	// email semantics.
+	suppressed := false
+	hits, err := h.store.SuppressedAddresses(ctx, projectID, []string{to})
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
+		return
+	}
+	if sup, hit := hits[to]; hit && sup.Type == "sms" {
+		suppressed = true
+	}
+	var senderID *string
+	if requestedSender != "" {
+		snd, err := h.store.GetSMSSender(ctx, projectID, requestedSender)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "sms_sender_not_found", "No such SMS sender in this project.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+			return
+		}
+		if !snd.Enabled && !suppressed {
+			fail(c, http.StatusBadRequest, "invalid_request", "That SMS sender is disabled.")
+			return
+		}
+		senderID = &snd.ID
+	} else if !suppressed {
+		snd, err := h.store.FirstEnabledSMSSender(ctx, projectID)
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusBadRequest, "no_sms_sender", "This project has no enabled SMS sender; create one at POST /v1/sms/senders first.")
+			return
+		}
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign an SMS sender. Try again shortly.")
+			return
+		}
+		senderID = &snd.ID
+	}
+	created, duplicate, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
+		ProjectID: projectID, SenderID: senderID, ToNumber: to, Body: req.Body,
+		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata,
+		Suppressed: suppressed, Actor: actorOf(c),
+	})
+	if errors.Is(err, store.ErrIdempotencyConflict) {
+		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "create sms message", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the SMS. Try again shortly.")
+		return
+	}
+	status := http.StatusCreated
+	if duplicate {
+		status = http.StatusOK
+	}
+	c.JSON(status, smsMessageJSON(created))
+}
+
+func (h *handlers) listSMSMessages(c *gin.Context) {
+	f := store.SMSFilter{Status: c.Query("status"), SenderID: c.Query("sender_id")}
+	if to := c.Query("to"); to != "" {
+		if n, ok := normalizeE164(to); ok {
+			f.To = n
+		} else {
+			f.To = to
+		}
+	}
+	msgs, next, err := h.store.ListSMSMessages(c.Request.Context(), keyOf(c).ProjectID, f, c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list SMS messages. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, m := range msgs {
+		data = append(data, smsMessageJSON(m))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
+func (h *handlers) getSMSMessage(c *gin.Context) {
+	m, err := h.store.GetSMSMessage(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_not_found", "No such SMS message in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS message. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, smsMessageJSON(m))
+}
+
+func (h *handlers) cancelSMSMessage(c *gin.Context) {
+	m, err := h.store.CancelSMSMessage(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_not_found", "No such SMS message in this project.")
+		return
+	}
+	if errors.Is(err, store.ErrSMSNotCancellable) {
+		fail(c, http.StatusConflict, "sms_not_cancellable", "Only a queued SMS message can be canceled.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not cancel the SMS message. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, smsMessageJSON(m))
+}
+
+// --- Android device gateway (device-token auth, not an API key) ---
+
+// authenticateSMSDevice resolves the Bearer device token to an enabled
+// android sender. Unknown/revoked/disabled tokens answer 404 so the
+// gateway enumerates nothing.
+func authenticateSMSDevice(log *slog.Logger, st *store.Store) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
+		if !ok || !apikey.PlausibleDeviceToken(token) {
+			fail(c, http.StatusNotFound, "not_found", "No such SMS device.")
+			return
+		}
+		snd, err := st.SMSSenderByTokenHash(c.Request.Context(), apikey.Hash(token))
+		if errors.Is(err, store.ErrNotFound) {
+			fail(c, http.StatusNotFound, "not_found", "No such SMS device.")
+			return
+		}
+		if err != nil {
+			log.ErrorContext(c.Request.Context(), "authenticate sms device", "error", err, "request_id", c.GetString(ctxRequestID))
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the device token. Try again shortly.")
+			return
+		}
+		c.Set(ctxSMSSender, snd)
+		c.Next()
+	}
+}
+
+func smsSenderOf(c *gin.Context) store.SMSSender {
+	v, _ := c.Get(ctxSMSSender)
+	snd, _ := v.(store.SMSSender)
+	return snd
+}
+
+type smsPollRequest struct {
+	// TimeoutSeconds bounds the long-poll hold (default and cap 25).
+	TimeoutSeconds *int `json:"timeout_seconds"`
+}
+
+func (h *handlers) pollSMS(c *gin.Context) {
+	snd := smsSenderOf(c)
+	var req smsPollRequest
+	_ = c.ShouldBindJSON(&req) // empty body is fine; bind errors just use the default
+	hold := 25 * time.Second
+	if req.TimeoutSeconds != nil {
+		hold = time.Duration(*req.TimeoutSeconds) * time.Second
+		if hold < 0 {
+			hold = 0
+		}
+		if hold > 25*time.Second {
+			hold = 25 * time.Second
+		}
+	}
+	ctx := c.Request.Context()
+	deadline := time.Now().Add(hold)
+	for {
+		// Reclaim this device's expired claim inline so a device that
+		// died mid-send frees its queue without waiting for the worker.
+		_, _ = h.store.ReclaimExpiredSMS(ctx, smsDeviceLease)
+		if m, claimed, err := h.store.ClaimSMSForDevice(ctx, snd.ID); err == nil && claimed {
+			_ = h.store.TouchSMSSenderHeartbeat(ctx, snd.ID, nil, nil, nil)
+			c.JSON(http.StatusOK, gin.H{"message_id": m.ID, "to": m.ToNumber, "body": m.Body})
+			return
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			c.Status(http.StatusNoContent)
+			return
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}
+
+const smsDeviceLease = 2 * time.Minute
+
+type smsResultRequest struct {
+	MessageID         string  `json:"message_id"`
+	Status            string  `json:"status"`
+	Error             *string `json:"error"`
+	ProviderMessageID *string `json:"provider_message_id"`
+}
+
+func (h *handlers) resultSMS(c *gin.Context) {
+	snd := smsSenderOf(c)
+	var req smsResultRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid SMS result JSON.")
+		return
+	}
+	if req.MessageID == "" || (req.Status != "sent" && req.Status != "failed") {
+		fail(c, http.StatusBadRequest, "invalid_request", "message_id and a status of sent or failed are required.")
+		return
+	}
+	errDetail, provID := "", ""
+	if req.Error != nil {
+		errDetail = *req.Error
+	}
+	if req.ProviderMessageID != nil {
+		provID = *req.ProviderMessageID
+	}
+	m, err := h.store.CompleteSMSDeviceResult(c.Request.Context(), snd.ID, req.MessageID, req.Status == "sent", errDetail, provID)
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_not_found", "No such SMS message.")
+		return
+	}
+	if errors.Is(err, store.ErrSMSNotCancellable) {
+		fail(c, http.StatusConflict, "sms_not_claimed", "That message is not claimed by this device.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not record the SMS result. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, smsMessageJSON(m))
+}
+
+type smsHeartbeatRequest struct {
+	BatteryPercent *int    `json:"battery_percent"`
+	SignalDBM      *int    `json:"signal_dbm"`
+	AppVersion     *string `json:"app_version"`
+}
+
+func (h *handlers) heartbeatSMS(c *gin.Context) {
+	snd := smsSenderOf(c)
+	var req smsHeartbeatRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid SMS heartbeat JSON.")
+		return
+	}
+	if req.BatteryPercent != nil && (*req.BatteryPercent < 0 || *req.BatteryPercent > 100) {
+		fail(c, http.StatusBadRequest, "invalid_request", "battery_percent must be 0–100.")
+		return
+	}
+	if err := h.store.TouchSMSSenderHeartbeat(c.Request.Context(), snd.ID, req.BatteryPercent, req.SignalDBM, req.AppVersion); err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not record the heartbeat. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"min_interval_seconds": int(snd.MinInterval() / time.Second)})
+}
+
+func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
+	v1.POST("/sms/messages", need(apikey.SMSSend), h.sendSMS)
+	v1.GET("/sms/messages", need(apikey.SMSRead), h.listSMSMessages)
+	v1.GET("/sms/messages/:id", need(apikey.SMSRead), h.getSMSMessage)
+	v1.POST("/sms/messages/:id/cancel", need(apikey.SMSSend), h.cancelSMSMessage)
+	v1.POST("/sms/senders", need(apikey.SMSAdmin), h.createSMSSender)
+	v1.GET("/sms/senders", need(apikey.SMSRead), h.listSMSSenders)
+	v1.GET("/sms/senders/:id", need(apikey.SMSRead), h.getSMSSender)
+	v1.PATCH("/sms/senders/:id", need(apikey.SMSAdmin), h.updateSMSSender)
+	v1.DELETE("/sms/senders/:id", need(apikey.SMSAdmin), h.deleteSMSSender)
+	v1.POST("/sms/senders/:id/rotate-token", need(apikey.SMSAdmin), h.rotateSMSToken)
+	v1.POST("/sms/senders/:id/test", need(apikey.SMSAdmin), h.testSMSSender)
+}
+
+func (h *handlers) registerSMSGatewayRoutes(r *gin.Engine) {
+	g := r.Group("/v1/sms-gateway", authenticateSMSDevice(h.log, h.store))
+	g.POST("/poll", h.pollSMS)
+	g.POST("/result", h.resultSMS)
+	g.POST("/heartbeat", h.heartbeatSMS)
+}

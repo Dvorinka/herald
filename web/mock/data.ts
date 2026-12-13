@@ -72,6 +72,10 @@ export interface ProjectStore {
   triggers: S["Trigger"][];
   thresholds: S["AlertThresholds"];
   retention: S["RetentionSettings"];
+  smsSenders: S["SMSSender"][];
+  smsMessages: S["SMSMessage"][];
+  /** Mock-only device tokens by sender id: shown once at create/rotate. */
+  smsTokens: Map<string, string>;
   tracking: S["TrackingSettings"];
   members: S["Member"][];
   invites: S["Invite"][];
@@ -1320,6 +1324,9 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     outcomes: new Map(),
     thresholds: { bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" },
     retention: { inbound_days: 90, outbound_days: 30 },
+    smsSenders: [],
+    smsMessages: [],
+    smsTokens: new Map(),
     tracking: { tracking_enabled: false, tracking_domain: null, tracking_domain_status: "unset", tracking_domain_checked_at: null, tracking_target_host: "mail.example.com" },
     members: [],
     invites: [],

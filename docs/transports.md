@@ -671,6 +671,45 @@ provider in between.
 - IP pools and warm-up schedules for high volume stay
   [beyond 1.0](../ROADMAP.md#beyond-10--considered-not-committed).
 
+### `sms`: text messages out (v1.0)
+
+SMS is a separate channel with its own outbox (`sms_messages`) and sender
+rows (`sms_senders`), managed at `/v1/sms/senders` and `/v1/sms/messages`
+(scopes `sms:read` / `sms:send` / `sms:admin` — the legacy mail bundles
+never imply them; only legacy `admin` passes). A sender is one of:
+
+- **`twilio`** — form POST to Twilio's Messages API with Basic Auth from
+  the sealed `account_sid`/`auth_token`; `from_number` is the sender.
+  Twilio's invalid-number code (21211) is a permanent recipient rejection
+  and auto-suppresses the number (a `type='sms'` suppression row).
+- **`http`** — a generic JSON webhook: `POST config.endpoint` with
+  `{to, from, body, id}`, Bearer `api_key` by default or Basic Auth when
+  `config.auth_style` is `basic`. The endpoint is operator-configured
+  config (like a provider host), so the adapter uses a plain HTTP client
+  like its email siblings rather than the webhook SSRF guard. A 2xx with
+  no `id` falls back to the herald message id; 429/5xx are transient,
+  other 4xx permanent (401/403 suppress nothing — that is credentials).
+- **`android`** — an enrolled Android device. Creating the sender mints
+  a device token (`smsd_…`, shown once, stored as a hash like inbound
+  source tokens). The device long-polls `POST /v1/sms-gateway/poll`
+  (Bearer device token, never an API key; unknown/disabled tokens answer
+  404), which atomically claims the next queued message for that sender
+  respecting `config.min_interval_seconds` (default 6) since the last
+  completed send, and reports the radio outcome to
+  `POST /v1/sms-gateway/result`; `POST /v1/sms-gateway/heartbeat`
+  carries battery/signal/app version.
+
+Rules shared with mail: suppression is checked before queueing and again
+before every provider handoff (a suppressed send still returns 201 with
+status `suppressed`); `Idempotency-Key` (header wins over the body field)
+dedupes sends; claims carry a 2-minute lease — an expired claim requeues
+with attempts unchanged, so a device that died after the radio sent can
+double-send (documented, preferred over loss); provider/device failures
+retry with backoff (30s doubling to 15m) up to 3 attempts, then `failed`.
+Events are `sms.queued`, `sms.sent`, `sms.failed`, `sms.suppressed`,
+`sms.canceled`. Inbound SMS and STOP/opt-out keyword handling are not
+implemented yet (follow-up).
+
 ## Submission: apps that only speak SMTP (v0.2)
 
 Many tools can only send over SMTP, for example WordPress, Ghost, Gitea,

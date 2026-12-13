@@ -1897,6 +1897,222 @@ export interface paths {
         patch: operations["updateDomain"];
         trace?: never;
     };
+    "/v1/sms/senders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * SMS senders configured in this project, without credentials
+         * @description Requires the `sms:read` scope (legacy read does NOT imply it; only admin or the exact scope passes). Credentials are write-only.
+         */
+        get: operations["listSMSSenders"];
+        put?: never;
+        /**
+         * Configure an SMS sender (twilio, http, or an Android device)
+         * @description Requires the `sms:admin` scope. `twilio` needs credentials.account_sid, credentials.auth_token and from_number. `http` needs config.endpoint, from_number and either credentials.api_key (auth_style bearer, the default) or credentials.username/password (auth_style basic). `android` needs neither credentials nor from_number; its device enrollment token is returned once in `token` (like an inbound source token) and only its hash and prefix are stored. config for android may set min_interval_seconds (default 6).
+         */
+        post: operations["createSMSSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/senders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One SMS sender, without credentials
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["getSMSSender"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete an SMS sender
+         * @description Requires the `sms:admin` scope. Refused with 409 sms_sender_in_use while queued or sending messages reference the sender; terminal history keeps no FK (sender_id is set null).
+         */
+        delete: operations["deleteSMSSender"];
+        options?: never;
+        head?: never;
+        /**
+         * Update an SMS sender (credentials merge, write-only)
+         * @description Requires the `sms:admin` scope. Omitted credential fields keep their stored values; config keys merge onto the stored config (a null value removes the key).
+         */
+        patch: operations["updateSMSSender"];
+        trace?: never;
+    };
+    "/v1/sms/senders/{id}/rotate-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rotate an Android sender's device token (shown once)
+         * @description Requires the `sms:admin` scope. Android senders only (400 otherwise); the old token stops working at once.
+         */
+        post: operations["rotateSMSSenderToken"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/senders/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe a provider sender without sending a message
+         * @description Requires the `sms:admin` scope. Twilio probes GET /2010-04-01/Accounts/{sid}.json; http probes GET on config.endpoint with the configured auth (405 counts as reachable). Android senders answer 400 invalid_request — the device heartbeat is their liveness signal.
+         */
+        post: operations["testSMSSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/messages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * SMS messages in this project, newest first
+         * @description Requires the `sms:read` scope. Filters: status, sender_id, to (E.164). Cursor/limit like the other lists.
+         */
+        get: operations["listSMSMessages"];
+        put?: never;
+        /**
+         * Queue an SMS message
+         * @description Requires the `sms:send` scope (legacy send does NOT imply it). `to` must be E.164 (spaces/dashes are stripped; a leading 00 converts to +); `body` is 1–1600 characters (multipart segmentation is the provider's concern). Sender assignment: the explicit sender_id (any enabled kind, android included) or the oldest enabled sender. Android-assigned messages stay queued until a device polls /v1/sms-gateway/poll. A suppressed number still returns 201 with status suppressed. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key when both are sent; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Events: sms.queued on queue, sms.suppressed when suppressed.
+         */
+        post: operations["sendSMSMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/messages/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One SMS message
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["getSMSMessage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/messages/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel a queued SMS message
+         * @description Requires the `sms:send` scope. Only a queued message can be canceled; anything else answers 409 sms_not_cancellable.
+         */
+        post: operations["cancelSMSMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Android device long-poll for the next message for its sender
+         * @description Authenticated with the sender's device token as `Authorization: Bearer smsd_…` (NOT an API key); unknown, revoked or disabled tokens answer 404. Atomically claims the next queued message for this sender, respecting config.min_interval_seconds since the last completed send, and long-polls up to 25s (body timeout_seconds optionally shortens the hold, capped at 25). Returns 204 on timeout. A claim is a 2-minute lease: an expired claim is requeued (attempts unchanged; the device may already have sent — documented double-send risk).
+         */
+        post: operations["pollSMSDevice"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/result": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Android device reports the outcome of a claimed message
+         * @description Device-token auth as poll. Only the claiming device may complete a sending message assigned to it (else 409 sms_not_claimed). sent -> status sent (+sent_at, sms.sent event, attempts+1). failed -> attempts+1, requeued with backoff (30s doubling to 15m) until 3 attempts, then failed (+sms.failed event). Any completion stamps the sender's last-sent time.
+         */
+        post: operations["reportSMSResult"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Android device heartbeat (battery/signal/app version)
+         * @description Device-token auth as poll. Updates last_seen_at and any supplied telemetry fields; returns the sender's min_interval_seconds.
+         */
+        post: operations["smsDeviceHeartbeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers": {
         parameters: {
             query?: never;
@@ -4147,7 +4363,7 @@ export interface components {
             enabled?: boolean;
         };
         /** @enum {string} */
-        SuppressionType: "bounce" | "complaint" | "manual";
+        SuppressionType: "bounce" | "complaint" | "manual" | "sms";
         /** @enum {string} */
         InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid";
         /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
@@ -4326,7 +4542,7 @@ export interface components {
             prefix: string;
             mode: components["schemas"]["Mode"];
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4340,7 +4556,7 @@ export interface components {
         CreateApiKeyRequest: {
             name: string;
             /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
-            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin")[];
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin")[];
             /**
              * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
              * @default live
@@ -4371,7 +4587,7 @@ export interface components {
             slug: string;
             name: string;
             /** @description Scopes for the first key. Defaults to `[admin]`. */
-            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin")[];
+            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin" | "sms:read" | "sms:send" | "sms:admin")[];
         };
         CreateProjectResponse: {
             project: components["schemas"]["ProjectRecord"];
@@ -4387,12 +4603,12 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
             /** @enum {string} */
-            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider";
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -4788,6 +5004,156 @@ export interface components {
              * @enum {string}
              */
             mta_sts_mode?: "off" | "testing" | "enforce";
+        };
+        /** @enum {string} */
+        SMSSenderKind: "twilio" | "http" | "android";
+        SMSConfig: {
+            /** @description http kind only — the full POST URL the adapter sends to (operator-configured) */
+            endpoint?: string;
+            /**
+             * @description http kind only; bearer (default) sends credentials.api_key, basic sends username/password
+             * @enum {string}
+             */
+            auth_style?: "bearer" | "basic";
+            /** @description twilio kind only — API base URL override (default https://api.twilio.com) */
+            base_url?: string;
+            /** @description android kind only — minimum seconds between completed sends on the device (default 6) */
+            min_interval_seconds?: number;
+        } & {
+            [key: string]: unknown;
+        };
+        SMSSenderCredentials: {
+            /** @description twilio only */
+            account_sid?: string;
+            /** @description twilio only */
+            auth_token?: string;
+            /** @description http bearer auth */
+            api_key?: string;
+            /** @description http basic auth */
+            username?: string;
+            /** @description http basic auth */
+            password?: string;
+        };
+        SMSSender: {
+            /** @example smsnd_01J */
+            id: string;
+            kind: components["schemas"]["SMSSenderKind"];
+            name: string;
+            enabled: boolean;
+            /** @description E.164 or sender-id string; null for android senders without one */
+            from_number?: string | null;
+            config?: components["schemas"]["SMSConfig"];
+            /** @description Whether secret credentials are stored. Never returns them. */
+            credentials_set: boolean;
+            /** @description The device enrollment token — present ONLY in create/rotate responses, shown once */
+            token?: string;
+            /** @description Display prefix of the stored device token (android only) */
+            token_prefix?: string | null;
+            /**
+             * Format: date-time
+             * @description Last device poll/heartbeat (android only)
+             */
+            last_seen_at?: string;
+            battery_percent?: number | null;
+            signal_dbm?: number | null;
+            app_version?: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SMSSenderList: {
+            data: components["schemas"]["SMSSender"][];
+        };
+        CreateSMSSenderRequest: {
+            name: string;
+            kind: components["schemas"]["SMSSenderKind"];
+            /** @default true */
+            enabled: boolean;
+            /** @description Required for twilio and http */
+            from_number?: string;
+            credentials?: components["schemas"]["SMSSenderCredentials"];
+            config?: components["schemas"]["SMSConfig"];
+        };
+        UpdateSMSSenderRequest: {
+            name?: string;
+            enabled?: boolean;
+            /** @description Empty string clears it */
+            from_number?: string | null;
+            credentials?: components["schemas"]["SMSSenderCredentials"];
+            /** @description Keys merge onto the stored config; a null value removes the key */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        SMSSenderTestResult: {
+            id: string;
+            kind: components["schemas"]["SMSSenderKind"];
+            ok: boolean;
+        };
+        SMSMessage: {
+            /** @example sms_01J */
+            id: string;
+            sender_id?: string | null;
+            /** @description E.164 recipient number */
+            to: string;
+            body: string;
+            /** @enum {string} */
+            status: "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
+            attempts: number;
+            /** Format: date-time */
+            next_attempt_at: string;
+            provider_message_id?: string;
+            last_error?: string;
+            /** Format: date-time */
+            sent_at?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        SMSMessageList: {
+            data: components["schemas"]["SMSMessage"][];
+            next_cursor?: string | null;
+        };
+        SendSMSRequest: {
+            /** @description E.164 (spaces/dashes stripped */
+            to: string;
+            body: string;
+            /** @description Explicit sender; defaults to the oldest enabled sender */
+            sender_id?: string;
+            /** @description Dedupe key; the Idempotency-Key header takes precedence when both are sent */
+            idempotency_key?: string;
+            metadata?: {
+                [key: string]: unknown;
+            };
+        };
+        SMSPollRequest: {
+            /** @description Long-poll hold bound (default 25) */
+            timeout_seconds?: number;
+        };
+        SMSPollResult: {
+            message_id: string;
+            to: string;
+            body: string;
+        };
+        SMSResultRequest: {
+            message_id: string;
+            /** @enum {string} */
+            status: "sent" | "failed";
+            error?: string;
+            provider_message_id?: string;
+        };
+        SMSHeartbeatRequest: {
+            battery_percent?: number;
+            signal_dbm?: number;
+            app_version?: string;
+        };
+        SMSHeartbeatResult: {
+            min_interval_seconds: number;
         };
         /** @enum {string} */
         ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost";
@@ -9459,6 +9825,353 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Domain"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSMSSenders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSSenderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createSMSSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSMSSenderRequest"];
+            };
+        };
+        responses: {
+            /** @description Created; android senders also carry the one-time device `token` */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSMSSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deleteSMSSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updateSMSSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSMSSenderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    rotateSMSSenderToken: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, with the new one-time `token` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testSMSSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Probe succeeded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSSenderTestResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSMSMessages: {
+        parameters: {
+            query?: {
+                status?: "queued" | "sending" | "sent" | "delivered" | "failed" | "suppressed" | "canceled";
+                sender_id?: string;
+                to?: string;
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSMessageList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    sendSMSMessage: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Dedupe key; takes precedence over the body's idempotency_key. */
+                "Idempotency-Key"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SendSMSRequest"];
+            };
+        };
+        responses: {
+            /** @description Queued (or suppressed); a replayed idempotency key returns 200 instead */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSMSMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    cancelSMSMessage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    pollSMSDevice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SMSPollRequest"];
+            };
+        };
+        responses: {
+            /** @description A claimed message */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSPollResult"];
+                };
+            };
+            /** @description Nothing to send within the hold window */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reportSMSResult: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SMSResultRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    smsDeviceHeartbeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SMSHeartbeatRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSHeartbeatResult"];
                 };
             };
             default: components["responses"]["Error"];
