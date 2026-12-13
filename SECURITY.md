@@ -39,9 +39,9 @@ webhook secrets. In scope:
 
 ## Supported versions
 
-Pre-alpha: only the latest commit on `main` receives fixes. Once tagged
-releases begin, the latest minor release line is supported; older lines
-get fixes only for critical issues.
+Tagged releases ship from `v0.1.0` on. The latest 1.x release line
+receives fixes; older lines get fixes only for critical issues. The
+`/v1` API guarantee is in [docs/api-stability.md](docs/api-stability.md).
 
 ## Operator responsibilities
 
@@ -53,4 +53,5 @@ Herald is self-hosted software. You are responsible for:
 - Restricting egress if webhook SSRF matters to your threat model
 - Keeping herald and its dependencies updated
 
-Hardening guidance will ship with v0.1 deployment docs.
+Hardening guidance lives in [docs/deploy.md](docs/deploy.md) and
+[docs/threat-model.md](docs/threat-model.md).

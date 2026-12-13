@@ -1,6 +1,6 @@
 # Dashboard design
 
-Proposal for the v0.2 dashboard (ROADMAP §6), up for review.
+The v0.2 dashboard design (ROADMAP §6), shipped in the React app in `web/`. Kept as the record of the direction; screen-level truth is the running app.
 
 | File | What it is |
 |---|---|

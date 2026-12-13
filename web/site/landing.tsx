@@ -288,9 +288,9 @@ function Close() {
       <Call bell={glyph} mode={reduce ? "still" : "listen"} wave={30} spread={0.66} clear={40} />
       <div className="wrap close-in">
         <div className="close-copy">
-          <h2 id="close-title">Follow v0.1 as it lands</h2>
+          <h2 id="close-title">v1.0 is shipped. Run it yourself.</h2>
           <p>
-            The first install replaces a hosted email API for a production app. v0.1 ships once it has carried that app&apos;s mail for two weeks without
+            One binary plus Postgres replaces a hosted email API: send, receive, audiences, broadcasts, suppression and metrics - in English or Czech, WCAG 2.2 AA - with no telemetry and no per-message bill. The 1.x API is additive-only. Try it for two weeks without
             losing or duplicating a message.
           </p>
           <div className="ctas">

@@ -10,8 +10,9 @@ secrets plumbing differ. All of them share these steps:
 3. Run migrations once before serving: `herald migrate up`
    (the Compose stack below does this automatically).
 4. Create the first project and API key: `herald init <slug>`.
-5. Set outbound delivery via `HERALD_OUTBOUND_PROVIDER=ses|smtp` and the
-   provider credentials from `.env.example`.
+5. Set the instance-default outbound delivery via `HERALD_OUTBOUND_PROVIDER=ses|smtp` and the
+   provider credentials from `.env.example` - or add provider rows over
+   `POST /v1/providers` (encrypted, per-project) after first login.
 6. Put TLS in front (`/healthz` and `/readyz` are the probe endpoints). When
    that TLS terminates outside herald, set `HERALD_SECURE_COOKIES=true`; then
    verify a domain and send a test email.
