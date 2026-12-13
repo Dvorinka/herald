@@ -180,11 +180,18 @@ Herald logs in to an existing mailbox and takes in what arrives there.
 - **Pick it when** you can't touch the domain's MX, such as a corporate
   mailbox or a shared support inbox, or you want a mailbox's history in
   herald.
-- **How (shipped):** polling. The worker connects over TLS (port 993 by
-  default), signs in, selects `INBOX`, and every 60 seconds searches
-  `UNSEEN` UIDs, taking at most 50 per source per pass, oldest first.
-  Herald fetches with `BODY.PEEK[]` so nothing is marked read early.
-  IDLE is a follow-up.
+- **How (shipped):** polling, with IDLE when the server advertises it.
+  The worker connects over TLS (port 993 by default), signs in, selects
+  `INBOX`, and every 60 seconds searches `UNSEEN` UIDs, taking at most
+  50 per source per pass, oldest first. Herald fetches with
+  `BODY.PEEK[]` so nothing is marked read early. A per-source IDLE
+  watcher additionally holds one connection open (`IDLE`/`DONE`): a
+  server change notification wakes it into an immediate ingest on that
+  same connection instead of waiting for the next poll. The 60-second
+  poll stays the backstop for servers without IDLE, for watchers that
+  ended, and as the IDLE wait's own timeout — so a source holds at most
+  two connections at once, and IDLE is never load-bearing for
+  correctness, only for latency.
 - **Acknowledges by** flagging only after the commit: once the raw bytes
   are stored (including a duplicate the store already had), herald sets
   `\Seen` with `UID STORE`. Mail stays in the mailbox; moving or
@@ -199,10 +206,24 @@ Herald logs in to an existing mailbox and takes in what arrives there.
   these is left unseen and logged, never flagged.
 - **Sign-in (shipped):** a mailbox or app password (`credentials.password`,
   sealed at rest, write-only, merged on PATCH so a host-only update keeps
-  it). OAuth2 (`XOAUTH2`) for Gmail and Microsoft 365 — Microsoft 365 no
-  longer allows passwords over IMAP — is a follow-up, not faked here.
-  Plaintext is never used off-loopback; the loopback-plaintext escape
-  hatch exists only for tests and local development servers.
+  it), or OAuth2 (`XOAUTH2`) for Gmail and Microsoft 365 — Microsoft 365
+  no longer allows passwords over IMAP. Store the trio
+  `credentials.oauth_client_id`, `credentials.oauth_client_secret` and
+  `credentials.oauth_refresh_token` (sealed like every other source
+  credential; the password is then not needed) plus an optional
+  `credentials.oauth_provider` (`google` or `microsoft`, inferred from
+  the host — Gmail/Google or Outlook/Microsoft 365 — when omitted).
+  Herald exchanges the refresh token at
+  `https://oauth2.googleapis.com/token` (Google) or
+  `https://login.microsoftonline.com/common/oauth2/v2.0/token`
+  (Microsoft, with the `IMAP.AccessAsUser.All` scope) through the same
+  netguard-guarded HTTP client as webhooks, signs in with the access
+  token, and persists a rotated refresh token back into the sealed
+  blob when the provider returns one (best-effort: a failed write is
+  logged and the old token is retried next sign-in). A failed exchange
+  skips the source and leaves its mail unseen. Plaintext is never used
+  off-loopback; the loopback-plaintext escape hatch exists only for
+  tests and local development servers.
 
 ## Outbound providers
 
@@ -599,8 +620,9 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   ROADMAP §4.3 step 3) for domains that select none; only domains with no
   selection and no project default fall back to the env instance provider.
   Inbound sources beyond push arrived with the v0.4 adapters; the SES S3+SNS
-  adapter is the first, and the polling `imap` source (worker loop, `\Seen`
-  acknowledgement, password sign-in) followed it.
+  adapter is the first, and the `imap` source (worker loop, `\Seen`
+  acknowledgement, password or OAuth2 XOAUTH2 sign-in, IDLE watchers with
+  the poll interval as backstop) followed it.
 
 ## Building a transport
 

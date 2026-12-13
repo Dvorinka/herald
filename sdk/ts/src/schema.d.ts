@@ -681,13 +681,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (`INBOX`, unseen mail flagged `\Seen` after it is stored). `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and `credentials.password` (the mailbox or app password; `port` defaults to 993). Herald polls the INBOX over TLS, stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -739,7 +739,7 @@ export interface paths {
         head?: never;
         /**
          * Update an inbound source
-         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
          */
         patch: operations["updateInboundSource"];
         trace?: never;
@@ -1646,6 +1646,26 @@ export interface paths {
          * @description Requires the `admin` scope. Partial update: omitted fields keep their values. Credential fields are write-only; an explicitly empty `password` clears it. The provider `type` cannot be changed.
          */
         patch: operations["updateProvider"];
+        trace?: never;
+    };
+    "/v1/providers/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-provider outbound health for this project
+         * @description Requires the `read` scope. One entry per provider row in the project, ordered by name. `status` is `cooldown` while the row's persisted `cooldown_until` is in the future (the worker degrades a provider after three consecutive transient failures and skips it in failover chains for five minutes, §4.3), `degraded` while it has an unbroken transient-failure streak, and `healthy` otherwise; an elapsed cooldown clears the streak, matching the worker's lazy reset. `consecutive_failures`, `last_success_at` and `last_failure_at` are the persisted facts the worker updates on each handoff outcome to that row (`last_failure_at` tracks transient failures only, the failover health signal; permanent rejections are the message's fault and never count). The 24-hour counts are derived from stored events that name the provider row: `sends_24h` counts handoff attempts (`email.suppression_checked` events carrying `provider_id`), `successes_24h` counts `email.sent` events attributed to the latest preceding attempt for the same email, and `failures_24h` counts attributed terminal failures (`email.failed` and retry-queued `email.queued`) plus transient chain failures (`email.failover` with outcome `transient_failure`). Sends to the instance provider (no row) never appear here.
+         */
+        get: operations["listProviderHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/providers/{id}/test-connection": {
@@ -3520,10 +3540,21 @@ export interface components {
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
         InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses";
-        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
+        /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
-            /** @description Mailbox or app password for an `imap` source */
+            /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */
             password?: string;
+            /** @description OAuth2 client id for an `imap` source signing in with XOAUTH2 (Google or Microsoft 365); required together with `oauth_client_secret` and `oauth_refresh_token` */
+            oauth_client_id?: string;
+            /** @description OAuth2 client secret for an `imap` XOAUTH2 source */
+            oauth_client_secret?: string;
+            /** @description OAuth2 refresh token for an `imap` XOAUTH2 source; herald exchanges it for an access token at sign-in and persists a rotated refresh token when the provider returns one */
+            oauth_refresh_token?: string;
+            /**
+             * @description OAuth2 token endpoint for an `imap` XOAUTH2 source (`google` or `microsoft`); inferred from the host (Gmail/Google or Outlook/Microsoft 365) when omitted
+             * @enum {string}
+             */
+            oauth_provider?: "google" | "microsoft";
             api_key?: string;
             signing_secret?: string;
             /** @description AWS access key id a `ses` source reads its receipt bucket with */
@@ -4056,7 +4087,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "cloudflare";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -4081,7 +4112,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "cloudflare";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -4118,6 +4149,38 @@ export interface components {
         };
         ProviderList: {
             data: components["schemas"]["Provider"][];
+        };
+        /** @enum {string} */
+        ProviderHealthStatus: "healthy" | "degraded" | "cooldown";
+        ProviderHealth: {
+            /** @example pv_01JE6Z */
+            provider_id: string;
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            status: components["schemas"]["ProviderHealthStatus"];
+            /** @description Consecutive transient handoff failures; reset by a success or by the cooldown expiring. */
+            consecutive_failures: number;
+            /** @description Seconds left in the failover cooldown; 0 unless status is `cooldown`. */
+            cooldown_remaining_seconds: number;
+            /**
+             * Format: date-time
+             * @description Last handoff this provider accepted, when it has ever succeeded.
+             */
+            last_success_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Last transient handoff failure (the failover health signal), when it has ever failed transiently.
+             */
+            last_failure_at?: string | null;
+            /** @description Handoff attempts to this provider in the trailing 24 hours. */
+            sends_24h: number;
+            /** @description Emails this provider accepted in the trailing 24 hours. */
+            successes_24h: number;
+            /** @description Failed handoff attempts to this provider in the trailing 24 hours. */
+            failures_24h: number;
+        };
+        ProviderHealthList: {
+            data: components["schemas"]["ProviderHealth"][];
         };
         CreateProviderRequest: {
             name: string;
@@ -8327,6 +8390,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Provider"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listProviderHealth: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderHealthList"];
                 };
             };
             default: components["responses"]["Error"];

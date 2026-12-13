@@ -223,7 +223,7 @@ func TestFailoverChainExhaustedSchedulesNormalRetry(t *testing.T) {
 func TestFailoverCooldownSkipsDegradedPrimary(t *testing.T) {
 	primary := startSMTPSinkWithDataResponse(t, "451 4.3.0 temporary failure")
 	secondary := startSMTPSink(t)
-	pool, st, w, projectID, _, _ := failoverSetup(t, primary, secondary)
+	pool, st, w, projectID, primaryRow, _ := failoverSetup(t, primary, secondary)
 	ctx := context.Background()
 
 	// Three consecutive transient failures degrade the primary; each of
@@ -234,6 +234,16 @@ func TestFailoverCooldownSkipsDegradedPrimary(t *testing.T) {
 		for range len(secondary.raw) {
 			<-secondary.raw
 		}
+	}
+	// The degradation is mirrored onto the provider row for the API's
+	// health read (the in-memory tracker cannot be seen cross-process).
+	var streak int
+	var cooldownUntil, lastFailure *time.Time
+	if err := pool.QueryRow(ctx, `SELECT consecutive_failures, cooldown_until, last_failure_at FROM providers WHERE id = $1`, primaryRow.ID).Scan(&streak, &cooldownUntil, &lastFailure); err != nil {
+		t.Fatal(err)
+	}
+	if streak != 3 || cooldownUntil == nil || !cooldownUntil.After(time.Now()) || lastFailure == nil {
+		t.Fatalf("provider health mirror streak=%d cooldown=%v last_failure=%v, want 3/future/set", streak, cooldownUntil, lastFailure)
 	}
 	if n := drainSinkMail(primary); n != 3 {
 		t.Fatalf("primary MAIL attempts=%d, want 3", n)

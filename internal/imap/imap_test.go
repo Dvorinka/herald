@@ -3,15 +3,21 @@ package imap
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
 	"github.com/Dvorinka/herald/internal/inbound"
@@ -33,8 +39,9 @@ func rawMessage(subject, messageID string, extraHeaders ...string) []byte {
 }
 
 // fakeServer is a minimal real-protocol IMAP server on a loopback
-// listener: greeting, LOGIN, SELECT INBOX, UID SEARCH UNSEEN,
-// UID FETCH (BODY.PEEK[]), UID STORE +FLAGS (\Seen), LOGOUT.
+// listener: greeting, LOGIN, AUTHENTICATE XOAUTH2, CAPABILITY,
+// SELECT INBOX, UID SEARCH UNSEEN, UID FETCH (BODY.PEEK[]),
+// UID STORE +FLAGS (\Seen), IDLE/DONE, LOGOUT.
 type fakeServer struct {
 	t  *testing.T
 	ln net.Listener
@@ -45,6 +52,18 @@ type fakeServer struct {
 	flagged  []uint32
 	username string
 	password string
+
+	// expectAccessToken, when set, is the token the XOAUTH2 payload
+	// must carry; decoded payloads are recorded in saslPayloads.
+	expectAccessToken string
+	saslPayloads      []string
+
+	// idleDelay/idleUID/idleRaw: after this delay inside IDLE the
+	// server adds the message and sends an untagged EXISTS.
+	idleDelay time.Duration
+	idleUID   uint32
+	idleRaw   []byte
+	idleCount int
 
 	wg sync.WaitGroup
 }
@@ -104,6 +123,46 @@ func (s *fakeServer) handle(conn net.Conn) {
 		case rest == "LOGOUT":
 			fmt.Fprintf(conn, "* BYE bye\r\n%s OK LOGOUT done\r\n", tag)
 			return
+		case rest == "CAPABILITY":
+			fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 IDLE XOAUTH2 UIDPLUS\r\n%s OK CAPABILITY done\r\n", tag)
+		case strings.HasPrefix(rest, "AUTHENTICATE XOAUTH2 "):
+			encoded := strings.TrimPrefix(rest, "AUTHENTICATE XOAUTH2 ")
+			decoded, derr := base64.StdEncoding.DecodeString(encoded)
+			s.mu.Lock()
+			s.saslPayloads = append(s.saslPayloads, string(decoded))
+			s.mu.Unlock()
+			want := "user=" + s.username + "\x01auth=Bearer " + s.expectAccessToken + "\x01\x01"
+			if derr == nil && s.expectAccessToken != "" && string(decoded) == want {
+				fmt.Fprintf(conn, "%s OK AUTHENTICATE done\r\n", tag)
+			} else {
+				fmt.Fprintf(conn, "%s NO invalid XOAUTH2 payload\r\n", tag)
+			}
+		case rest == "IDLE":
+			s.mu.Lock()
+			s.idleCount++
+			s.mu.Unlock()
+			fmt.Fprintf(conn, "+ idling\r\n")
+			if s.idleDelay > 0 {
+				go func() {
+					time.Sleep(s.idleDelay)
+					s.mu.Lock()
+					s.msgs[s.idleUID] = s.idleRaw
+					n := len(s.msgs)
+					s.mu.Unlock()
+					fmt.Fprintf(conn, "* %d EXISTS\r\n", n)
+				}()
+			}
+			// Read until the client leaves IDLE with DONE.
+			for {
+				doneLine, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				if strings.TrimRight(doneLine, "\r\n") == "DONE" {
+					break
+				}
+			}
+			fmt.Fprintf(conn, "%s OK IDLE done\r\n", tag)
 		case strings.HasPrefix(rest, "LOGIN "):
 			if strings.Contains(rest, strconv.Quote(s.username)) && strings.Contains(rest, strconv.Quote(s.password)) {
 				fmt.Fprintf(conn, "%s OK LOGIN done\r\n", tag)
@@ -167,6 +226,18 @@ func (s *fakeServer) isSeen(uid uint32) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.seen[uid]
+}
+
+func (s *fakeServer) xoauthPayloads() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.saslPayloads...)
+}
+
+func (s *fakeServer) idleCountValue() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.idleCount
 }
 
 // setupSource builds a project plus one enabled imap source pointing
@@ -373,7 +444,11 @@ func (f *fakeSession) MarkSeen(_ context.Context, uid uint32) error {
 	return nil
 }
 func (f *fakeSession) UIDValidity() uint32 { return f.uidValidity }
-func (f *fakeSession) Close() error        { return nil }
+func (f *fakeSession) SupportsIDLE() bool  { return false }
+func (f *fakeSession) Idle(context.Context, time.Duration) (bool, error) {
+	return false, nil
+}
+func (f *fakeSession) Close() error { return nil }
 
 func TestPollMarkFailureRetriesAndDedupes(t *testing.T) {
 	pool := testdb.New(t)
@@ -485,6 +560,194 @@ func TestPlaintextOnlyForExplicitLoopback(t *testing.T) {
 		t.Fatalf("loopback without the flag must still use TLS")
 	}
 	if _, err := Dial(context.Background(), Config{Host: "127.0.0.1", Username: "u"}); err == nil {
-		t.Fatalf("Dial without a password must fail before connecting")
+		t.Fatalf("Dial without a password or access token must fail before connecting")
 	}
+}
+
+// setupOAuthSource is setupSource for a source carrying OAuth2
+// credentials instead of a mailbox password.
+func setupOAuthSource(t *testing.T, st *store.Store, key secret.Key, host string, port int, username string, creds store.InboundSourceCredentials) (string, store.InboundSource) {
+	t.Helper()
+	ctx := context.Background()
+	project, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := creds.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sealed, err := secret.Seal(key, plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := st.CreateInboundSource(ctx, store.InboundSource{
+		ProjectID: project.ID, Name: "mailbox", Type: store.InboundSourceIMAP, Enabled: true,
+		Host: &host, Port: &port, Username: &username, CredentialsEncrypted: sealed,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return project.ID, src
+}
+
+func TestPollOAuth2XOAUTH2IngestsAndPersistsRotatedRefresh(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+	srv := newFakeServer(t, "support@example.com", "")
+	srv.expectAccessToken = "ya29.fake-token"
+	srv.msgs[71] = rawMessage("oauth", "oauth@example.com", "To: rcpt@example.com")
+
+	var tokenForm url.Values
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Errorf("token form: %v", err)
+		}
+		tokenForm = r.Form
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"access_token":  "ya29.fake-token",
+			"refresh_token": "rotated-refresh",
+			"expires_in":    3600,
+			"token_type":    "Bearer",
+		})
+	}))
+	t.Cleanup(tokenSrv.Close)
+
+	projectID, _ := setupOAuthSource(t, st, key, "127.0.0.1", srv.port(), "support@example.com", store.InboundSourceCredentials{
+		OAuthClientID: "cid", OAuthClientSecret: "csecret", OAuthRefreshToken: "old-refresh", OAuthProvider: "google",
+	})
+	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.AllowLoopbackPlaintext = true
+	p.HTTPClient = tokenSrv.Client()
+	p.OAuthTokenURL = tokenSrv.URL
+
+	stats, err := p.PollOnce(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.Ingested != 1 || stats.Skipped != 0 {
+		t.Fatalf("stats = %+v, want 1 ingested via XOAUTH2", stats)
+	}
+	if tokenForm["grant_type"] == nil || tokenForm.Get("grant_type") != "refresh_token" ||
+		tokenForm.Get("refresh_token") != "old-refresh" || tokenForm.Get("client_id") != "cid" || tokenForm.Get("client_secret") != "csecret" {
+		t.Fatalf("token exchange form = %v", tokenForm)
+	}
+	payloads := srv.xoauthPayloads()
+	want := "user=support@example.com\x01auth=Bearer ya29.fake-token\x01\x01"
+	if len(payloads) != 1 || payloads[0] != want {
+		t.Fatalf("XOAUTH2 payloads = %q, want %q", payloads, want)
+	}
+	if flagged := srv.flaggedUIDs(); len(flagged) != 1 || flagged[0] != 71 {
+		t.Fatalf("flagged = %v, want [71]", flagged)
+	}
+	if msgs := countInbound(t, st, projectID); len(msgs) != 1 {
+		t.Fatalf("stored %d messages, want 1", len(msgs))
+	}
+	// The rotated refresh token must be persisted (sealed) for the next sign-in.
+	srcs, err := st.ListEnabledInboundSourcesByType(context.Background(), store.InboundSourceIMAP)
+	if err != nil || len(srcs) != 1 {
+		t.Fatalf("list sources: %+v err=%v", srcs, err)
+	}
+	plain, err := secret.Open(key, srcs[0].CredentialsEncrypted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := store.UnmarshalInboundSourceCredentials(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.OAuthRefreshToken != "rotated-refresh" {
+		t.Fatalf("persisted refresh token = %q, want the rotated one", stored.OAuthRefreshToken)
+	}
+}
+
+func TestPollOAuth2TokenEndpointFailureLeavesUnseen(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+	srv := newFakeServer(t, "support@example.com", "")
+	srv.expectAccessToken = "ya29.fake-token"
+	srv.msgs[81] = rawMessage("oauth-fail", "oauth-fail@example.com", "To: rcpt@example.com")
+
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":"server_error"}`))
+	}))
+	t.Cleanup(tokenSrv.Close)
+
+	projectID, _ := setupOAuthSource(t, st, key, "127.0.0.1", srv.port(), "support@example.com", store.InboundSourceCredentials{
+		OAuthClientID: "cid", OAuthClientSecret: "csecret", OAuthRefreshToken: "old-refresh", OAuthProvider: "microsoft",
+	})
+	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.AllowLoopbackPlaintext = true
+	p.HTTPClient = tokenSrv.Client()
+	p.OAuthTokenURL = tokenSrv.URL
+
+	stats, err := p.PollOnce(context.Background())
+	if err != nil {
+		t.Fatalf("token failure must skip the source, not fail the poll: %v", err)
+	}
+	if stats.Skipped != 1 || stats.Ingested != 0 {
+		t.Fatalf("stats = %+v, want 1 skipped source", stats)
+	}
+	if srv.isSeen(81) || len(srv.flaggedUIDs()) != 0 {
+		t.Fatalf("message must stay unseen on token failure")
+	}
+	if payloads := srv.xoauthPayloads(); len(payloads) != 0 {
+		t.Fatalf("no XOAUTH2 attempt may happen without a token: %q", payloads)
+	}
+	if msgs := countInbound(t, st, projectID); len(msgs) != 0 {
+		t.Fatalf("stored %d messages on token failure, want 0", len(msgs))
+	}
+}
+
+func TestIDLEWakeupIngestsWithoutWaitingFullInterval(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+	srv := newFakeServer(t, "support@example.com", "app-password")
+	srv.idleDelay = 150 * time.Millisecond
+	srv.idleUID = 91
+	srv.idleRaw = rawMessage("idle", "idle@example.com", "To: rcpt@example.com")
+
+	projectID, src := setupSource(t, st, key, "127.0.0.1", srv.port(), "support@example.com", "app-password")
+	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.AllowLoopbackPlaintext = true
+	p.Interval = 30 * time.Second // IDLE must wake long before this backstop
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		p.watchSource(ctx, src)
+	}()
+
+	start := time.Now()
+	deadline := start.Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if msgs := countInbound(t, st, projectID); len(msgs) == 1 {
+			break
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	elapsed := time.Since(start)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("watcher did not stop on ctx cancellation")
+	}
+	if msgs := countInbound(t, st, projectID); len(msgs) != 1 {
+		t.Fatalf("stored %d messages, want 1 ingested via IDLE wakeup", len(msgs))
+	}
+	if srv.idleCountValue() == 0 {
+		t.Fatalf("server never saw an IDLE command")
+	}
+	if !srv.isSeen(91) {
+		t.Fatalf("IDLE-woken message was not flagged \\Seen after storing")
+	}
+	t.Logf("IDLE wakeup ingested after %s (poll interval is %s)", elapsed, p.Interval)
 }

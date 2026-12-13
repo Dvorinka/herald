@@ -1,11 +1,12 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import { Plus } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainRecords, useDomains, useProviders, useUpdateDomain, useUpdateDomainProvider } from "@/api/queries";
+import { useDeleteDomain, useDomainRecords, useDomains, useMtaStsPolicy, useProviders, useTlsrptReports, useUpdateDomain, useUpdateDomainProvider } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
+import { CopyButton } from "@/components/brand/copy-button";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
 import { DnsActions, DnsRecords, ProviderInstructions } from "@/components/dns-records";
@@ -63,7 +64,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Mailgun sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
       : d.provider === "postmark" && d.sending
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Postmark sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
-      : d.provider === "ses" && d.sending
+      : (d.provider === "ses" || d.provider === "sesv2") && d.sending
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the SES identity and Easy DKIM steps below before sending. Most hosts publish within minutes, some take up to a day.`
       : `Add ${left.length === 1 ? "it" : "them"} at your DNS host. ${goal} as soon as all ${n} resolve. Most hosts publish within minutes, some take up to a day.`,
   };
@@ -108,6 +109,159 @@ function Verify({ d, records }: { d: Domain; records: Rec[] }) {
           <DnsActions id={d.id} records={records} checkedAt={d.checked_at} every={done ? null : 60_000} />
         </div>
       </div>
+    </section>
+  );
+}
+
+/** Failure counts by result type, largest first (name breaks ties); tallied from the failure rows when the report carries no breakdown. */
+export function tlsrptBreakdown(report: Schemas["TlsrptReport"]): { resultType: string; count: number }[] {
+  const counts = new Map(Object.entries(report.failures_by_result_type));
+  if (counts.size === 0) {
+    for (const f of report.failures) counts.set(f.result_type, (counts.get(f.result_type) ?? 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([resultType, count]) => ({ resultType, count }))
+    .toSorted((a, b) => b.count - a.count || a.resultType.localeCompare(b.resultType));
+}
+
+/** The reporting period as two calendar dates, as the API stamps them. */
+export function tlsrptPeriodLabel(report: Schemas["TlsrptReport"]): string {
+  return `${report.period_start.slice(0, 10)} – ${report.period_end.slice(0, 10)}`;
+}
+
+/** Total failure rows across a page of reports. */
+export function tlsrptFailureTotal(reports: Schemas["TlsrptReport"][]): number {
+  return reports.reduce((n, r) => n + r.failure_count, 0);
+}
+
+/** TLS-RPT reports the project ingested for this domain: who reported, the period, how much failed and why. */
+function TlsrptReports({ d }: { d: Domain }) {
+  const q = useTlsrptReports(d.name);
+  const rows = q.data?.data ?? [];
+  const [expanded, setExpanded] = useState<string | null>(null);
+  return (
+    <section className="section" aria-label="TLS-RPT reports" data-testid="tlsrpt-reports">
+      <div className="section-head">
+        <h2>TLS-RPT reports</h2>
+        <span className="meta">
+          {q.data ? `${rows.length} report${rows.length === 1 ? "" : "s"} · ${tlsrptFailureTotal(rows)} failure${tlsrptFailureTotal(rows) === 1 ? "" : "s"}` : "receiving health"}
+        </span>
+      </div>
+      <p className="field-help">
+        When a sending MTA cannot negotiate TLS with {d.name}, it may send a TLS-RPT report to the mailbox your TLS
+        policy names. Herald parses those reports out of inbound mail; each row below is one report for this domain.
+      </p>
+      {q.isError ? (
+        <p className="text-sm text-gules-text" role="alert">
+          Could not read TLS-RPT reports.{" "}
+          <Button variant="secondary" size="sm" onClick={() => void q.refetch()}>Retry</Button>
+        </p>
+      ) : !q.data ? (
+        <p className="text-sm text-fg-muted" aria-busy="true">Loading TLS-RPT reports…</p>
+      ) : rows.length === 0 ? (
+        <p className="text-sm text-fg-muted" data-testid="tlsrpt-empty">
+          No TLS-RPT reports for {d.name} yet. If delivery to this domain starts failing TLS, the sending
+          MTA&rsquo;s report lands here once it reaches a herald inbound mailbox.
+        </p>
+      ) : (
+        <table className="table table-stack" aria-label={`TLS-RPT reports for ${d.name}`}>
+          <thead>
+            <tr>
+              <th>Reporting organisation</th>
+              <th>Period</th>
+              <th className="num">Failures</th>
+              <th>Failure types</th>
+              <th><span className="sr-only">Failure rows</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const open = expanded === r.id;
+              const breakdown = tlsrptBreakdown(r);
+              return (
+                <Fragment key={r.id}>
+                  <tr data-testid="tlsrpt-row">
+                    <td className="font-medium">
+                      {r.org_name}
+                      <span className="subtle block text-xs">{r.report_id}</span>
+                    </td>
+                    <td><span className="gl-l">Period</span>{tlsrptPeriodLabel(r)}</td>
+                    <td className="num"><span className="gl-l">Failures</span>{r.failure_count}</td>
+                    <td><span className="gl-l">Failure types</span>{breakdown.length === 0 ? "—" : breakdown.map((b) => `${b.resultType} ×${b.count}`).join(", ")}</td>
+                    <td>
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        aria-expanded={open}
+                        data-testid="tlsrpt-toggle"
+                        onClick={() => setExpanded(open ? null : r.id)}
+                      >
+                        {open ? "Hide failures" : "Show failures"}
+                      </Button>
+                    </td>
+                  </tr>
+                  {open && (
+                    <tr>
+                      <td colSpan={5}>
+                        {r.failures.length === 0 ? (
+                          <p className="text-sm text-fg-muted">No failure rows in this report.</p>
+                        ) : (
+                          <ul className="grid gap-1.5" data-testid="tlsrpt-failures">
+                            {r.failures.map((f, i) => (
+                              <li key={`${f.mx_host}-${f.sending_mta_ip}-${f.result_type}-${i}`} className="font-mono text-xs break-all">
+                                <span className="font-medium">{f.mx_host}{f.receiving_mx_port ? `:${f.receiving_mx_port}` : ""}</span>
+                                {" · sender "}{f.sending_mta_ip}{" → receiver "}{f.receiving_mta_ip}
+                                {" · "}<span className="text-gules-text">{f.result_type}</span>
+                                {f.additional_info_uri ? (
+                                  f.additional_info_uri.startsWith("https://") ? (
+                                    <> · <a className="link" href={f.additional_info_uri} target="_blank" rel="noreferrer">more info</a></>
+                                  ) : (
+                                    <> · {f.additional_info_uri}</>
+                                  )
+                                ) : null}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+/** The published MTA-STS policy for a receiving domain, shown only when the domain publishes one. */
+function MtaStsPolicy({ d }: { d: Domain }) {
+  const enabled = d.receiving && !!d.mta_sts_mode && d.mta_sts_mode !== "off";
+  const q = useMtaStsPolicy(d.id, enabled);
+  if (!enabled) return null;
+  return (
+    <section className="section" aria-label="MTA-STS policy" data-testid="mta-sts-policy">
+      <div className="section-head">
+        <h2>MTA-STS policy</h2>
+        <span className="meta">{d.mta_sts_mode}</span>
+        {q.data && <CopyButton value={q.data} label="Copy MTA-STS policy" />}
+      </div>
+      <p className="field-help">
+        Publish this text at <code>https://mta-sts.{d.name}/.well-known/mta-sts.txt</code> by pointing that subdomain at
+        herald (reverse proxy) and forwarding the path to <code>GET /v1/domains/{d.id}/mta-sts.txt</code>.
+      </p>
+      {q.isError ? (
+        <p className="text-sm text-gules-text" role="alert">
+          Could not read the MTA-STS policy.{" "}
+          <Button variant="secondary" size="sm" onClick={() => void q.refetch()}>Retry</Button>
+        </p>
+      ) : !q.data ? (
+        <p className="text-sm text-fg-muted" aria-busy="true">Loading MTA-STS policy…</p>
+      ) : (
+        <pre className="code whitespace-pre-wrap" data-testid="mta-sts-policy-text">{q.data}</pre>
+      )}
     </section>
   );
 }
@@ -382,6 +536,8 @@ export default function Domains() {
               <Verify d={d} records={records.data.records} />
               {d.sending && <DomainProvider d={d} />}
               <SendingSettings d={d} />
+              <TlsrptReports d={d} />
+              <MtaStsPolicy d={d} />
               <ProviderInstructions instructions={records.data.instructions} />
               <section className="section">
                 <div className="section-head">

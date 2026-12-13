@@ -342,6 +342,22 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
+	case "sesv2":
+		region := ""
+		if row.Region != nil {
+			region = *row.Region
+		}
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewSESv2(provider.SESv2Config{
+			Region: region, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
 	case "brevo":
 		baseURL := ""
 		if row.Host != nil {
@@ -398,10 +414,10 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 }
 
 func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, resolved resolvedProvider) ([]byte, error) {
-	// SES signs with Easy DKIM itself and Postmark/Mailgun/Brevo sign with
+	// SES and SESv2 sign with Easy DKIM themselves and Postmark/Mailgun/Brevo sign with
 	// the sender domain's DKIM configured there; herald never adds a
 	// second signature for any of them.
-	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") || strings.EqualFold(resolved.name, "cloudflare") {
+	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") || strings.EqualFold(resolved.name, "sesv2") || strings.EqualFold(resolved.name, "cloudflare") {
 		return raw, nil
 	}
 	d := resolved.domain
@@ -570,6 +586,11 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 		providerMessageID, sendErr := cand.provider.Send(ctx, provider.Message{ID: e.ID, From: envelopeFrom, To: to, CC: cc, BCC: bcc, Raw: signed})
 		if sendErr == nil {
 			w.health.recordSuccess(cand.id)
+			if cand.id != "" {
+				if err := w.store.RecordProviderSuccess(ctx, e.ProjectID, cand.id); err != nil {
+					w.log.ErrorContext(ctx, "record provider health success", "provider_id", cand.id, "error", err)
+				}
+			}
 			if providerMessageID == "" {
 				providerMessageID = cand.name + ":" + e.ID
 			}
@@ -585,7 +606,12 @@ func (w *Worker) send(ctx context.Context, e store.Email) error {
 				// against provider health).
 				break
 			}
-			w.health.recordFailure(cand.id)
+			failures, until := w.health.recordFailure(cand.id)
+			if cand.id != "" {
+				if err := w.store.RecordProviderFailure(ctx, e.ProjectID, cand.id, failures, until); err != nil {
+					w.log.ErrorContext(ctx, "record provider health failure", "provider_id", cand.id, "error", err)
+				}
+			}
 			if i+1 < len(candidates) {
 				if err := w.recordFailover(ctx, e, cand, i, "transient_failure", "This provider failed transiently; trying the next provider in the domain's chain.", sendErr); err != nil {
 					return err
