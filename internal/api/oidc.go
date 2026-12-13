@@ -1,0 +1,305 @@
+package api
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+// Instance SSO (OIDC) browser flow. These three routes are the only
+// unauthenticated browser redirects in herald: login plants short-lived
+// state/nonce/verifier cookies and redirects to the issuer, callback
+// verifies everything and only then mints the ordinary dashboard session
+// through openSession. Config (issuer, client id/secret) is instance-level
+// environment, never per-project and never returned by any route; the
+// public config route answers only "enabled".
+//
+// Failure is one generic redirect to /login?error=oidc_failed with the
+// reason in the server log only: the browser (and anyone who can guess a
+// callback URL) learns nothing about which check failed, and no session
+// exists until every check has passed.
+
+const (
+	oidcStateCookie    = "herald_oidc_state"
+	oidcNonceCookie    = "herald_oidc_nonce"
+	oidcVerifierCookie = "herald_oidc_verifier"
+	oidcNextCookie     = "herald_oidc_next"
+	oidcCookieTTL      = 10 * time.Minute
+	oidcFailedDest     = "/login?error=oidc_failed"
+)
+
+// oidcEnabled is the single gate every handler checks first; disabled is
+// the default zero config.
+func (h *handlers) oidcEnabled() bool {
+	return h.oidcClient != nil && h.oidcCfg.Enabled()
+}
+
+func (h *handlers) oidcRedirectURI(c *gin.Context) string {
+	if h.oidcCfg.RedirectURI != "" {
+		return h.oidcCfg.RedirectURI
+	}
+	if h.publicURL != "" {
+		return h.publicURL + "/v1/auth/oidc/callback"
+	}
+	scheme := "http"
+	if c.Request.TLS != nil || h.secureCookies {
+		scheme = "https"
+	}
+	host := c.Request.Host
+	if host == "" {
+		host = c.Request.URL.Host
+	}
+	return scheme + "://" + host + "/v1/auth/oidc/callback"
+}
+
+// safeNextPath mirrors web/src/lib/auth.ts safeNext: only same-origin
+// paths, never back into the auth pages. The callback lands here after
+// sign-in, so an attacker-chosen next must not become an open redirect.
+func safeNextPath(raw string) string {
+	if raw == "" || len(raw) > 2048 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.HasPrefix(raw, "/\\") {
+		return "/"
+	}
+	path := raw
+	if i := strings.Index(raw, "?"); i >= 0 {
+		path = raw[:i]
+	}
+	if path == "/login" || path == "/bootstrap" {
+		return "/"
+	}
+	return raw
+}
+
+func (h *handlers) setOIDCCookie(c *gin.Context, name, value string) {
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name:     name,
+		Value:    value,
+		Path:     "/v1/auth/oidc",
+		MaxAge:   int(oidcCookieTTL.Seconds()),
+		HttpOnly: true,
+		Secure:   h.useSecureCookies(c),
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (h *handlers) clearOIDCCookies(c *gin.Context) {
+	for _, name := range []string{oidcStateCookie, oidcNonceCookie, oidcVerifierCookie, oidcNextCookie} {
+		http.SetCookie(c.Writer, &http.Cookie{
+			Name:     name,
+			Value:    "",
+			Path:     "/v1/auth/oidc",
+			MaxAge:   -1,
+			HttpOnly: true,
+			Secure:   h.useSecureCookies(c),
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+}
+
+func randomOIDCValue() (string, error) {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b), nil
+}
+
+func pkceChallenge(verifier string) string {
+	sum := sha256.Sum256([]byte(verifier))
+	return base64.RawURLEncoding.EncodeToString(sum[:])
+}
+
+func (h *handlers) oidcConfig(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"enabled": h.oidcEnabled()})
+}
+
+func (h *handlers) oidcLogin(c *gin.Context) {
+	if !h.oidcEnabled() {
+		fail(c, http.StatusNotFound, "not_found", "SSO is not configured on this instance.")
+		return
+	}
+	d, err := h.oidcClient.Discovery(c.Request.Context())
+	if err != nil {
+		h.log.WarnContext(c.Request.Context(), "oidc discovery", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "SSO is not reachable. Try again shortly, or sign in with your password.")
+		return
+	}
+	state, err := randomOIDCValue()
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "internal_error", "Could not start SSO sign-in.")
+		return
+	}
+	nonce, err := randomOIDCValue()
+	if err != nil {
+		fail(c, http.StatusInternalServerError, "internal_error", "Could not start SSO sign-in.")
+		return
+	}
+	verifierBytes := make([]byte, 64)
+	if _, err := rand.Read(verifierBytes); err != nil {
+		fail(c, http.StatusInternalServerError, "internal_error", "Could not start SSO sign-in.")
+		return
+	}
+	verifier := base64.RawURLEncoding.EncodeToString(verifierBytes)
+
+	h.setOIDCCookie(c, oidcStateCookie, state)
+	h.setOIDCCookie(c, oidcNonceCookie, nonce)
+	h.setOIDCCookie(c, oidcVerifierCookie, verifier)
+	h.setOIDCCookie(c, oidcNextCookie, safeNextPath(c.Query("next")))
+
+	q := url.Values{
+		"client_id":             {h.oidcCfg.ClientID},
+		"redirect_uri":          {h.oidcRedirectURI(c)},
+		"response_type":         {"code"},
+		"scope":                 {"openid profile email"},
+		"state":                 {state},
+		"nonce":                 {nonce},
+		"code_challenge":        {pkceChallenge(verifier)},
+		"code_challenge_method": {"S256"},
+	}
+	sep := "?"
+	if strings.Contains(d.AuthorizationEndpoint, "?") {
+		sep = "&"
+	}
+	c.Redirect(http.StatusFound, d.AuthorizationEndpoint+sep+q.Encode())
+}
+
+// oidcFail refuses the callback: log the reason (never the code, tokens,
+// or client secret), clear the flow cookies, and send the browser to the
+// login page with the one generic error. No session is minted here, on
+// any path.
+func (h *handlers) oidcFail(c *gin.Context, reason string) {
+	h.log.WarnContext(c.Request.Context(), "oidc sign-in refused", "reason", reason, "request_id", c.GetString(ctxRequestID), "peer_ip", peerIP(c))
+	h.clearOIDCCookies(c)
+	c.Redirect(http.StatusFound, oidcFailedDest)
+}
+
+func (h *handlers) oidcCallback(c *gin.Context) {
+	if !h.oidcEnabled() {
+		fail(c, http.StatusNotFound, "not_found", "SSO is not configured on this instance.")
+		return
+	}
+	ctx := c.Request.Context()
+	if c.Query("error") != "" {
+		h.oidcFail(c, "issuer_error")
+		return
+	}
+	code := c.Query("code")
+	state := c.Query("state")
+	stateCookie, errState := c.Cookie(oidcStateCookie)
+	nonceCookie, errNonce := c.Cookie(oidcNonceCookie)
+	verifier, errVerifier := c.Cookie(oidcVerifierCookie)
+	nextCookie, _ := c.Cookie(oidcNextCookie)
+	if code == "" || state == "" || errState != nil || errNonce != nil || errVerifier != nil ||
+		stateCookie == "" || nonceCookie == "" || verifier == "" {
+		h.oidcFail(c, "missing_code_or_flow_cookies")
+		return
+	}
+	if subtle.ConstantTimeCompare([]byte(state), []byte(stateCookie)) != 1 {
+		h.oidcFail(c, "state_mismatch")
+		return
+	}
+	idToken, err := h.oidcClient.ExchangeCode(ctx, code, h.oidcRedirectURI(c), verifier)
+	if err != nil {
+		h.oidcFail(c, "token_exchange")
+		return
+	}
+	claims, err := h.oidcClient.VerifyIDToken(ctx, idToken, nonceCookie)
+	if err != nil {
+		h.oidcFail(c, "token_verification")
+		return
+	}
+	if !claims.EmailVerified {
+		h.oidcFail(c, "email_unverified")
+		return
+	}
+	email, emailOK := normalizeEmail(claims.Email)
+	if !emailOK {
+		h.oidcFail(c, "email_invalid")
+		return
+	}
+	name := oidcDisplayName(claims, email)
+
+	u, err := h.store.UserByEmail(ctx, email)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		u, err = h.createOIDCUser(c, name, email)
+		if err != nil {
+			h.oidcFail(c, "user_create")
+			return
+		}
+	case err != nil:
+		h.log.ErrorContext(ctx, "oidc user lookup", "error", err, "request_id", c.GetString(ctxRequestID))
+		h.oidcFail(c, "user_lookup")
+		return
+	}
+
+	// From here the sign-in is hers: audit one structured line (the
+	// events/audit catalog is project-scoped — project_id is NOT NULL —
+	// and a sign-in has no project yet, so there is no event row to
+	// write; see the PR notes). User id and peer IP only, never the
+	// email, tokens, or claims.
+	if _, _, err := h.openSession(c, u.ID); err != nil {
+		h.log.ErrorContext(ctx, "oidc session", "error", err, "request_id", c.GetString(ctxRequestID))
+		h.oidcFail(c, "session_create")
+		return
+	}
+	h.log.InfoContext(ctx, "oidc sign-in", "user_id", u.ID, "peer_ip", peerIP(c), "request_id", c.GetString(ctxRequestID))
+	h.clearOIDCCookies(c)
+	c.Redirect(http.StatusFound, safeNextPath(nextCookie))
+}
+
+// createOIDCUser mints an account whose password no one knows: a random
+// secret hashed with the ordinary Argon2id path, so password sign-in can
+// never match it and the row satisfies password_hash NOT NULL. A unique
+// race (the email signed up between lookup and insert) re-reads the
+// winner and links there.
+func (h *handlers) createOIDCUser(c *gin.Context, name, email string) (store.User, error) {
+	secret, err := randomOIDCValue()
+	if err != nil {
+		return store.User{}, err
+	}
+	secret += base64.RawURLEncoding.EncodeToString([]byte(email))
+	hash, err := hashPassword(secret)
+	if err != nil {
+		return store.User{}, err
+	}
+	u, err := h.store.CreateOIDCUser(c.Request.Context(), name, email, hash)
+	if errors.Is(err, store.ErrExists) {
+		return h.store.UserByEmail(c.Request.Context(), email)
+	}
+	return u, err
+}
+
+func oidcDisplayName(claims oidc.Claims, email string) string {
+	name := strings.TrimSpace(claims.Name)
+	if name == "" {
+		if local, _, ok := strings.Cut(email, "@"); ok {
+			name = local
+		} else {
+			name = email
+		}
+	}
+	if r := []rune(name); len(r) > 120 {
+		name = string(r[:120])
+	}
+	if name == "" {
+		name = email
+	}
+	return name
+}
+
+func (h *handlers) registerOIDCRoutes(r *gin.Engine) {
+	r.GET("/v1/auth/oidc/config", h.oidcConfig)
+	r.GET("/v1/auth/oidc/login", h.oidcLogin)
+	r.GET("/v1/auth/oidc/callback", h.oidcCallback)
+}

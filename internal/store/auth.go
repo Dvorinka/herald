@@ -124,6 +124,28 @@ func (s *Store) BootstrapUser(ctx context.Context, name, email, passwordHash, ow
 	return u, nil
 }
 
+// CreateOIDCUser creates a dashboard account for a verified OIDC sign-in.
+// passwordHash is an unusable random hash minted by the API layer (the
+// column is NOT NULL): the account signs in through the issuer, not a
+// local password, until an operator-set password replaces it. ErrExists
+// means the verified email already has an account; the caller re-reads it
+// and links the sign-in there instead of duplicating the user.
+func (s *Store) CreateOIDCUser(ctx context.Context, name, email, passwordHash string) (User, error) {
+	u := User{ID: id.New("usr"), Name: strings.TrimSpace(name), Email: strings.ToLower(strings.TrimSpace(email)), PasswordHash: passwordHash}
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO users (id, name, email, password_hash)
+		VALUES ($1, $2, $3, $4)
+		RETURNING created_at`, u.ID, u.Name, u.Email, u.PasswordHash,
+	).Scan(&u.CreatedAt)
+	if isUniqueViolation(err) {
+		return User{}, ErrExists
+	}
+	if err != nil {
+		return User{}, fmt.Errorf("create oidc user: %w", err)
+	}
+	return u, nil
+}
+
 // UserByEmail finds the account for login. Unknown emails are ErrNotFound;
 // callers answer the same as a wrong password so the endpoint does not
 // enumerate accounts.

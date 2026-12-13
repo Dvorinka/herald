@@ -1406,6 +1406,23 @@ const routes: Route[] = [
     }
     return [200, authMe({ ...me.user, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
+  // SSO mirrors the server's shape: config answers enabled only under the
+  // herald_mock_oidc=1 fixture cookie (disabled by default, like an
+  // unconfigured instance); login/callback 404 while disabled, and once
+  // enabled they land on the dashboard with session cookies — the mock
+  // skips the issuer round-trip, so e2e exercises button presence and the
+  // landing, not the OAuth exchange (the Go suite covers that).
+  ["GET", /^\/v1\/auth\/oidc\/config$/, (_m, req) => {
+    return [200, { enabled: cookieValue(req, "herald_mock_oidc") === "1" } satisfies S["OIDCConfig"]];
+  }],
+  ["GET", /^\/v1\/auth\/oidc\/login$/, (_m, req) => {
+    if (cookieValue(req, "herald_mock_oidc") !== "1") throw new HttpError(404, "not_found", "SSO is not configured on this instance.");
+    return [302, null, undefined, { location: "/", ...sessionHeaders() }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["GET", /^\/v1\/auth\/oidc\/callback$/, (_m, req) => {
+    if (cookieValue(req, "herald_mock_oidc") !== "1") throw new HttpError(404, "not_found", "SSO is not configured on this instance.");
+    return [302, null, undefined, { location: "/", ...sessionHeaders() }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
   ["POST", /^\/v1\/auth\/logout$/, (_m, req) => {
     // Mirrors the server's double-submit check: the header must echo the cookie.
     if (!req.headers["x-herald-csrf"] || req.headers["x-herald-csrf"] !== cookieValue(req, "herald_csrf")) {

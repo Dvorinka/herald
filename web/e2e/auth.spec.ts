@@ -9,6 +9,13 @@ async function mockAuth(page: Page, value: "bootstrap" | "out") {
   await page.context().addCookies([{ name: "herald_mock_state", value, url: base }]);
 }
 
+/** The mock's SSO fixture: herald_mock_oidc=1 turns the config endpoint on (default off). */
+async function mockOIDC(page: Page) {
+  const base = test.info().project.use.baseURL;
+  if (!base) throw new Error("no baseURL in the dashboard project config");
+  await page.context().addCookies([{ name: "herald_mock_oidc", value: "1", url: base }]);
+}
+
 test("first run: no users gates to bootstrap, and creating the owner lands on the overview", async ({ page }) => {
   await mockAuth(page, "bootstrap");
   await page.goto("/");
@@ -43,6 +50,23 @@ test("signed out: deep links gate to login and return to the page after sign-in"
   await page.getByTestId("login-password").fill("correct horse battery");
   await page.getByTestId("login-submit").click();
   await expect(page).toHaveURL(`${P}/emails`);
+});
+
+test("sso button shows only when the instance configures SSO, and lands signed in", async ({ page }) => {
+  await mockAuth(page, "out");
+  await page.goto("/login");
+  await expect(page.getByTestId("login-sso")).toHaveCount(0);
+  await mockOIDC(page);
+  await page.reload();
+  await expect(page.getByTestId("login-sso")).toBeVisible();
+  await page.getByTestId("login-sso").click();
+  await expect(page).toHaveURL(`${P}/overview`);
+});
+
+test("the sso callback refusal explains itself on the login page", async ({ page }) => {
+  await mockAuth(page, "out");
+  await page.goto("/login?error=oidc_failed");
+  await expect(page.getByTestId("login-error")).toContainText("SSO sign-in did not complete");
 });
 
 test("signing out ends the session and the gate keeps the browser on login", async ({ page }) => {

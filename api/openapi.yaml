@@ -137,6 +137,118 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/auth/oidc/config:
+    get:
+      tags: [session]
+      operationId: getOIDCConfig
+      summary: Whether instance SSO (OIDC) sign-in is configured
+      description: >-
+        Public discovery for the login page: reports only whether the operator
+        configured an OIDC issuer (`HERALD_OIDC_ISSUER` with the client id and
+        secret, all from the environment). It never returns the issuer URL,
+        client id, or any secret. The dashboard shows its "Sign in with SSO"
+        button only when `enabled` is true. Always answers 200: a disabled
+        instance is a normal state, not an error.
+      x-herald-since: v1.0
+      security: []
+      responses:
+        "200":
+          description: SSO availability on this instance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/OIDCConfig" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/auth/oidc/login:
+    get:
+      tags: [session]
+      operationId: startOIDCLogin
+      summary: Start SSO sign-in at the configured OIDC issuer
+      description: >-
+        Starts the OIDC authorization-code flow with PKCE (S256): herald
+        redirects the browser to the issuer's authorization endpoint with a
+        fresh `state`, `nonce`, and PKCE challenge, kept in short-lived
+        HttpOnly cookies (`herald_oidc_state`, `herald_oidc_nonce`,
+        `herald_oidc_verifier`, 10 minutes). The optional `next` query keeps
+        a same-origin post-sign-in destination (the dashboard validates it
+        the same way as the login form's `next`). When SSO is not configured
+        this answers `404 not_found` and sets no cookies.
+      x-herald-since: v1.0
+      security: []
+      parameters:
+        - name: next
+          in: query
+          required: false
+          schema: { type: string, maxLength: 2048 }
+          description: Same-origin path to land on after sign-in; anything off-origin or pointing back at an auth page falls back to `/`.
+      responses:
+        "302":
+          description: Redirect to the issuer authorization endpoint
+          headers:
+            Location:
+              schema: { type: string }
+        "404":
+          description: SSO is not configured on this instance (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/auth/oidc/callback:
+    get:
+      tags: [session]
+      operationId: finishOIDCLogin
+      summary: Finish SSO sign-in and start the dashboard session
+      description: >-
+        The issuer redirects the browser back here with `code` and `state`.
+        Herald exchanges the code (with the PKCE verifier), verifies the
+        returned ID token against the issuer's JWKS (RS256 signature,
+        issuer, audience, expiry, and the `nonce` from login), and only then
+        starts a session with the same `herald_session` / `herald_csrf`
+        cookies as `POST /v1/auth/login`. Account linking matches on the
+        token's verified email (`email_verified` must be true): an existing
+        user with that email signs in as themselves; otherwise a new user is
+        created from the profile claims (name when present). An unverified
+        or missing email never links or creates an account. Every failure —
+        expired or mismatched state, bad signature, wrong issuer or
+        audience, unverified email — fails closed with a redirect to
+        `/login?error=oidc_failed` and no session; the reason is logged
+        server-side, never put in the redirect. When SSO is not configured
+        this answers `404 not_found`. The flow is browser-only: it sets
+        cookies and redirects, it does not return JSON on success.
+      x-herald-since: v1.0
+      security: []
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema: { type: string }
+          description: Authorization code from the issuer.
+        - name: state
+          in: query
+          required: false
+          schema: { type: string }
+          description: State issued by `GET /v1/auth/oidc/login`.
+        - name: error
+          in: query
+          required: false
+          schema: { type: string }
+          description: Issuer-reported error, when the user or issuer declined.
+      responses:
+        "302":
+          description: >-
+            Signed in: redirect to the validated `next` destination (`/`
+            by default). Failed: redirect to `/login?error=oidc_failed`.
+          headers:
+            Location:
+              schema: { type: string }
+        "404":
+          description: SSO is not configured on this instance (`not_found`)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/auth/logout:
     post:
       tags: [session]
@@ -5456,6 +5568,17 @@ components:
           description: >-
             Current six-digit authenticator code, or one unused recovery code,
             required when the account has TOTP enabled.
+
+    OIDCConfig:
+      type: object
+      required: [enabled]
+      description: >-
+        Public SSO availability for the login page. Carries no issuer URL,
+        client id, or secret: those stay operator-only environment values.
+      properties:
+        enabled:
+          type: boolean
+          description: True when the operator configured instance OIDC sign-in (`HERALD_OIDC_ISSUER`, `HERALD_OIDC_CLIENT_ID`, `HERALD_OIDC_CLIENT_SECRET`).
 
     Me:
       type: object

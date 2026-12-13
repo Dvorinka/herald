@@ -2,18 +2,19 @@ import { useState, type FormEvent } from "react";
 import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 
 import { ApiError } from "@/api/client";
-import { useLogin, useMe } from "@/api/queries";
+import { useLogin, useMe, useOIDCConfig } from "@/api/queries";
 import { AuthShell } from "@/components/auth-shell";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { authGate, safeNext } from "@/lib/auth";
+import { authGate, oidcErrorMessage, safeNext, ssoStartPath } from "@/lib/auth";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function Login() {
   const me = useMe();
   const login = useLogin();
+  const oidc = useOIDCConfig();
   const navigate = useNavigate();
   const [params] = useSearchParams();
   const next = params.get("next");
@@ -61,10 +62,18 @@ export default function Login() {
           <p className="text-sm text-fg-muted">Only needed if you turned on authenticator sign-in.</p>
         </div>
         {error && <p className="text-sm text-gules-text" role="alert" data-testid="login-error">{error}</p>}
+        {!error && oidcErrorMessage(params.get("error")) && <p className="text-sm text-gules-text" role="alert" data-testid="login-error">{oidcErrorMessage(params.get("error"))}</p>}
         <Button type="submit" variant="primary" size="lg" disabled={login.isPending} data-testid="login-submit">
           {login.isPending ? "Signing in" : "Sign in"}
         </Button>
       </form>
+      {oidc.data?.enabled && (
+        <p className="mt-6 max-w-md">
+          <a className={buttonVariants({ variant: "secondary", size: "lg" })} href={ssoStartPath(next)} data-testid="login-sso">
+            Sign in with SSO
+          </a>
+        </p>
+      )}
       <p className="mt-8 text-sm text-fg-muted">
         First time on this instance?{" "}
         <Link className="link" to={next ? `/bootstrap?next=${encodeURIComponent(next)}` : "/bootstrap"}>Create the owner account</Link>

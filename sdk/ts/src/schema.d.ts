@@ -44,6 +44,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/oidc/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether instance SSO (OIDC) sign-in is configured
+         * @description Public discovery for the login page: reports only whether the operator configured an OIDC issuer (`HERALD_OIDC_ISSUER` with the client id and secret, all from the environment). It never returns the issuer URL, client id, or any secret. The dashboard shows its "Sign in with SSO" button only when `enabled` is true. Always answers 200: a disabled instance is a normal state, not an error.
+         */
+        get: operations["getOIDCConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/oidc/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start SSO sign-in at the configured OIDC issuer
+         * @description Starts the OIDC authorization-code flow with PKCE (S256): herald redirects the browser to the issuer's authorization endpoint with a fresh `state`, `nonce`, and PKCE challenge, kept in short-lived HttpOnly cookies (`herald_oidc_state`, `herald_oidc_nonce`, `herald_oidc_verifier`, 10 minutes). The optional `next` query keeps a same-origin post-sign-in destination (the dashboard validates it the same way as the login form's `next`). When SSO is not configured this answers `404 not_found` and sets no cookies.
+         */
+        get: operations["startOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish SSO sign-in and start the dashboard session
+         * @description The issuer redirects the browser back here with `code` and `state`. Herald exchanges the code (with the PKCE verifier), verifies the returned ID token against the issuer's JWKS (RS256 signature, issuer, audience, expiry, and the `nonce` from login), and only then starts a session with the same `herald_session` / `herald_csrf` cookies as `POST /v1/auth/login`. Account linking matches on the token's verified email (`email_verified` must be true): an existing user with that email signs in as themselves; otherwise a new user is created from the profile claims (name when present). An unverified or missing email never links or creates an account. Every failure — expired or mismatched state, bad signature, wrong issuer or audience, unverified email — fails closed with a redirect to `/login?error=oidc_failed` and no session; the reason is logged server-side, never put in the redirect. When SSO is not configured this answers `404 not_found`. The flow is browser-only: it sets cookies and redirects, it does not return JSON on success.
+         */
+        get: operations["finishOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -2990,6 +3050,11 @@ export interface components {
             /** @description Current six-digit authenticator code, or one unused recovery code, required when the account has TOTP enabled. */
             totp_code?: string;
         };
+        /** @description Public SSO availability for the login page. Carries no issuer URL, client id, or secret: those stay operator-only environment values. */
+        OIDCConfig: {
+            /** @description True when the operator configured instance OIDC sign-in (`HERALD_OIDC_ISSUER`, `HERALD_OIDC_CLIENT_ID`, `HERALD_OIDC_CLIENT_SECRET`). */
+            enabled: boolean;
+        };
         Me: {
             user: {
                 id: string;
@@ -5296,6 +5361,95 @@ export interface operations {
             };
             /** @description Too many authentication attempts; wait and retry */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getOIDCConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SSO availability on this instance */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCConfig"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startOIDCLogin: {
+        parameters: {
+            query?: {
+                /** @description Same-origin path to land on after sign-in; anything off-origin or pointing back at an auth page falls back to `/`. */
+                next?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the issuer authorization endpoint */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SSO is not configured on this instance (`not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finishOIDCLogin: {
+        parameters: {
+            query?: {
+                /** @description Authorization code from the issuer. */
+                code?: string;
+                /** @description State issued by `GET /v1/auth/oidc/login`. */
+                state?: string;
+                /** @description Issuer-reported error, when the user or issuer declined. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in: redirect to the validated `next` destination (`/` by default). Failed: redirect to `/login?error=oidc_failed`. */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SSO is not configured on this instance (`not_found`) */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Dvorinka/herald/internal/bounce"
+	"github.com/Dvorinka/herald/internal/oidc"
 	"github.com/Dvorinka/herald/internal/telemetry"
 )
 
@@ -65,7 +66,23 @@ type config struct {
 	bounceDomain        string // HERALD_BOUNCE_DOMAIN: exact domain receiving recipient-bound DSNs
 	publicURL           string // HERALD_PUBLIC_URL: base URL for public pages (preference center, opt-in links); empty disables them
 
+	oidcIssuer       string // HERALD_OIDC_ISSUER: instance SSO issuer URL; empty (with the other two) disables SSO
+	oidcClientID     string // HERALD_OIDC_CLIENT_ID
+	oidcClientSecret string // HERALD_OIDC_CLIENT_SECRET, never logged
+
 	otel telemetry.Config // HERALD_OTLP_ENDPOINT (fallback OTEL_EXPORTER_OTLP_*), HERALD_OTLP_SAMPLE_RATIO; empty endpoint disables tracing
+}
+
+// oidcConfigFrom derives the API layer's SSO config from the validated
+// environment config. The redirect URI is the public URL's callback path
+// when a public URL is set (register exactly that URI at the issuer);
+// empty leaves the handler to derive it per request.
+func oidcConfigFrom(c config) oidc.Config {
+	cfg := oidc.Config{Issuer: c.oidcIssuer, ClientID: c.oidcClientID, ClientSecret: c.oidcClientSecret}
+	if c.publicURL != "" {
+		cfg.RedirectURI = c.publicURL + "/v1/auth/oidc/callback"
+	}
+	return cfg
 }
 
 // parseTrustedProxies validates the reverse proxies whose forwarded-client
@@ -108,6 +125,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		submissionDomain: getenv("HERALD_SUBMISSION_DOMAIN"), submissionCertFile: getenv("HERALD_SUBMISSION_TLS_CERT_FILE"),
 		submissionKeyFile: getenv("HERALD_SUBMISSION_TLS_KEY_FILE"),
 		sesTopicARN:       strings.TrimSpace(getenv("HERALD_SES_SNS_TOPIC_ARN")),
+		oidcIssuer:        strings.TrimRight(strings.TrimSpace(getenv("HERALD_OIDC_ISSUER")), "/"),
+		oidcClientID:      strings.TrimSpace(getenv("HERALD_OIDC_CLIENT_ID")),
+		oidcClientSecret:  getenv("HERALD_OIDC_CLIENT_SECRET"),
 		mxAddr:            getenv("HERALD_SMTP_MX_ADDR"), mxDomain: getenv("HERALD_SMTP_MX_DOMAIN"),
 		mxTLSCertFile: getenv("HERALD_SMTP_MX_TLS_CERT_FILE"), mxTLSKeyFile: getenv("HERALD_SMTP_MX_TLS_KEY_FILE"),
 	}
@@ -219,6 +239,28 @@ func loadConfig(getenv func(string) string) (config, error) {
 			return config{}, fmt.Errorf("HERALD_PUBLIC_URL %q must be an http(s) base URL like https://mail.example.com", v)
 		}
 		c.publicURL = v
+	}
+	// Instance SSO is all-or-none: a partial configuration would run a
+	// half-trusted flow, so refuse to start instead. The issuer must be
+	// HTTPS (plain HTTP only for a loopback issuer in dev/tests): sign-in
+	// tokens must never cross the wire in clear.
+	oidcSet := []bool{c.oidcIssuer != "", c.oidcClientID != "", c.oidcClientSecret != ""}
+	if oidcSet[0] || oidcSet[1] || oidcSet[2] {
+		if !oidcSet[0] || !oidcSet[1] || !oidcSet[2] {
+			return config{}, errors.New("HERALD_OIDC_ISSUER, HERALD_OIDC_CLIENT_ID and HERALD_OIDC_CLIENT_SECRET must be set together (or all unset to disable SSO)")
+		}
+		u, err := url.Parse(c.oidcIssuer)
+		if err != nil || u.Host == "" || u.User != nil {
+			return config{}, fmt.Errorf("HERALD_OIDC_ISSUER %q must be an issuer URL like https://issuer.example.com", c.oidcIssuer)
+		}
+		loopback := u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1" || u.Hostname() == "::1"
+		if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
+			return config{}, fmt.Errorf("HERALD_OIDC_ISSUER %q must use https (http is allowed only for a loopback issuer)", c.oidcIssuer)
+		}
+		if u.RawQuery != "" || u.Fragment != "" {
+			return config{}, fmt.Errorf("HERALD_OIDC_ISSUER %q must not carry a query or fragment", c.oidcIssuer)
+		}
+		c.oidcIssuer = strings.TrimRight(u.String(), "/")
 	}
 	if lvl := getenv("HERALD_LOG_LEVEL"); lvl != "" {
 		if err := c.logLevel.UnmarshalText([]byte(strings.ToLower(lvl))); err != nil {

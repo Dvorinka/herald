@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { ApiError } from "@/api/client";
 
-import { authGate, safeNext } from "./auth";
+import { authGate, oidcErrorMessage, safeNext, ssoStartPath } from "./auth";
 
 describe("authGate", () => {
   it("sends a userless instance to bootstrap", () => {
@@ -39,5 +39,35 @@ describe("safeNext", () => {
     expect(safeNext("/login")).toBe("/");
     expect(safeNext("/login?next=/p/acme-billing/emails")).toBe("/");
     expect(safeNext("/bootstrap?next=/")).toBe("/");
+  });
+});
+
+describe("oidcErrorMessage", () => {
+  it("explains the SSO callback's generic refusal", () => {
+    expect(oidcErrorMessage("oidc_failed")).toContain("SSO sign-in did not complete");
+  });
+
+  it("stays quiet for any other value", () => {
+    expect(oidcErrorMessage(null)).toBeNull();
+    expect(oidcErrorMessage(undefined)).toBeNull();
+    expect(oidcErrorMessage("")).toBeNull();
+    expect(oidcErrorMessage("something-else")).toBeNull();
+  });
+});
+
+describe("ssoStartPath", () => {
+  it("points at the server login redirect", () => {
+    expect(ssoStartPath(null)).toBe("/v1/auth/oidc/login");
+    expect(ssoStartPath("/")).toBe("/v1/auth/oidc/login");
+  });
+
+  it("carries a validated next destination", () => {
+    expect(ssoStartPath("/p/acme-billing/emails")).toBe(`/v1/auth/oidc/login?next=${encodeURIComponent("/p/acme-billing/emails")}`);
+  });
+
+  it("drops off-origin and auth-page destinations", () => {
+    expect(ssoStartPath("https://evil.example")).toBe("/v1/auth/oidc/login");
+    expect(ssoStartPath("//evil.example")).toBe("/v1/auth/oidc/login");
+    expect(ssoStartPath("/login?next=/p/acme-billing/emails")).toBe("/v1/auth/oidc/login");
   });
 });
