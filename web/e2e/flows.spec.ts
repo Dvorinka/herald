@@ -965,17 +965,22 @@ test("settings: project info is read-only, retention and audit mirror their API 
   await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByTestId("audit-table");
   await expect(audit).toBeVisible();
-  await expect(audit.locator("tbody tr").first()).toContainText(/(email|inbound|webhook|domain)\./);
-  await page.getByRole("button", { name: "Inbound", exact: true }).click();
-  await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
-  await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
-  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
-  await curl.click();
-  await expect(page.getByText("GET /v1/events?limit=50&type=inbound.*", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("apikey.created");
+  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toContainText("by Sam Ortiz");
+  await expect(audit.locator("tbody tr").first().locator('td[data-label="IP"]')).toContainText("198.51.100.23");
+  await page.getByRole("button", { name: "API keys", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("apikey.created");
   await expect(audit.getByText("by API key Billing app").first()).toBeVisible();
+  await curl.click();
+  await expect(page.getByText("GET /v1/audit-log?limit=50&type=apikey.*", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "API key", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("apikey.revoked");
+  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("button", { name: "All actors", exact: true }).click();
+  await expect(audit.locator("tbody tr").first()).toContainText("member.invited");
+  await expect(audit.locator("tbody tr").first().locator('td[data-label="Detail"]')).toContainText("jordan.lee@example.com");
   await page.getByRole("button", { name: "Domains", exact: true }).click();
-  await expect(audit.locator("tbody tr").first()).toContainText("domain.");
+  await expect(audit.locator("tbody tr").first()).toContainText("domain.provider_changed");
 });
 
 test("event log: type facet, subject search, live tail and inspector", async ({ page }) => {

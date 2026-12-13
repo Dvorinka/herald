@@ -117,7 +117,7 @@ func (s *Store) CountOwners(ctx context.Context, projectID string) (int, error) 
 // in one transaction. Expired pending invites for the same email are
 // revoked first so they free the one-pending-invite-per-email slot.
 // ErrExists means a still-valid pending invite already exists.
-func (s *Store) CreateInvite(ctx context.Context, projectID, email, role, invitedBy string, tokenHash []byte, expiresAt time.Time) (Invite, error) {
+func (s *Store) CreateInvite(ctx context.Context, projectID, email, role, invitedBy string, tokenHash []byte, expiresAt time.Time, actor EventActor) (Invite, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Invite{}, fmt.Errorf("begin create invite: %w", err)
@@ -142,9 +142,9 @@ func (s *Store) CreateInvite(ctx context.Context, projectID, email, role, invite
 	if err != nil {
 		return Invite{}, fmt.Errorf("create invite: %w", err)
 	}
-	if _, err := insertEventTx(ctx, tx, projectID, "member.invited", "project_invite", inv.ID, map[string]any{
+	if _, err := insertEventActorTx(ctx, tx, projectID, "member.invited", "project_invite", inv.ID, map[string]any{
 		"email": inv.Email, "role": inv.Role, "invited_by": invitedBy,
-	}); err != nil {
+	}, actor); err != nil {
 		return Invite{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -193,7 +193,7 @@ func (s *Store) InviteByTokenHash(ctx context.Context, tokenHash []byte) (Invite
 // RevokeInvite revokes a pending invite and records member.invite_revoked
 // in the same transaction. Anything not pending in this project is
 // ErrNotFound.
-func (s *Store) RevokeInvite(ctx context.Context, projectID, inviteID string) (Invite, error) {
+func (s *Store) RevokeInvite(ctx context.Context, projectID, inviteID string, actor EventActor) (Invite, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return Invite{}, fmt.Errorf("begin revoke invite: %w", err)
@@ -210,9 +210,9 @@ func (s *Store) RevokeInvite(ctx context.Context, projectID, inviteID string) (I
 	if err != nil {
 		return Invite{}, fmt.Errorf("revoke invite: %w", err)
 	}
-	if _, err := insertEventTx(ctx, tx, projectID, "member.invite_revoked", "project_invite", inv.ID, map[string]any{
+	if _, err := insertEventActorTx(ctx, tx, projectID, "member.invite_revoked", "project_invite", inv.ID, map[string]any{
 		"email": inv.Email, "role": inv.Role,
-	}); err != nil {
+	}, actor); err != nil {
 		return Invite{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -227,7 +227,7 @@ func (s *Store) RevokeInvite(ctx context.Context, projectID, inviteID string) (I
 // the email already has an account) or joins existingUserID, grants the
 // membership and records member.joined. Joining a user who is already a
 // member is idempotent — the invite is still marked accepted.
-func (s *Store) AcceptInvite(ctx context.Context, inviteID, existingUserID string, newUser *User) (User, error) {
+func (s *Store) AcceptInvite(ctx context.Context, inviteID, existingUserID string, newUser *User, actorIP string) (User, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return User{}, fmt.Errorf("begin accept invite: %w", err)
@@ -276,9 +276,9 @@ func (s *Store) AcceptInvite(ctx context.Context, inviteID, existingUserID strin
 	if _, err := tx.Exec(ctx, `UPDATE project_invites SET accepted_at = now() WHERE id = $1`, inviteID); err != nil {
 		return User{}, fmt.Errorf("mark invite accepted: %w", err)
 	}
-	if _, err := insertEventTx(ctx, tx, inv.ProjectID, "member.joined", "user", u.ID, map[string]any{
+	if _, err := insertEventActorTx(ctx, tx, inv.ProjectID, "member.joined", "user", u.ID, map[string]any{
 		"email": u.Email, "role": inv.Role, "invite_id": inviteID,
-	}); err != nil {
+	}, EventActor{UserID: u.ID, IP: actorIP}); err != nil {
 		return User{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -309,7 +309,7 @@ func countOwnersTx(ctx context.Context, tx pgx.Tx, projectID string) (int, error
 // SetMemberRole changes a member's role and records member.role_changed in
 // the same transaction. ErrNotFound when the user is not a member;
 // ErrLastOwner when the change would demote the project's only owner.
-func (s *Store) SetMemberRole(ctx context.Context, projectID, userID, email, role string) error {
+func (s *Store) SetMemberRole(ctx context.Context, projectID, userID, email, role string, actor EventActor) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin set member role: %w", err)
@@ -343,9 +343,9 @@ func (s *Store) SetMemberRole(ctx context.Context, projectID, userID, email, rol
 		projectID, userID, role); err != nil {
 		return fmt.Errorf("set member role: %w", err)
 	}
-	if _, err := insertEventTx(ctx, tx, projectID, "member.role_changed", "user", userID, map[string]any{
+	if _, err := insertEventActorTx(ctx, tx, projectID, "member.role_changed", "user", userID, map[string]any{
 		"email": email, "from_role": current, "to_role": role,
-	}); err != nil {
+	}, actor); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -358,7 +358,7 @@ func (s *Store) SetMemberRole(ctx context.Context, projectID, userID, email, rol
 // transaction. The user account and other memberships are untouched.
 // ErrNotFound when the user is not a member; ErrLastOwner when the
 // removal would take the project's only owner.
-func (s *Store) RemoveMember(ctx context.Context, projectID, userID, email string) error {
+func (s *Store) RemoveMember(ctx context.Context, projectID, userID, email string, actor EventActor) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin remove member: %w", err)
@@ -389,9 +389,9 @@ func (s *Store) RemoveMember(ctx context.Context, projectID, userID, email strin
 		projectID, userID); err != nil {
 		return fmt.Errorf("remove member: %w", err)
 	}
-	if _, err := insertEventTx(ctx, tx, projectID, "member.removed", "user", userID, map[string]any{
+	if _, err := insertEventActorTx(ctx, tx, projectID, "member.removed", "user", userID, map[string]any{
 		"email": email, "role": current,
-	}); err != nil {
+	}, actor); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {

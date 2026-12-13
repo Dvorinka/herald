@@ -77,12 +77,17 @@ func scanEndpoint(row pgx.Row) (WebhookEndpoint, error) {
 
 const endpointColumns = `id, project_id, url, description, events, inbound_include, secret_encrypted, previous_secret_expires_at, status, failing_since, created_at`
 
-func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, description string, events, inboundInclude []string, secretEncrypted []byte) (WebhookEndpoint, error) {
+func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, description string, events, inboundInclude []string, secretEncrypted []byte, actors ...EventActor) (WebhookEndpoint, error) {
 	if inboundInclude == nil {
 		inboundInclude = []string{}
 	}
 	ep := WebhookEndpoint{ID: id.New("we"), ProjectID: projectID, URL: url, Description: description, Events: events, InboundInclude: inboundInclude, SecretEncrypted: secretEncrypted, Status: "enabled"}
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("begin create webhook endpoint: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `
 		INSERT INTO webhook_endpoints (id, project_id, url, description, events, inbound_include, secret_encrypted)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING created_at`, ep.ID, projectID, url, description, events, inboundInclude, secretEncrypted,
@@ -90,13 +95,21 @@ func (s *Store) CreateWebhookEndpoint(ctx context.Context, projectID, url, descr
 	if err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("create webhook endpoint: %w", err)
 	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "webhook_endpoint.created", "webhook_endpoint", ep.ID, map[string]any{
+		"url": ep.URL, "events": ep.Events,
+	}, firstActor(actors)); err != nil {
+		return WebhookEndpoint{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("commit create webhook endpoint: %w", err)
+	}
 	return ep, nil
 }
 
 // UpdateWebhookEndpoint changes only mutable endpoint fields. Nil arguments
 // leave their column unchanged; a non-nil inboundInclude pointing at an
 // empty slice clears the selection.
-func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID string, url, description *string, events []string, inboundInclude *[]string) (WebhookEndpoint, error) {
+func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID string, url, description *string, events []string, inboundInclude *[]string, actor EventActor) (WebhookEndpoint, error) {
 	if events != nil && len(events) == 0 {
 		return WebhookEndpoint{}, errors.New("webhook endpoint events must not be empty")
 	}
@@ -104,7 +117,12 @@ func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID
 	if inboundInclude != nil {
 		includeArg = *inboundInclude
 	}
-	ep, err := scanEndpoint(s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("begin update webhook endpoint: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	ep, err := scanEndpoint(tx.QueryRow(ctx, `
 		UPDATE webhook_endpoints
 		SET url = COALESCE($3::text, url),
 		    description = COALESCE($4::text, description),
@@ -118,13 +136,21 @@ func (s *Store) UpdateWebhookEndpoint(ctx context.Context, projectID, endpointID
 	if err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("update webhook endpoint: %w", err)
 	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "webhook_endpoint.updated", "webhook_endpoint", ep.ID, map[string]any{
+		"url": ep.URL, "events": ep.Events,
+	}, actor); err != nil {
+		return WebhookEndpoint{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return WebhookEndpoint{}, fmt.Errorf("commit update webhook endpoint: %w", err)
+	}
 	return ep, nil
 }
 
 // RotateWebhookEndpointSecret installs newSecretEncrypted and keeps every
 // replaced secret valid until its own expiry, so back-to-back rotations do not
 // shorten a grace window already returned to a caller.
-func (s *Store) RotateWebhookEndpointSecret(ctx context.Context, projectID, endpointID string, newSecretEncrypted []byte, expiresAt time.Time) (WebhookEndpoint, error) {
+func (s *Store) RotateWebhookEndpointSecret(ctx context.Context, projectID, endpointID string, newSecretEncrypted []byte, expiresAt time.Time, actor EventActor) (WebhookEndpoint, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return WebhookEndpoint{}, err
@@ -164,6 +190,11 @@ func (s *Store) RotateWebhookEndpointSecret(ctx context.Context, projectID, endp
 	ep, err := scanEndpoint(tx.QueryRow(ctx, `SELECT `+endpointColumns+` FROM webhook_endpoints WHERE project_id = $1 AND id = $2`, projectID, endpointID))
 	if err != nil {
 		return WebhookEndpoint{}, fmt.Errorf("read rotated webhook endpoint: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "webhook_endpoint.secret_rotated", "webhook_endpoint", ep.ID, map[string]any{
+		"url": ep.URL,
+	}, actor); err != nil {
+		return WebhookEndpoint{}, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return WebhookEndpoint{}, err
@@ -221,13 +252,27 @@ func (s *Store) GetWebhookEndpoint(ctx context.Context, projectID, endpointID st
 	return ep, nil
 }
 
-func (s *Store) DeleteWebhookEndpoint(ctx context.Context, projectID, endpointID string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM webhook_endpoints WHERE project_id = $1 AND id = $2`, projectID, endpointID)
+func (s *Store) DeleteWebhookEndpoint(ctx context.Context, projectID, endpointID string, actor EventActor) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin delete webhook endpoint: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var url string
+	err = tx.QueryRow(ctx, `DELETE FROM webhook_endpoints WHERE project_id = $1 AND id = $2 RETURNING url`, projectID, endpointID).Scan(&url)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("delete webhook endpoint: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := insertEventActorTx(ctx, tx, projectID, "webhook_endpoint.deleted", "webhook_endpoint", endpointID, map[string]any{
+		"url": url,
+	}, actor); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit delete webhook endpoint: %w", err)
 	}
 	return nil
 }

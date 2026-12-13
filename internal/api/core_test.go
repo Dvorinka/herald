@@ -201,8 +201,8 @@ func TestListEventsIsProjectScopedAndOrdered(t *testing.T) {
 	}
 
 	all := getEvents("/v1/events?limit=10", key)
-	if len(all.Data) != 2 || all.Data[0].Subject != secondID || all.Data[1].Subject != firstID {
-		t.Fatalf("project events %+v, want newest send first", all.Data)
+	if len(all.Data) != 3 || all.Data[0].Subject != secondID || all.Data[1].Subject != firstID || all.Data[2].Type != "project.created" {
+		t.Fatalf("project events %+v, want newest send first and the project's creation last", all.Data)
 	}
 
 	prefix := getEvents("/v1/events?type=email.*&limit=10", key)

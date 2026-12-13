@@ -29,17 +29,30 @@ func (s *Store) GetRetention(ctx context.Context, projectID string) (Retention, 
 	return r, nil
 }
 
-func (s *Store) SetRetention(ctx context.Context, projectID string, r Retention) (Retention, error) {
+func (s *Store) SetRetention(ctx context.Context, projectID string, r Retention, actor EventActor) (Retention, error) {
 	if r.InboundDays < 0 || r.OutboundDays < 0 || r.InboundDays > 36500 || r.OutboundDays > 36500 {
 		return Retention{}, ErrInvalidRetention
 	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Retention{}, fmt.Errorf("begin set retention: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var out Retention
-	err := s.db.QueryRow(ctx, `UPDATE projects SET retention_inbound_days = $2, retention_outbound_days = $3 WHERE id = $1 RETURNING retention_inbound_days, retention_outbound_days`, projectID, r.InboundDays, r.OutboundDays).Scan(&out.InboundDays, &out.OutboundDays)
+	err = tx.QueryRow(ctx, `UPDATE projects SET retention_inbound_days = $2, retention_outbound_days = $3 WHERE id = $1 RETURNING retention_inbound_days, retention_outbound_days`, projectID, r.InboundDays, r.OutboundDays).Scan(&out.InboundDays, &out.OutboundDays)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Retention{}, ErrNotFound
 	}
 	if err != nil {
 		return Retention{}, fmt.Errorf("set retention: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "settings.retention_changed", "project", projectID, map[string]any{
+		"inbound_days": out.InboundDays, "outbound_days": out.OutboundDays,
+	}, actor); err != nil {
+		return Retention{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Retention{}, fmt.Errorf("commit set retention: %w", err)
 	}
 	return out, nil
 }

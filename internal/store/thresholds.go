@@ -102,7 +102,7 @@ func (s *Store) GetAlertThresholds(ctx context.Context, projectID string) (Alert
 	return r, nil
 }
 
-func (s *Store) SetAlertThresholds(ctx context.Context, projectID string, r AlertThresholds) (AlertThresholds, error) {
+func (s *Store) SetAlertThresholds(ctx context.Context, projectID string, r AlertThresholds, actor EventActor) (AlertThresholds, error) {
 	if !validRate(r.BounceRate) || !validRate(r.ComplaintRate) {
 		return AlertThresholds{}, ErrInvalidThresholds
 	}
@@ -110,7 +110,12 @@ func (s *Store) SetAlertThresholds(ctx context.Context, projectID string, r Aler
 	if err != nil || !ValidAlertWebhookURL(r.AlertWebhookURL) {
 		return AlertThresholds{}, ErrInvalidThresholds
 	}
-	out, err := scanAlertThresholds(s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return AlertThresholds{}, fmt.Errorf("begin set alert thresholds: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	out, err := scanAlertThresholds(tx.QueryRow(ctx, `
 		UPDATE projects SET alert_bounce_rate = $2, alert_complaint_rate = $3, alert_emails = $4, alert_webhook_url = $5
 		WHERE id = $1 RETURNING `+alertThresholdColumns, projectID, r.BounceRate, r.ComplaintRate, emails, r.AlertWebhookURL))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -118,6 +123,16 @@ func (s *Store) SetAlertThresholds(ctx context.Context, projectID string, r Aler
 	}
 	if err != nil {
 		return AlertThresholds{}, fmt.Errorf("set alert thresholds: %w", err)
+	}
+	// The alert webhook URL never enters the audit row: it can carry a
+	// token, and the rates plus target counts say what changed without it.
+	if _, err := insertEventActorTx(ctx, tx, projectID, "settings.alert_thresholds_changed", "project", projectID, map[string]any{
+		"bounce_rate": out.BounceRate, "complaint_rate": out.ComplaintRate, "alert_emails": len(emails),
+	}, actor); err != nil {
+		return AlertThresholds{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return AlertThresholds{}, fmt.Errorf("commit set alert thresholds: %w", err)
 	}
 	return out, nil
 }

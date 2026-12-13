@@ -185,7 +185,7 @@ func (h *handlers) createWebhookEndpoint(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Webhook secrets cannot be encrypted with this configuration.")
 		return
 	}
-	ep, err := h.store.CreateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, req.URL, req.Description, req.Events, normalizeInboundInclude(req.InboundInclude), sealed)
+	ep, err := h.store.CreateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, req.URL, req.Description, req.Events, normalizeInboundInclude(req.InboundInclude), sealed, actorOf(c))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the webhook endpoint. Try again shortly.")
 		return
@@ -266,7 +266,7 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 		}
 		events = *req.Events
 	}
-	ep, err := h.store.UpdateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.URL, req.Description, events, inboundInclude)
+	ep, err := h.store.UpdateWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), req.URL, req.Description, events, inboundInclude, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
 		return
@@ -279,7 +279,7 @@ func (h *handlers) updateWebhookEndpoint(c *gin.Context) {
 }
 
 func (h *handlers) deleteWebhookEndpoint(c *gin.Context) {
-	err := h.store.DeleteWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	err := h.store.DeleteWebhookEndpoint(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
 		return
@@ -299,7 +299,7 @@ func (h *handlers) rotateWebhookEndpointSecret(c *gin.Context) {
 		return
 	}
 	expiresAt := time.Now().UTC().Add(store.WebhookSecretRotationGrace)
-	ep, err := h.store.RotateWebhookEndpointSecret(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), sealed, expiresAt)
+	ep, err := h.store.RotateWebhookEndpointSecret(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), sealed, expiresAt, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no webhook endpoint with that id in this project.")
 		return

@@ -150,7 +150,7 @@ func TestDispatcherDualSignsDuringRotationGraceOnly(t *testing.T) {
 	oldSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
 	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, oldSec))
 	newSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxyzabcdef"))
-	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, newSec), time.Now().UTC().Add(time.Hour)); err != nil {
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, newSec), time.Now().UTC().Add(time.Hour), store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,10 +205,10 @@ func TestDispatcherSignsEveryUnexpiredRotatedSecret(t *testing.T) {
 	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, firstSec))
 	secondSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxyzabcdef"))
 	thirdSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"))
-	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, secondSec), time.Now().UTC().Add(time.Hour)); err != nil {
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, secondSec), time.Now().UTC().Add(time.Hour), store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, thirdSec), time.Now().UTC().Add(time.Hour)); err != nil {
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, thirdSec), time.Now().UTC().Add(time.Hour), store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -252,10 +252,10 @@ func TestDispatcherSkipsUndecryptablePredecessor(t *testing.T) {
 	ep := queueEndpointEvent(t, st, projectID, server.URL, sealSecret(t, key, firstSec))
 	secondSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("abcdefghijklmnopqrstuvwxyzabcdef"))
 	thirdSec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef"))
-	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, secondSec), time.Now().UTC().Add(time.Hour)); err != nil {
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, secondSec), time.Now().UTC().Add(time.Hour), store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, thirdSec), time.Now().UTC().Add(time.Hour)); err != nil {
+	if _, err := st.RotateWebhookEndpointSecret(ctx, projectID, ep.ID, sealSecret(t, key, thirdSec), time.Now().UTC().Add(time.Hour), store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `
@@ -300,7 +300,7 @@ func TestDispatcherUsesUpdatedURLForAlreadyQueuedDelivery(t *testing.T) {
 	key := secret.Key{}
 	sec := "whsec_" + base64.StdEncoding.EncodeToString([]byte("01234567890123456789012345678901"))
 	ep := queueEndpointEvent(t, st, projectID, original.URL, sealSecret(t, key, sec))
-	if _, err := st.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &updated.URL, nil, []string{"webhook.test"}, nil); err != nil {
+	if _, err := st.UpdateWebhookEndpoint(ctx, projectID, ep.ID, &updated.URL, nil, []string{"webhook.test"}, nil, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 

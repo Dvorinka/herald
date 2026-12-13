@@ -38,7 +38,7 @@ func TestCheckOnceBlocklistDetectsDomainAndIPListings(t *testing.T) {
 	if err := st.MarkDomainChecked(ctx, receivingOnly.ID, "verified"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateDomainFlags(ctx, p.ID, receivingOnly.ID, false, true); err != nil {
+	if _, err := st.UpdateDomainFlags(ctx, p.ID, receivingOnly.ID, false, true, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	pending, err := st.CreateDomain(ctx, p.ID, "new.acme.test", nil, nil, nil, []byte("sealed"), &publicKey)

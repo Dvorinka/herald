@@ -77,6 +77,7 @@ export interface ProjectStore {
   inviteTokens: Map<string, string>;
   rateLimits: S["ProjectRateLimits"];
   record: S["ProjectRecord"];
+  auditLog: S["AuditLogEntry"][];
 }
 
 export const me: S["Me"] = {
@@ -1320,6 +1321,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     invites: [],
     inviteTokens: new Map(),
     rateLimits: { slug: project.slug, key_per_minute: null, project_per_minute: null },
+    auditLog: [],
     record: { id: project.id, slug: project.slug, name: project.name, default_provider_id: null, brand_color: null, brand_name: null, created_at: iso(T0 - 30 * DAY) },
     subscriptions: [],
     topics: [],
@@ -1813,7 +1815,68 @@ function seedAcme(): ProjectStore {
   seedApiKeys(s);
   seedAudience(s);
   s.record.default_provider_id = SES_PROVIDER_ID;
+  seedAuditLog(s, mailDomain.id, seededInvite.id);
   return s;
+}
+
+/** Representative admin actions for GET /v1/audit-log: a key created by a
+ * user session, a key revoked by another API key, a member invite, a
+ * domain provider change, settings changes, and older rows. */
+function seedAuditLog(s: ProjectStore, domainId: string, inviteId: string) {
+  const sam = me.user;
+  const priya = s.members[1] ?? sam;
+  const source = s.inboundSources[0];
+  const row = (e: S["AuditLogEntry"]) => s.auditLog.push({ data: {}, ...e });
+  row({
+    id: newId("ev_"), type: "apikey.created", subject_type: "api_key", subject_id: "key_7Hq2mPx4K9",
+    created_at: iso(T0 - HOUR), detail: null,
+    actor_api_key_id: null, actor_api_key_name: null, actor_user_id: sam.id, actor_user_name: sam.name,
+    actor_ip: "198.51.100.23", data: { name: "Billing app", mode: "live", scopes: ["send", "read", "inbound"] },
+  });
+  row({
+    id: newId("ev_"), type: "settings.retention_changed", subject_type: "project", subject_id: s.project.id,
+    created_at: iso(T0 - 3 * HOUR), detail: null,
+    actor_api_key_id: null, actor_api_key_name: null, actor_user_id: sam.id, actor_user_name: sam.name,
+    actor_ip: "198.51.100.23", data: { inbound_days: 60, outbound_days: 30 },
+  });
+  row({
+    id: newId("ev_"), type: "apikey.revoked", subject_type: "api_key", subject_id: "key_3Bc8wQl6N1",
+    created_at: iso(T0 - 2 * DAY), detail: null,
+    actor_api_key_id: "key_7Hq2mPx4K9", actor_api_key_name: "Billing app", actor_user_id: null, actor_user_name: null,
+    actor_ip: "198.51.100.44", data: { name: "Old CI key" },
+  });
+  row({
+    id: newId("ev_"), type: "member.invited", subject_type: "project_invite", subject_id: inviteId,
+    created_at: iso(T0 - 2 * DAY - HOUR), detail: null,
+    actor_api_key_id: null, actor_api_key_name: null, actor_user_id: sam.id, actor_user_name: sam.name,
+    actor_ip: "198.51.100.23", data: { email: "jordan.lee@example.com", role: "developer" },
+  });
+  row({
+    id: newId("ev_"), type: "domain.provider_changed", subject_type: "domain", subject_id: domainId,
+    created_at: iso(T0 - 5 * DAY), detail: null,
+    actor_api_key_id: null, actor_api_key_name: null, actor_user_id: priya.id, actor_user_name: priya.name,
+    actor_ip: "203.0.113.18", data: { name: "mail.acme.test", provider: "ses" },
+  });
+  if (source) {
+    row({
+      id: newId("ev_"), type: "inbound_source.token_rotated", subject_type: "inbound_source", subject_id: source.id,
+      created_at: iso(T0 - 9 * DAY), detail: null,
+      actor_api_key_id: null, actor_api_key_name: null, actor_user_id: sam.id, actor_user_name: sam.name,
+      actor_ip: "198.51.100.23", data: { name: source.name, type: source.type },
+    });
+  }
+  row({
+    id: newId("ev_"), type: "webhook_endpoint.created", subject_type: "webhook_endpoint", subject_id: "we_4kP9sLm2Qx7v",
+    created_at: iso(T0 - 90 * DAY), detail: null,
+    actor_api_key_id: "key_7Hq2mPx4K9", actor_api_key_name: "Billing app", actor_user_id: null, actor_user_name: null,
+    actor_ip: "198.51.100.44", data: { url: "https://billing.acme.test/hooks/herald", events: ["email.*"] },
+  });
+  row({
+    id: newId("ev_"), type: "project.created", subject_type: "project", subject_id: s.project.id,
+    created_at: iso(T0 - 200 * DAY), detail: null,
+    actor_api_key_id: null, actor_api_key_name: null, actor_user_id: null, actor_user_name: null,
+    actor_ip: null, data: { slug: "acme-billing", name: "Acme Billing" },
+  });
 }
 
 const member = (name: string, email: string, role: S["Member"]["role"], joinedDaysAgo: number): S["Member"] => ({

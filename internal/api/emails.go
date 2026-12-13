@@ -439,7 +439,7 @@ func actorUserID(c *gin.Context) string {
 }
 
 func actorOf(c *gin.Context) store.EventActor {
-	return store.EventActor{APIKeyID: sendingKeyID(c), UserID: actorUserID(c)}
+	return store.EventActor{APIKeyID: sendingKeyID(c), UserID: actorUserID(c), IP: peerIP(c)}
 }
 
 // senderDomainGate refuses a live send whose registered sender domain has

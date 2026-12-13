@@ -128,20 +128,34 @@ func (s *Store) GetProjectRateLimits(ctx context.Context, slug string) (ProjectR
 
 // SetProjectRateLimits replaces a project's overrides in full (nil clears
 // back to the instance default) and returns the stored result.
-func (s *Store) SetProjectRateLimits(ctx context.Context, slug string, keyPerMinute, projectPerMinute *int) (ProjectRateLimits, error) {
+func (s *Store) SetProjectRateLimits(ctx context.Context, slug string, keyPerMinute, projectPerMinute *int, actor EventActor) (ProjectRateLimits, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return ProjectRateLimits{}, fmt.Errorf("begin set project rate limits: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var out ProjectRateLimits
-	err := s.db.QueryRow(ctx, `
+	var projectID string
+	err = tx.QueryRow(ctx, `
 		UPDATE projects
 		SET rate_limit_key_per_minute = $2, rate_limit_project_per_minute = $3
 		WHERE slug = $1
-		RETURNING slug, rate_limit_key_per_minute, rate_limit_project_per_minute`,
+		RETURNING id, slug, rate_limit_key_per_minute, rate_limit_project_per_minute`,
 		slug, keyPerMinute, projectPerMinute).
-		Scan(&out.Slug, &out.KeyPerMinute, &out.ProjectPerMinute)
+		Scan(&projectID, &out.Slug, &out.KeyPerMinute, &out.ProjectPerMinute)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ProjectRateLimits{}, ErrNotFound
 	}
 	if err != nil {
 		return ProjectRateLimits{}, fmt.Errorf("set project rate limits: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "settings.rate_limits_changed", "project", projectID, map[string]any{
+		"key_per_minute": out.KeyPerMinute, "project_per_minute": out.ProjectPerMinute,
+	}, actor); err != nil {
+		return ProjectRateLimits{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return ProjectRateLimits{}, fmt.Errorf("commit set project rate limits: %w", err)
 	}
 	return out, nil
 }

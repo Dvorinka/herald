@@ -71,7 +71,7 @@ func TestEmailDetailReportsBodyRetention(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT project_id FROM emails WHERE id=$1`, sent.ID).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Store.SetRetention(ctx, pid, store.Retention{InboundDays: 90, OutboundDays: 0}); err != nil {
+	if _, err := d.Store.SetRetention(ctx, pid, store.Retention{InboundDays: 90, OutboundDays: 0}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Store.SweepRetentionOnce(ctx); err != nil {
@@ -129,7 +129,7 @@ func TestInboundDetailReportsRawRetention(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT project_id FROM inbound_messages WHERE id=$1`, accepted.ID).Scan(&pid); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Store.SetRetention(ctx, pid, store.Retention{InboundDays: 0, OutboundDays: 30}); err != nil {
+	if _, err := d.Store.SetRetention(ctx, pid, store.Retention{InboundDays: 0, OutboundDays: 30}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Store.SweepRetentionOnce(ctx); err != nil {

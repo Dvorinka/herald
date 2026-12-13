@@ -64,7 +64,7 @@ func (h *handlers) patchTracking(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "tracking_enabled (boolean) is required.")
 		return
 	}
-	if err := h.store.SetTrackingEnabled(c.Request.Context(), keyOf(c).ProjectID, req.TrackingEnabled); err != nil {
+	if err := h.store.SetTrackingEnabled(c.Request.Context(), keyOf(c).ProjectID, req.TrackingEnabled, actorOf(c)); err != nil {
 		h.log.ErrorContext(c.Request.Context(), "set tracking", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update tracking settings. Try again shortly.")
 		return

@@ -528,38 +528,67 @@ function MembersTab() {
 }
 
 const AUDIT_FILTERS: { value: string; label: string }[] = [
-  { value: "", label: "All events" },
-  { value: "email.*", label: "Emails" },
-  { value: "inbound.*", label: "Inbound" },
-  { value: "webhook.*", label: "Webhooks" },
+  { value: "", label: "All actions" },
+  { value: "apikey.*", label: "API keys" },
+  { value: "member.*", label: "Members" },
+  { value: "project.*", label: "Project" },
   { value: "domain.*", label: "Domains" },
+  { value: "webhook_endpoint.*", label: "Webhooks" },
+  { value: "inbound_source.*", label: "Inbound sources" },
+  { value: "provider.*", label: "Providers" },
+  { value: "settings.*", label: "Settings" },
 ];
+
+const AUDIT_ACTORS: { value: string; label: string }[] = [
+  { value: "", label: "All actors" },
+  { value: "user", label: "User" },
+  { value: "api_key", label: "API key" },
+];
+
+/** One readable line for the recorded change: the target name, email or URL the audit row carries. */
+function auditDetail(e: Schemas["AuditLogEntry"]): string {
+  const d = e.data ?? {};
+  for (const k of ["name", "email", "url"] as const) {
+    const v = d[k];
+    if (typeof v === "string" && v !== "") return v;
+  }
+  return e.detail ?? "";
+}
 
 function AuditTab() {
   const project = useProject();
   const [type, setType] = useState("");
-  const q = useAuditEvents(type);
+  const [actorType, setActorType] = useState("");
+  const q = useAuditEvents(type, actorType);
   const events = q.data?.pages.flatMap((pg) => pg.data) ?? [];
+  const curl = `/v1/audit-log?limit=50${type ? `&type=${encodeURIComponent(type)}` : ""}${actorType ? `&actor_type=${encodeURIComponent(actorType)}` : ""}`;
 
   return (
     <div>
       <div className="actions">
-        <Seg value={type} options={AUDIT_FILTERS} onChange={setType} label="Filter audit events by type" />
-        <CurlButton path={`/v1/events?limit=50${type ? `&type=${encodeURIComponent(type)}` : ""}`} />
+        <Seg value={type} options={AUDIT_FILTERS} onChange={setType} label="Filter audit log by action" />
+        <Seg value={actorType} options={AUDIT_ACTORS} onChange={setActorType} label="Filter audit log by actor" />
+        <CurlButton path={curl} />
       </div>
       {q.isError ? (
-        <ErrorState error={q.error} retry={() => void q.refetch()} />
+        q.error instanceof ApiError && q.error.status === 403 ? (
+          <p className="sub" data-testid="audit-admin-only">
+            The audit log is available to project admins and owners; your role can open it from the API only with an admin credential.
+          </p>
+        ) : (
+          <ErrorState error={q.error} retry={() => void q.refetch()} />
+        )
       ) : !q.data ? (
         <Loading rows={4} />
       ) : events.length === 0 ? (
-        <Empty title="No events yet">
-          <p>Nothing has happened in this project{type ? ` matching ${type}` : ""}.</p>
+        <Empty title="No admin actions yet">
+          <p>No admin action has been recorded in this project{type || actorType ? " matching those filters" : ""}. Keys, members, domains, providers, webhooks and settings changes appear here.</p>
         </Empty>
       ) : (
         <>
           <table className="table table-stack audit-log" aria-label="Audit log" data-testid="audit-table">
             <thead>
-              <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Detail</th><th scope="col">Actor</th></tr>
+              <tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">Target</th><th scope="col">Detail</th><th scope="col">Actor</th><th scope="col">IP</th></tr>
             </thead>
             <tbody>
               {events.map((e) => {
@@ -567,12 +596,13 @@ function AuditTab() {
                 return (
                   <tr key={e.id}>
                     <td data-label="When" className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
-                    <td data-label="Event" className="mono break-all">{e.type}</td>
-                    <td data-label="Subject" className="mono break-all">
+                    <td data-label="Action" className="mono break-all">{e.type}</td>
+                    <td data-label="Target" className="mono break-all">
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>
-                    <td data-label="Detail">{e.detail ?? ""}</td>
+                    <td data-label="Detail">{auditDetail(e)}</td>
                     <td data-label="Actor">{actorLabel(e) ?? "—"}</td>
+                    <td data-label="IP" className="mono">{e.actor_ip ?? "—"}</td>
                   </tr>
                 );
               })}
@@ -581,7 +611,7 @@ function AuditTab() {
           {q.hasNextPage && (
             <div className="actions">
               <Button variant="secondary" data-testid="audit-more" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-                {q.isFetchingNextPage ? "Loading…" : "Load more events"}
+                {q.isFetchingNextPage ? "Loading…" : "Load more audit rows"}
               </Button>
             </div>
           )}
@@ -604,7 +634,7 @@ export default function Settings() {
           : tab === "rate-limits"
             ? "Per-project overrides over the instance rate-limit sizes."
             : tab === "audit"
-              ? "Every event in this project, newest first."
+              ? "Every admin action in this project, by whom and from where."
               : "This project, as the API sees it."}
         actions={tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
       />

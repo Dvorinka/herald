@@ -68,11 +68,11 @@ func seedMtaStsDomain(t *testing.T, d Deps, projectID, name string, receiving bo
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Store.UpdateDomainFlags(ctx, projectID, dom.ID, true, receiving); err != nil {
+	if _, err := d.Store.UpdateDomainFlags(ctx, projectID, dom.ID, true, receiving, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	if mode != "off" {
-		if _, err := d.Store.SetDomainMtaStsMode(ctx, projectID, dom.ID, mode); err != nil {
+		if _, err := d.Store.SetDomainMtaStsMode(ctx, projectID, dom.ID, mode, store.EventActor{}); err != nil {
 			t.Fatal(err)
 		}
 	}

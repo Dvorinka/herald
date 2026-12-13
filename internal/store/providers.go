@@ -108,9 +108,14 @@ func scanProvider(row pgx.Row) (Provider, error) {
 	return p, err
 }
 
-func (s *Store) CreateProvider(ctx context.Context, p Provider) (Provider, error) {
+func (s *Store) CreateProvider(ctx context.Context, p Provider, actors ...EventActor) (Provider, error) {
 	p.ID = id.New("pv")
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Provider{}, fmt.Errorf("begin create provider: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `
 		INSERT INTO providers (id, project_id, name, type, region, host, port, security, helo, credentials_encrypted)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 		RETURNING created_at, updated_at`, p.ID, p.ProjectID, p.Name, p.Type, p.Region, p.Host, p.Port, p.Security, p.HELO, p.CredentialsEncrypted,
@@ -120,6 +125,14 @@ func (s *Store) CreateProvider(ctx context.Context, p Provider) (Provider, error
 	}
 	if err != nil {
 		return Provider{}, fmt.Errorf("create provider: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, p.ProjectID, "provider.created", "provider", p.ID, map[string]any{
+		"name": p.Name, "type": p.Type,
+	}, firstActor(actors)); err != nil {
+		return Provider{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Provider{}, fmt.Errorf("commit create provider: %w", err)
 	}
 	return p, nil
 }
@@ -170,8 +183,13 @@ func (s *Store) ProviderByID(ctx context.Context, providerID string) (Provider, 
 
 // UpdateProvider writes the whole row; the handler merges partial input
 // onto the current row first, so omitted fields keep their values.
-func (s *Store) UpdateProvider(ctx context.Context, projectID string, p Provider) (Provider, error) {
-	p, err := scanProvider(s.db.QueryRow(ctx, `
+func (s *Store) UpdateProvider(ctx context.Context, projectID string, p Provider, actor EventActor) (Provider, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Provider{}, fmt.Errorf("begin update provider: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	p, err = scanProvider(tx.QueryRow(ctx, `
 		UPDATE providers SET name = $3, region = $4, host = $5, port = $6, security = $7, helo = $8,
 			credentials_encrypted = $9, updated_at = now()
 		WHERE project_id = $1 AND id = $2
@@ -185,19 +203,32 @@ func (s *Store) UpdateProvider(ctx context.Context, projectID string, p Provider
 	if err != nil {
 		return Provider{}, fmt.Errorf("update provider: %w", err)
 	}
-	return p, err
+	if _, err := insertEventActorTx(ctx, tx, projectID, "provider.updated", "provider", p.ID, map[string]any{
+		"name": p.Name, "type": p.Type,
+	}, actor); err != nil {
+		return Provider{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Provider{}, fmt.Errorf("commit update provider: %w", err)
+	}
+	return p, nil
 }
 
-func (s *Store) DeleteProvider(ctx context.Context, projectID, providerID string) error {
+func (s *Store) DeleteProvider(ctx context.Context, projectID, providerID string, actor EventActor) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin delete provider: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	var inUse int
-	err := s.db.QueryRow(ctx, `SELECT count(*) FROM domains WHERE project_id = $1 AND (provider_id = $2 OR $2 = ANY(provider_chain))`, projectID, providerID).Scan(&inUse)
+	err = tx.QueryRow(ctx, `SELECT count(*) FROM domains WHERE project_id = $1 AND (provider_id = $2 OR $2 = ANY(provider_chain))`, projectID, providerID).Scan(&inUse)
 	if err != nil {
 		return fmt.Errorf("count domains using provider: %w", err)
 	}
 	if inUse == 0 {
 		// A provider serving as its project's default is in use too; the
 		// FK RESTRICT backs this check against a concurrent set.
-		err = s.db.QueryRow(ctx, `SELECT count(*) FROM projects WHERE id = $1 AND default_provider_id = $2`, projectID, providerID).Scan(&inUse)
+		err = tx.QueryRow(ctx, `SELECT count(*) FROM projects WHERE id = $1 AND default_provider_id = $2`, projectID, providerID).Scan(&inUse)
 		if err != nil {
 			return fmt.Errorf("count project default using provider: %w", err)
 		}
@@ -205,12 +236,21 @@ func (s *Store) DeleteProvider(ctx context.Context, projectID, providerID string
 	if inUse > 0 {
 		return ErrProviderInUse
 	}
-	tag, err := s.db.Exec(ctx, `DELETE FROM providers WHERE project_id = $1 AND id = $2`, projectID, providerID)
+	var name, typ string
+	err = tx.QueryRow(ctx, `DELETE FROM providers WHERE project_id = $1 AND id = $2 RETURNING name, type`, projectID, providerID).Scan(&name, &typ)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("delete provider: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := insertEventActorTx(ctx, tx, projectID, "provider.deleted", "provider", providerID, map[string]any{
+		"name": name, "type": typ,
+	}, actor); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit delete provider: %w", err)
 	}
 	return nil
 }

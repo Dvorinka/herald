@@ -1397,7 +1397,7 @@ paths:
           schema: { type: string }
         - name: type
           in: query
-          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`.
+          description: Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`, `apikey.`, `project.`, `inbound_source.`, `webhook_endpoint.`, `provider.`, `settings.`) that is not in the catalog is a 400 `invalid_filter`.
           schema: { type: string }
       responses:
         "200":
@@ -1436,6 +1436,60 @@ paths:
               schema: { $ref: "#/components/schemas/IngestEventResult" }
         default: { $ref: "#/components/responses/Error" }
 
+
+  /v1/audit-log:
+    get:
+      tags: [events]
+      operationId: listAuditLog
+      summary: Audit log — every admin action in this project, newest first
+      description: >-
+        The admin-action slice of the project event log, newest first and
+        cursor-paginated. Requires the `admin` scope. Covers API key
+        creation and revocation, member invites, role changes and removals,
+        project creation and updates, domain creation, updates, deletions
+        and provider changes, inbound source changes and token rotations,
+        webhook endpoint changes and secret rotations, provider changes,
+        and settings changes (retention, tracking, rate limits, alert
+        thresholds). Each row carries who acted (a dashboard user or an API
+        key, with names resolved at read time), the peer IP the request
+        arrived from (`actor_ip`; the TCP peer, never a forwarded header),
+        the target, and the recorded change in `data`. Rows written before
+        actor capture existed keep null actor fields. Audit rows live in
+        the immutable event log and are not removed by body retention:
+        the retention sweeper nulls message bodies only and never deletes
+        events. Deleting a project deletes its audit log with it.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: type
+          in: query
+          description: Only audit events of this type; a `prefix.*` value matches every type under the prefix (for example `member.*` or `settings.*`). A type outside the audit catalog is a 400 `invalid_filter`.
+          schema: { type: string }
+        - name: actor_type
+          in: query
+          description: Only rows acted on by this kind of actor.
+          schema: { type: string, enum: [user, api_key] }
+        - name: actor_id
+          in: query
+          description: Only rows acted on by this user id or API key id (scoped by `actor_type` when both are sent).
+          schema: { type: string }
+        - name: from
+          in: query
+          description: Only rows at or after this RFC 3339 timestamp.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Only rows at or before this RFC 3339 timestamp.
+          schema: { type: string, format: date-time }
+      responses:
+        "200":
+          description: OK, newest first
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AuditLogList" }
+        default: { $ref: "#/components/responses/Error" }
 
   /v1/events/stream:
     get:
@@ -6825,7 +6879,7 @@ components:
         type: { $ref: "#/components/schemas/EventType" }
         subject_type:
           type: string
-          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user]
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
@@ -6857,12 +6911,70 @@ components:
           description: >-
             Display name of that user, resolved at read time. Null whenever
             actor_user_id is null.
+        actor_ip:
+          type: [string, "null"]
+          description: >-
+            Peer IP of the request that performed the action this event
+            records (the TCP peer herald accepted the connection from;
+            forwarded headers are never trusted for this fact), snapshotted
+            when the event was written. Null for system events and rows
+            stored before this field existed.
 
     EventList:
       type: object
       required: [data, next_cursor]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Event" } }
+        next_cursor: { type: [string, "null"] }
+
+    AuditLogEntry:
+      type: object
+      required: [id, type, subject_type, subject_id, created_at]
+      properties:
+        id: { type: string }
+        type:
+          type: string
+          description: >-
+            The admin-action event type: `apikey.created`, `member.invited`,
+            `domain.provider_changed`, `settings.retention_changed`, and
+            the rest of the audit catalog.
+        subject_type:
+          type: string
+          enum: [api_key, project_invite, user, project, domain, inbound_source, webhook_endpoint, provider]
+        subject_id: { type: string }
+        created_at: { type: string, format: date-time }
+        detail:
+          type: [string, "null"]
+          description: One plain sentence on what happened, when the row carries one.
+        actor_api_key_id:
+          type: [string, "null"]
+          description: Id of the API key that performed the action, or null for user and system rows.
+        actor_api_key_name:
+          type: [string, "null"]
+          description: Display name of that API key, resolved at read time; it survives revocation.
+        actor_user_id:
+          type: [string, "null"]
+          description: Id of the dashboard user that performed the action, or null for API-key and system rows.
+        actor_user_name:
+          type: [string, "null"]
+          description: Display name of that user, resolved at read time.
+        actor_ip:
+          type: [string, "null"]
+          description: Peer IP the acting request arrived from, or null for system rows and rows stored before this field existed.
+        data:
+          type: object
+          additionalProperties: true
+          description: >-
+            The recorded change: target names and the new values (key name
+            and scopes, member email and role, domain name and provider,
+            settings windows). Secrets, tokens and credentials never enter
+            this object.
+
+    AuditLogList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/AuditLogEntry" } }
         next_cursor: { type: [string, "null"] }
 
     InboundStatus:

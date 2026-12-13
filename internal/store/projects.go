@@ -54,31 +54,45 @@ func (s *Store) ProjectByID(ctx context.Context, projectID string) (Project, err
 	return p, nil
 }
 
-// CreateProject makes a project and its first API key in one statement, so
-// a project never exists without a way in. It returns the key once; only
-// its hash is stored.
-func (s *Store) CreateProject(ctx context.Context, slug, name string, scopes []apikey.Scope) (Project, APIKey, string, error) {
+// CreateProject makes a project and its first API key in one transaction,
+// so a project never exists without a way in. It returns the key once;
+// only its hash is stored. The optional actor records project.created in
+// the same transaction.
+func (s *Store) CreateProject(ctx context.Context, slug, name string, scopes []apikey.Scope, actors ...EventActor) (Project, APIKey, string, error) {
 	key, prefix, hash := apikey.New(apikey.Live)
 	p := Project{ID: id.New("prj"), Slug: slug, Name: name}
 	k := APIKey{ID: id.New("key"), ProjectID: p.ID, ProjectSlug: slug, Name: "First key", Prefix: prefix, Mode: string(apikey.Live)}
 	for _, sc := range scopes {
 		k.Scopes = append(k.Scopes, string(sc))
 	}
-	err := s.db.QueryRow(ctx, `
-		WITH p AS (
-			INSERT INTO projects (id, slug, name) VALUES ($1, $2, $3)
-			RETURNING id, created_at
-		)
-		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode)
-		SELECT $4, p.id, $5, $6, $7, $8, $9 FROM p
-		RETURNING (SELECT created_at FROM p)`,
-		p.ID, p.Slug, p.Name, k.ID, k.Name, k.Prefix, hash, k.Scopes, k.Mode,
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Project{}, APIKey{}, "", fmt.Errorf("begin create project: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `
+		INSERT INTO projects (id, slug, name) VALUES ($1, $2, $3)
+		RETURNING created_at`, p.ID, p.Slug, p.Name,
 	).Scan(&p.CreatedAt)
 	if isUniqueViolation(err) {
 		return Project{}, APIKey{}, "", fmt.Errorf("project %s: %w", slug, ErrExists)
 	}
 	if err != nil {
 		return Project{}, APIKey{}, "", fmt.Errorf("create project: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		k.ID, p.ID, k.Name, k.Prefix, hash, k.Scopes, k.Mode); err != nil {
+		return Project{}, APIKey{}, "", fmt.Errorf("create first api key: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, p.ID, "project.created", "project", p.ID, map[string]any{
+		"slug": p.Slug, "name": p.Name,
+	}, firstActor(actors)); err != nil {
+		return Project{}, APIKey{}, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, APIKey{}, "", fmt.Errorf("commit create project: %w", err)
 	}
 	return p, k, key, nil
 }
@@ -108,17 +122,35 @@ func (s *Store) GetProject(ctx context.Context, slug string) (Project, error) {
 	return p, err
 }
 
-// UpdateProject writes the merged row; the handler merges partial input
-// onto the current project first, so omitted fields keep their values and
-// a nil defaultProviderID clears the project default.
-func (s *Store) UpdateProject(ctx context.Context, slug, name string, defaultProviderID, brandColor, brandName *string) (Project, error) {
-	p, err := scanProject(s.db.QueryRow(ctx, `
+// UpdateProject writes the merged row and records project.updated in the
+// same transaction; the handler merges partial input onto the current
+// project first, so omitted fields keep their values and a nil
+// defaultProviderID clears the project default.
+func (s *Store) UpdateProject(ctx context.Context, slug, name string, defaultProviderID, brandColor, brandName *string, actor EventActor) (Project, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Project{}, fmt.Errorf("begin update project: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	p, err := scanProject(tx.QueryRow(ctx, `
 		UPDATE projects SET name = $2, default_provider_id = $3, brand_color = $4, brand_name = $5 WHERE slug = $1
 		RETURNING `+projectColumns, slug, name, defaultProviderID, brandColor, brandName))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Project{}, ErrNotFound
 	}
-	return p, err
+	if err != nil {
+		return Project{}, err
+	}
+	if _, err := insertEventActorTx(ctx, tx, p.ID, "project.updated", "project", p.ID, map[string]any{
+		"slug": p.Slug, "name": p.Name, "default_provider_id": defaultProviderID,
+		"brand_color": brandColor, "brand_name": brandName,
+	}, actor); err != nil {
+		return Project{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Project{}, fmt.Errorf("commit update project: %w", err)
+	}
+	return p, nil
 }
 
 // ProjectDefaultProviderID returns the project's default provider row id,
@@ -135,9 +167,11 @@ func (s *Store) ProjectDefaultProviderID(ctx context.Context, projectID string) 
 	return id, nil
 }
 
-// DeleteProject cascades to everything the project owns. It refuses to
-// delete the instance's last project, so `herald init` remains the only way
-// to start from zero.
+// DeleteProject cascades to everything the project owns, including its
+// event log: no project.deleted audit row can outlive the project it
+// belongs to (events.project_id cascades), so the deletion's only record
+// is the request access log. It refuses to delete the instance's last
+// project, so `herald init` remains the only way to start from zero.
 func (s *Store) DeleteProject(ctx context.Context, slug string) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM projects WHERE slug = $1`, slug)
 	if err != nil {
@@ -171,13 +205,26 @@ func (s *Store) TrackingEnabled(ctx context.Context, projectID string) (bool, er
 	return enabled, nil
 }
 
-func (s *Store) SetTrackingEnabled(ctx context.Context, projectID string, enabled bool) error {
-	tag, err := s.db.Exec(ctx, `UPDATE projects SET tracking_enabled = $2 WHERE id = $1`, projectID, enabled)
+func (s *Store) SetTrackingEnabled(ctx context.Context, projectID string, enabled bool, actor EventActor) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin set tracking setting: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	tag, err := tx.Exec(ctx, `UPDATE projects SET tracking_enabled = $2 WHERE id = $1`, projectID, enabled)
 	if err != nil {
 		return fmt.Errorf("set tracking setting: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "settings.tracking_changed", "project", projectID, map[string]any{
+		"tracking_enabled": enabled,
+	}, actor); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit set tracking setting: %w", err)
 	}
 	return nil
 }

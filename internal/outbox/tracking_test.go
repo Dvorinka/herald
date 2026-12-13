@@ -35,7 +35,7 @@ func TestApplyTracking(t *testing.T) {
 		t.Fatalf("disabled tracking mutated html: %v", out.HTML)
 	}
 
-	if err := st.SetTrackingEnabled(ctx, proj.ID, true); err != nil {
+	if err := st.SetTrackingEnabled(ctx, proj.ID, true, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	out = w.applyTracking(ctx, e)
