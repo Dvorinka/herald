@@ -38,7 +38,7 @@ func Provider(d store.Domain, instanceProvider string) string {
 // their service, so none gets a herald DKIM record here.
 func Records(d store.Domain, instanceProvider string) []Record {
 	spf := "v=spf1 mx ~all"
-	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway"
+	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "sendgrid"
 	switch Provider(d, instanceProvider) {
 	case "ses":
 		spf = "v=spf1 include:amazonses.com ~all"
@@ -48,6 +48,8 @@ func Records(d store.Domain, instanceProvider string) []Record {
 		spf = "v=spf1 include:mailgun.org ~all"
 	case "brevo":
 		spf = "v=spf1 include:spf.brevo.com ~all"
+	case "sendgrid":
+		spf = "v=spf1 include:sendgrid.net ~all"
 	}
 	records := []Record{
 		{Purpose: "SPF sender policy", Type: "TXT", Host: d.Name, Value: spf, Required: true},

@@ -213,6 +213,12 @@ func New(d Deps) *gin.Engine {
 	// Auth pair when set, are the credentials.
 	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
 
+	// SendGrid delivery events arrive signed (ECDSA P-256 over
+	// timestamp+body with the row's configured public key when one is
+	// stored), not keyed: the provider row id in the path, plus the
+	// signature when configured, are the credentials.
+	r.POST("/v1/providers/sendgrid/webhook/:id", h.sendgridWebhook)
+
 	// Scaleway TEM events arrive the same way: the provider row id in
 	// the path, plus the row's optional HTTP Basic Auth pair when set.
 	r.POST("/v1/providers/scaleway/webhook/:id", h.scalewayWebhook)
