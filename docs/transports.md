@@ -156,6 +156,9 @@ the commit.
 | Mailgun | A route forwards to a URL ending in `mime`, which posts the full message as `body-mime`. |
 | Postmark | The inbound webhook carries the raw message when the server's raw-content option is on. |
 | SendGrid | Inbound Parse with the raw option posts the full message as the `email` field. |
+| Mailgun | A route forwards (with MIME) to `POST /v1/inbound/mailgun/{token}` as multipart; the raw message arrives in `message` (or `body-mime`). Without it, herald reconstructs from the posted fields (best-effort, no attachments or original headers). |
+| Postmark | The inbound webhook posts JSON to `POST /v1/inbound/postmark/{token}`; `RawEmail` (base64 RFC 822, raw-content option on) is decoded and stored byte-identical. |
+| SendGrid | Inbound Parse with the raw option posts the full message as one field. |
 | Cloudflare | Email Routing to a Worker, which is the `push` source with a template. |
 
 Each adapter ships only when it has been tested against the provider's real
@@ -192,6 +195,33 @@ anything is stored; without one the unguessable token in the path is
 the only credential, the same optional-auth stance as the SendGrid
 event webhook. Unknown, disabled or non-sendgrid tokens answer `404`;
 a duplicate post answers `200` with one stored row.
+The Mailgun adapter shipped in v0.4 as its own `mailgun` source type: create
+one with a `signing_key` sealed at rest and a per-source token shown once.
+Point a Mailgun route (forward with MIME) at `POST /v1/inbound/mailgun/{token}`;
+herald verifies the Mailgun signature (hex HMAC-SHA256 of
+`timestamp`+`token` with the signing key, carried as form fields or headers)
+before storing anything — a bad signature answers `401` and stores nothing.
+The raw message in the `message` field (`body-mime` accepted too) is stored
+byte-identical (source `mailgun`, envelope recipient from the posted
+`recipient` field) before answering `200`; a storage failure answers `503`
+so Mailgun retries. **Limitation:** without a raw field herald reconstructs a
+message from `sender`/`recipient`/`subject`/`body-plain`/`body-html` — a
+best-effort copy with no original headers, MIME structure or attachments.
+Configure the route to send MIME for a byte-identical store. Unknown or
+disabled tokens answer `404`.
+
+The Postmark adapter shipped in v0.4 as its own `postmark` source type:
+create one with an optional `webhook_username`/`webhook_password` Basic Auth
+pair sealed at rest and a per-source token shown once. Point the server's
+inbound webhook (raw-content option on) at
+`POST /v1/inbound/postmark/{token}`; when a pair is stored the request must
+carry matching HTTP Basic Auth or it answers `401` and stores nothing (the
+same optional-auth pattern as Postmark's event webhook), and without a pair
+the token is the credential. Herald base64-decodes `RawEmail` and stores
+those bytes unchanged (source `postmark`, envelope recipients parsed from
+`To`+`Cc`) before answering `200`; a storage failure answers `503` so
+Postmark retries, and a payload without `RawEmail` answers `400` storing
+nothing. Unknown or disabled tokens answer `404`.
 
 ### `imap`: pull from a mailbox (v0.4)
 
@@ -675,8 +705,11 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   credentials. Inbound sources are managed at `/v1/inbound-sources`: a
   `push` source pushes through its own per-source token, a `ses` source
   (v0.4) receives SES receipt-rule SNS notifications at
-  `/v1/inbound/ses/{token}` and reads the raw object from S3, and `smtp`,
-  `provider` and `imap` rows hold the configuration their transports
+  `/v1/inbound/ses/{token}` and reads the raw object from S3, a `mailgun`
+  source (v0.4) receives signature-checked Mailgun Routes posts at
+  `/v1/inbound/mailgun/{token}`, a `postmark` source (v0.4) receives
+  raw-content inbound webhooks at `/v1/inbound/postmark/{token}`, and
+  `smtp`, `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
 - **Providers shipped (v0.2, Postmark/Mailgun/direct v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
@@ -687,7 +720,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   ROADMAP §4.3 step 3) for domains that select none; only domains with no
   selection and no project default fall back to the env instance provider.
   Inbound sources beyond push arrived with the v0.4 adapters; the SES S3+SNS
-  adapter is the first, and the `imap` source (worker loop, `\Seen`
+  adapter is the first, followed by the Mailgun Routes and Postmark
+  raw-content adapters, and the `imap` source (worker loop, `\Seen`
   acknowledgement, password or OAuth2 XOAUTH2 sign-in, IDLE watchers with
   the poll interval as backstop) followed it.
 

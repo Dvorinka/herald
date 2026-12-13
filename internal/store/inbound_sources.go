@@ -21,6 +21,8 @@ const (
 	InboundSourceIMAP     = "imap"
 	InboundSourceSES      = "ses"
 	InboundSourceSendGrid = "sendgrid"
+	InboundSourceMailgun  = "mailgun"
+	InboundSourcePostmark = "postmark"
 )
 
 // InboundSource is one configured way mail enters a project. Non-secret
@@ -33,6 +35,10 @@ const (
 // A sendgrid source's token names its Inbound Parse endpoint (like
 // push/ses); its credentials may hold the optional ECDSA public key
 // that verifies the Inbound Parse signature.
+// A mailgun source's token names its Routes endpoint and its credentials
+// hold the Mailgun signing key; a postmark source's token names its
+// inbound webhook endpoint and its credentials optionally hold the
+// HTTP Basic Auth pair Postmark is configured with.
 type InboundSource struct {
 	ID                   string
 	ProjectID            string
@@ -78,6 +84,14 @@ type InboundSourceCredentials struct {
 	// the unguessable per-source token in the path is the only credential
 	// (the same optional-auth stance as the SendGrid event webhook).
 	WebhookPublicKey string `json:"public_key,omitempty"`
+	// Mailgun Routes webhook signing (mailgun sources only): the hex
+	// HMAC-SHA256 of timestamp+token is checked against this key.
+	SigningKey string `json:"signing_key,omitempty"`
+	// Postmark inbound webhook Basic Auth (postmark sources only):
+	// both set or both empty, mirroring a Postmark provider row's
+	// event-webhook pair.
+	WebhookUsername string `json:"webhook_username,omitempty"`
+	WebhookPassword string `json:"webhook_password,omitempty"`
 }
 
 func (c InboundSourceCredentials) Marshal() ([]byte, error) {
@@ -97,7 +111,7 @@ func (c InboundSourceCredentials) empty() bool {
 		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
 		c.APIKey == "" && c.SigningSecret == "" &&
 		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
-		c.WebhookPublicKey == ""
+		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == ""
 }
 
 const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,

@@ -31,6 +31,11 @@ type inboundSourceCredentialsRequest struct {
 	Region          *string `json:"region"`
 	// SendGrid Inbound Parse signature verification key (sendgrid only).
 	PublicKey *string `json:"public_key"`
+	// Mailgun signing key (mailgun sources only).
+	SigningKey *string `json:"signing_key"`
+	// Postmark inbound HTTP Basic Auth pair (postmark sources only).
+	WebhookUsername *string `json:"webhook_username"`
+	WebhookPassword *string `json:"webhook_password"`
 }
 
 type createInboundSourceRequest struct {
@@ -82,7 +87,7 @@ func srcSecret(s *string, maxRunes int) (*string, bool) {
 
 func validInboundSourceType(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceSendGrid:
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid:
 		return true
 	}
 	return false
@@ -90,9 +95,14 @@ func validInboundSourceType(t string) bool {
 
 // tokenBearing reports whether the source type authenticates with a
 // generated per-source token (push posts, ses names its SNS endpoint,
-// sendgrid names its Inbound Parse endpoint).
+// mailgun/postmark name their provider webhook endpoints, sendgrid its
+// Inbound Parse endpoint).
 func tokenBearing(t string) bool {
-	return t == store.InboundSourcePush || t == store.InboundSourceSES || t == store.InboundSourceSendGrid
+	switch t {
+	case store.InboundSourcePush, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid:
+		return true
+	}
+	return false
 }
 
 func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCredentials, bool) {
@@ -107,8 +117,11 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	access, okAccess := srcSecret(r.AccessKeyID, 512)
 	secretKey, okSecret := srcSecret(r.SecretAccessKey, 512)
 	region, okRegion := srcSecret(r.Region, 512)
+	signingKey, okSigningKey := srcSecret(r.SigningKey, 512)
+	webhookUser, okWebhookUser := srcSecret(r.WebhookUsername, 512)
+	webhookPass, okWebhookPass := srcSecret(r.WebhookPassword, 512)
 	publicKey, okPublicKey := srcSecret(r.PublicKey, 1024)
-	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okPublicKey {
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -142,10 +155,55 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	if region != nil {
 		creds.Region = *region
 	}
+	if signingKey != nil {
+		creds.SigningKey = *signingKey
+	}
+	if webhookUser != nil {
+		creds.WebhookUsername = *webhookUser
+	}
+	if webhookPass != nil {
+		creds.WebhookPassword = *webhookPass
+	}
 	if publicKey != nil {
 		creds.WebhookPublicKey = *publicKey
 	}
 	return creds, true
+}
+
+// mailgunCredentials merges a mailgun credential update onto the stored
+// blob: an omitted signing key keeps its current value.
+func (r *inboundSourceCredentialsRequest) mailgunCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.SigningKey != nil {
+		current.SigningKey = sent.SigningKey
+	}
+	return current, true
+}
+
+// postmarkCredentials merges a postmark credential update onto the stored
+// blob: omitted Basic Auth fields keep their current values.
+func (r *inboundSourceCredentialsRequest) postmarkCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.WebhookUsername != nil {
+		current.WebhookUsername = sent.WebhookUsername
+	}
+	if r.WebhookPassword != nil {
+		current.WebhookPassword = sent.WebhookPassword
+	}
+	return current, true
+}
+
+// validPostmarkPair reports whether merged postmark credentials are a
+// usable Basic Auth pair: both halves set or both empty (no pair, the
+// source token alone authenticates), like a Postmark provider row.
+func validPostmarkPair(c store.InboundSourceCredentials) bool {
+	return (c.WebhookUsername == "") == (c.WebhookPassword == "")
 }
 
 // sesCredentials merges a ses credential update onto the stored blob:
@@ -260,7 +318,7 @@ func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
 				creds.OAuthRefreshToken != "" || creds.OAuthProvider != "" ||
 				creds.APIKey != "" || creds.SigningSecret != "" ||
 				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != "" ||
-				creds.WebhookPublicKey != ""
+				creds.SigningKey != "" || creds.WebhookUsername != "" || creds.WebhookPassword != "" || creds.WebhookPublicKey != ""
 		}
 	}
 	return gin.H{"id": src.ID, "name": src.Name, "type": src.Type, "domain_id": src.DomainID,
@@ -293,7 +351,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	host, okHost := srcField(req.Host, 253)
 	username, okUsername := srcField(req.Username, 512)
 	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
-		invalid("name and a type of push, smtp, provider, imap, ses or sendgrid are required.")
+		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark or sendgrid are required.")
 		return
 	}
 	if !okHost || !okUsername {
@@ -369,6 +427,40 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 			return
 		}
 		src.CredentialsEncrypted = sealed
+	} else if typ == store.InboundSourceMailgun {
+		if req.Credentials == nil {
+			invalid("A mailgun source needs credentials.signing_key (the Mailgun Routes signing key) to verify its posts.")
+			return
+		}
+		creds, ok := req.Credentials.mailgunCredentials(store.InboundSourceCredentials{})
+		if !ok || creds.SigningKey == "" {
+			invalid("A mailgun source needs a non-empty signing_key (at most 512 characters).")
+			return
+		}
+		sealed, err := h.sealInboundCredentials(creds)
+		if err != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+			return
+		}
+		src.CredentialsEncrypted = sealed
+	} else if typ == store.InboundSourcePostmark {
+		var creds store.InboundSourceCredentials
+		if req.Credentials != nil {
+			var ok bool
+			creds, ok = req.Credentials.postmarkCredentials(store.InboundSourceCredentials{})
+			if !ok || !validPostmarkPair(creds) {
+				invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both omitted for no Basic Auth.")
+				return
+			}
+		}
+		if req.Credentials != nil {
+			sealed, err := h.sealInboundCredentials(creds)
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+				return
+			}
+			src.CredentialsEncrypted = sealed
+		}
 	} else if typ == store.InboundSourceSendGrid {
 		// Credentials are optional: without public_key the token in the
 		// endpoint path is the only credential. A stored key must be a
@@ -557,6 +649,18 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 				invalid("A ses source needs a non-empty access_key_id and secret_access_key (each at most 512 characters, region without spaces).")
 				return
 			}
+		} else if src.Type == store.InboundSourceMailgun {
+			creds, ok = req.Credentials.mailgunCredentials(h.storedCredentials(src))
+			if !ok || creds.SigningKey == "" {
+				invalid("A mailgun source needs a non-empty signing_key (at most 512 characters).")
+				return
+			}
+		} else if src.Type == store.InboundSourcePostmark {
+			creds, ok = req.Credentials.postmarkCredentials(h.storedCredentials(src))
+			if !ok || !validPostmarkPair(creds) {
+				invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both empty for no Basic Auth.")
+				return
+			}
 		} else if src.Type == store.InboundSourceSendGrid {
 			// Merge onto the stored blob: an omitted public_key keeps
 			// the stored key; an explicit empty value clears it.
@@ -633,7 +737,7 @@ func (h *handlers) rotateInboundSourceToken(c *gin.Context) {
 		return
 	}
 	if !tokenBearing(src.Type) {
-		fail(c, http.StatusBadRequest, "invalid_request", "Only a push, ses or sendgrid source has a token to rotate.")
+		fail(c, http.StatusBadRequest, "invalid_request", "Only a push, ses, mailgun, postmark or sendgrid source has a token to rotate.")
 		return
 	}
 	token, prefix, hash := apikey.NewSourceToken()

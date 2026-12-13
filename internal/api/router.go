@@ -185,6 +185,7 @@ func New(d Deps) *gin.Engine {
 	h.registerInboundSourceRoutes(v1, r)
 	h.registerSESInboundRoute(r)
 	h.registerSendGridInboundRoute(r)
+	h.registerProviderInboundRoutes(r)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerProjectRoutes(v1)
