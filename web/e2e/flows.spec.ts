@@ -1684,3 +1684,38 @@ test("organizations: seeded org groups both projects; create an org, a project, 
   await page.goto(`${P}/projects`);
   await expect(page.getByTestId("project-row").filter({ hasText: slug })).toContainText(name);
 });
+
+test("create an android SMS sender, see its token once, and send an SMS through it", async ({ page }) => {
+  const device = `E2E phone ${Date.now().toString(36)}`;
+  await page.goto(`${P}/sms/senders`);
+  await expect(page.getByTestId("sms-senders-table")).toContainText("Twilio (US)");
+  await expect(page.getByTestId("sms-senders-table")).toContainText("Online");
+
+  await page.getByTestId("open-create-sms-sender").click();
+  await page.getByRole("button", { name: "Android device" }).click();
+  await page.getByTestId("sms-sender-name").fill(device);
+  await page.getByTestId("create-sms-sender-submit").click();
+
+  const tokenDialog = page.getByTestId("sms-token-dialog");
+  await expect(tokenDialog).toBeVisible();
+  await expect(page.getByTestId("sms-token-value")).toContainText("smst_");
+  await expect(page.getByTestId("sms-enrollment-snippet")).toContainText(device === "" ? "x" : "Server URL");
+  await page.getByTestId("sms-token-stored").check();
+  await page.getByTestId("sms-token-done").click();
+  await expect(page.getByTestId("sms-sender-row").filter({ hasText: device })).toContainText("Android device");
+
+  const body = `E2E SMS ${Date.now().toString(36)}`;
+  await page.goto(`${P}/sms`);
+  await expect(page.getByTestId("sms-messages-table")).toBeVisible();
+  await page.getByTestId("open-send-sms").click();
+  await page.getByTestId("sms-to").fill("+420 777 111 222");
+  await page.getByTestId("sms-body").fill(body);
+  const senderValue = await page.getByTestId("sms-sender-select").locator(`option:has-text("${device}")`).getAttribute("value");
+  // SAFETY: the option for the just-created sender exists, so its value attribute is set.
+  await page.getByTestId("sms-sender-select").selectOption(senderValue ?? "");
+  await page.getByTestId("send-sms-submit").click();
+  // An android sender queues the job until the device polls it.
+  const row = page.getByTestId("sms-row").filter({ hasText: body });
+  await expect(row).toContainText("Queued");
+  await expect(row).toContainText(device);
+});

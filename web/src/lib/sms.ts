@@ -1,0 +1,265 @@
+import { ApiError, csrfToken, scoped } from "@/api/client";
+
+/**
+ * SMS channel client (v1.0). The generated client in `api/client.ts` follows
+ * api/openapi.yaml; the SMS backend slice lands the spec operations, so until
+ * the coordinator restacks this branch onto it, this module speaks the fixed
+ * contract directly with fetch, in the same error shape (`ApiError` with a
+ * stable `code`, `X-Herald-CSRF` on session mutations, `Herald-Project`
+ * header). When the spec gains the operations, these helpers can move onto
+ * the generated client without changing any call site here.
+ */
+
+export type SmsSenderKind = "twilio" | "http" | "android";
+export type SmsMessageStatus = "queued" | "sending" | "sent" | "failed" | "cancelled";
+
+/** Sender configuration: flat provider settings (endpoint, auth style, device facts). */
+export type SmsConfigValue = string | number | boolean | null;
+export type SmsConfig = Record<string, SmsConfigValue>;
+
+export interface SmsSender {
+  id: string;
+  kind: SmsSenderKind;
+  name: string;
+  enabled: boolean;
+  from_number: string | null;
+  credentials_set: boolean;
+  config: SmsConfig;
+  last_seen_at: string | null;
+  /** Device facts from the last heartbeat, when the backend reports them. */
+  battery_percent?: number | null;
+  signal_dbm?: number | null;
+  app_version?: string | null;
+  created_at: string;
+  updated_at: string;
+  /** One-time device token: only on android create and rotate-token responses. */
+  token?: string;
+}
+
+export interface SmsMessage {
+  id: string;
+  sender_id: string | null;
+  to: string;
+  body: string;
+  status: SmsMessageStatus | string;
+  attempts: number;
+  provider_message_id: string | null;
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+  sent_at: string | null;
+}
+
+export interface SmsList<T> {
+  data: T[];
+  next_cursor?: string | null;
+}
+
+export interface SmsMessageFilters {
+  status?: string;
+  sender_id?: string;
+  to?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface CreateSmsSenderForm {
+  kind: SmsSenderKind;
+  name: string;
+  fromNumber: string;
+  accountSid?: string;
+  authToken?: string;
+  endpoint?: string;
+  authStyle?: string;
+  username?: string;
+  password?: string;
+  apiKey?: string;
+}
+
+export interface CreateSmsMessageForm {
+  to: string;
+  body: string;
+  senderId?: string;
+}
+
+/** Whether a scope bundle covers one SMS action (mirrors the server rules). */
+export function smsScopeAllows(scopes: readonly string[], action: "read" | "send" | "admin"): boolean {
+  if (scopes.includes("admin")) return true;
+  if (action === "read") return scopes.includes("read") || scopes.includes("sms:read") || scopes.includes("sms:send") || scopes.includes("sms:admin");
+  if (action === "send") return scopes.includes("send") || scopes.includes("sms:send") || scopes.includes("sms:admin");
+  return scopes.includes("sms:admin");
+}
+
+/** Dashboard session roles that may use an action (viewers are read-only). */
+export function smsRoleAllows(role: string | undefined, action: "read" | "send" | "admin"): boolean {
+  if (action === "read") return true;
+  if (!role || role === "viewer") return false;
+  if (action === "send") return true;
+  return role === "admin" || role === "owner";
+}
+
+/** An android device is online when it heartbeat/poll within the last 5 minutes. */
+export function smsDeviceOnline(sender: Pick<SmsSender, "kind" | "last_seen_at">, now = Date.now()): boolean {
+  if (sender.kind !== "android" || !sender.last_seen_at) return false;
+  const seen = Date.parse(sender.last_seen_at);
+  return Number.isFinite(seen) && now - seen < 5 * 60_000;
+}
+
+/** Battery percent whether the backend puts it on the sender or in its config. */
+export function smsBattery(sender: SmsSender): number | null {
+  if (typeof sender.battery_percent === "number") return sender.battery_percent;
+  const v = sender.config?.battery_percent;
+  return typeof v === "number" ? v : null;
+}
+
+export function smsSignal(sender: SmsSender): number | null {
+  if (typeof sender.signal_dbm === "number") return sender.signal_dbm;
+  const v = sender.config?.signal_dbm;
+  return typeof v === "number" ? v : null;
+}
+
+export interface CreateSmsSenderBody {
+  kind: SmsSenderKind;
+  name: string;
+  from_number?: string;
+  credentials?: Record<string, string>;
+  config?: SmsConfig;
+}
+
+/** The create-sender body for one kind, credentials only when filled. */
+export function createSmsSenderBody(form: CreateSmsSenderForm): CreateSmsSenderBody {
+  const body: CreateSmsSenderBody = { kind: form.kind, name: form.name.trim() };
+  if (form.kind === "android") return body;
+  if (form.fromNumber.trim()) body.from_number = form.fromNumber.trim();
+  if (form.kind === "twilio") {
+    const credentials: Record<string, string> = {};
+    if (form.accountSid?.trim()) credentials.account_sid = form.accountSid.trim();
+    if (form.authToken?.trim()) credentials.auth_token = form.authToken.trim();
+    if (Object.keys(credentials).length > 0) body.credentials = credentials;
+    return body;
+  }
+  const config: SmsConfig = {};
+  if (form.endpoint?.trim()) config.endpoint = form.endpoint.trim();
+  if (form.authStyle?.trim()) config.auth_style = form.authStyle.trim();
+  if (Object.keys(config).length > 0) body.config = config;
+  const credentials: Record<string, string> = {};
+  if (form.username?.trim()) credentials.username = form.username.trim();
+  if (form.password?.trim()) credentials.password = form.password;
+  if (form.apiKey?.trim()) credentials.api_key = form.apiKey.trim();
+  if (form.authToken?.trim()) credentials.token = form.authToken.trim();
+  if (Object.keys(credentials).length > 0) body.credentials = credentials;
+  return body;
+}
+
+export interface CreateSmsMessageBody {
+  to: string;
+  body: string;
+  sender_id?: string;
+}
+
+export function createSmsMessageBody(form: CreateSmsMessageForm): CreateSmsMessageBody {
+  const body: CreateSmsMessageBody = { to: form.to.trim(), body: form.body };
+  if (form.senderId) body.sender_id = form.senderId;
+  return body;
+}
+
+export interface SmsSenderPatch {
+  enabled?: boolean;
+  name?: string;
+  from_number?: string | null;
+  config?: SmsConfig;
+  credentials?: Record<string, string>;
+}
+
+async function request<T>(project: string, method: string, path: string, body?: unknown): Promise<T> {
+  const headers = new Headers(scoped(project));
+  if (body !== undefined) headers.set("Content-Type", "application/json");
+  const csrf = csrfToken();
+  if (csrf && method !== "GET") headers.set("X-Herald-CSRF", csrf);
+  let response: Response;
+  try {
+    response = await fetch(path, {
+      method,
+      headers,
+      credentials: "include",
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    });
+  } catch (e) {
+    throw new ApiError(0, "network_error", e instanceof Error ? e.message : "The request did not reach herald.");
+  }
+  if (response.status === 204) {
+    // SAFETY: a 204 carries no body; openapi-fetch represents it as undefined and void/T callers expect that.
+    return undefined as T;
+  }
+  const text = await response.text();
+  let parsed: unknown = undefined;
+  try {
+    parsed = text ? JSON.parse(text) : undefined;
+  } catch {
+    parsed = undefined;
+  }
+  if (!response.ok) {
+    // SAFETY: only the error shape the server documents is read, and every field is optional-checked before use.
+    const err = parsed && typeof parsed === "object" && "error" in parsed
+      ? (parsed.error as { code?: string; message?: string; request_id?: string } | undefined)
+      : undefined;
+    throw new ApiError(
+      response.status,
+      err?.code ?? `http_${response.status}`,
+      err?.message ?? response.statusText ?? "Request failed",
+      err?.request_id ?? response.headers.get("x-request-id") ?? undefined,
+    );
+  }
+  // SAFETY: parsed is the JSON body the endpoint returned; T is the caller's declared contract type for it.
+  return parsed as T;
+}
+
+function listOf<T>(value: SmsList<T> | T[]): SmsList<T> {
+  return Array.isArray(value) ? { data: value, next_cursor: null } : value;
+}
+
+export async function listSmsSenders(project: string): Promise<SmsList<SmsSender>> {
+  return listOf(await request<SmsList<SmsSender> | SmsSender[]>(project, "GET", "/v1/sms/senders"));
+}
+
+export async function createSmsSender(project: string, form: CreateSmsSenderForm): Promise<SmsSender> {
+  return request<SmsSender>(project, "POST", "/v1/sms/senders", createSmsSenderBody(form));
+}
+
+export async function updateSmsSender(project: string, id: string, patch: SmsSenderPatch): Promise<SmsSender> {
+  return request<SmsSender>(project, "PATCH", `/v1/sms/senders/${id}`, patch);
+}
+
+export async function deleteSmsSender(project: string, id: string): Promise<void> {
+  await request<void>(project, "DELETE", `/v1/sms/senders/${id}`);
+}
+
+export async function rotateSmsSenderToken(project: string, id: string): Promise<SmsSender> {
+  return request<SmsSender>(project, "POST", `/v1/sms/senders/${id}/rotate-token`, {});
+}
+
+export async function testSmsSender(project: string, id: string): Promise<{ ok: boolean; detail?: string }> {
+  return request<{ ok: boolean; detail?: string }>(project, "POST", `/v1/sms/senders/${id}/test`, {});
+}
+
+export async function listSmsMessages(project: string, filters: SmsMessageFilters): Promise<SmsList<SmsMessage>> {
+  const qs = new URLSearchParams();
+  if (filters.status) qs.set("status", filters.status);
+  if (filters.sender_id) qs.set("sender_id", filters.sender_id);
+  if (filters.to) qs.set("to", filters.to);
+  if (filters.cursor) qs.set("cursor", filters.cursor);
+  qs.set("limit", String(filters.limit ?? 50));
+  return listOf(await request<SmsList<SmsMessage> | SmsMessage[]>(project, "GET", `/v1/sms/messages?${qs.toString()}`));
+}
+
+export async function getSmsMessage(project: string, id: string): Promise<SmsMessage> {
+  return request<SmsMessage>(project, "GET", `/v1/sms/messages/${id}`);
+}
+
+export async function createSmsMessage(project: string, form: CreateSmsMessageForm): Promise<SmsMessage> {
+  return request<SmsMessage>(project, "POST", "/v1/sms/messages", createSmsMessageBody(form));
+}
+
+export async function cancelSmsMessage(project: string, id: string): Promise<SmsMessage> {
+  return request<SmsMessage>(project, "POST", `/v1/sms/messages/${id}/cancel`, {});
+}

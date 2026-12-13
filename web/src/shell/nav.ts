@@ -1,4 +1,4 @@
-import { Ban, Building2, ChartColumn, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Building2, ChartColumn, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, MessageSquareText, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Smartphone, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -22,6 +22,13 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
       { key: "templates", label: "Templates", path: "templates", icon: LayoutTemplate, hotkey: "t" },
       // Test mode only (ui.md sections 1.1, 3.18); sidebar and palette hide it in Live.
       { key: "sandbox", label: "Sandbox", path: "sandbox", icon: FlaskConical, hotkey: "" },
+    ],
+  },
+  {
+    label: "SMS",
+    items: [
+      { key: "sms", label: "Messages", path: "sms", icon: MessageSquareText, hotkey: "m" },
+      { key: "sms-senders", label: "Senders", path: "sms/senders", icon: Smartphone, hotkey: "" },
     ],
   },
   {
@@ -80,6 +87,8 @@ export function routeForId(id: string): string | null {
   if (/^tp_[A-Za-z0-9]{4,}$/.test(id)) return `templates/${id}`;
   if (/^ev_[A-Za-z0-9]{4,}$/.test(id)) return `events?sel=${id}`;
   if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
+  if (/^smss_[A-Za-z0-9]{4,}$/.test(id)) return `sms/senders`;
+  if (/^sms_[A-Za-z0-9]{4,}$/.test(id)) return `sms/${id}`;
   if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
   if (/^org_[A-Za-z0-9]{4,}$/.test(id)) return `organizations/${id}`;
   return null;
