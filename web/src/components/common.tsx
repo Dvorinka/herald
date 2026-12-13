@@ -73,7 +73,6 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
           aria-selected={tab.value === value}
           tabIndex={tab.value === value ? 0 : -1}
           onClick={() => onChange(tab.value)}
-          onClick={() => onChange(t.value)}
           onKeyDown={(e) => onKey(e, i)}
           data-testid={`tab-${tab.value}`}
         >

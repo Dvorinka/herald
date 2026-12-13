@@ -99,7 +99,7 @@ const SHORTCUTS: { keys: string[]; action: string }[] = [
 ];
 
 export function AppShell() {
-  const { locale } = useLocale();
+  const locale = useLocale();
   const me = useMe();
   const { project = "" } = useParams();
   const [palette, setPalette] = useState(false);
@@ -176,6 +176,7 @@ export function AppShell() {
     };
     const named = parts[4] ? (section === "broadcasts" && parts[4] === "new" ? t("New broadcast") : (detailTitle(section) ?? navLabel)) : navLabel;
     document.title = named ? `${named} · herald` : "herald";
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- locale re-runs the title effect; t/tText read module state, not the variable
   }, [location.pathname, locale]);
 
   // Once mounted, a dialog stays mounted so it can animate closed.

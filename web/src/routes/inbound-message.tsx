@@ -374,7 +374,7 @@ export default function InboundMessage() {
               ) : (
                 <>
                   <table className="table table-plain table-stack" aria-label={t("Attachments")}>
-                    <th scope="col"ead><tr><th>{t("File")}</th><th>{t("Type")}</th><th className="num">{t("Size")}</th><th><span className="sr-only">{t("Download")}</span></th></tr></thead>
+                    <thead><tr><th scope="col">{t("File")}</th><th scope="col">{t("Type")}</th><th scope="col" className="num">{t("Size")}</th><th scope="col"><span className="sr-only">{t("Download")}</span></th></tr></thead>
                     <tbody>
                       {files.map((f) => (
                         <tr key={f.path}>

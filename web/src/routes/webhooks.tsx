@@ -527,7 +527,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
               ) : (
                 <table className="table table-stack" aria-label={t("Deliveries")} data-testid="deliveries">
                   <colgroup><col style={{ width: 44 }} /><col /><col style={{ width: 100 }} /><col style={{ width: 64 }} /></colgroup>
-                  <th scope="col"ead><tr><th><span className="sr-only">{t("Status")}</span></th><th>{t("Event")}</th><th className="num">{t("Time")}</th><th className="num">{t("Code")}</th></tr></thead>
+                  <thead><tr><th scope="col"><span className="sr-only">{t("Status")}</span></th><th scope="col">{t("Event")}</th><th scope="col" className="num">{t("Time")}</th><th scope="col" className="num">{t("Code")}</th></tr></thead>
                   <tbody>
                     {rows.slice(0, 50).map((d) => {
                       const last = d.attempts.at(-1);

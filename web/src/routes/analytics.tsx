@@ -72,6 +72,7 @@ const RATE_PANELS: { field: RateField; label: string; tincture: "vert" | "gules"
 
 function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean }) {
   useLocale();
+  const [asTable, setAsTable] = useState(false);
   const series = rateSeries(stats.buckets);
   const n = series.length;
   const maxFor = (field: RateField, threshold: number): number => {
@@ -93,18 +94,18 @@ function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean
         <span className="meta hidden sm:inline">{t("each panel its own scale; the dashed line is the alert threshold")}</span>
         <div className="actions">
           <Button variant="ghost" size="sm" onClick={() => setAsTable((v) => !v)} aria-pressed={asTable}>
-            {asTable ? "Show as chart" : "Show as table"}
+            {asTable ? t("Show as chart") : t("Show as table")}
           </Button>
         </div>
       </div>
       {asTable ? (
         <div className="overflow-x-auto">
-          <table className="table table-plain table-compact" aria-label="Rates per bucket">
+          <table className="table table-plain table-compact" aria-label={t("Rates per bucket")}>
             <thead>
               <tr>
-                <th scope="col">{hourly ? "Hour" : "Day"}</th>
+                <th scope="col">{hourly ? t("Hour") : t("Day")}</th>
                 {RATE_PANELS.map((p) => (
-                  <th key={p.field} scope="col" className="num">{p.label}</th>
+                  <th key={p.field} scope="col" className="num">{tText(p.label)}</th>
                 ))}
               </tr>
             </thead>
