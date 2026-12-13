@@ -598,8 +598,14 @@ outbound throughput and 10M list views miss. A same-day re-run under a
 2 vCPU / 4 GB approximation (Postgres + harness pinned to logical CPUs
 0–1, combined 4 GiB ceilings): send-accept p99 ~84 ms and outbound at
 1 worker 71.8/s (best rep) still miss, inbound/webhook/1M lists pass —
-see the constrained section in docs/load-testing.md. The §7.4 item
-above stays unticked on those two numbers.
+see the constrained section in docs/load-testing.md. A third
+constrained re-run (2026-12-13, after due-set claim / SMTP pooling /
+batched outcomes / webhook concurrency; method now executable as
+`just load-test-constrained`) repeats the miss: send-accept p99
+median 103.5 ms, outbound ~13-14/s steady at 1 worker under heavy
+host weather (same binary unconstrained: 151/s PASS) - see
+docs/load-testing.md. The §7.4 item above stays unticked on those
+two numbers.
 
 ### 7.5 Developer experience
 

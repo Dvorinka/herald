@@ -9,7 +9,12 @@
 > [Follow-up measurement](#follow-up-measurement-list-perf-fix-2026-12-13-same-machine).
 > A later same-day re-run under a 2 vCPU / 4 GB approximation (below)
 > is the §7.4 verdict evidence: send-accept and outbound miss there,
-> so the ROADMAP §7.4 item stays unticked.
+> so the ROADMAP §7.4 item stays unticked. A third constrained re-run
+> (2026-12-13, after the SMTP-pooling, batch-outcome, webhook-
+> concurrency and due-set-claim changes) repeats the verdict with the
+> now-executable method (`scripts/loadtest-constrained.sh` /
+> `just load-test-constrained`); see
+> [Third constrained re-run](#third-constrained-re-run-2026-12-13-after-due-set-claim).
 
 ## Run it
 
@@ -246,6 +251,60 @@ weakening durability (e.g. `synchronous_commit=off`) or dropping
 indexes the list paths need, both semantic changes this pass does
 not make. Send-accept under constraint joins outbound as an open
 §7.4 gap; the ROADMAP item stays unticked.
+
+### Third constrained re-run (2026-12-13, after due-set claim)
+
+Method now executable: `just load-test-constrained -only send
+-send-requests 3000 -send-concurrency 16` and `-only outbound
+-send-requests 3000 -outbox-workers 1` (script starts a dedicated
+Postgres 16 `--cpus=2 --cpuset-cpus=0,1 --memory=3g` and runs the
+harness under `systemd-run MemoryMax=1G GOMAXPROCS=2 taskset -c 0,1`;
+the manual commands below used the identical shape). Host weather
+was heavy throughout (1-minute load 3-8 at rep starts, 7.7-14 by
+the end; other containers running). Base includes the due-set claim
+(materialized due set, no per-pick scans), SMTP pooling, batched
+outcome commits and webhook concurrency - the changes the earlier
+constrained verdict predated.
+
+Send-accept, 3 reps (n=3000, concurrency 16, 0 errors), all MISS:
+
+```
+RESULT phase=send-accept n=3000 errors=0 p50=25.6ms p95=43.5ms p99=103.5ms max=755.0ms verdict=MISS
+RESULT phase=send-accept n=3000 errors=0 p50=19.2ms p95=41.6ms p99=383.4ms max=838.9ms verdict=MISS
+RESULT phase=send-accept n=3000 errors=0 p50=23.3ms p95=44.8ms p99=70.7ms  max=130.6ms verdict=MISS
+```
+
+Medians: p50 23.3 ms, p99 103.5 ms. Versus the #298/#299 constrained
+medians (p50 ~24.6 ms, p99 in the 70-250 ms bimodal band): p50 is
+unchanged, p99 sits inside the same weather band - no regression,
+no pass. The accept-path write commit on one SMT core remains the
+wall, as before; nothing in this re-run changes that conclusion.
+
+Outbound, 1 worker, 3 reps (3000 queued), all MISS by a wide margin:
+
+```
+RESULT phase=outbound queued=3000 sink=3000 workers=1 sustained=12.2/s steady=13.4/s drain=4m6s  verdict=MISS
+RESULT phase=outbound queued=3000 sink=3000 workers=1 sustained=15.5/s steady=14.4/s drain=3m14s verdict=MISS
+RESULT phase=outbound queued=3000 sink=3000 workers=1 steady=13.6/s drain=5m7s verdict=MISS
+```
+
+A 4-worker constrained rep barely moved (steady 19.7/s), which
+localizes the bound to the constrained Postgres (fsync/commit under
+the 3 GiB / 2-SMT-thread ceiling on this loaded host - the stalled
+mode already noted for the batched-outcome reps), not to the claim
+or delivery loops: the same harness binary unconstrained against
+the dev Postgres on the same host the same hour delivered
+1500 queued at steady **151/s with 1 worker (PASS)**. Honest limits
+of this re-run: it does not separate "reference-host fsync latency"
+from "this host was busier" (load 7-14 is not a quiet reference
+machine), and the 13/s reps are far below the #298 constrained
+best (71.8/s) under lighter host weather - read them as
+weather-plus-commit evidence, not as a code regression: the
+unconstrained same-binary rep and the send-phase medians (inside
+the prior band) both argue against a regression from the due-set
+claim. **§7.4 stays unticked**: send-accept p99 and outbound still
+miss under the constrained method, and a quieter host re-run would
+be needed to separate weather from hardware.
 
 ## Bottlenecks behind the misses
 
