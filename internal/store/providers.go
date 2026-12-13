@@ -71,10 +71,17 @@ type ProviderCredentials struct {
 	ProjectID  string `json:"project_id,omitempty"`
 	SigningKey string `json:"signing_key,omitempty"`
 	Domain     string `json:"domain,omitempty"`
-	// SendGrid fields. WebhookPublicKey is the optional ECDSA P-256
-	// public key for Event Webhook signature verification (empty leaves
-	// the provider row id in the webhook path as the only credential,
-	// like Postmark without Basic Auth).
+	// Cloudflare fields. APIToken is the Bearer credential; AccountID is
+	// the Cloudflare account the token is scoped to (kept in the sealed
+	// blob to avoid a new column). Cloudflare rows reuse the
+	// WebhookUsername/WebhookPassword Basic Auth pair above for their
+	// event webhook, the Brevo pattern.
+	APIToken  string `json:"api_token,omitempty"`
+	AccountID string `json:"account_id,omitempty"`
+	// SendGrid field. WebhookPublicKey is the optional ECDSA P-256
+	// public key for Event Webhook signature verification (empty
+	// leaves the provider row id in the webhook path as the only
+	// credential, like Postmark without Basic Auth).
 	WebhookPublicKey string `json:"public_key,omitempty"`
 }
 
