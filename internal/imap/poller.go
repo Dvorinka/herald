@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/mail"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/inbound"
@@ -25,6 +26,11 @@ import (
 const (
 	DefaultInterval   = time.Minute
 	DefaultMaxPerPoll = 50
+	// DefaultMaxConcurrentSources bounds how many mailboxes one
+	// PollOnce pass polls at once. Each poll is an independent dial +
+	// ingest, so a slow mailbox no longer serialises the whole pass;
+	// the bound keeps a large fleet from fanning out unbounded dials.
+	DefaultMaxConcurrentSources = 4
 )
 
 // Poller polls every enabled imap source on an interval. Failures are
@@ -39,6 +45,7 @@ type Poller struct {
 
 	Interval               time.Duration // 0: DefaultInterval
 	MaxPerPoll             int           // 0: DefaultMaxPerPoll
+	MaxConcurrentSources   int           // 0: DefaultMaxConcurrentSources; 1 restores the sequential pass
 	MaxMessageBytes        int64         // 0: client's default (40 MiB)
 	AllowLoopbackPlaintext bool          // dev/test loopback hosts only; see Config
 	DisableIDLE            bool          // true: polling only, no IDLE watchers
@@ -81,6 +88,13 @@ func (p *Poller) maxPerPoll() int {
 		return p.MaxPerPoll
 	}
 	return DefaultMaxPerPoll
+}
+
+func (p *Poller) maxConcurrentSources() int {
+	if p.MaxConcurrentSources > 0 {
+		return p.MaxConcurrentSources
+	}
+	return DefaultMaxConcurrentSources
 }
 
 func (p *Poller) dial(ctx context.Context, cfg Config) (Session, error) {
@@ -226,8 +240,11 @@ type Stats struct {
 	Skipped    int // sources skipped (bad config/credentials)
 }
 
-// PollOnce polls every enabled imap source across projects. It
-// returns an error only when the source list itself cannot be read.
+// PollOnce polls every enabled imap source across projects, up to
+// MaxConcurrentSources at a time. It returns an error only when the
+// source list itself cannot be read. Per-source work accumulates into
+// a local Stats (no shared mutation across goroutines); the pass
+// totals are summed after every launched poll finishes.
 func (p *Poller) PollOnce(ctx context.Context) (Stats, error) {
 	var stats Stats
 	sources, err := p.Store.ListEnabledInboundSourcesByType(ctx, store.InboundSourceIMAP)
@@ -236,11 +253,29 @@ func (p *Poller) PollOnce(ctx context.Context) (Stats, error) {
 		return stats, err
 	}
 	stats.Sources = len(sources)
-	for _, src := range sources {
-		if ctx.Err() != nil {
-			break
+	results := make([]Stats, len(sources))
+	sem := make(chan struct{}, p.maxConcurrentSources())
+	var wg sync.WaitGroup
+launched:
+	for i, src := range sources {
+		select {
+		case <-ctx.Done():
+			break launched
+		case sem <- struct{}{}:
 		}
-		p.pollSource(ctx, src, &stats)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			results[i] = p.pollSource(ctx, src)
+		}()
+	}
+	wg.Wait()
+	for _, r := range results {
+		stats.Ingested += r.Ingested
+		stats.Duplicates += r.Duplicates
+		stats.Failed += r.Failed
+		stats.Skipped += r.Skipped
 	}
 	if stats.Ingested > 0 || stats.Duplicates > 0 || stats.Failed > 0 {
 		p.log().InfoContext(ctx, "imap poll", "sources", stats.Sources,
@@ -250,13 +285,15 @@ func (p *Poller) PollOnce(ctx context.Context) (Stats, error) {
 	return stats, nil
 }
 
-func (p *Poller) pollSource(ctx context.Context, src store.InboundSource, stats *Stats) {
-	session, username, ok := p.openSource(ctx, src, stats)
+func (p *Poller) pollSource(ctx context.Context, src store.InboundSource) Stats {
+	var stats Stats
+	session, username, ok := p.openSource(ctx, src, &stats)
 	if !ok {
-		return
+		return stats
 	}
 	defer session.Close()
-	p.ingest(ctx, src, session, username, stats)
+	p.ingest(ctx, src, session, username, &stats)
+	return stats
 }
 
 // openSource resolves one source's sign-in and dials it. With an OAuth2

@@ -759,3 +759,67 @@ func TestIDLEWakeupIngestsWithoutWaitingFullInterval(t *testing.T) {
 	}
 	t.Logf("IDLE wakeup ingested after %s (poll interval is %s)", elapsed, p.Interval)
 }
+
+func TestPollOnceConcurrentSourcesBounded(t *testing.T) {
+	pool := testdb.New(t)
+	st := store.New(pool)
+	key := testKey()
+	ctx := context.Background()
+	project, _, _, err := st.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		host, username := "imap.example.com", fmt.Sprintf("user%d@example.com", i)
+		port := 993
+		plain, err := store.InboundSourceCredentials{Password: "pw"}.Marshal()
+		if err != nil {
+			t.Fatal(err)
+		}
+		sealed, err := secret.Seal(key, plain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.CreateInboundSource(ctx, store.InboundSource{
+			ProjectID: project.ID, Name: username, Type: store.InboundSourceIMAP, Enabled: true,
+			Host: &host, Port: &port, Username: &username, CredentialsEncrypted: sealed,
+		}, store.EventActor{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var mu sync.Mutex
+	inflight, maxSeen := 0, 0
+	p := New(st, key, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	p.MaxConcurrentSources = 2
+	p.DialFunc = func(context.Context, Config) (Session, error) {
+		mu.Lock()
+		inflight++
+		if inflight > maxSeen {
+			maxSeen = inflight
+		}
+		mu.Unlock()
+		time.Sleep(150 * time.Millisecond)
+		mu.Lock()
+		inflight--
+		mu.Unlock()
+		return &fakeSession{uidValidity: 9}, nil
+	}
+	start := time.Now()
+	stats, err := p.PollOnce(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(start)
+	if stats.Sources != 4 || stats.Skipped != 0 {
+		t.Fatalf("stats = %+v, want 4 sources, none skipped", stats)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if maxSeen != 2 {
+		t.Fatalf("max concurrent dials = %d, want bound 2", maxSeen)
+	}
+	// Sequential would take >=600ms; two-at-a-time takes ~300ms.
+	if elapsed >= 550*time.Millisecond {
+		t.Fatalf("poll took %v; sources do not appear to poll concurrently", elapsed)
+	}
+}
