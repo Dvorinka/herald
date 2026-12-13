@@ -1866,6 +1866,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/providers/sendgrid/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendGrid Event Webhook for one provider row
+         * @description The endpoint a SendGrid Event Webhook points at for one
+         *     `sendgrid` provider row; `{id}` is the herald provider row id. It
+         *     is not called with an API key or session. SendGrid posts a JSON
+         *     array of event objects. When the provider row stores a
+         *     `public_key`, the ECDSA signature must verify: the
+         *     `X-Twilio-Email-Event-Webhook-Signature` header (base64) over
+         *     `X-Twilio-Email-Event-Webhook-Timestamp` + the raw request body,
+         *     verified with that P-256 public key (base64 DER or PEM); no
+         *     timestamp freshness window is enforced, and a repeated
+         *     `sg_event_id` does not apply twice. Without a public key the
+         *     unguessable provider row id in the path is the only credential,
+         *     so configuring one is recommended. Event objects `delivered`,
+         *     `bounce`, `blocked`, `dropped`, `spamreport`, `open` and
+         *     `click` map onto `email.delivered`, `email.bounced` (hard/block
+         *     bounces suppress, soft bounces count toward the threshold),
+         *     `email.complained`, `email.opened` and `email.clicked`;
+         *     `deferred` maps to `email.delayed` (SendGrid is still
+         *     retrying). All apply through the same feedback path as SES.
+         *     Correlation is by the `herald_email_id` custom arg sent with
+         *     the message, falling back to `sg_message_id`. `processed`,
+         *     `unsubscribe`, `group_unsubscribe` and related unsubscribe
+         *     events are accepted and ignored: they carry no topic, and
+         *     herald's own unsubscribe state owns consent. Events for
+         *     unknown emails or other projects are accepted and ignored.
+         */
+        post: operations["postSendGridWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/brevo/webhook/{id}": {
         parameters: {
             query?: never;
@@ -4314,6 +4357,8 @@ export interface components {
             api_token?: string;
             /** @description Required for `cloudflare` (the Cloudflare account id the token is scoped to, used in the Email Sending API path). Stored encrypted with the other credentials, never returned. */
             account_id?: string;
+            /** @description SendGrid only. Optional Event Webhook verification key (ECDSA P-256 public key, base64 DER or PEM); when stored, `/v1/providers/sendgrid/webhook/{id}` requires a valid SendGrid signature. Write-only; stored encrypted, never returned. */
+            public_key?: string;
             /** @description Mailgun only. Optional webhook signing key; when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned. */
             signing_key?: string;
             /** @description Required for `scaleway` (the Scaleway project ID billed for TEM sends). Write-only; stored encrypted, never returned. */
@@ -4359,6 +4404,8 @@ export interface components {
             api_token?: string;
             /** @description Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an account id) */
             account_id?: string;
+            /** @description SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
+            public_key?: string;
             /** @description Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
             signing_key?: string;
             /** @description Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) */
@@ -8696,6 +8743,40 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postSendGridWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `sendgrid` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>[];
             };
         };
         responses: {

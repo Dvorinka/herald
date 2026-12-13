@@ -420,6 +420,18 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
+	case "sendgrid":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		p, err := provider.NewSendGrid(provider.SendGridConfig{
+			APIKey: creds.APIKey, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
 	default:
 		return nil, fmt.Errorf("%w: unknown provider type %q", errProviderUnusable, row.Type)
 	}
@@ -429,7 +441,7 @@ func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, re
 	// SES and SESv2 sign with Easy DKIM themselves and Postmark/Mailgun/Brevo sign with
 	// the sender domain's DKIM configured there; herald never adds a
 	// second signature for any of them.
-	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") || strings.EqualFold(resolved.name, "sesv2") || strings.EqualFold(resolved.name, "cloudflare") || strings.EqualFold(resolved.name, "resend") {
+	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") || strings.EqualFold(resolved.name, "sesv2") || strings.EqualFold(resolved.name, "cloudflare") || strings.EqualFold(resolved.name, "resend") || strings.EqualFold(resolved.name, "sendgrid") {
 		return raw, nil
 	}
 	d := resolved.domain

@@ -2131,6 +2131,8 @@ const routes: Route[] = [
     if (p.type === "ses" || p.type === "sesv2") {
       if ((parsed.region ?? p.region ?? "") === "") throw new HttpError(400, "invalid_request", "An ses provider needs a region.");
       if (!creds.access_key_id || !creds.secret_access_key) throw new HttpError(400, "invalid_request", "An ses provider needs access_key_id and secret_access_key.");
+    } else if (p.type === "sendgrid") {
+      if (!creds.api_key || creds.api_key.trim() === "") throw new HttpError(400, "invalid_request", "A sendgrid provider needs api_key.");
     } else if (p.type === "postmark") {
       if (!creds.server_token || creds.server_token.trim() === "") throw new HttpError(400, "invalid_request", "A postmark provider needs server_token.");
       if (Boolean(creds.webhook_username) !== Boolean(creds.webhook_password)) throw new HttpError(400, "invalid_request", "webhook_username and webhook_password must be set together or both cleared.");
