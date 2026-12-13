@@ -34,10 +34,17 @@ export default function BroadcastNew() {
   const topics = useMemo(() => topicsQ.data?.data ?? [], [topicsQ.data]);
 
   // Sensible defaults once the pickers load: first template, first segment.
-  const [seeded, setSeeded] = useState(false);
-  if (!seeded && templates.length > 0) {
-    setSeeded(true);
+  // Seeded independently: templates and segments arrive on separate
+  // queries, and consuming the one-shot seed on whichever lands first
+  // would leave the other picker empty (submit disabled forever).
+  const [seededTpl, setSeededTpl] = useState(false);
+  if (!seededTpl && templates.length > 0) {
+    setSeededTpl(true);
     setTemplateId((v) => v || templates[0]?.id || "");
+  }
+  const [seededSeg, setSeededSeg] = useState(false);
+  if (!seededSeg && segments.length > 0) {
+    setSeededSeg(true);
     setSegmentId((v) => v || segments[0]?.id || "");
   }
 

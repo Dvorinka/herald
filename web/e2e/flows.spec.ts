@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const P = "/p/acme-billing";
 
@@ -1220,28 +1220,47 @@ test("segments: builder previews a live count, saving shows members", async ({ p
   await expect(page.locator("body")).not.toContainText("morgan.diaz@example.net");
 });
 
-test("broadcasts: create a draft, start, pause, resume, cancel; a stale start surfaces 409", async ({ page }) => {
-  test.setTimeout(300_000);
-  const name = `Flow broadcast ${Date.now().toString(36)}`;
+async function createBroadcastDraft(page: Page, label: string) {
+  const name = `Flow ${label} ${Date.now().toString(36)}-${Math.floor(Math.random() * 1e6).toString(36)}`;
   await page.goto(`${P}/broadcasts/new`);
   await page.getByTestId("broadcast-name").fill(name);
   await page.getByTestId("broadcast-from").fill("billing@mail.acme.test");
+  await expect(page.getByTestId("broadcast-submit")).toBeEnabled();
   await page.getByTestId("broadcast-submit").click();
   await expect(page).toHaveURL(/\/broadcasts\/bc_/);
+  return page.url().split("/broadcasts/")[1] ?? "";
+}
+
+test("broadcasts: create a draft and surface a stale-start 409", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await createBroadcastDraft(page, "create");
   await expect(page.getByTestId("broadcast-stats")).toContainText("No fan-out yet");
 
   // Start it behind the open page's back, then click the stale Start: the API 409 must surface.
-  const id = page.url().split("/broadcasts/")[1] ?? "";
   const started = await page.request.post(`/v1/broadcasts/${id}/start`, { headers: { "Herald-Project": "acme-billing" } });
   expect(started.status()).toBe(200);
   await page.getByTestId("broadcast-start").click();
   await expect(page.getByTestId("broadcast-action-error")).toContainText("broadcast_state_conflict");
+});
 
+test("broadcasts: pause and resume a running broadcast", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await createBroadcastDraft(page, "pause");
+  const started = await page.request.post(`/v1/broadcasts/${id}/start`, { headers: { "Herald-Project": "acme-billing" } });
+  expect(started.status()).toBe(200);
   await page.reload();
   await page.getByTestId("broadcast-pause").click();
   await expect(page.getByText("Broadcast paused")).toBeVisible();
   await page.getByTestId("broadcast-resume").click();
   await expect(page.getByText("Broadcast resumed")).toBeVisible();
+});
+
+test("broadcasts: cancel a running broadcast", async ({ page }) => {
+  test.setTimeout(120_000);
+  const id = await createBroadcastDraft(page, "cancel");
+  const started = await page.request.post(`/v1/broadcasts/${id}/start`, { headers: { "Herald-Project": "acme-billing" } });
+  expect(started.status()).toBe(200);
+  await page.reload();
   await page.getByTestId("broadcast-cancel").click();
   await page.getByTestId("confirm-cancel-broadcast").click();
   await expect(page.getByText("Broadcast canceled")).toBeVisible();
