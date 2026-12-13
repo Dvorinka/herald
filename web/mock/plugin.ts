@@ -1172,7 +1172,7 @@ function versionNumber(body: unknown): number {
 }
 
 /** Mirrors GET/PUT /v1/me/preferences: closed key set, partial merge. */
-const myPreferences: S["Preferences"] = { theme: "system", density: "comfortable", timezone: "" };
+const myPreferences: S["Preferences"] = { theme: "system", density: "comfortable", timezone: "", locale: "" };
 
 function preferencesUpdate(body: unknown): S["Preferences"] {
   if (!isObj(body)) throw new HttpError(400, "invalid_request", "Preferences must be a JSON object.");
@@ -1197,8 +1197,13 @@ function preferencesUpdate(body: unknown): S["Preferences"] {
     }
     myPreferences.timezone = timezone;
   }
+  const locale = field(body, "locale");
+  if (locale !== undefined && locale !== "" && locale !== "en" && locale !== "cs") {
+    throw new HttpError(400, "invalid_request", "locale must be en or cs, or empty.");
+  }
   if (theme === "system" || theme === "light" || theme === "dark") myPreferences.theme = theme;
   if (density === "comfortable" || density === "compact") myPreferences.density = density;
+  if (locale === "" || locale === "en" || locale === "cs") myPreferences.locale = locale;
   return myPreferences;
 }
 

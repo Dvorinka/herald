@@ -77,6 +77,9 @@ func TestUserPreferences(t *testing.T) {
 	if theme, density, tz := prefsOf(t, got); theme != "system" || density != "comfortable" || tz != "" {
 		t.Fatalf("defaults: got %q %q %q", theme, density, tz)
 	}
+	if locale, _ := got["locale"].(string); locale != "" {
+		t.Fatalf("defaults: locale got %q", locale)
+	}
 
 	// PUT is a mutating session call: no CSRF header, then a wrong one.
 	if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "", `{"theme":"dark"}`); rec.Code != http.StatusForbidden || eb.Error.Code != "invalid_csrf" {
@@ -113,6 +116,18 @@ func TestUserPreferences(t *testing.T) {
 		t.Fatalf("stored: got %q %q %q", theme, density, tz)
 	}
 
+	// Locale merges like the other fields and accepts en/cs/empty only.
+	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"locale":"cs"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put locale: %d %s", rec.Code, rec.Body)
+	}
+	if locale, _ := got["locale"].(string); locale != "cs" {
+		t.Fatalf("after locale put: got %q", locale)
+	}
+	if theme, density, tz := prefsOf(t, got); theme != "dark" || density != "compact" || tz != "Europe/Prague" {
+		t.Fatalf("locale put clobbered other fields: got %q %q %q", theme, density, tz)
+	}
+
 	// Empty timezone clears back to the browser zone.
 	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"timezone":""}`)
 	if rec.Code != http.StatusOK {
@@ -123,7 +138,7 @@ func TestUserPreferences(t *testing.T) {
 	}
 
 	// Closed key set: bad values are 400 invalid_request and change nothing.
-	for _, body := range []string{`{"theme":"purple"}`, `{"density":"cozy"}`, `{"timezone":"Mars/Olympus_Mons"}`} {
+	for _, body := range []string{`{"theme":"purple"}`, `{"density":"cozy"}`, `{"timezone":"Mars/Olympus_Mons"}`, `{"locale":"de"}`} {
 		if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", body); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {
 			t.Fatalf("put %s: %d %s", body, rec.Code, rec.Body)
 		}

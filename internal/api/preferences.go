@@ -23,10 +23,11 @@ type preferencesRequest struct {
 	Theme    *string `json:"theme"`
 	Density  *string `json:"density"`
 	Timezone *string `json:"timezone"`
+	Locale   *string `json:"locale"`
 }
 
 func preferencesJSON(p store.UserPreferences) gin.H {
-	return gin.H{"theme": p.Theme, "density": p.Density, "timezone": p.Timezone}
+	return gin.H{"theme": p.Theme, "density": p.Density, "timezone": p.Timezone, "locale": p.Locale}
 }
 
 func (h *handlers) getPreferences(c *gin.Context) {
@@ -76,6 +77,15 @@ func (h *handlers) updatePreferences(c *gin.Context) {
 			}
 		}
 		current.Timezone = tz
+	}
+	if req.Locale != nil {
+		switch *req.Locale {
+		case "", "en", "cs":
+			current.Locale = *req.Locale
+		default:
+			fail(c, http.StatusBadRequest, "invalid_request", "locale must be en or cs, or empty.")
+			return
+		}
 	}
 	if err := h.store.SetUserPreferences(c.Request.Context(), userOf(c).ID, current); err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save your preferences. Try again shortly.")

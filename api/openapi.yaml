@@ -574,9 +574,10 @@ paths:
       operationId: getMyPreferences
       summary: The signed-in user's personal preferences
       description: >-
-        Returns the session user's theme, density and time zone preferences,
-        with defaults (`system`, `comfortable`, browser zone) for fields the
-        user has never set. Session cookie only; API keys are not accepted.
+        Returns the session user's theme, density, time zone and locale
+        preferences, with defaults (`system`, `comfortable`, browser zone,
+        browser language) for fields the user has never set. Session cookie
+        only; API keys are not accepted.
       x-herald-since: v0.2
       security:
         - session: []
@@ -596,7 +597,8 @@ paths:
         Merges the given fields into the user's preferences and returns the
         full resulting object. Omitted fields keep their current values.
         `timezone` is an IANA name such as `Europe/Prague`, or empty to mean
-        the browser's zone. Session cookie plus CSRF header only; API keys
+        the browser's zone. `locale` is `en` or `cs`, or empty to mean the
+        browser's language. Session cookie plus CSRF header only; API keys
         are not accepted.
       x-herald-since: v0.2
       security:
@@ -615,7 +617,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Preferences" }
         "400":
-          description: Unknown theme or density, or timezone is not an IANA name
+          description: Unknown theme, density or locale, or timezone is not an IANA name
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -5715,7 +5717,7 @@ components:
 
     Preferences:
       type: object
-      required: [theme, density, timezone]
+      required: [theme, density, timezone, locale]
       properties:
         theme: { type: string, enum: [system, light, dark] }
         density: { type: string, enum: [comfortable, compact] }
@@ -5723,6 +5725,11 @@ components:
           type: string
           maxLength: 64
           description: IANA time zone name, or empty for the browser's zone
+        locale:
+          type: string
+          enum: ['', en, cs]
+          description: Dashboard language, or empty for the browser's language
+          x-herald-since: v1.0
 
     PreferencesUpdate:
       type: object
@@ -5733,6 +5740,11 @@ components:
           type: string
           maxLength: 64
           description: IANA time zone name, or empty for the browser's zone
+        locale:
+          type: string
+          enum: ['', en, cs]
+          description: Dashboard language, or empty for the browser's language
+          x-herald-since: v1.0
 
     TotpEnrollResponse:
       type: object
