@@ -489,8 +489,8 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 
 Stable promises, not new surface.
 
-- [ ] API stability guarantee: `/v1` frozen, additive changes only, deprecation policy (6 months)
-- [ ] Semantic versioning, upgrade notes per release, migrations always forward-safe
+- [x] API stability guarantee: `/v1` frozen, additive changes only, deprecation policy (6 months) — [docs/api-stability.md](docs/api-stability.md)
+- [x] Semantic versioning, upgrade notes per release, migrations always forward-safe
 - [ ] High availability: N stateless replicas behind a load balancer, leader-free workers
 - [x] Backup / restore guide and `herald backup verify`
 - [ ] Audit log UI: every admin action, by whom, from where

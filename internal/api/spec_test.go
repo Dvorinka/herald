@@ -40,6 +40,49 @@ func TestRoutesAreInTheSpec(t *testing.T) {
 	}
 }
 
+// docs/api-stability.md makes x-herald-since the machine-readable record of
+// when each operation shipped; every operation must carry one (a release
+// like v1.0, or the historical proposed label) for that record to be complete.
+func TestEveryOperationHasXHeraldSince(t *testing.T) {
+	raw, err := os.ReadFile("../../api/openapi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var spec struct {
+		Paths map[string]map[string]any `yaml:"paths"`
+	}
+	if err := yaml.Unmarshal(raw, &spec); err != nil {
+		t.Fatalf("parse api/openapi.yaml: %v", err)
+	}
+	methods := map[string]bool{
+		"get": true, "put": true, "post": true, "delete": true,
+		"options": true, "head": true, "patch": true, "trace": true,
+	}
+	since := regexp.MustCompile(`^(v\d+\.\d+|proposed)$`)
+	ops := 0
+	for path, byMethod := range spec.Paths {
+		for method, op := range byMethod {
+			if !methods[method] {
+				continue
+			}
+			ops++
+			obj, ok := op.(map[string]any)
+			if !ok {
+				t.Errorf("%s %s: operation is not a mapping", strings.ToUpper(method), path)
+				continue
+			}
+			v, ok := obj["x-herald-since"].(string)
+			if !ok || !since.MatchString(v) {
+				t.Errorf("%s %s: x-herald-since %v is missing or not vMAJOR.MINOR/proposed (docs/api-stability.md)",
+					strings.ToUpper(method), path, obj["x-herald-since"])
+			}
+		}
+	}
+	if ops == 0 {
+		t.Fatal("api/openapi.yaml has no operations; the check above would pass vacuously")
+	}
+}
+
 // The catalog in ROADMAP §9 must be representable in the public event
 // contract. This pins its v0.1 names and guards stale parser event names.
 func TestV01EventCatalogIsInTheSpec(t *testing.T) {
