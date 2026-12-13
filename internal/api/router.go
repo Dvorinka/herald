@@ -217,6 +217,10 @@ func New(d Deps) *gin.Engine {
 	// the path, plus the row's optional HTTP Basic Auth pair when set.
 	r.POST("/v1/providers/scaleway/webhook/:id", h.scalewayWebhook)
 
+	// Mailjet delivery events arrive as a JSON array, optionally behind
+	// the row's HTTP Basic Auth pair, not keyed.
+	r.POST("/v1/providers/mailjet/webhook/:id", h.mailjetWebhook)
+
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.

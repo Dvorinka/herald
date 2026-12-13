@@ -64,6 +64,7 @@ export function routingSummary(p: Provider): string {
   if (p.type === "mailgun") return p.host ? `Mailgun API (${p.host})` : "Mailgun API";
   if (p.type === "brevo") return p.host ? `Brevo API (${p.host})` : "Brevo API";
   if (p.type === "scaleway") return p.host ? `Scaleway TEM (${p.host})` : "Scaleway TEM";
+  if (p.type === "mailjet") return p.host ? `Mailjet API (${p.host})` : "Mailjet API";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -101,6 +102,14 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
     // SAFETY: port/security are required by the generated type but ignored for brevo by the API.
     return {
       name, type: "brevo", api_key: f.apiKey, port: 587, security: "starttls",
+      ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
+  if (f.type === "mailjet") {
+    // SAFETY: port/security are required by the generated type but ignored for mailjet by the API.
+    return {
+      name, type: "mailjet", api_key: f.apiKey, signing_key: f.signingKey, port: 587, security: "starttls",
       ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
@@ -143,6 +152,12 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
   } else if (p.type === "brevo") {
     if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
+    if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "mailjet") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.signingKey !== "") out.signing_key = f.signingKey;
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
@@ -317,6 +332,8 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
       ? form.serverToken.trim() !== ""
       : form.type === "scaleway"
         ? form.apiKey.trim() !== "" && form.projectId.trim() !== ""
+        : form.type === "mailjet"
+        ? form.apiKey.trim() !== "" && form.signingKey.trim() !== ""
         : form.type === "mailgun" || form.type === "brevo"
         ? form.apiKey.trim() !== ""
         : form.type === "direct"
@@ -343,7 +360,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "scaleway", label: "Scaleway" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "scaleway", label: "Scaleway" }, { value: "mailjet", label: "Mailjet" }]} />
             </div>
           )}
           {form.type === "ses" ? (
@@ -400,6 +417,24 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.brevo.com/v3" data-testid="provider-host" />
               </Field>
               <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Brevo event webhook."}>
+                <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
+              </Field>
+              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+                <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
+              </Field>
+            </>
+          ) : form.type === "mailjet" ? (
+            <>
+              <Field id="provider-api-key" label="Public key (API key)" help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
+              </Field>
+              <Field id="provider-signing-key" label="Secret key" help={credHelp}>
+                <Input id="provider-signing-key" type="password" required={!editing} autoComplete="new-password" value={form.signingKey} onChange={(e) => set({ signingKey: e.target.value })} data-testid="provider-signing-key" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.mailjet.com.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.mailjet.com/v3.1" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Mailjet event webhook."}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
               <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
