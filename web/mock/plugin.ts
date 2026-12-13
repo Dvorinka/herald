@@ -3,7 +3,7 @@
 // data.ts; mutations change the in-memory store until the dev server restarts.
 // Not part of the production build (vite.config.ts only adds it to `serve`,
 // and to `preview` when HERALD_MOCK=1 for the e2e smoke).
-import { randomBytes } from "node:crypto";
+import { createPublicKey, randomBytes } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 
 import type { Connect, Plugin } from "vite";
@@ -902,12 +902,12 @@ function parseInboundRoute(s: ProjectStore, v: unknown, existing: S["InboundRout
   return out;
 }
 
-type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; webhook_username?: string; webhook_password?: string };
+type InboundSourceCreds = { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; public_key?: string; webhook_username?: string; webhook_password?: string };
 
 function inboundSourceOut(s: ProjectStore, src: S["InboundSource"]): S["InboundSource"] {
   const c = s.inboundSourceCreds.get(src.id);
   const push = src.type === "push";
-  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret || c?.access_key_id || c?.secret_access_key || c?.region || c?.signing_key || c?.webhook_username || c?.webhook_password) };
+  return { ...src, credentials_set: push ? false : Boolean(c?.password || c?.api_key || c?.signing_secret || c?.access_key_id || c?.secret_access_key || c?.region || c?.signing_key || c?.public_key || c?.webhook_username || c?.webhook_password) };
 }
 
 interface ParsedInboundSource {
@@ -915,7 +915,7 @@ interface ParsedInboundSource {
   host?: string | null; port?: number; username?: string | null; creds: InboundSourceCreds | null;
 }
 
-const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark"];
+const SOURCE_TYPES: readonly string[] = ["push", "smtp", "provider", "imap", "ses", "mailgun", "postmark", "sendgrid"];
 
 /** Validates a create (existing undefined) or partial update the way the Go handler does. */
 function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSource"] | undefined): ParsedInboundSource {
@@ -935,7 +935,7 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
   }
   const checkedType: S["InboundSourceType"] | undefined =
-    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" ? type : undefined;
+    type === "push" || type === "smtp" || type === "provider" || type === "imap" || type === "ses" || type === "mailgun" || type === "postmark" || type === "sendgrid" ? type : undefined;
   const kind = existing?.type ?? checkedType;
   const out: ParsedInboundSource = { creds: null };
   if (name !== undefined) out.name = name;
@@ -982,10 +982,10 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
     if (kind === "push") throw new HttpError(400, "invalid_request", "A push source authenticates with its generated token; credentials do not apply.");
     if (!isObj(credsRaw)) throw new HttpError(400, "invalid_json", "The request body is not valid inbound source JSON.");
     const creds: InboundSourceCreds = {};
-    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "webhook_username", "webhook_password"] as const) {
+    for (const k of ["password", "oauth_client_id", "oauth_client_secret", "oauth_refresh_token", "oauth_provider", "api_key", "signing_secret", "access_key_id", "secret_access_key", "region", "signing_key", "public_key", "webhook_username", "webhook_password"] as const) {
       const raw = field(credsRaw, k);
       if (raw === undefined) continue;
-      const cap = k === "oauth_refresh_token" ? 4096 : 512;
+      const cap = k === "oauth_refresh_token" ? 4096 : k === "public_key" ? 1024 : 512;
       if (typeof raw !== "string" || [...raw].length > cap) throw new HttpError(400, "invalid_request", "Each credential must be at most 512 characters.");
       creds[k] = k === "oauth_provider" ? raw.trim().toLowerCase() : raw;
     }
@@ -1040,6 +1040,35 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
       const merged = { ...stored, ...out.creds };
       if (!pairValid(merged)) {
         throw new HttpError(400, "invalid_request", "A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both empty for no Basic Auth.");
+      }
+      out.creds = merged;
+    }
+  }
+  if (kind === "sendgrid") {
+    // Mirrors the Go merge: public_key merges onto the stored blob and a
+    // non-empty value must parse as an ECDSA P-256 public key.
+    const validKey = (raw: string) => {
+      try {
+        const pem = raw.trim().startsWith("-----BEGIN")
+          ? raw
+          : `-----BEGIN PUBLIC KEY-----\n${(raw.match(/.{1,64}/g) ?? []).join("\n")}\n-----END PUBLIC KEY-----`;
+        const key = createPublicKey(pem);
+        // SAFETY: asymmetricKeyDetails is curve info only for EC keys; the
+        // asymmetricKeyType check short-circuits non-EC keys first.
+        return key.asymmetricKeyType === "ec" && (key.asymmetricKeyDetails as { namedCurve?: string } | undefined)?.namedCurve === "prime256v1";
+      } catch {
+        return false;
+      }
+    };
+    if (!partial) {
+      if (out.creds?.public_key && !validKey(out.creds.public_key)) {
+        throw new HttpError(400, "invalid_request", "A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.");
+      }
+    } else if (credsRaw !== undefined) {
+      const stored = existing ? (s.inboundSourceCreds.get(existing.id) ?? {}) : {};
+      const merged = { ...stored, ...out.creds };
+      if (merged.public_key && !validKey(merged.public_key)) {
+        throw new HttpError(400, "invalid_request", "A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.");
       }
       out.creds = merged;
     }
@@ -2315,7 +2344,7 @@ const routes: Route[] = [
     if (s.inboundSources.some((x) => x.name === parsed.name)) throw new HttpError(409, "inbound_source_exists", "An inbound source with that name already exists in this project.");
     const now = iso(Date.now());
     const isPush = parsed.type === "push";
-    const tokenBearing = isPush || parsed.type === "ses" || parsed.type === "mailgun" || parsed.type === "postmark";
+    const tokenBearing = isPush || parsed.type === "ses" || parsed.type === "mailgun" || parsed.type === "postmark" || parsed.type === "sendgrid";
     const { token, prefix } = tokenBearing ? newSourceToken() : { token: null, prefix: null };
     const src: S["InboundSource"] = {
       id: newId("src_"),

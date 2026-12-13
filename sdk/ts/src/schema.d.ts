@@ -701,13 +701,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. A `mailgun` source's token names the Routes endpoint `/v1/inbound/mailgun/{token}` and its sealed signing key verifies each post. A `postmark` source's token names the inbound webhook endpoint `/v1/inbound/postmark/{token}`, optionally behind its sealed HTTP Basic Auth pair. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. A `mailgun` source's token names the Routes endpoint `/v1/inbound/mailgun/{token}` and its sealed signing key verifies each post. A `postmark` source's token names the inbound webhook endpoint `/v1/inbound/postmark/{token}`, optionally behind its sealed HTTP Basic Auth pair. A `sendgrid` source's token names the Inbound Parse endpoint `/v1/inbound/sendgrid/{token}` SendGrid posts multipart mail to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. For a `push`, `ses`, `mailgun` or `postmark` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. For a `push`, `ses`, `mailgun`, `postmark` or `sendgrid` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -774,8 +774,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a push, ses, mailgun or postmark source's token
-         * @description Requires the `admin` scope. Push, ses, mailgun and postmark sources only. The old token stops working at once; the new one is shown only in this response.
+         * Replace a push, ses, mailgun, postmark or sendgrid source's token
+         * @description Requires the `admin` scope. Push, ses, mailgun, postmark and sendgrid sources only. The old token stops working at once; the new one is shown only in this response.
          */
         post: operations["rotateInboundSourceToken"];
         delete?: never;
@@ -1999,6 +1999,26 @@ export interface paths {
         get: operations["listEmailReplies"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/sendgrid/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendGrid Inbound Parse post for one sendgrid source
+         * @description The endpoint a SendGrid Inbound Parse route (hostname, URL ending in this path) posts to for one `sendgrid` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation). SendGrid posts `multipart/form-data`; with the raw option enabled the `email` field carries the full RFC 822 message and is stored byte-identical, while attachment parts posted alongside it are ignored (the raw MIME already carries them). Without a raw `email` field herald reassembles a message from the parsed fields (`from`/`to`/`cc`/`subject`/`text`/`html` plus any attachment parts). Envelope recipients come from the `to` field (and `cc` when present), parsed to addresses, falling back to the raw message's To/Cc headers. When the source stores `credentials.public_key`, the `X-Twilio-Email-Event-Webhook-Signature`/ `-Timestamp` signature over timestamp+body must verify against it before anything is stored; without a key the token alone authenticates. The message is stored through the one inbound accept path (source `sendgrid`) before answering `200`, so a storage failure answers `503` and SendGrid retries; a duplicate post answers `200` with one stored row. Unknown, disabled or non-sendgrid tokens answer `404`.
+         */
+        post: operations["sendgridInboundParse"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3770,7 +3790,7 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark";
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark" | "sendgrid";
         /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */
@@ -3796,6 +3816,8 @@ export interface components {
             region?: string;
             /** @description Mailgun webhook signing key for a `mailgun` source; required at creation */
             signing_key?: string;
+            /** @description SendGrid only. Optional ECDSA P-256 public key (base64 DER or PEM) verifying the Inbound Parse signature (`X-Twilio-Email-Event-Webhook-Signature`/`-Timestamp` over timestamp+body); when stored herald requires a valid signature */
+            public_key?: string;
             /** @description HTTP Basic Auth username for a `postmark` source inbound webhook; send together with `webhook_password` */
             webhook_username?: string;
             /** @description HTTP Basic Auth password for a `postmark` source inbound webhook; send together with `webhook_username` */
@@ -6606,7 +6628,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created; a push, ses, mailgun or postmark source's `token` is shown only in this response */
+            /** @description Created; a push, ses, mailgun, postmark or sendgrid source's `token` is shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -9079,6 +9101,58 @@ export interface operations {
                 };
             };
             default: components["responses"]["Error"];
+        };
+    };
+    sendgridInboundParse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The sendgrid source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description Full RFC 822 message when SendGrid's raw option is on; preferred over the parsed fields */
+                    email?: string;
+                    /** @description Parsed sender field */
+                    from?: string;
+                    /** @description Parsed recipients field; envelope recipients (with `cc` when present) */
+                    to?: string;
+                    /** @description Parsed Cc field; envelope recipients when present */
+                    cc?: string;
+                    subject?: string;
+                    /** @description Plain-text body field used when no raw `email` arrives */
+                    text?: string;
+                    /** @description HTML body field used when no raw `email` arrives */
+                    html?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored (or already stored) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                        /** @description Stored inbound message id */
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
         };
     };
     postBrevoWebhook: {

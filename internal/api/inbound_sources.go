@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/feedback"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 )
@@ -28,6 +29,8 @@ type inboundSourceCredentialsRequest struct {
 	AccessKeyID     *string `json:"access_key_id"`
 	SecretAccessKey *string `json:"secret_access_key"`
 	Region          *string `json:"region"`
+	// SendGrid Inbound Parse signature verification key (sendgrid only).
+	PublicKey *string `json:"public_key"`
 	// Mailgun signing key (mailgun sources only).
 	SigningKey *string `json:"signing_key"`
 	// Postmark inbound HTTP Basic Auth pair (postmark sources only).
@@ -84,7 +87,7 @@ func srcSecret(s *string, maxRunes int) (*string, bool) {
 
 func validInboundSourceType(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark:
+	case store.InboundSourcePush, store.InboundSourceSMTP, store.InboundSourceProvider, store.InboundSourceIMAP, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid:
 		return true
 	}
 	return false
@@ -92,10 +95,11 @@ func validInboundSourceType(t string) bool {
 
 // tokenBearing reports whether the source type authenticates with a
 // generated per-source token (push posts, ses names its SNS endpoint,
-// mailgun/postmark name their provider webhook endpoints).
+// mailgun/postmark name their provider webhook endpoints, sendgrid its
+// Inbound Parse endpoint).
 func tokenBearing(t string) bool {
 	switch t {
-	case store.InboundSourcePush, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark:
+	case store.InboundSourcePush, store.InboundSourceSES, store.InboundSourceMailgun, store.InboundSourcePostmark, store.InboundSourceSendGrid:
 		return true
 	}
 	return false
@@ -116,7 +120,8 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	signingKey, okSigningKey := srcSecret(r.SigningKey, 512)
 	webhookUser, okWebhookUser := srcSecret(r.WebhookUsername, 512)
 	webhookPass, okWebhookPass := srcSecret(r.WebhookPassword, 512)
-	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass {
+	publicKey, okPublicKey := srcSecret(r.PublicKey, 1024)
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion || !okSigningKey || !okWebhookUser || !okWebhookPass || !okPublicKey {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
@@ -158,6 +163,9 @@ func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCred
 	}
 	if webhookPass != nil {
 		creds.WebhookPassword = *webhookPass
+	}
+	if publicKey != nil {
+		creds.WebhookPublicKey = *publicKey
 	}
 	return creds, true
 }
@@ -220,6 +228,27 @@ func (r *inboundSourceCredentialsRequest) sesCredentials(current store.InboundSo
 	}
 	if current.Region == "" {
 		current.Region = "us-east-1"
+	}
+	return current, true
+}
+
+// sendgridCredentials merges a sendgrid credential update onto the
+// stored blob: public_key is the only sendgrid field, so an omitted
+// field keeps the stored key and an explicit empty value clears it
+// (the token alone then authenticates). A non-empty key must parse as
+// an ECDSA P-256 public key, the curve SendGrid signs with.
+func (r *inboundSourceCredentialsRequest) sendgridCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
+	sent, ok := r.credentials()
+	if !ok {
+		return store.InboundSourceCredentials{}, false
+	}
+	if r.PublicKey != nil {
+		current.WebhookPublicKey = sent.WebhookPublicKey
+	}
+	if strings.TrimSpace(current.WebhookPublicKey) != "" {
+		if _, err := feedback.ParseSendGridPublicKey(current.WebhookPublicKey); err != nil {
+			return store.InboundSourceCredentials{}, false
+		}
 	}
 	return current, true
 }
@@ -289,7 +318,7 @@ func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
 				creds.OAuthRefreshToken != "" || creds.OAuthProvider != "" ||
 				creds.APIKey != "" || creds.SigningSecret != "" ||
 				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != "" ||
-				creds.SigningKey != "" || creds.WebhookUsername != "" || creds.WebhookPassword != ""
+				creds.SigningKey != "" || creds.WebhookUsername != "" || creds.WebhookPassword != "" || creds.WebhookPublicKey != ""
 		}
 	}
 	return gin.H{"id": src.ID, "name": src.Name, "type": src.Type, "domain_id": src.DomainID,
@@ -322,7 +351,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	host, okHost := srcField(req.Host, 253)
 	username, okUsername := srcField(req.Username, 512)
 	if !okName || name == nil || *name == "" || !validInboundSourceType(typ) {
-		invalid("name and a type of push, smtp, provider, imap, ses, mailgun or postmark are required.")
+		invalid("name and a type of push, smtp, provider, imap, ses, mailgun, postmark or sendgrid are required.")
 		return
 	}
 	if !okHost || !okUsername {
@@ -425,6 +454,23 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 			}
 		}
 		if req.Credentials != nil {
+			sealed, err := h.sealInboundCredentials(creds)
+			if err != nil {
+				fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
+				return
+			}
+			src.CredentialsEncrypted = sealed
+		}
+	} else if typ == store.InboundSourceSendGrid {
+		// Credentials are optional: without public_key the token in the
+		// endpoint path is the only credential. A stored key must be a
+		// parseable ECDSA P-256 public key.
+		if req.Credentials != nil {
+			creds, ok := req.Credentials.sendgridCredentials(store.InboundSourceCredentials{})
+			if !ok {
+				invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.")
+				return
+			}
 			sealed, err := h.sealInboundCredentials(creds)
 			if err != nil {
 				fail(c, http.StatusServiceUnavailable, "unavailable", "Source credentials cannot be encrypted with this configuration.")
@@ -615,6 +661,14 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 				invalid("A postmark source's webhook_username and webhook_password must be sent together (each at most 512 characters), or both empty for no Basic Auth.")
 				return
 			}
+		} else if src.Type == store.InboundSourceSendGrid {
+			// Merge onto the stored blob: an omitted public_key keeps
+			// the stored key; an explicit empty value clears it.
+			creds, ok = req.Credentials.sendgridCredentials(h.storedCredentials(src))
+			if !ok {
+				invalid("A sendgrid source's public_key must be an ECDSA P-256 public key (base64 DER or PEM) of at most 1024 characters.")
+				return
+			}
 		} else if src.Type == store.InboundSourceIMAP {
 			// Merge onto the stored blob: omitted fields keep their
 			// current values, so a host-only PATCH does not blank the
@@ -683,7 +737,7 @@ func (h *handlers) rotateInboundSourceToken(c *gin.Context) {
 		return
 	}
 	if !tokenBearing(src.Type) {
-		fail(c, http.StatusBadRequest, "invalid_request", "Only a push, ses, mailgun or postmark source has a token to rotate.")
+		fail(c, http.StatusBadRequest, "invalid_request", "Only a push, ses, mailgun, postmark or sendgrid source has a token to rotate.")
 		return
 	}
 	token, prefix, hash := apikey.NewSourceToken()

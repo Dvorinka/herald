@@ -20,6 +20,7 @@ const (
 	InboundSourceProvider = "provider"
 	InboundSourceIMAP     = "imap"
 	InboundSourceSES      = "ses"
+	InboundSourceSendGrid = "sendgrid"
 	InboundSourceMailgun  = "mailgun"
 	InboundSourcePostmark = "postmark"
 )
@@ -31,6 +32,9 @@ const (
 // credentials: only the token's SHA-256 and a display prefix are stored.
 // A ses source uses both: its token names its SNS endpoint (like push)
 // and its credentials hold the AWS keys that read the receipt bucket.
+// A sendgrid source's token names its Inbound Parse endpoint (like
+// push/ses); its credentials may hold the optional ECDSA public key
+// that verifies the Inbound Parse signature.
 // A mailgun source's token names its Routes endpoint and its credentials
 // hold the Mailgun signing key; a postmark source's token names its
 // inbound webhook endpoint and its credentials optionally hold the
@@ -74,6 +78,12 @@ type InboundSourceCredentials struct {
 	AccessKeyID     string `json:"access_key_id,omitempty"`
 	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	Region          string `json:"region,omitempty"`
+	// SendGrid Inbound Parse verification key (sendgrid sources only).
+	// WebhookPublicKey is the optional ECDSA P-256 public key; when set,
+	// the Inbound Parse signature must verify against it, and when empty
+	// the unguessable per-source token in the path is the only credential
+	// (the same optional-auth stance as the SendGrid event webhook).
+	WebhookPublicKey string `json:"public_key,omitempty"`
 	// Mailgun Routes webhook signing (mailgun sources only): the hex
 	// HMAC-SHA256 of timestamp+token is checked against this key.
 	SigningKey string `json:"signing_key,omitempty"`
@@ -101,7 +111,7 @@ func (c InboundSourceCredentials) empty() bool {
 		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
 		c.APIKey == "" && c.SigningSecret == "" &&
 		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
-		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == ""
+		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == "" && c.WebhookPublicKey == ""
 }
 
 const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,
@@ -169,7 +179,7 @@ func (s *Store) GetInboundSourceByTokenHash(ctx context.Context, tokenHash []byt
 }
 
 // GetInboundSourceByTokenHashAndType resolves an enabled source of one
-// token-bearing type (push, ses) by its token hash. Disabled sources and
+// token-bearing type (push, ses, sendgrid) by its token hash. Disabled sources and
 // other types answer ErrNotFound, so a token can never tell them apart
 // from an unknown token.
 func (s *Store) GetInboundSourceByTokenHashAndType(ctx context.Context, tokenHash []byte, typ string) (InboundSource, error) {

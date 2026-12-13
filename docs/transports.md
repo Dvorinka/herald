@@ -153,6 +153,9 @@ the commit.
 | Provider | How the raw message arrives |
 |---|---|
 | Amazon SES | A receipt rule writes to S3 and notifies SNS. Herald reads the object from S3, so no Lambda is needed. |
+| Mailgun | A route forwards to a URL ending in `mime`, which posts the full message as `body-mime`. |
+| Postmark | The inbound webhook carries the raw message when the server's raw-content option is on. |
+| SendGrid | Inbound Parse with the raw option posts the full message as the `email` field. |
 | Mailgun | A route forwards (with MIME) to `POST /v1/inbound/mailgun/{token}` as multipart; the raw message arrives in `message` (or `body-mime`). Without it, herald reconstructs from the posted fields (best-effort, no attachments or original headers). |
 | Postmark | The inbound webhook posts JSON to `POST /v1/inbound/postmark/{token}`; `RawEmail` (base64 RFC 822, raw-content option on) is decoded and stored byte-identical. |
 | SendGrid | Inbound Parse with the raw option posts the full message as one field. |
@@ -173,6 +176,25 @@ answering `200`. A failed S3 fetch answers `503` so SNS retries; the SES
 setup-test notification is answered and ignored. Unknown or disabled tokens
 answer `404`.
 
+The SendGrid adapter shipped in v0.4 as its own `sendgrid` source type
+(not `provider`): create one with an optional ECDSA public key
+(`credentials.public_key`, base64 DER or PEM, sealed at rest) and a
+per-source token shown once. Point the Inbound Parse route at
+`POST /v1/inbound/sendgrid/{token}` with the raw option on: herald
+stores the `email` field (the full RFC 822 message) byte-identical
+through the one accept path (source `sendgrid`, envelope recipients
+parsed from the `to` field and `cc` when present) before answering
+`200`, so a storage failure answers `503` and SendGrid retries.
+Attachment parts posted alongside the raw field are ignored — the raw
+MIME already carries them. Without a raw `email` field herald
+reassembles a message from the parsed fields (`from`/`to`/`cc`/
+`subject`/`text`/`html` plus any attachment parts). When a public key
+is configured, the `X-Twilio-Email-Event-Webhook-Signature`/
+`-Timestamp` signature over timestamp+body must verify before
+anything is stored; without one the unguessable token in the path is
+the only credential, the same optional-auth stance as the SendGrid
+event webhook. Unknown, disabled or non-sendgrid tokens answer `404`;
+a duplicate post answers `200` with one stored row.
 The Mailgun adapter shipped in v0.4 as its own `mailgun` source type: create
 one with a `signing_key` sealed at rest and a per-source token shown once.
 Point a Mailgun route (forward with MIME) at `POST /v1/inbound/mailgun/{token}`;
