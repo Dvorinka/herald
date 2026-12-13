@@ -267,7 +267,7 @@ sends whatever credentials it has in cleartext.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
-Adapters for Postmark, Mailgun, Brevo and Scaleway TEM (shipped), SendGrid,
+Adapters for Postmark, Mailgun, Brevo, Scaleway TEM and SparkPost (shipped), SendGrid,
 Cloudflare Email Service, Resend and the SES v2 API. Their APIs already work through
 `smtp`. An adapter adds native message ids, tags, and the provider's event
 webhook, so delivered, bounced and complained events arrive without DSN
@@ -374,6 +374,41 @@ toward the threshold), correlated by the herald email id in
 project. A repeated Brevo event — same `uuid` when the payload carries
 one, else the same message id for the same event kind — does not apply
 twice. Unknown event types are accepted and ignored.
+
+#### `sparkpost` (v0.5, shipped)
+
+SparkPost through the transmissions REST API (`POST /transmissions`,
+sealed `api_key` sent as a Bearer token). The outbox's MIME is parsed
+into a `content.from` contact, `reply_to` when present, `subject`,
+`text`/`html`, custom headers, and base64 attachments with their MIME
+type. To/Cc recipients join `recipients`, Bcc recipients join with
+`header_to` set to the visible To address so they stay hidden. The
+herald email id rides in transmission `metadata.herald_email_id`
+(SparkPost echoes metadata on events; the send response's
+transmission id is the stored provider message id). An optional
+`host` value overrides the API base URL (for example a test fake).
+SparkPost signs with the sending domain's DKIM configured in
+SparkPost, so herald adds no signature for SparkPost domains (the
+SES/Postmark rule) and stores no herald DKIM key for them. HTTP `429`
+and `5xx` (and network failures) are transient; other `4xx`
+responses are permanent, and a permanent response naming an envelope
+recipient auto-suppresses it. The `test-connection` probe calls
+`GET /account` with the stored key and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/sparkpost/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group, as a
+single event object or a batch array. When the row stores
+`webhook_username`/`webhook_password`, requests must carry matching
+HTTP Basic Auth; without them the unguessable provider row id is the
+only credential, so configuring Basic Auth is recommended.
+`delivery`, `bounce`, `policy_rejection`, `spam_complaint`, `open`
+and `click` apply through the same feedback path as SES SNS (hard
+bounces and complaints suppress, soft bounces count toward the
+threshold), correlated by the herald email id in
+`metadata.herald_email_id` or by SparkPost transmission id (the id
+the send returned), scoped to the provider row's project. A repeated
+event does not apply twice. Unknown event types are accepted and
+ignored.
 
 #### `scaleway` (v0.5, shipped)
 

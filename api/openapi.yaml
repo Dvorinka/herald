@@ -3568,6 +3568,59 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/providers/sparkpost/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postSparkPostWebhook
+      summary: SparkPost delivery-event webhook for one provider row
+      description: |
+        The endpoint a SparkPost event webhook points at for one
+        `sparkpost` provider row; `{id}` is the herald provider row id. It is
+        not called with an API key or session. When the provider row
+        stores `webhook_username`/`webhook_password`, requests must carry
+        matching HTTP Basic Auth; without them the unguessable provider
+        row id in the path is the only credential, so configuring Basic
+        Auth is recommended where the sender supports it. SparkPost posts
+        event objects (singly or in a batch array); `type` values
+        `delivery`, `bounce`, `policy_rejection`, `spam_complaint`, `open`
+        and `click` map onto `email.delivered`, `email.bounced`
+        (hard/soft/block class), `email.complained`, `email.opened` and
+        `email.clicked`, correlated by the herald email id echoed in
+        `metadata.herald_email_id` or by the SparkPost transmission id
+        (the id the send returned); hard bounces and complained
+        recipients are suppressed through the same feedback path as SES.
+        A repeated event does not apply twice. Events for unknown emails
+        or other projects are accepted and ignored, and unknown event
+        types are ignored safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `sparkpost` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A SparkPost event webhook payload (an event object or array of type/rcpt_to/transmission_id objects).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/providers/brevo/webhook/{id}:
     post:
       tags: [providers]
@@ -7152,7 +7205,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, sparkpost]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -7213,7 +7266,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, sparkpost]
 
     Provider:
       type: object

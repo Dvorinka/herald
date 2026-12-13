@@ -141,8 +141,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2" && typ != "cloudflare" && typ != "resend") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, sesv2, cloudflare or resend are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2" && typ != "cloudflare" && typ != "resend" && typ != "sparkpost") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, sesv2, cloudflare, resend or sparkpost are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -202,6 +202,23 @@ func (h *handlers) createProvider(c *gin.Context) {
 		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
 		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
 			fail(c, http.StatusBadRequest, "invalid_request", "A brevo provider needs api_key; webhook_username and webhook_password must be sent together.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIKey:          *key,
+			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
+		}
+	} else if typ == "sparkpost" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		whUser, okUser := rawPtr(req.WebhookUsername, 512)
+		whPass, okPass := rawPtr(req.WebhookPassword, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
+		if !okKey || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A sparkpost provider needs api_key; webhook_username and webhook_password must be sent together.")
 			return
 		}
 		if host != nil && *host != "" {
@@ -596,6 +613,51 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
+	} else if p.Type == "sparkpost" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A sparkpost provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if req.WebhookUsername != nil {
+			v, ok := rawPtr(req.WebhookUsername, 512)
+			if !ok {
+				invalid("webhook_username must be at most 512 characters.")
+				return
+			}
+			creds.WebhookUsername = *v
+		}
+		if req.WebhookPassword != nil {
+			v, ok := rawPtr(req.WebhookPassword, 512)
+			if !ok {
+				invalid("webhook_password must be at most 512 characters.")
+				return
+			}
+			creds.WebhookPassword = *v
+		}
+		if (creds.WebhookUsername == "") != (creds.WebhookPassword == "") {
+			invalid("webhook_username and webhook_password must be set together or both cleared.")
+			return
+		}
+		if creds.APIKey == "" {
+			invalid("A sparkpost provider needs api_key.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a SparkPost API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else if p.Type == "scaleway" {
 		if req.APIKey != nil {
 			v, ok := rawPtr(req.APIKey, 512)
@@ -977,6 +1039,10 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		})
 	case "sendgrid":
 		return provider.NewSendGrid(provider.SendGridConfig{
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+		})
+	case "sparkpost":
+		return provider.NewSparkPost(provider.SparkPostConfig{
 			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
 		})
 	default:
