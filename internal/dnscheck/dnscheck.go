@@ -50,8 +50,6 @@ func Records(d store.Domain, instanceProvider string) []Record {
 		spf = "v=spf1 include:spf.brevo.com ~all"
 	case "resend":
 		spf = "v=spf1 include:_spf.resend.com ~all"
-	case "resend":
-		spf = "v=spf1 include:_spf.resend.com ~all"
 	}
 	records := []Record{
 		{Purpose: "SPF sender policy", Type: "TXT", Host: d.Name, Value: spf, Required: true},
