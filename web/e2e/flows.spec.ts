@@ -965,9 +965,12 @@ test("settings: project info is read-only, retention and audit mirror their API 
   await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByTestId("audit-table");
   await expect(audit).toBeVisible();
-  await expect(audit.locator("tbody tr").first()).toContainText("apikey.created");
-  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toContainText("by Sam Ortiz");
-  await expect(audit.locator("tbody tr").first().locator('td[data-label="IP"]')).toContainText("198.51.100.23");
+  // Other parallel flows create/revoke keys against the same mock, so
+  // the unfiltered first row is not stable; pin the seeded created row.
+  const createdRow = audit.locator("tbody tr", { hasText: /apikey\.created.*Sam Ortiz/ }).first();
+  await expect(createdRow).toContainText("apikey.created");
+  await expect(createdRow.locator('td[data-label="Actor"]')).toContainText("by Sam Ortiz");
+  await expect(createdRow.locator('td[data-label="IP"]')).toContainText("198.51.100.23");
   await page.getByRole("button", { name: "API keys", exact: true }).click();
   await expect(audit.locator("tbody tr").first()).toContainText("apikey.created");
   await expect(audit.getByText("by API key Billing app").first()).toBeVisible();
