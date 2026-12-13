@@ -851,12 +851,6 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		return provider.NewCloudflare(provider.CloudflareConfig{
 			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: postmarkBaseURL(p),
 		})
-	case "direct":
-		helo := "localhost"
-		if p.HELO != nil && *p.HELO != "" {
-			helo = *p.HELO
-		}
-		return provider.NewDirect(provider.DirectConfig{HELO: helo})
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", p.Type)
 	}
