@@ -404,5 +404,5 @@ func (h *handlers) requestOptIn(c *gin.Context) {
 }
 
 func (h *handlers) registerOptInRoute(v1 *gin.RouterGroup) {
-	v1.POST("/contacts/:id/subscriptions/:topic_id/optin-request", need(apikey.Admin), h.requestOptIn)
+	v1.POST("/contacts/:id/subscriptions/:topic_id/optin-request", need(apikey.ContactsWrite), h.requestOptIn)
 }

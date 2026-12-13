@@ -794,12 +794,12 @@ func (h *handlers) listDomainHealthHistory(c *gin.Context) {
 }
 
 func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/domains", need(apikey.Admin), h.createDomain)
-	v1.PATCH("/domains/:id", need(apikey.Admin), h.updateDomain)
-	v1.GET("/domains", need(apikey.Read), h.listDomains)
-	v1.DELETE("/domains/:id", need(apikey.Admin), h.deleteDomain)
-	v1.GET("/domains/:id/records", need(apikey.Read), h.domainRecords)
-	v1.GET("/domains/:id/health-history", need(apikey.Read), h.listDomainHealthHistory)
-	v1.GET("/domains/:id/mta-sts.txt", need(apikey.Read), h.getDomainMtaStsPolicy)
-	v1.POST("/domains/:id/verify", need(apikey.Admin), h.verifyDomain)
+	v1.POST("/domains", need(apikey.DomainsWrite), h.createDomain)
+	v1.PATCH("/domains/:id", need(apikey.DomainsWrite), h.updateDomain)
+	v1.GET("/domains", need(apikey.DomainsRead), h.listDomains)
+	v1.DELETE("/domains/:id", need(apikey.DomainsWrite), h.deleteDomain)
+	v1.GET("/domains/:id/records", need(apikey.DomainsRead), h.domainRecords)
+	v1.GET("/domains/:id/health-history", need(apikey.DomainsRead), h.listDomainHealthHistory)
+	v1.GET("/domains/:id/mta-sts.txt", need(apikey.DomainsRead), h.getDomainMtaStsPolicy)
+	v1.POST("/domains/:id/verify", need(apikey.DomainsWrite), h.verifyDomain)
 }

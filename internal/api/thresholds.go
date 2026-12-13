@@ -10,8 +10,8 @@ import (
 )
 
 func (h *handlers) registerThresholdRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/settings/alert-thresholds", need(apikey.Admin), h.getThresholds)
-	v1.PATCH("/settings/alert-thresholds", need(apikey.Admin), h.patchThresholds)
+	v1.GET("/settings/alert-thresholds", need(apikey.SettingsAdmin), h.getThresholds)
+	v1.PATCH("/settings/alert-thresholds", need(apikey.SettingsAdmin), h.patchThresholds)
 }
 
 func (h *handlers) getThresholds(c *gin.Context) {

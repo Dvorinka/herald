@@ -364,12 +364,12 @@ func (h *handlers) testSendTemplate(c *gin.Context) {
 }
 
 func (h *handlers) registerTemplateRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/templates", need(apikey.Admin), h.createTemplate)
-	v1.GET("/templates", need(apikey.Read), h.listTemplates)
-	v1.GET("/templates/:id", need(apikey.Read), h.getTemplate)
-	v1.PATCH("/templates/:id", need(apikey.Admin), h.updateTemplate)
-	v1.DELETE("/templates/:id", need(apikey.Admin), h.deleteTemplate)
-	v1.GET("/templates/:id/versions", need(apikey.Read), h.listTemplateVersions)
-	v1.POST("/templates/:id/preview", need(apikey.Read), h.previewTemplate)
-	v1.POST("/templates/:id/test-send", need(apikey.Send), h.testSendTemplate)
+	v1.POST("/templates", need(apikey.TemplatesWrite), h.createTemplate)
+	v1.GET("/templates", need(apikey.TemplatesRead), h.listTemplates)
+	v1.GET("/templates/:id", need(apikey.TemplatesRead), h.getTemplate)
+	v1.PATCH("/templates/:id", need(apikey.TemplatesWrite), h.updateTemplate)
+	v1.DELETE("/templates/:id", need(apikey.TemplatesWrite), h.deleteTemplate)
+	v1.GET("/templates/:id/versions", need(apikey.TemplatesRead), h.listTemplateVersions)
+	v1.POST("/templates/:id/preview", need(apikey.TemplatesRead), h.previewTemplate)
+	v1.POST("/templates/:id/test-send", need(apikey.TemplatesSend), h.testSendTemplate)
 }

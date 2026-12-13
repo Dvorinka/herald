@@ -261,9 +261,9 @@ func (h *handlers) deleteProject(c *gin.Context) {
 }
 
 func (h *handlers) registerProjectRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/projects", need(apikey.Admin), h.listProjects)
-	v1.POST("/projects", need(apikey.Admin), h.createProject)
-	v1.GET("/projects/:slug", need(apikey.Admin), h.getProject)
-	v1.PATCH("/projects/:slug", need(apikey.Admin), h.updateProject)
-	v1.DELETE("/projects/:slug", need(apikey.Admin), h.deleteProject)
+	v1.GET("/projects", need(apikey.ProjectsAdmin), h.listProjects)
+	v1.POST("/projects", need(apikey.ProjectsAdmin), h.createProject)
+	v1.GET("/projects/:slug", need(apikey.ProjectsAdmin), h.getProject)
+	v1.PATCH("/projects/:slug", need(apikey.ProjectsAdmin), h.updateProject)
+	v1.DELETE("/projects/:slug", need(apikey.ProjectsAdmin), h.deleteProject)
 }

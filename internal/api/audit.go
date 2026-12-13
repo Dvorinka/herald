@@ -106,5 +106,5 @@ func (h *handlers) listAuditLog(c *gin.Context) {
 }
 
 func (h *handlers) registerAuditRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/audit-log", need(apikey.Admin), h.listAuditLog)
+	v1.GET("/audit-log", need(apikey.AuditAdmin), h.listAuditLog)
 }

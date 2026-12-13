@@ -532,11 +532,11 @@ func (h *handlers) bulkReprocessInbound(c *gin.Context) {
 // replayable through POST /v1/inbound/:id/reprocess.
 
 func (h *handlers) registerInboundRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/inbound", need(apikey.Inbound), needLiveKey(), h.acceptInbound)
-	v1.GET("/inbound", need(apikey.Read), h.listInbound)
-	v1.GET("/inbound/:id", need(apikey.Read), h.getInbound)
-	v1.GET("/inbound/:id/raw", need(apikey.Read), h.getInboundRaw)
-	v1.GET("/inbound/:id/attachments/:part", need(apikey.Read), h.getInboundAttachment)
-	v1.POST("/inbound/reprocess", need(apikey.Admin), h.bulkReprocessInbound)
-	v1.POST("/inbound/:id/reprocess", need(apikey.Admin), h.reprocessInbound)
+	v1.POST("/inbound", need(apikey.InboundWrite), needLiveKey(), h.acceptInbound)
+	v1.GET("/inbound", need(apikey.InboundRead), h.listInbound)
+	v1.GET("/inbound/:id", need(apikey.InboundRead), h.getInbound)
+	v1.GET("/inbound/:id/raw", need(apikey.InboundRead), h.getInboundRaw)
+	v1.GET("/inbound/:id/attachments/:part", need(apikey.InboundRead), h.getInboundAttachment)
+	v1.POST("/inbound/reprocess", need(apikey.InboundAdmin), h.bulkReprocessInbound)
+	v1.POST("/inbound/:id/reprocess", need(apikey.InboundAdmin), h.reprocessInbound)
 }

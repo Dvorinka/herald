@@ -801,11 +801,11 @@ func (h *handlers) pushInboundSource(c *gin.Context) {
 }
 
 func (h *handlers) registerInboundSourceRoutes(v1 *gin.RouterGroup, r *gin.Engine) {
-	v1.POST("/inbound-sources", need(apikey.Admin), h.createInboundSource)
-	v1.GET("/inbound-sources", need(apikey.Read), h.listInboundSources)
-	v1.GET("/inbound-sources/:id", need(apikey.Read), h.getInboundSource)
-	v1.PATCH("/inbound-sources/:id", need(apikey.Admin), h.updateInboundSource)
-	v1.DELETE("/inbound-sources/:id", need(apikey.Admin), h.deleteInboundSource)
-	v1.POST("/inbound-sources/:id/rotate-token", need(apikey.Admin), h.rotateInboundSourceToken)
+	v1.POST("/inbound-sources", need(apikey.InboundAdmin), h.createInboundSource)
+	v1.GET("/inbound-sources", need(apikey.InboundRead), h.listInboundSources)
+	v1.GET("/inbound-sources/:id", need(apikey.InboundRead), h.getInboundSource)
+	v1.PATCH("/inbound-sources/:id", need(apikey.InboundAdmin), h.updateInboundSource)
+	v1.DELETE("/inbound-sources/:id", need(apikey.InboundAdmin), h.deleteInboundSource)
+	v1.POST("/inbound-sources/:id/rotate-token", need(apikey.InboundAdmin), h.rotateInboundSourceToken)
 	r.POST("/v1/inbound-sources/:id/push", authenticateInboundSource(h.log, h.store), h.pushInboundSource)
 }

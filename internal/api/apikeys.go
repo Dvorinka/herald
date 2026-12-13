@@ -30,11 +30,10 @@ func apiKeyJSON(k store.APIKey) gin.H {
 func validScopes(values []string) ([]apikey.Scope, bool) {
 	out := make([]apikey.Scope, 0, len(values))
 	for _, v := range values {
-		s := apikey.Scope(v)
-		if s != apikey.Send && s != apikey.Read && s != apikey.Inbound && s != apikey.Admin {
+		if !apikey.ValidScope(v) {
 			return nil, false
 		}
-		out = append(out, s)
+		out = append(out, apikey.Scope(v))
 	}
 	return out, len(out) > 0
 }
@@ -48,6 +47,12 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 	scopes, ok := validScopes(req.Scopes)
 	if strings.TrimSpace(req.Name) == "" || utf8.RuneCountInString(req.Name) > 120 || !ok || !apikey.ValidMode(req.Mode) {
 		fail(c, http.StatusBadRequest, "invalid_request", "name, at least one valid scope and a valid mode (live or test) are required.")
+		return
+	}
+	// A key may mint only scopes it effectively holds, so an apikeys:admin
+	// key cannot escalate itself into a full admin key.
+	if !apikey.CanGrant(keyOf(c).Scopes, scopes) {
+		fail(c, http.StatusForbidden, "forbidden", "This API key cannot grant scopes it does not hold.")
 		return
 	}
 	mode := apikey.Live
@@ -95,7 +100,7 @@ func (h *handlers) revokeAPIKey(c *gin.Context) {
 }
 
 func (h *handlers) registerAPIKeyRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/api-keys", need(apikey.Admin), needLiveKey(), h.createAPIKey)
-	v1.GET("/api-keys", need(apikey.Admin), needLiveKey(), h.listAPIKeys)
-	v1.DELETE("/api-keys/:id", need(apikey.Admin), needLiveKey(), h.revokeAPIKey)
+	v1.POST("/api-keys", need(apikey.ApiKeysAdmin), needLiveKey(), h.createAPIKey)
+	v1.GET("/api-keys", need(apikey.ApiKeysAdmin), needLiveKey(), h.listAPIKeys)
+	v1.DELETE("/api-keys/:id", need(apikey.ApiKeysAdmin), needLiveKey(), h.revokeAPIKey)
 }

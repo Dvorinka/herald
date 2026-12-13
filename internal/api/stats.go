@@ -139,6 +139,6 @@ func (h *handlers) getStatsRollups(c *gin.Context) {
 }
 
 func (h *handlers) registerStatsRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/stats", need(apikey.Read), h.getStats)
-	v1.GET("/stats/rollups", need(apikey.Read), h.getStatsRollups)
+	v1.GET("/stats", need(apikey.StatsRead), h.getStats)
+	v1.GET("/stats/rollups", need(apikey.StatsRead), h.getStatsRollups)
 }

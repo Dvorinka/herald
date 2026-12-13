@@ -455,10 +455,10 @@ func (h *handlers) testInboundRoute(c *gin.Context) {
 }
 
 func (h *handlers) registerInboundRouteRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/inbound-routes", need(apikey.Admin), h.listInboundRoutes)
-	v1.POST("/inbound-routes", need(apikey.Admin), h.createInboundRoute)
-	v1.POST("/inbound-routes/test", need(apikey.Admin), h.testInboundRoute)
-	v1.GET("/inbound-routes/:id", need(apikey.Admin), h.getInboundRoute)
-	v1.PATCH("/inbound-routes/:id", need(apikey.Admin), h.updateInboundRoute)
-	v1.DELETE("/inbound-routes/:id", need(apikey.Admin), h.deleteInboundRoute)
+	v1.GET("/inbound-routes", need(apikey.InboundAdmin), h.listInboundRoutes)
+	v1.POST("/inbound-routes", need(apikey.InboundAdmin), h.createInboundRoute)
+	v1.POST("/inbound-routes/test", need(apikey.InboundAdmin), h.testInboundRoute)
+	v1.GET("/inbound-routes/:id", need(apikey.InboundAdmin), h.getInboundRoute)
+	v1.PATCH("/inbound-routes/:id", need(apikey.InboundAdmin), h.updateInboundRoute)
+	v1.DELETE("/inbound-routes/:id", need(apikey.InboundAdmin), h.deleteInboundRoute)
 }

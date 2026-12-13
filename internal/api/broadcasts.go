@@ -179,11 +179,11 @@ func (h *handlers) broadcastAction(action string) gin.HandlerFunc {
 }
 
 func (h *handlers) registerBroadcastRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/broadcasts", need(apikey.Read), h.listBroadcasts)
-	v1.POST("/broadcasts", need(apikey.Admin), h.createBroadcast)
-	v1.GET("/broadcasts/:id", need(apikey.Read), h.getBroadcast)
-	v1.POST("/broadcasts/:id/start", need(apikey.Admin), h.broadcastAction("start"))
-	v1.POST("/broadcasts/:id/pause", need(apikey.Admin), h.broadcastAction("pause"))
-	v1.POST("/broadcasts/:id/resume", need(apikey.Admin), h.broadcastAction("resume"))
-	v1.POST("/broadcasts/:id/cancel", need(apikey.Admin), h.broadcastAction("cancel"))
+	v1.GET("/broadcasts", need(apikey.BroadcastsRead), h.listBroadcasts)
+	v1.POST("/broadcasts", need(apikey.BroadcastsWrite), h.createBroadcast)
+	v1.GET("/broadcasts/:id", need(apikey.BroadcastsRead), h.getBroadcast)
+	v1.POST("/broadcasts/:id/start", need(apikey.BroadcastsWrite), h.broadcastAction("start"))
+	v1.POST("/broadcasts/:id/pause", need(apikey.BroadcastsWrite), h.broadcastAction("pause"))
+	v1.POST("/broadcasts/:id/resume", need(apikey.BroadcastsWrite), h.broadcastAction("resume"))
+	v1.POST("/broadcasts/:id/cancel", need(apikey.BroadcastsWrite), h.broadcastAction("cancel"))
 }

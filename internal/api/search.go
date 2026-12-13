@@ -192,5 +192,5 @@ func mergeDomains(first, rest []store.Domain) []store.Domain {
 }
 
 func (h *handlers) registerSearchRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/search", need(apikey.Read), h.searchProject)
+	v1.GET("/search", need(apikey.SearchRead), h.searchProject)
 }

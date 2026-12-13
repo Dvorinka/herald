@@ -10,8 +10,8 @@ import (
 )
 
 func (h *handlers) registerRetentionRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/settings/retention", need(apikey.Admin), h.getRetention)
-	v1.PATCH("/settings/retention", need(apikey.Admin), h.patchRetention)
+	v1.GET("/settings/retention", need(apikey.SettingsAdmin), h.getRetention)
+	v1.PATCH("/settings/retention", need(apikey.SettingsAdmin), h.patchRetention)
 }
 
 func (h *handlers) getRetention(c *gin.Context) {

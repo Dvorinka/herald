@@ -11,17 +11,19 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRelative } from "@/lib/format";
+import { LEGACY_SCOPES, SCOPE_GROUPS, toggleScope } from "@/lib/scopes";
 
 type ApiKey = Schemas["ApiKey"];
 type CreateResponse = Schemas["CreateApiKeyResponse"];
 type Scope = Schemas["CreateApiKeyRequest"]["scopes"][number];
 
-const SCOPES: readonly { value: Scope; label: string; help: string }[] = [
-  { value: "send", label: "Send", help: "Queue email with POST /v1/emails." },
-  { value: "read", label: "Read", help: "Read mail, events, domains and suppressions." },
-  { value: "inbound", label: "Inbound", help: "Push raw mail to POST /v1/inbound." },
-  { value: "admin", label: "Admin", help: "Manage keys and every other scope." },
-];
+// SAFETY: LEGACY_SCOPES values are the four legacy scope literals, all
+// members of the spec's scope enum (mirrored in lib/scopes.ts).
+const SCOPES: readonly { value: Scope; label: string; help: string }[] = LEGACY_SCOPES.map((s) => ({
+  value: s.value as Scope,
+  label: s.label,
+  help: s.help,
+}));
 
 const DAY = 86_400_000;
 const active = (k: ApiKey) => k.revoked_at == null;
@@ -54,7 +56,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
     }
   };
   const toggle = (scope: Scope) => {
-    setScopes((current) => current.includes(scope) ? current.filter((s) => s !== scope) : [...current, scope]);
+    setScopes((current) => toggleScope(current, scope));
   };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -77,7 +79,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
 
   return (
     <Dialog open={open} onOpenChange={requestOpenChange}>
-      <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="create-key-dialog">
+      <DialogContent className="max-h-[90vh] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-lg" data-testid="create-key-dialog">
         {created ? (
           <>
             <DialogHeader>
@@ -114,6 +116,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
               </div>
               <fieldset className="field">
                 <legend className="field-label">Scopes</legend>
+                <p className="field-help">Legacy bundles keep their original rights. Or pick exact per-resource actions below; a key then gets only those.</p>
                 <div className="grid gap-2">
                   {SCOPES.map((scope) => (
                     <div key={scope.value} className="flex items-start gap-3 rounded-md border border-border-strong px-3 py-2 text-sm has-checked:border-fg has-checked:bg-bg-hover">
@@ -123,6 +126,24 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                         <span className="text-fg-muted">{scope.help}</span>
                       </Label>
                     </div>
+                  ))}
+                </div>
+                <div className="grid gap-3">
+                  {SCOPE_GROUPS.map((group) => (
+                    <fieldset key={group.resource} className="grid gap-2">
+                      <legend className="text-sm font-medium">{group.label}</legend>
+                      <div className="flex flex-wrap gap-2">
+                        {group.scopes.map((scope) => (
+                          <div key={scope.value} className="flex items-start gap-2 rounded-md border border-border-strong px-2.5 py-1.5 text-sm has-checked:border-fg has-checked:bg-bg-hover">
+                            <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(/* SAFETY: scope.value only comes from lib/scopes.ts vocabulary, all members of the spec scope enum. */ scope.value as Scope)} onChange={() => toggle(/* SAFETY: same invariant as checked above; scope.value is only ever a lib/scopes.ts vocabulary value. */ scope.value as Scope)} data-testid={`scope-${scope.value}`} />
+                            <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
+                              <span className="font-medium">{scope.label} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>
+                              <span className="text-fg-muted">{scope.help}</span>
+                            </Label>
+                          </div>
+                        ))}
+                      </div>
+                    </fieldset>
                   ))}
                 </div>
                 {scopes.length === 0 && <p className="field-help text-gules-text">Choose at least one scope.</p>}

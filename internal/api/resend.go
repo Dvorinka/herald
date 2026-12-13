@@ -739,6 +739,13 @@ func (h *handlers) resendCreateAPIKey(c *gin.Context) {
 		resendFail(c, http.StatusBadRequest, "invalid_request", "permission must be full_access or sending_access.")
 		return
 	}
+	// Same anti-escalation rule as POST /v1/api-keys: a caller may mint only
+	// scopes it effectively holds (the legacy full_access/sending_access
+	// mapping above is unchanged for admin callers).
+	if !apikey.CanGrant(keyOf(c).Scopes, scopes) {
+		resendFail(c, http.StatusForbidden, "forbidden", "This API key cannot grant scopes it does not hold.")
+		return
+	}
 	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, name, scopes, apikey.Live, actorOf(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "resend create api key", "error", err)
@@ -787,17 +794,17 @@ func (h *handlers) resendCancelEmail(c *gin.Context) {
 }
 
 func (h *handlers) registerResendRoutes(g *gin.RouterGroup) {
-	g.POST("/emails", needWith(apikey.Send, resendFail), h.resendSendEmail)
-	g.GET("/emails", needWith(apikey.Read, resendFail), h.resendListEmails)
-	g.POST("/emails/batch", needWith(apikey.Send, resendFail), h.resendSendBatch)
-	g.GET("/emails/:email_id", needWith(apikey.Read, resendFail), h.resendGetEmail)
-	g.POST("/emails/:email_id/cancel", needWith(apikey.Send, resendFail), h.resendCancelEmail)
-	g.GET("/domains", needWith(apikey.Read, resendFail), h.resendListDomains)
-	g.POST("/domains", needWith(apikey.Admin, resendFail), h.resendCreateDomain)
-	g.GET("/domains/:domain_id", needWith(apikey.Read, resendFail), h.resendGetDomain)
-	g.DELETE("/domains/:domain_id", needWith(apikey.Admin, resendFail), h.resendDeleteDomain)
-	g.POST("/domains/:domain_id/verify", needWith(apikey.Admin, resendFail), h.resendVerifyDomain)
-	g.GET("/api-keys", needWith(apikey.Admin, resendFail), h.resendListAPIKeys)
-	g.POST("/api-keys", needWith(apikey.Admin, resendFail), h.resendCreateAPIKey)
-	g.DELETE("/api-keys/:api_key_id", needWith(apikey.Admin, resendFail), h.resendDeleteAPIKey)
+	g.POST("/emails", needWith(apikey.EmailsSend, resendFail), h.resendSendEmail)
+	g.GET("/emails", needWith(apikey.EmailsRead, resendFail), h.resendListEmails)
+	g.POST("/emails/batch", needWith(apikey.EmailsSend, resendFail), h.resendSendBatch)
+	g.GET("/emails/:email_id", needWith(apikey.EmailsRead, resendFail), h.resendGetEmail)
+	g.POST("/emails/:email_id/cancel", needWith(apikey.EmailsSend, resendFail), h.resendCancelEmail)
+	g.GET("/domains", needWith(apikey.DomainsRead, resendFail), h.resendListDomains)
+	g.POST("/domains", needWith(apikey.DomainsWrite, resendFail), h.resendCreateDomain)
+	g.GET("/domains/:domain_id", needWith(apikey.DomainsRead, resendFail), h.resendGetDomain)
+	g.DELETE("/domains/:domain_id", needWith(apikey.DomainsWrite, resendFail), h.resendDeleteDomain)
+	g.POST("/domains/:domain_id/verify", needWith(apikey.DomainsWrite, resendFail), h.resendVerifyDomain)
+	g.GET("/api-keys", needWith(apikey.ApiKeysAdmin, resendFail), h.resendListAPIKeys)
+	g.POST("/api-keys", needWith(apikey.ApiKeysAdmin, resendFail), h.resendCreateAPIKey)
+	g.DELETE("/api-keys/:api_key_id", needWith(apikey.ApiKeysAdmin, resendFail), h.resendDeleteAPIKey)
 }

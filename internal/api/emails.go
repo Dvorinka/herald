@@ -1065,12 +1065,12 @@ func (h *handlers) getEmailReplies(c *gin.Context) {
 }
 
 func (h *handlers) registerEmailRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/emails", need(apikey.Send), h.sendEmail)
-	v1.GET("/emails", need(apikey.Read), h.listEmails)
-	v1.GET("/emails/:id", need(apikey.Read), h.getEmail)
-	v1.GET("/emails/:id/attachments/:index", need(apikey.Read), h.getEmailAttachment)
-	v1.GET("/emails/:id/replies", need(apikey.Read), h.getEmailReplies)
-	v1.POST("/emails/clear-sandbox", need(apikey.Admin), needLiveKey(), h.clearSandbox)
-	v1.POST("/emails/:id/cancel", need(apikey.Send), h.cancelEmail)
-	v1.POST("/emails/batch", need(apikey.Send), h.sendEmailsBatch)
+	v1.POST("/emails", need(apikey.EmailsSend), h.sendEmail)
+	v1.GET("/emails", need(apikey.EmailsRead), h.listEmails)
+	v1.GET("/emails/:id", need(apikey.EmailsRead), h.getEmail)
+	v1.GET("/emails/:id/attachments/:index", need(apikey.EmailsRead), h.getEmailAttachment)
+	v1.GET("/emails/:id/replies", need(apikey.EmailsRead), h.getEmailReplies)
+	v1.POST("/emails/clear-sandbox", need(apikey.EmailsAdmin), needLiveKey(), h.clearSandbox)
+	v1.POST("/emails/:id/cancel", need(apikey.EmailsSend), h.cancelEmail)
+	v1.POST("/emails/batch", need(apikey.EmailsSend), h.sendEmailsBatch)
 }
