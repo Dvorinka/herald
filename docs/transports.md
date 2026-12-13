@@ -246,7 +246,7 @@ sends whatever credentials it has in cleartext.
 
 ### `http:<provider>`: a provider's API (v0.5)
 
-Adapters for Postmark, Mailgun and Brevo (shipped), SendGrid, Scaleway TEM,
+Adapters for Postmark, Mailgun, Brevo and Scaleway TEM (shipped), SendGrid,
 Cloudflare Email Service, Resend and the SES v2 API. Their APIs already work through
 `smtp`. An adapter adds native message ids, tags, and the provider's event
 webhook, so delivered, bounced and complained events arrive without DSN
@@ -353,6 +353,46 @@ toward the threshold), correlated by the herald email id in
 project. A repeated Brevo event — same `uuid` when the payload carries
 one, else the same message id for the same event kind — does not apply
 twice. Unknown event types are accepted and ignored.
+
+#### `scaleway` (v0.5, shipped)
+
+Scaleway Transactional Email (TEM) through its REST API
+(`POST /transactional-email/v1alpha1/regions/{region}/emails`, the
+provider's sealed `api_key` — the IAM secret key — sent as the
+`X-Auth-Token` header, and the sealed `project_id` naming the
+Scaleway project the send bills to; `region` defaults to `fr-par`,
+the only TEM region). The outbox's MIME is parsed into
+`from`/`to`/`cc`/`bcc` contacts (`Reply-To` folds into
+`additional_headers`), `subject`, `text`/`html`, custom additional
+headers, and base64 attachments with their MIME type. An
+`X-Herald-Email-Id` additional header carries the herald email id:
+TEM creates one email row per recipient and its webhook payloads
+echo `email_headers`, so feedback correlates through that header
+(the row's `message_id` is the stored provider message id). An
+optional `host` value overrides the API base URL (for example a
+test fake). Scaleway signs with the sender domain's DKIM configured
+in Scaleway, so herald adds no signature for Scaleway domains (the
+SES/Postmark rule) and stores no herald DKIM key for them. HTTP
+`429` and `5xx` (and network failures) are transient; other `4xx`
+responses are permanent, and a permanent response naming an envelope
+recipient auto-suppresses it. The `test-connection` probe lists TEM
+domains with the stored key and sends no mail.
+
+Delivery events arrive at `POST /v1/providers/scaleway/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group. TEM
+webhooks deliver through Scaleway Topics; when the row stores
+`webhook_username`/`webhook_password`, a forwarding hop must present
+matching HTTP Basic Auth; without them the unguessable provider row
+id is the only credential, so configuring Basic Auth is recommended.
+`email_delivered`, `email_dropped`, `email_deferred`,
+`email_mailbox_not_found`, `email_blocklisted` and `email_spam`
+apply through the same feedback path as SES SNS (hard bounces and
+complaints suppress, soft bounces count toward the threshold),
+correlated by the `X-Herald-Email-Id` header or the Scaleway
+`email_id`, scoped to the provider row's project. A repeated event
+(same webhook event `id` for the same event kind) does not apply
+twice. Other event types (`email_queued`, `blocklist_created`) are
+accepted and ignored.
 
 ### `cloudflare`: Email Service (v0.5)
 
