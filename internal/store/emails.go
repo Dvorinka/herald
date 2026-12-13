@@ -1236,104 +1236,82 @@ func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int)
 		providerID   string
 		providerType string
 	}
-	// The attempted event names the provider that will be resolved for
-	// this row: the sending domain's selected provider when it has one,
-	// else the project's default provider, otherwise the instance provider
-	// passed in. The sender domain is the text after the last '@' up to
-	// any '>' (senders are validated addresses at insert, so this is the
-	// envelope domain).
-	//
-	// Effective provider type (for the direct rules in the func comment):
-	// the failover chain's first entry wins when the domain has a chain,
-	// else the selected/default row, else the instance provider ($1) —
-	// the same precedence the worker resolves at handoff. The event
-	// columns below keep naming pv as before. destDomain is a recipient's
-	// destination domain; directInflight counts fresh 'sending' direct
-	// emails sharing any destination domain with the candidate email e.
-	destDomain := func(recipientAlias string) string {
-		return fmt.Sprintf("lower(regexp_replace(split_part(%s.address, '@', 2), '[^a-zA-Z0-9.-].*$', ''))", recipientAlias)
-	}
-	effectiveType := func(domainAlias, providerAlias, chainAlias string) string {
-		return fmt.Sprintf("CASE WHEN coalesce(cardinality(%s.provider_chain), 0) > 0 THEN coalesce(%s.type, '') ELSE coalesce(%s.type, $1) END", domainAlias, chainAlias, providerAlias)
-	}
-	directInflight := fmt.Sprintf(`(SELECT count(DISTINCT e2.id)
-		FROM emails e2
-		LEFT JOIN domains d2 ON d2.project_id = e2.project_id
-			AND lower(d2.name) = lower(split_part(regexp_replace(e2.sender, '^.*@', ''), '>', 1))
-		LEFT JOIN projects pr2 ON pr2.id = e2.project_id
-		LEFT JOIN providers p2 ON p2.id = coalesce(d2.provider_id, pr2.default_provider_id)
-		LEFT JOIN providers pc2 ON pc2.id = d2.provider_chain[1]
-		WHERE e2.status = 'sending' AND e2.updated_at >= now() - interval '2 minutes' AND e2.id <> e.id
-		  AND %s = 'direct'
-		  AND EXISTS (SELECT 1 FROM email_recipients r2
-			JOIN email_recipients r1 ON r1.email_id = e.id
-			WHERE r2.email_id = e2.id AND %s = %s))`,
-		effectiveType("d2", "p2", "pc2"), destDomain("r2"), destDomain("r1"))
-	// pickedInflight counts direct rows picked earlier in this batch
-	// (pk.picked, the recursive row's carry) sharing any destination
-	// domain with candidate e — the batch-local half of the in-flight
-	// count. Picked rows still carry their prior status in the database
-	// until the batch update, so directInflight above cannot see them.
-	pickedInflight := fmt.Sprintf(`(SELECT count(DISTINCT pe.id)
-		FROM emails pe
-		LEFT JOIN domains pd ON pd.project_id = pe.project_id
-			AND lower(pd.name) = lower(split_part(regexp_replace(pe.sender, '^.*@', ''), '>', 1))
-		LEFT JOIN projects ppr ON ppr.id = pe.project_id
-		LEFT JOIN providers pp ON pp.id = coalesce(pd.provider_id, ppr.default_provider_id)
-		LEFT JOIN providers ppc ON ppc.id = pd.provider_chain[1]
-		WHERE pe.id = ANY(pk.picked)
-		  AND %s = 'direct'
-		  AND EXISTS (SELECT 1 FROM email_recipients pr2
-			JOIN email_recipients pr1 ON pr1.email_id = e.id
-			WHERE pr2.email_id = pe.id AND %s = %s))`,
-		effectiveType("pd", "pp", "ppc"), destDomain("pr2"), destDomain("pr1"))
-	candidateFrom := `
-		FROM emails e
-		LEFT JOIN domains d ON d.project_id = e.project_id
-			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
-		LEFT JOIN projects pr ON pr.id = e.project_id
-		LEFT JOIN providers pv ON pv.id = coalesce(d.provider_id, pr.default_provider_id)
-		LEFT JOIN providers pc ON pc.id = d.provider_chain[1]`
-	candidateWhere := `e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
-		  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
-		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
-		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))`
-	candidateCols := `e.id AS id, e.status AS prior_status, e.project_id AS project_id, coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type`
-	orderBy := func(adjustedInflight string) string {
-		return fmt.Sprintf("(e.tags ? 'broadcast'), CASE WHEN %s = 'direct' THEN %s ELSE 0 END, e.next_attempt_at, e.created_at", effectiveType("d", "pv", "pc"), adjustedInflight)
-	}
-	batchInflight := fmt.Sprintf("(%s + %s)", directInflight, pickedInflight)
-	effCandidate := effectiveType("d", "pv", "pc")
+	// Materialized due set (ROADMAP 7.4): the due rows, their effective
+	// provider type, destination domains and the fresh-sending in-flight
+	// count per row are computed ONCE, then the recursive picks walk only
+	// that materialized set instead of re-scanning emails + recipients +
+	// provider joins (with a per-candidate in-flight subquery) on every
+	// pick. Semantics are unchanged: same broadcast/fairness/cap/FIFO
+	// order, the in-flight count is augmented by earlier picks in the
+	// batch, the due scan itself takes FOR UPDATE SKIP LOCKED on the emails rows,
+	// so concurrent claimers never take the same row (a concurrent
+	// claimer skips rows this transaction has locked and retries on its
+	// next loop iteration after this batch commits). The sender-domain/effective-type resolution mirrors
+	// the worker handoff precedence (see the single-claim comment).
+	destDomain := "lower(regexp_replace(split_part(r.address, '@', 2), '[^a-zA-Z0-9.-].*$', ''))"
 	claimQuery := fmt.Sprintf(`
-		WITH RECURSIVE picks(id, prior_status, project_id, provider_id, provider_type, rn, picked) AS (
+		WITH RECURSIVE
+		sending_dest AS MATERIALIZED (
+			SELECT e2.id AS email_id, %s AS dest_domain
+			FROM emails e2
+			JOIN email_recipients r ON r.email_id = e2.id
+			LEFT JOIN domains d2 ON d2.project_id = e2.project_id
+				AND lower(d2.name) = lower(split_part(regexp_replace(e2.sender, '^.*@', ''), '>', 1))
+			LEFT JOIN projects pr2 ON pr2.id = e2.project_id
+			LEFT JOIN providers p2 ON p2.id = coalesce(d2.provider_id, pr2.default_provider_id)
+			LEFT JOIN providers pc2 ON pc2.id = d2.provider_chain[1]
+			WHERE e2.status = 'sending' AND e2.updated_at >= now() - interval '2 minutes'
+			  AND CASE WHEN coalesce(cardinality(d2.provider_chain), 0) > 0 THEN coalesce(pc2.type, '') ELSE coalesce(p2.type, $1) END = 'direct'
+		),
+		due AS MATERIALIZED (
+			SELECT e.id, e.status AS prior_status, e.project_id,
+				coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type,
+				(e.tags ? 'broadcast') AS broadcast,
+				CASE WHEN coalesce(cardinality(d.provider_chain), 0) > 0 THEN coalesce(pc.type, '') ELSE coalesce(pv.type, $1) END AS eff_type,
+				e.next_attempt_at, e.created_at,
+				coalesce((SELECT array_agg(DISTINCT lower(regexp_replace(split_part(r.address, '@', 2), '[^a-zA-Z0-9.-].*$', '')))
+					FROM email_recipients r WHERE r.email_id = e.id), ARRAY[]::text[]) AS dest_domains,
+				coalesce((SELECT count(DISTINCT sd.email_id) FROM sending_dest sd
+					WHERE sd.dest_domain = ANY (SELECT lower(regexp_replace(split_part(r.address, '@', 2), '[^a-zA-Z0-9.-].*$', '')) FROM email_recipients r WHERE r.email_id = e.id)
+					  AND sd.email_id <> e.id), 0) AS base_inflight
+			FROM (SELECT * FROM emails e0 WHERE e0.mode = 'live' AND e0.status IN ('queued', 'scheduled', 'sending')
+			  AND ((e0.status = 'queued' AND e0.next_attempt_at <= now())
+			   OR (e0.status = 'scheduled' AND e0.scheduled_at <= now())
+			   OR (e0.status = 'sending' AND e0.updated_at < now() - interval '2 minutes'))
+			  FOR UPDATE SKIP LOCKED) e
+			LEFT JOIN domains d ON d.project_id = e.project_id
+				AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
+			LEFT JOIN projects pr ON pr.id = e.project_id
+			LEFT JOIN providers pv ON pv.id = coalesce(d.provider_id, pr.default_provider_id)
+			LEFT JOIN providers pc ON pc.id = d.provider_chain[1]
+			WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
+			  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
+			   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
+			   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
+		),
+		picks(id, prior_status, project_id, provider_id, provider_type, rn, picked) AS (
 			SELECT id, prior_status, project_id, provider_id, provider_type, 1, ARRAY[id]
 			FROM (
-				SELECT %s
-				%s
-				WHERE %s
-				  AND (%s <> 'direct' OR %s < $2)
-				ORDER BY %s
+				SELECT due.id, due.prior_status, due.project_id, due.provider_id, due.provider_type
+				FROM due
+				WHERE due.eff_type <> 'direct' OR due.base_inflight < $2
+				ORDER BY due.broadcast, CASE WHEN due.eff_type = 'direct' THEN due.base_inflight ELSE 0 END, due.next_attempt_at, due.created_at
 				LIMIT 1
-				FOR UPDATE OF e SKIP LOCKED
 			) a
 			UNION ALL
 			SELECT s.id, s.prior_status, s.project_id, s.provider_id, s.provider_type, pk.rn + 1, pk.picked || s.id
 			FROM picks pk,
 			LATERAL (
-				SELECT %s
-				%s
-				WHERE %s
-				  AND NOT (e.id = ANY(pk.picked))
-				  AND (%s <> 'direct' OR %s < $2)
-				ORDER BY %s
+				SELECT due.id, due.prior_status, due.project_id, due.provider_id, due.provider_type
+				FROM due
+				WHERE NOT (due.id = ANY(pk.picked))
+				  AND (due.eff_type <> 'direct' OR due.base_inflight + (SELECT count(DISTINCT pd.id) FROM due pd WHERE pd.id = ANY(pk.picked) AND pd.eff_type = 'direct' AND pd.dest_domains && due.dest_domains) < $2)
+				ORDER BY due.broadcast, CASE WHEN due.eff_type = 'direct' THEN due.base_inflight + (SELECT count(DISTINCT pd.id) FROM due pd WHERE pd.id = ANY(pk.picked) AND pd.eff_type = 'direct' AND pd.dest_domains && due.dest_domains) ELSE 0 END, due.next_attempt_at, due.created_at
 				LIMIT 1
-				FOR UPDATE OF e SKIP LOCKED
 			) s
 			WHERE pk.rn < $3
 		)
-		SELECT id, prior_status, project_id, provider_id, provider_type FROM picks ORDER BY rn`,
-		candidateCols, candidateFrom, candidateWhere, effCandidate, directInflight, orderBy(directInflight),
-		candidateCols, candidateFrom, candidateWhere, effCandidate, batchInflight, orderBy(batchInflight))
+		SELECT id, prior_status, project_id, provider_id, provider_type FROM picks ORDER BY rn`, destDomain)
 	rows, err := tx.Query(ctx, claimQuery, providerName, DirectPerDestinationConcurrency, limit)
 	if err != nil {
 		return nil, fmt.Errorf("claim emails: %w", err)
