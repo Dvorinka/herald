@@ -20,6 +20,8 @@ const (
 	InboundSourceProvider = "provider"
 	InboundSourceIMAP     = "imap"
 	InboundSourceSES      = "ses"
+	InboundSourceMailgun  = "mailgun"
+	InboundSourcePostmark = "postmark"
 )
 
 // InboundSource is one configured way mail enters a project. Non-secret
@@ -29,6 +31,10 @@ const (
 // credentials: only the token's SHA-256 and a display prefix are stored.
 // A ses source uses both: its token names its SNS endpoint (like push)
 // and its credentials hold the AWS keys that read the receipt bucket.
+// A mailgun source's token names its Routes endpoint and its credentials
+// hold the Mailgun signing key; a postmark source's token names its
+// inbound webhook endpoint and its credentials optionally hold the
+// HTTP Basic Auth pair Postmark is configured with.
 type InboundSource struct {
 	ID                   string
 	ProjectID            string
@@ -68,6 +74,14 @@ type InboundSourceCredentials struct {
 	AccessKeyID     string `json:"access_key_id,omitempty"`
 	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	Region          string `json:"region,omitempty"`
+	// Mailgun Routes webhook signing (mailgun sources only): the hex
+	// HMAC-SHA256 of timestamp+token is checked against this key.
+	SigningKey string `json:"signing_key,omitempty"`
+	// Postmark inbound webhook Basic Auth (postmark sources only):
+	// both set or both empty, mirroring a Postmark provider row's
+	// event-webhook pair.
+	WebhookUsername string `json:"webhook_username,omitempty"`
+	WebhookPassword string `json:"webhook_password,omitempty"`
 }
 
 func (c InboundSourceCredentials) Marshal() ([]byte, error) {
@@ -86,7 +100,8 @@ func (c InboundSourceCredentials) empty() bool {
 	return c.Password == "" && c.OAuthClientID == "" && c.OAuthClientSecret == "" &&
 		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
 		c.APIKey == "" && c.SigningSecret == "" &&
-		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == ""
+		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == "" &&
+		c.SigningKey == "" && c.WebhookUsername == "" && c.WebhookPassword == ""
 }
 
 const inboundSourceColumns = `id, project_id, domain_id, name, type, enabled, host, port, username,

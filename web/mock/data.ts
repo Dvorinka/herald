@@ -54,7 +54,7 @@ export interface ProjectStore {
   dmarc: S["DmarcReport"][];
   tlsrpt: S["TlsrptReport"][];
   /** Mock-only credential store for inbound sources: never returned, only credentials_set. */
-  inboundSourceCreds: Map<string, { password?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string }>;
+  inboundSourceCreds: Map<string, { password?: string; oauth_client_id?: string; oauth_client_secret?: string; oauth_refresh_token?: string; oauth_provider?: string; api_key?: string; signing_secret?: string; access_key_id?: string; secret_access_key?: string; region?: string; signing_key?: string; webhook_username?: string; webhook_password?: string }>;
   templates: TemplateRecord[];
   suppressions: S["Suppression"][];
   contacts: S["Contact"][];

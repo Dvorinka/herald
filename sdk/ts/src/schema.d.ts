@@ -701,13 +701,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. A `mailgun` source's token names the Routes endpoint `/v1/inbound/mailgun/{token}` and its sealed signing key verifies each post. A `postmark` source's token names the inbound webhook endpoint `/v1/inbound/postmark/{token}`, optionally behind its sealed HTTP Basic Auth pair. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. A `mailgun` source needs `credentials.signing_key` (the Mailgun Routes signing key; every post is signature-checked). A `postmark` source takes an optional `credentials.webhook_username`/`credentials.webhook_password` pair (both or neither) for HTTP Basic Auth on its inbound webhook. For a `push`, `ses`, `mailgun` or `postmark` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -759,7 +759,7 @@ export interface paths {
         head?: never;
         /**
          * Update an inbound source
-         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields, a `ses` source's fields and a `mailgun`/`postmark` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
          */
         patch: operations["updateInboundSource"];
         trace?: never;
@@ -774,8 +774,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Replace a push or ses source's token
-         * @description Requires the `admin` scope. Push and ses sources only. The old token stops working at once; the new one is shown only in this response.
+         * Replace a push, ses, mailgun or postmark source's token
+         * @description Requires the `admin` scope. Push, ses, mailgun and postmark sources only. The old token stops working at once; the new one is shown only in this response.
          */
         post: operations["rotateInboundSourceToken"];
         delete?: never;
@@ -818,6 +818,46 @@ export interface paths {
          * @description The endpoint an SES receipt rule's SNS topic subscription points at for one `ses` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation), and every request must carry a valid SNS signature. `SubscriptionConfirmation` messages are signature-checked and confirmed automatically. A `Notification` whose SES payload is a `Received` receipt with an S3 action (`receipt.action.bucketName`/`objectKey`) makes herald fetch the raw message from that bucket with the source's AWS credentials and store it through the one inbound accept path (source `ses`, envelope recipients `receipt.recipients`) before answering `200`; an S3 fetch failure answers `503` so SNS retries, and nothing is stored. The SES setup-test notification is answered `200` and ignored. Unknown, disabled or non-ses tokens answer `404`.
          */
         post: operations["sesInboundNotification"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/mailgun/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mailgun Routes post for one mailgun source
+         * @description The endpoint a Mailgun route forwards to for one `mailgun` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation). The post is `multipart/form-data` as Mailgun Routes sends it (`recipient`, `sender`, `subject`, `body-plain`, `body-html`, `stripped-text`, `stripped-html`, and attachments). When the route is configured to forward the raw MIME, the full RFC 822 message arrives in the `message` field (also accepted as `body-mime`); herald stores those bytes unchanged. Without a raw field herald reconstructs a message from the posted fields (From, To, Subject and the plain/HTML bodies) — a best-effort copy: original headers, MIME structure and attachments are not preserved, so configure the route to send MIME for a byte-identical store. Authenticity is the Mailgun signature: the hex HMAC-SHA256 of `timestamp`+`token` keyed with the source's sealed `signing_key`, carried as the `signature`/`timestamp`/`token` form fields (or the `signature`/`timestamp`/`token` headers); a missing or wrong signature answers `401` and nothing is stored. The raw message is committed through the one inbound accept path (source `mailgun`, envelope recipient from the posted `recipient` field, falling back to the raw message's To header) before answering `200`; a storage failure answers `503` so Mailgun retries, and a byte-identical retry answers `200` deduped without storing twice. Unknown, disabled or non-mailgun tokens answer `404`.
+         */
+        post: operations["mailgunInbound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/inbound/postmark/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Postmark inbound webhook for one postmark source
+         * @description The endpoint a Postmark inbound webhook (server settings -> Inbound webhook) posts to for one `postmark` inbound source: the token in the path must be that source's (`ins_...`, shown once at creation or rotation). The payload is Postmark's inbound JSON; herald decodes `RawEmail` (base64 RFC 822, sent when the server's raw-content option is on) and stores those bytes unchanged through the one inbound accept path (source `postmark`, envelope recipients parsed from `To` and `Cc`, falling back to the raw message's To/Cc headers) before answering `200`. A payload without `RawEmail` answers `400` and stores nothing — enable raw content so the stored copy stays byte-identical. When the source stores a `webhook_username`/`webhook_password` pair, the request must carry matching HTTP Basic Auth or it answers `401` and nothing is stored; without a pair the token is the credential. A storage failure answers `503` so Postmark retries, and a byte-identical retry answers `200` deduped without storing twice. Unknown, disabled or non-postmark tokens answer `404`.
+         */
+        post: operations["postmarkInbound"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3730,7 +3770,7 @@ export interface components {
         /** @enum {string} */
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
-        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses";
+        InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses" | "mailgun" | "postmark";
         /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
             /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */
@@ -3754,6 +3794,12 @@ export interface components {
             secret_access_key?: string;
             /** @description AWS region of the receipt bucket for a `ses` source; default `us-east-1` */
             region?: string;
+            /** @description Mailgun webhook signing key for a `mailgun` source; required at creation */
+            signing_key?: string;
+            /** @description HTTP Basic Auth username for a `postmark` source inbound webhook; send together with `webhook_password` */
+            webhook_username?: string;
+            /** @description HTTP Basic Auth password for a `postmark` source inbound webhook; send together with `webhook_username` */
+            webhook_password?: string;
         };
         InboundSource: {
             id: string;
@@ -3765,7 +3811,7 @@ export interface components {
             port?: number | null;
             username?: string | null;
             credentials_set: boolean;
-            /** @description Display prefix of a push or ses source's token; the token itself is never returned after creation or rotation */
+            /** @description Display prefix of a push */
             token_prefix?: string | null;
             /** @description The transport's resume position */
             cursor: string;
@@ -3790,7 +3836,7 @@ export interface components {
             credentials?: components["schemas"]["InboundSourceCredentials"];
         };
         CreateInboundSourceResponse: components["schemas"]["InboundSource"] & {
-            /** @description A push or ses source's token */
+            /** @description A push */
             token: string | null;
         };
         UpdateInboundSourceRequest: {
@@ -6560,7 +6606,7 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Created; a push or ses source's `token` is shown only in this response */
+            /** @description Created; a push, ses, mailgun or postmark source's `token` is shown only in this response */
             201: {
                 headers: {
                     [name: string]: unknown;
@@ -6769,6 +6815,118 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    mailgunInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The mailgun source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description Envelope recipient as posted by the route */
+                    recipient?: string;
+                    sender?: string;
+                    subject?: string;
+                    "body-plain"?: string;
+                    "body-html"?: string;
+                    "stripped-text"?: string;
+                    "stripped-html"?: string;
+                    /**
+                     * Format: binary
+                     * @description Raw RFC 822 message when the route forwards MIME
+                     */
+                    message?: string;
+                    /**
+                     * Format: binary
+                     * @description Raw RFC 822 message (Mailgun mime forwarding)
+                     */
+                    "body-mime"?: string;
+                    /** @description Mailgun webhook signature (form field or header) */
+                    signature?: string;
+                    timestamp?: string;
+                    token?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored (or deduped) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                        /** @description Stored inbound message id */
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            413: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postmarkInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The postmark source's token (`ins_...`). */
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Base64 RFC 822 message (raw-content option) */
+                    RawEmail?: string;
+                    From?: string;
+                    /** @description Comma-separated recipients */
+                    To?: string;
+                    Cc?: string;
+                    Subject?: string;
+                    MessageID?: string;
+                    TextBody?: string;
+                    HtmlBody?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored (or deduped) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                        /** @description Stored inbound message id */
+                        id?: string;
+                        duplicate?: boolean;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            403: components["responses"]["Error"];
             404: components["responses"]["Error"];
             413: components["responses"]["Error"];
             503: components["responses"]["Error"];
