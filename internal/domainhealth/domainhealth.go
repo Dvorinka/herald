@@ -3,9 +3,13 @@
 // (the same dnscheck the verify path uses) and persists dns_drift +
 // dns_checked_at, and for every verified sending domain it queries DNS
 // blocklists for the domain and the IPs it resolves to, persisting the
-// listed zones as blocklisted + blocklist_checked_at. The alerts
-// evaluator turns drift or a listing into a notice; this package only
-// records health, never delivers.
+// listed zones as blocklisted + blocklist_checked_at. Each run also
+// appends one domain_health_checks snapshot (best-effort: a failed
+// history write never fails the check) so operators can see transitions
+// over time; a snapshot is written only when at least one of the DNS or
+// blocklist checks succeeded, carrying the previous state for the one
+// that failed. The alerts evaluator turns drift or a listing into a
+// notice; this package only records health, never delivers.
 package domainhealth
 
 import (
@@ -135,42 +139,67 @@ func (c *Checker) CheckOnce(ctx context.Context, now time.Time) error {
 	}
 	for _, d := range domains {
 		found, required, lookupFailed := dnscheck.CheckRequired(ctx, d, c.instanceProvider, c.lookupTXT)
+		drift := d.DNSDrift
+		dnsOK := false
 		if lookupFailed {
 			c.log.WarnContext(ctx, "domain health lookup failed; keeping previous drift state",
 				"domain_id", d.ID, "domain", d.Name)
 		} else {
-			drift := found < required
+			drift = found < required
 			if err := c.store.SetDomainHealth(ctx, d.ID, drift, now); err != nil {
 				c.log.ErrorContext(ctx, "domain health check", "domain_id", d.ID, "domain", d.Name, "error", err)
-			} else if drift != d.DNSDrift {
-				c.log.InfoContext(ctx, "domain DNS drift changed", "domain_id", d.ID, "domain", d.Name, "dns_drift", drift)
+			} else {
+				dnsOK = true
+				if drift != d.DNSDrift {
+					c.log.InfoContext(ctx, "domain DNS drift changed", "domain_id", d.ID, "domain", d.Name, "dns_drift", drift)
+				}
 			}
 		}
+		blocklisted := d.Blocklisted
+		blocklistOK := false
 		if d.Sending {
-			c.checkBlocklist(ctx, d, now)
+			if zones, ok := c.checkBlocklist(ctx, d, now); ok {
+				blocklisted = zones
+				blocklistOK = true
+			}
+		}
+		if dnsOK || blocklistOK {
+			snap := store.DomainHealthCheck{
+				ProjectID: d.ProjectID, DomainID: d.ID, CheckedAt: now,
+				DNSDrift: drift, RecordsRequired: required, Blocklisted: blocklisted,
+			}
+			if dnsOK {
+				snap.RecordsFound = &found
+			}
+			if _, err := c.store.RecordDomainHealthCheck(ctx, snap); err != nil {
+				c.log.ErrorContext(ctx, "domain health history", "domain_id", d.ID, "domain", d.Name, "error", err)
+			}
 		}
 	}
 	return nil
 }
 
 // checkBlocklist runs one domain's DNSBL pass and persists its result. A
-// failed lookup keeps the previous listing and checked_at untouched.
-func (c *Checker) checkBlocklist(ctx context.Context, d store.Domain, now time.Time) {
+// failed lookup keeps the previous listing and checked_at untouched and
+// reports ok=false so the caller carries that previous state into the
+// run's history snapshot.
+func (c *Checker) checkBlocklist(ctx context.Context, d store.Domain, now time.Time) (zones []string, ok bool) {
 	bctx, cancel := context.WithTimeout(ctx, c.lookupTimeout)
 	defer cancel()
 	zones, failed := c.listedZones(bctx, d.Name)
 	if failed {
 		c.log.WarnContext(ctx, "domain blocklist lookup failed; keeping previous blocklist state",
 			"domain_id", d.ID, "domain", d.Name)
-		return
+		return nil, false
 	}
 	if err := c.store.SetDomainBlocklist(ctx, d.ID, zones, now); err != nil {
 		c.log.ErrorContext(ctx, "domain blocklist check", "domain_id", d.ID, "domain", d.Name, "error", err)
-		return
+		return nil, false
 	}
 	if !slices.Equal(zones, d.Blocklisted) {
 		c.log.InfoContext(ctx, "domain blocklist state changed", "domain_id", d.ID, "domain", d.Name, "blocklisted", zones)
 	}
+	return zones, true
 }
 
 // listedZones returns the zones the domain is listed on. failed reports a

@@ -1,10 +1,9 @@
-// Package imap is the IMAP inbound source transport: a small polling
-// client for one existing mailbox. It speaks just enough IMAP4rev1 over
-// TLS to do the job — greeting, LOGIN, SELECT INBOX, UID SEARCH UNSEEN,
-// UID FETCH (BODY.PEEK[]), UID STORE +FLAGS (\Seen), LOGOUT — with no
-// third-party dependency. IDLE, folders beyond INBOX, move/delete
-// acknowledgement and OAuth2 (XOAUTH2) signing are follow-ups; this
-// slice is polling with a mailbox/app password only.
+// Package imap is the IMAP inbound source transport: a small client
+// for one existing mailbox. It speaks just enough IMAP4rev1 over TLS
+// to do the job — greeting, LOGIN or AUTHENTICATE XOAUTH2, CAPABILITY,
+// SELECT INBOX, UID SEARCH UNSEEN, UID FETCH (BODY.PEEK[]), UID STORE
+// +FLAGS (\Seen), IDLE/DONE, LOGOUT — with no third-party dependency.
+// Folders beyond INBOX and move/delete acknowledgement are follow-ups.
 //
 // Acknowledge semantics: a message is flagged \Seen only after herald
 // has committed its raw bytes (inbound.AcceptPushed, duplicate
@@ -42,6 +41,10 @@ type Config struct {
 	Port     int // 993 when zero
 	Username string
 	Password string
+	// AccessToken, when set, signs in with AUTHENTICATE XOAUTH2
+	// (SASL) instead of LOGIN and Password is ignored. The caller
+	// exchanges the stored refresh token for it (see ExchangeRefreshToken).
+	AccessToken string
 
 	TLSConfig              *tls.Config // nil: system roots, ServerName=Host, TLS 1.2+
 	AllowLoopbackPlaintext bool
@@ -57,6 +60,13 @@ type Session interface {
 	Fetch(ctx context.Context, uid uint32) ([]byte, error)
 	MarkSeen(ctx context.Context, uid uint32) error
 	UIDValidity() uint32
+	// SupportsIDLE reports whether the server advertised IDLE.
+	SupportsIDLE() bool
+	// Idle enters IDLE for at most maxWait (the poll interval backstop)
+	// and reports whether the server signalled a change (EXISTS and
+	// friends) before the wait expired. It always leaves IDLE with
+	// DONE and the selected mailbox still chosen.
+	Idle(ctx context.Context, maxWait time.Duration) (woke bool, err error)
 	Close() error
 }
 
@@ -103,6 +113,7 @@ type Client struct {
 	tagSeq      int
 	deadline    time.Duration
 	uidValidity uint32
+	caps        map[string]bool
 	closed      bool
 }
 
@@ -127,13 +138,17 @@ func quoteIMAP(s string) (string, error) {
 // Dial connects, reads the server greeting, signs in with LOGIN and
 // selects INBOX. On any failure the connection is closed.
 func Dial(ctx context.Context, cfg Config) (*Client, error) {
-	if cfg.Host == "" || cfg.Username == "" || cfg.Password == "" {
-		return nil, errors.New("imap: host, username and password are required")
+	if cfg.Host == "" || cfg.Username == "" || (cfg.Password == "" && cfg.AccessToken == "") {
+		return nil, errors.New("imap: host, username and a password or OAuth2 access token are required")
 	}
 	if _, err := quoteIMAP(cfg.Username); err != nil {
 		return nil, err
 	}
-	if _, err := quoteIMAP(cfg.Password); err != nil {
+	if cfg.AccessToken == "" {
+		if _, err := quoteIMAP(cfg.Password); err != nil {
+			return nil, err
+		}
+	} else if _, err := XOAUTH2Payload(cfg.Username, cfg.AccessToken); err != nil {
 		return nil, err
 	}
 	addr := net.JoinHostPort(cfg.Host, strconv.Itoa(cfg.port()))
@@ -181,11 +196,19 @@ func (c *Client) handshake(ctx context.Context) error {
 	if !strings.HasPrefix(line, "* OK") {
 		return fmt.Errorf("imap greeting refused: %s", truncateLine(line))
 	}
-	user, _ := quoteIMAP(c.cfg.Username)
-	pass, _ := quoteIMAP(c.cfg.Password)
-	if _, err := c.do(ctx, "LOGIN "+user+" "+pass); err != nil {
-		return fmt.Errorf("imap login: %w", err)
+	c.noteCapabilities(line)
+	if c.cfg.AccessToken != "" {
+		if err := c.authenticateXOAUTH2(ctx); err != nil {
+			return fmt.Errorf("imap login: %w", err)
+		}
+	} else {
+		user, _ := quoteIMAP(c.cfg.Username)
+		pass, _ := quoteIMAP(c.cfg.Password)
+		if _, err := c.do(ctx, "LOGIN "+user+" "+pass); err != nil {
+			return fmt.Errorf("imap login: %w", err)
+		}
 	}
+	c.fetchCapabilities(ctx)
 	lines, err := c.doCollect(ctx, "SELECT INBOX")
 	if err != nil {
 		return fmt.Errorf("imap select inbox: %w", err)
@@ -200,11 +223,164 @@ func (c *Client) handshake(ctx context.Context) error {
 	return nil
 }
 
+// authenticateXOAUTH2 sends AUTHENTICATE XOAUTH2 with the SASL initial
+// response. On failure some servers first send a bare "+" continuation
+// carrying base64 error detail; the SASL exchange is closed with an
+// empty line, as the mechanism requires, before the tagged NO arrives.
+func (c *Client) authenticateXOAUTH2(ctx context.Context) error {
+	payload, err := XOAUTH2Payload(c.cfg.Username, c.cfg.AccessToken)
+	if err != nil {
+		return err
+	}
+	tag := c.nextTag()
+	if err := c.writeLine(ctx, tag+" AUTHENTICATE XOAUTH2 "+payload); err != nil {
+		return err
+	}
+	for {
+		line, err := c.readLine()
+		if err != nil {
+			return fmt.Errorf("imap authenticate: %w", err)
+		}
+		if status, ok := taggedStatus(line, tag); ok {
+			if status == "OK" {
+				return nil
+			}
+			return fmt.Errorf("imap authenticate refused: %s", truncateLine(remainder(line, tag)))
+		}
+		if line == "+" || strings.HasPrefix(line, "+ ") {
+			if err := c.writeLine(ctx, ""); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+// noteCapabilities records capability names from any line that carries
+// a CAPABILITY response or a [CAPABILITIES ...] greeting code.
+func (c *Client) noteCapabilities(line string) {
+	if c.caps == nil {
+		c.caps = map[string]bool{}
+	}
+	var names string
+	if i := strings.Index(strings.ToUpper(line), "[CAPABILITIES "); i >= 0 {
+		rest := line[i+len("[CAPABILITIES "):]
+		names, _, _ = strings.Cut(rest, "]")
+	} else if strings.HasPrefix(line, "* CAPABILITY ") {
+		names = strings.TrimPrefix(line, "* CAPABILITY ")
+	} else {
+		return
+	}
+	for _, f := range strings.Fields(names) {
+		c.caps[strings.ToUpper(f)] = true
+	}
+}
+
+// fetchCapabilities asks once, best-effort: a server that refuses
+// CAPABILITY (broken, but LOGIN already worked) simply advertises
+// nothing, and IDLE stays off for this connection.
+func (c *Client) fetchCapabilities(ctx context.Context) {
+	lines, err := c.doCollect(ctx, "CAPABILITY")
+	if err != nil {
+		return
+	}
+	for _, l := range lines {
+		c.noteCapabilities(l)
+	}
+}
+
+func (c *Client) SupportsIDLE() bool { return c.caps["IDLE"] }
+
+// Idle waits for server changes. Implementation: send IDLE, then read
+// until an untagged change notification (EXISTS/RECENT/EXPUNGE/FETCH/
+// VANISHED), the maxWait deadline, or ctx cancellation. Every exit
+// sends DONE and drains the tagged completion, so the connection is
+// back in the selected state and reusable for the next command.
+func (c *Client) Idle(ctx context.Context, maxWait time.Duration) (bool, error) {
+	if !c.SupportsIDLE() {
+		return false, errors.New("imap: server does not advertise IDLE")
+	}
+	if maxWait <= 0 {
+		maxWait = c.deadline
+	}
+	// Bound the read by maxWait (or the caller's ctx deadline, whichever
+	// is sooner) and interrupt it on ctx cancellation: net.Conn has no
+	// context, so cancellation moves the deadline to now.
+	deadline := time.Now().Add(maxWait)
+	if cd, ok := ctx.Deadline(); ok && cd.Before(deadline) {
+		deadline = cd
+	}
+	if err := c.conn.SetDeadline(deadline); err != nil {
+		return false, err
+	}
+	stop := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Now()) })
+	defer stop()
+
+	tag := c.nextTag()
+	// Written directly, not via writeLine: writeLine would reset the
+	// connection deadline this wait just bounded.
+	if _, err := io.WriteString(c.conn, tag+" IDLE\r\n"); err != nil {
+		return false, err
+	}
+	woke := false
+	var readErr error
+loop:
+	for {
+		line, err := c.readLine()
+		if err != nil {
+			readErr = err
+			break
+		}
+		switch {
+		case idleNotifyRE.MatchString(line):
+			woke = true
+			break loop
+		case strings.HasPrefix(line, "* BYE"):
+			readErr = fmt.Errorf("imap idle: server closed the connection: %s", truncateLine(line))
+			break loop
+		case strings.HasPrefix(line, "+"):
+			// The "+ idling" continuation; keep waiting.
+		default:
+			// Other untagged lines (OK notices etc.) do not wake us.
+		}
+	}
+	// Leave IDLE whatever happened above (except a dead connection,
+	// where DONE cannot land and the caller abandons the session).
+	if readErr == nil || isTimeoutErr(readErr) || ctx.Err() != nil {
+		_ = c.conn.SetDeadline(time.Now().Add(5 * time.Second))
+		_, _ = io.WriteString(c.conn, "DONE\r\n")
+		for {
+			line, err := c.readLine()
+			if err != nil {
+				break
+			}
+			if status, ok := taggedStatus(line, tag); ok {
+				if status != "OK" && readErr == nil {
+					readErr = fmt.Errorf("imap idle refused: %s", truncateLine(remainder(line, tag)))
+				}
+				break
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return woke, ctx.Err()
+	}
+	if readErr != nil && !isTimeoutErr(readErr) {
+		return woke, readErr
+	}
+	return woke, nil
+}
+
+func isTimeoutErr(err error) bool {
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 var (
 	uidValidityRE = regexp.MustCompile(`\[UIDVALIDITY (\d+)\]`)
 	uidRE         = regexp.MustCompile(`\bUID (\d+)`)
 	literalRE     = regexp.MustCompile(`\{(\d+)\}$`)
 	searchRE      = regexp.MustCompile(`^\* SEARCH(?:\s+(.*))?$`)
+	idleNotifyRE  = regexp.MustCompile(`^\* \d+ (EXISTS|RECENT|EXPUNGE|FETCH)\b|^\* VANISHED\b`)
 )
 
 func truncateLine(s string) string {

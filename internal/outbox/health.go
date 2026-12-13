@@ -13,11 +13,14 @@ import (
 // provider's). §4.3 names no numbers, so these are the conservative
 // defaults: three strikes, five minutes.
 //
-// State is in-memory per worker process by design: after a restart the
-// counters reset and a degraded provider gets fresh attempts, and with
-// several worker processes each tracks its own view (handoff stays
-// correct; degradation is a local optimization). Persisting health would
-// need its own table and is deliberately not done here.
+// State is in-memory per worker process: after a restart the counters
+// reset and a degraded provider gets fresh attempts, and with several
+// worker processes each tracks its own view (handoff stays correct;
+// degradation is a local optimization). The worker additionally mirrors
+// each outcome onto the provider row (consecutive_failures,
+// cooldown_until, last_success_at, last_failure_at) so the API process
+// can surface health at GET /v1/providers/health; the mirror is
+// best-effort and never gates a handoff.
 const (
 	degradedThreshold = 3
 	degradedCooldown  = 5 * time.Minute
@@ -62,16 +65,25 @@ func (h *providerHealth) degraded(id string) bool {
 	return false
 }
 
-func (h *providerHealth) recordFailure(id string) {
+// recordFailure returns the streak and cooldown deadline after this
+// failure (nil deadline before the threshold), for mirroring onto the
+// provider row.
+func (h *providerHealth) recordFailure(id string) (int, *time.Time) {
 	if h == nil || id == "" {
-		return
+		return 0, nil
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.failures[id]++
 	if h.failures[id] >= h.threshold {
-		h.cooldownUntil[id] = h.now().Add(h.cooldown)
+		until := h.now().Add(h.cooldown)
+		h.cooldownUntil[id] = until
+		return h.failures[id], &until
 	}
+	if until, ok := h.cooldownUntil[id]; ok {
+		return h.failures[id], &until
+	}
+	return h.failures[id], nil
 }
 
 func (h *providerHealth) recordSuccess(id string) {

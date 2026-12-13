@@ -6,7 +6,7 @@
 -- +goose Up
 ALTER TABLE providers DROP CONSTRAINT providers_type_check;
 ALTER TABLE providers ADD CONSTRAINT providers_type_check
-    CHECK (type IN ('ses', 'smtp', 'postmark', 'mailgun', 'sendgrid', 'brevo', 'resend', 'direct', 'scaleway', 'mailjet'));
+    CHECK (type IN ('ses', 'smtp', 'postmark', 'mailgun', 'sendgrid', 'brevo', 'resend', 'direct', 'scaleway', 'cloudflare', 'sesv2', 'mailjet'));
 
 -- +goose Down
 -- +goose StatementBegin
@@ -23,4 +23,4 @@ END $$;
 
 ALTER TABLE providers DROP CONSTRAINT providers_type_check;
 ALTER TABLE providers ADD CONSTRAINT providers_type_check
-    CHECK (type IN ('ses', 'smtp', 'postmark', 'mailgun', 'sendgrid', 'brevo', 'resend', 'direct', 'scaleway'));
+    CHECK (type IN ('ses', 'smtp', 'postmark', 'mailgun', 'sendgrid', 'brevo', 'resend', 'direct', 'scaleway', 'cloudflare', 'sesv2'));

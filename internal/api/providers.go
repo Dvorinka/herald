@@ -30,6 +30,8 @@ type createProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	APIToken        *string `json:"api_token"`
+	AccountID       *string `json:"account_id"`
 	ProjectID       *string `json:"project_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
@@ -52,6 +54,8 @@ type updateProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	APIToken        *string `json:"api_token"`
+	AccountID       *string `json:"account_id"`
 	ProjectID       *string `json:"project_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
@@ -103,7 +107,7 @@ func (h *handlers) providerJSON(p store.Provider) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
-			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != ""
+			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != "" || creds.APIToken != ""
 		}
 	}
 	return gin.H{"id": p.ID, "name": p.Name, "type": p.Type, "region": p.Region, "host": p.Host,
@@ -135,21 +139,26 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "mailjet") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway or mailjet are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2" && typ != "cloudflare" && typ != "resend" && typ != "mailjet") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, sesv2, cloudflare, resend or mailjet are required.")
+
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
 	var creds store.ProviderCredentials
-	if typ == "ses" {
+	if typ == "ses" || typ == "sesv2" {
 		region, okRegion := trimmedPtr(req.Region, 64)
 		access, okAccess := rawPtr(req.AccessKeyID, 512)
 		secretKey, okSecret := rawPtr(req.SecretAccessKey, 512)
-		if !okRegion || !okAccess || !okSecret || region == nil || *region == "" || access == nil || strings.TrimSpace(*access) == "" || secretKey == nil || strings.TrimSpace(*secretKey) == "" {
-			fail(c, http.StatusBadRequest, "invalid_request", "An ses provider needs region, access_key_id and secret_access_key.")
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okRegion || !okAccess || !okSecret || !okHost || region == nil || *region == "" || access == nil || strings.TrimSpace(*access) == "" || secretKey == nil || strings.TrimSpace(*secretKey) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "An ses or sesv2 provider needs region, access_key_id and secret_access_key; host is an optional sesv2 API base URL override.")
 			return
 		}
 		p.Region = region
+		if typ == "sesv2" && host != nil && *host != "" {
+			p.Host = host
+		}
 		creds = store.ProviderCredentials{AccessKeyID: *access, SecretAccessKey: *secretKey}
 	} else if typ == "postmark" {
 		token, okToken := rawPtr(req.ServerToken, 512)
@@ -255,6 +264,52 @@ func (h *handlers) createProvider(c *gin.Context) {
 			p.HELO = helo
 		}
 		creds = store.ProviderCredentials{}
+	} else if typ == "cloudflare" {
+		token, okToken := rawPtr(req.APIToken, 512)
+		account, okAccount := trimmedPtr(req.AccountID, 128)
+		whUser, okUser := rawPtr(req.WebhookUsername, 512)
+		whPass, okPass := rawPtr(req.WebhookPassword, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
+		if !okToken || !okAccount || !okUser || !okPass || !okHost || token == nil || strings.TrimSpace(*token) == "" || account == nil || *account == "" || strings.ContainsAny(*account, " \t\r\n/") || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A cloudflare provider needs api_token and account_id; webhook_username and webhook_password must be sent together.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIToken: *token, AccountID: *account,
+			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
+		}
+	} else if typ == "direct" {
+		// Direct delivery needs no credentials or host: herald
+		// resolves each recipient domain's MX itself. The optional
+		// helo row field is its EHLO name (the instance fallback is
+		// HERALD_DIRECT_HELO).
+		helo, okHelo := trimmedPtr(req.HELO, 255)
+		if !okHelo || (helo != nil && strings.ContainsAny(*helo, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A direct provider takes no credentials; helo is an optional EHLO hostname without spaces.")
+			return
+		}
+		if helo != nil && *helo != "" {
+			p.HELO = helo
+		}
+		creds = store.ProviderCredentials{}
+	} else if typ == "resend" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		signing, okSigning := rawPtr(req.SigningKey, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okKey || !okSigning || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A resend provider needs api_key; signing_key is optional.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIKey: *key, SigningKey: strPtrValue(signing),
+		}
 	} else {
 		host, okHost := trimmedPtr(req.Host, 253)
 		username, okUser := rawPtr(req.Username, 512)
@@ -360,7 +415,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Provider credentials cannot be read with this instance key.")
 		return
 	}
-	if p.Type == "ses" {
+	if p.Type == "ses" || p.Type == "sesv2" {
 		if req.Region != nil {
 			region, ok := trimmedPtr(req.Region, 64)
 			if !ok {
@@ -370,7 +425,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 			p.Region = region
 		}
 		if p.Region == nil || *p.Region == "" {
-			invalid("An ses provider needs a region.")
+			invalid("An ses or sesv2 provider needs a region.")
 			return
 		}
 		if req.AccessKeyID != nil {
@@ -390,8 +445,20 @@ func (h *handlers) updateProvider(c *gin.Context) {
 			creds.SecretAccessKey = *v
 		}
 		if creds.AccessKeyID == "" || creds.SecretAccessKey == "" {
-			invalid("An ses provider needs access_key_id and secret_access_key.")
+			invalid("An ses or sesv2 provider needs access_key_id and secret_access_key.")
 			return
+		}
+		if p.Type == "sesv2" && req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a SESv2 API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
 		}
 	} else if p.Type == "postmark" {
 		if req.ServerToken != nil {
@@ -663,6 +730,105 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.HELO = helo
 			}
 		}
+	} else if p.Type == "cloudflare" {
+		if req.APIToken != nil {
+			v, ok := rawPtr(req.APIToken, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A cloudflare provider needs a non-empty api_token.")
+				return
+			}
+			creds.APIToken = *v
+		}
+		if req.AccountID != nil {
+			v, ok := trimmedPtr(req.AccountID, 128)
+			if !ok || *v == "" || strings.ContainsAny(*v, " \t\r\n/") {
+				invalid("A cloudflare provider needs a non-empty account_id without spaces or slashes.")
+				return
+			}
+			creds.AccountID = *v
+		}
+		if req.WebhookUsername != nil {
+			v, ok := rawPtr(req.WebhookUsername, 512)
+			if !ok {
+				invalid("webhook_username must be at most 512 characters.")
+				return
+			}
+			creds.WebhookUsername = *v
+		}
+		if req.WebhookPassword != nil {
+			v, ok := rawPtr(req.WebhookPassword, 512)
+			if !ok {
+				invalid("webhook_password must be at most 512 characters.")
+				return
+			}
+			creds.WebhookPassword = *v
+		}
+		if (creds.WebhookUsername == "") != (creds.WebhookPassword == "") {
+			invalid("webhook_username and webhook_password must be set together or both cleared.")
+			return
+		}
+		if creds.APIToken == "" || creds.AccountID == "" {
+			invalid("A cloudflare provider needs api_token and account_id.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Cloudflare API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
+	} else if p.Type == "direct" {
+		if req.HELO != nil {
+			helo, ok := trimmedPtr(req.HELO, 255)
+			if !ok || strings.ContainsAny(*helo, " \t\r\n") {
+				invalid("helo must be a hostname without spaces and at most 255 characters.")
+				return
+			}
+			if *helo == "" {
+				p.HELO = nil
+			} else {
+				p.HELO = helo
+			}
+		}
+	} else if p.Type == "resend" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A resend provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if req.SigningKey != nil {
+			v, ok := rawPtr(req.SigningKey, 512)
+			if !ok {
+				invalid("signing_key must be at most 512 characters.")
+				return
+			}
+			creds.SigningKey = *v
+		}
+		if creds.APIKey == "" {
+			invalid("A resend provider needs api_key.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Resend API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else {
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
@@ -756,7 +922,7 @@ func (h *handlers) deleteProvider(c *gin.Context) {
 }
 
 // postmarkBaseURL is the row's optional API base-URL override (host),
-// empty for the provider's default endpoint (Postmark, Mailgun, Brevo).
+// empty for the provider's default endpoint (Postmark, Mailgun, Brevo, Resend).
 func postmarkBaseURL(p store.Provider) string {
 	if p.Host != nil {
 		return strings.TrimSpace(*p.Host)
@@ -774,6 +940,14 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 			region = *p.Region
 		}
 		return provider.NewSES(region, creds.AccessKeyID, creds.SecretAccessKey)
+	case "sesv2":
+		region := ""
+		if p.Region != nil {
+			region = *p.Region
+		}
+		return provider.NewSESv2(provider.SESv2Config{
+			Region: region, AccessKeyID: creds.AccessKeyID, SecretAccessKey: creds.SecretAccessKey, BaseURL: postmarkBaseURL(p),
+		})
 	case "smtp":
 		host := ""
 		if p.Host != nil {
@@ -820,6 +994,14 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 			helo = *p.HELO
 		}
 		return provider.NewDirect(provider.DirectConfig{HELO: helo})
+	case "cloudflare":
+		return provider.NewCloudflare(provider.CloudflareConfig{
+			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: postmarkBaseURL(p),
+		})
+	case "resend":
+		return provider.NewResend(provider.ResendConfig{
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+		})
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", p.Type)
 	}
@@ -871,6 +1053,7 @@ func (h *handlers) testProviderConnection(c *gin.Context) {
 func (h *handlers) registerProviderRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/providers", need(apikey.Admin), h.createProvider)
 	v1.GET("/providers", need(apikey.Read), h.listProviders)
+	v1.GET("/providers/health", need(apikey.Read), h.listProviderHealth)
 	v1.GET("/providers/:id", need(apikey.Read), h.getProvider)
 	v1.PATCH("/providers/:id", need(apikey.Admin), h.updateProvider)
 	v1.DELETE("/providers/:id", need(apikey.Admin), h.deleteProvider)

@@ -87,7 +87,7 @@ var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-
 // dkimSelector is the stored selector only when herald holds the signing
 // key; SES-managed domains store the same default but sign in AWS.
 func dkimSelector(d store.Domain) *string {
-	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailgun") || strings.EqualFold(strings.TrimSpace(*d.Provider), "brevo") || strings.EqualFold(strings.TrimSpace(*d.Provider), "scaleway") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailjet")) {
+	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailgun") || strings.EqualFold(strings.TrimSpace(*d.Provider), "brevo") || strings.EqualFold(strings.TrimSpace(*d.Provider), "scaleway") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sesv2") || strings.EqualFold(strings.TrimSpace(*d.Provider), "cloudflare") || strings.EqualFold(strings.TrimSpace(*d.Provider), "resend") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailjet")) {
 		return nil
 	}
 	if strings.TrimSpace(d.DKIMSelector) == "" {
@@ -169,13 +169,25 @@ func domainInstructions(d store.Domain, instanceProvider string) []string {
 			"Mailgun signs accepted mail with the domain's Mailgun DKIM; herald does not add a DKIM signature for Mailgun.",
 		}
 	}
+	if domainProvider(d, instanceProvider) == "cloudflare" {
+		return []string{
+			fmt.Sprintf("Onboard the %s sending domain in Cloudflare Email Service and publish the SPF and DKIM records Cloudflare shows for it (on the cf-bounce subdomain). herald cannot know Cloudflare's DKIM selector through the send API, so it stores no DKIM key for Cloudflare domains.", d.Name),
+			"Cloudflare signs accepted mail with the domain's Cloudflare DKIM; herald does not add a DKIM signature for Cloudflare.",
+		}
+	}
+	if domainProvider(d, instanceProvider) == "resend" {
+		return []string{
+			fmt.Sprintf("Verify the %s sender domain in Resend and publish the SPF and DKIM records Resend shows for it. herald cannot know Resend's DKIM records through the send API, so it stores no DKIM key for Resend domains.", d.Name),
+			"Resend signs accepted mail with the domain's Resend DKIM; herald does not add a DKIM signature for Resend.",
+		}
+	}
 	if domainProvider(d, instanceProvider) == "postmark" {
 		return []string{
 			fmt.Sprintf("Verify the %s sender domain in Postmark and publish the SPF and DKIM records Postmark shows for it. herald cannot know Postmark's DKIM selectors or tokens through the send API, so it stores no DKIM key for Postmark domains.", d.Name),
 			"Postmark signs accepted mail with the domain's Postmark DKIM; herald does not add a DKIM signature for Postmark.",
 		}
 	}
-	if domainProvider(d, instanceProvider) != "ses" {
+	if domainProvider(d, instanceProvider) != "ses" && domainProvider(d, instanceProvider) != "sesv2" {
 		return []string{}
 	}
 	region := ""
@@ -263,7 +275,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 	}
 	var sealed []byte
 	var publicKey *string
-	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "mailjet" {
+	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "sesv2" && providerName != "cloudflare" && providerName != "resend" && providerName != "mailjet" {
 		generated, public, err := generateDKIM(h.secretKey)
 		if err != nil {
 			return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Domain keys cannot be generated with this configuration."}
@@ -329,8 +341,8 @@ func (h *handlers) createDomain(c *gin.Context) {
 	}
 	if req.Provider != nil {
 		requested := strings.ToLower(strings.TrimSpace(*req.Provider))
-		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "brevo" && requested != "scaleway" && requested != "mailjet" {
-			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, smtp, postmark, mailgun, brevo, scaleway or mailjet.")
+		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "brevo" && requested != "scaleway" && requested != "sesv2" && requested != "cloudflare" && requested != "resend" && requested != "mailjet" {
+			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, sesv2, smtp, postmark, mailgun, brevo, scaleway, resend, cloudflare or mailjet.")
 			return
 		}
 		if selected != nil {
@@ -520,7 +532,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 				p := chainRows[chain[0]]
 				providerID = &p.ID
 				providerType = &p.Type
-				if p.Type == "ses" {
+				if p.Type == "ses" || p.Type == "sesv2" {
 					region = p.Region
 				}
 				effectiveChain = chain
@@ -536,7 +548,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 				}
 				providerID = &p.ID
 				providerType = &p.Type
-				if p.Type == "ses" {
+				if p.Type == "ses" || p.Type == "sesv2" {
 					region = p.Region
 				}
 			case h.outboundProvider != "":
@@ -545,7 +557,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			}
 			var sealed []byte
 			var publicKey *string
-			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo" && *providerType != "scaleway" && *providerType != "mailjet")) && d.DKIMPrivateEncrypted == nil {
+			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo" && *providerType != "scaleway" && *providerType != "sesv2" && *providerType != "cloudflare" && *providerType != "resend" && *providerType != "mailjet")) && d.DKIMPrivateEncrypted == nil {
 				generated, public, err := generateDKIM(h.secretKey)
 				if err != nil {
 					fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")
@@ -730,12 +742,52 @@ func (h *handlers) getDomainMtaStsPolicy(c *gin.Context) {
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(mtaStsPolicy(d)))
 }
 
+func domainHealthCheckJSON(c store.DomainHealthCheck) gin.H {
+	blocklisted := c.Blocklisted
+	if blocklisted == nil {
+		blocklisted = []string{}
+	}
+	return gin.H{"id": c.ID, "domain_id": c.DomainID, "checked_at": c.CheckedAt,
+		"dns_drift": c.DNSDrift, "records_found": c.RecordsFound, "records_required": c.RecordsRequired,
+		"blocklisted": blocklisted}
+}
+
+// listDomainHealthHistory pages one domain's daily health-check snapshots
+// newest first. A domain outside this project is a 404, like every other
+// domain-scoped read.
+func (h *handlers) listDomainHealthHistory(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID, domainID := keyOf(c).ProjectID, c.Param("id")
+	if _, err := h.store.GetDomain(ctx, projectID, domainID); errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+		return
+	} else if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the domain. Try again shortly.")
+		return
+	}
+	checks, next, err := h.store.ListDomainHealthChecks(ctx, projectID, domainID, c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another domain.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list the domain's health history. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, check := range checks {
+		data = append(data, domainHealthCheckJSON(check))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
 func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/domains", need(apikey.Admin), h.createDomain)
 	v1.PATCH("/domains/:id", need(apikey.Admin), h.updateDomain)
 	v1.GET("/domains", need(apikey.Read), h.listDomains)
 	v1.DELETE("/domains/:id", need(apikey.Admin), h.deleteDomain)
 	v1.GET("/domains/:id/records", need(apikey.Read), h.domainRecords)
+	v1.GET("/domains/:id/health-history", need(apikey.Read), h.listDomainHealthHistory)
 	v1.GET("/domains/:id/mta-sts.txt", need(apikey.Read), h.getDomainMtaStsPolicy)
 	v1.POST("/domains/:id/verify", need(apikey.Admin), h.verifyDomain)
 }

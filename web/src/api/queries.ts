@@ -183,6 +183,29 @@ export function useDmarcSummary(range: Schemas["StatsRange"], domain?: string) {
   });
 }
 
+/** TLS-RPT reports for one policy domain (the domain detail's receiving-health section). */
+export function useTlsrptReports(domain?: string) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "tlsrpt-reports", domain ?? ""],
+    queryFn: () =>
+      unwrap(api.GET("/v1/tlsrpt/reports", { params: { header: scoped(p), query: { limit: 50, domain: domain || undefined } } })),
+    placeholderData: keepPreviousData,
+    refetchInterval: LIVE,
+  });
+}
+
+/** The domain's MTA-STS policy text (text/plain), fetched only when the domain publishes one. */
+export function useMtaStsPolicy(domainId: string, enabled: boolean) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "mta-sts-policy", domainId],
+    enabled,
+    queryFn: () =>
+      unwrap(api.GET("/v1/domains/{id}/mta-sts.txt", { params: { header: scoped(p), path: { id: domainId } }, parseAs: "text" })),
+  });
+}
+
 export function useEmails(filter: {
   status?: Schemas["EmailStatus"] | "in_flight" | undefined;
   q?: string | undefined;
@@ -506,6 +529,16 @@ export function useDomainRecords(id: string | undefined) {
   });
 }
 
+export function useDomainHealthHistory(id: string | undefined) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "domain-health-history", id],
+    enabled: id !== undefined,
+    queryFn: () =>
+      unwrap(api.GET("/v1/domains/{id}/health-history", { params: { header: scoped(p), path: { id: id ?? "" } } })),
+  });
+}
+
 export function useCreateDomain() {
   const p = useProject();
   const qc = useQueryClient();
@@ -547,6 +580,14 @@ export function useProviders() {
   return useQuery({
     queryKey: [p, "providers"],
     queryFn: () => unwrap(api.GET("/v1/providers", { params: { header: scoped(p) } })),
+  });
+}
+
+export function useProviderHealth() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "provider-health"],
+    queryFn: () => unwrap(api.GET("/v1/providers/health", { params: { header: scoped(p) } })),
   });
 }
 

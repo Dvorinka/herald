@@ -256,6 +256,33 @@ func TestInboundSourceValidationAndCredentials(t *testing.T) {
 	}, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("imap with empty password: %d %s, want 400", rec.Code, rec.Body)
 	}
+	// OAuth2 XOAUTH2 sign-in: the refresh-token trio replaces the password,
+	// but a partial trio (or an unknown provider) is refused.
+	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox-oauth-partial", "type": "imap", "host": "imap.gmail.com", "username": "inbound@example.com",
+		"credentials": map[string]any{"oauth_client_id": "cid", "oauth_refresh_token": "rt"},
+	}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("imap oauth without client secret: %d %s, want 400", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox-oauth-badprovider", "type": "imap", "host": "imap.gmail.com", "username": "inbound@example.com",
+		"credentials": map[string]any{"oauth_client_id": "cid", "oauth_client_secret": "sec", "oauth_refresh_token": "rt", "oauth_provider": "yahoo"},
+	}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("imap oauth with unknown provider: %d %s, want 400", rec.Code, rec.Body)
+	}
+	recOAuth := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{
+		"name": "mailbox-oauth", "type": "imap", "host": "imap.gmail.com", "username": "inbound@example.com",
+		"credentials": map[string]any{"oauth_client_id": "cid", "oauth_client_secret": "sec", "oauth_refresh_token": "rt-secret", "oauth_provider": "google"},
+	}, nil)
+	if recOAuth.Code != http.StatusCreated {
+		t.Fatalf("create imap oauth source: %d %s, want 201", recOAuth.Code, recOAuth.Body)
+	}
+	if oauthSrc := decodeSource(t, recOAuth); !oauthSrc.CredentialsSet {
+		t.Fatalf("imap oauth source response: %+v", oauthSrc)
+	}
+	if strings.Contains(recOAuth.Body.String(), "rt-secret") || strings.Contains(recOAuth.Body.String(), `"sec"`) {
+		t.Fatalf("create response leaked OAuth2 secrets: %s", recOAuth.Body)
+	}
 	if rec := jsonRequest(t, r, "POST", "/v1/inbound-sources", key, map[string]any{"name": "bad-domain", "type": "smtp", "domain_id": "dom_missing"}, nil); rec.Code != http.StatusBadRequest {
 		t.Fatalf("unknown domain_id: %d %s, want 400", rec.Code, rec.Body)
 	}

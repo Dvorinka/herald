@@ -35,12 +35,17 @@ func (s *Sweeper) Run(ctx context.Context) {
 }
 
 func (s *Sweeper) once(ctx context.Context) {
+	// Refresh the materialized daily event rollups alongside the sweep
+	// (same nightly cadence; the window recompute includes today).
+	if err := s.store.RefreshEventRollups(ctx, time.Now()); err != nil {
+		s.log.ErrorContext(ctx, "refresh event rollups", "error", err)
+	}
 	res, err := s.store.SweepRetentionOnce(ctx)
 	if err != nil {
 		s.log.ErrorContext(ctx, "retention sweep", "error", err)
 		return
 	}
-	if res.InboundNulled > 0 || res.OutboundNulled > 0 {
-		s.log.InfoContext(ctx, "retention sweep", "inbound_nulled", res.InboundNulled, "outbound_nulled", res.OutboundNulled)
+	if res.InboundNulled > 0 || res.OutboundNulled > 0 || res.HealthChecksDeleted > 0 {
+		s.log.InfoContext(ctx, "retention sweep", "inbound_nulled", res.InboundNulled, "outbound_nulled", res.OutboundNulled, "health_checks_deleted", res.HealthChecksDeleted)
 	}
 }

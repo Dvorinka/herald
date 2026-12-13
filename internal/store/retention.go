@@ -45,9 +45,15 @@ func (s *Store) SetRetention(ctx context.Context, projectID string, r Retention)
 }
 
 type SweepResult struct {
-	InboundNulled  int64
-	OutboundNulled int64
+	InboundNulled       int64
+	OutboundNulled      int64
+	HealthChecksDeleted int64
 }
+
+// domainHealthCheckMaxAge bounds domain health history: one snapshot per
+// domain per daily run, so 180 days keeps roughly six months of trend per
+// domain without a project-configurable window nobody asked to tune.
+const domainHealthCheckMaxAge = "180 days"
 
 // SweepRetentionOnce nulls raw inbound for messages older than each
 // project's inbound window and html/text bodies for emails older than its
@@ -104,5 +110,10 @@ func (s *Store) SweepRetentionOnce(ctx context.Context) (SweepResult, error) {
 		return res, fmt.Errorf("sweep outbound bodies: %w", err)
 	}
 	res.OutboundNulled = tag.RowsAffected()
+	tag, err = s.db.Exec(ctx, `DELETE FROM domain_health_checks WHERE checked_at < now() - interval '`+domainHealthCheckMaxAge+`'`)
+	if err != nil {
+		return res, fmt.Errorf("sweep domain health checks: %w", err)
+	}
+	res.HealthChecksDeleted = tag.RowsAffected()
 	return res, nil
 }

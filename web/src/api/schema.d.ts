@@ -410,6 +410,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/stats/rollups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Materialized daily event rollups
+         * @description Per-UTC-day distinct-subject counts for the same event types `GET /v1/stats` aggregates live, served from the materialized `event_daily_rollups` table instead of scanning events. The nightly retention sweeper refreshes the trailing window (including today) from the immutable event log, so rows are eventually consistent, never authoritative over events. `from`/`to` are inclusive YYYY-MM-DD dates (default: the 30 days ending today, at most 366 days apart). Only days with materialized rows are returned.
+         */
+        get: operations["getStatsRollups"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dmarc/reports": {
         parameters: {
             query?: never;
@@ -681,13 +701,13 @@ export interface paths {
         };
         /**
          * Inbound sources in this project, without their secrets
-         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (`INBOX`, unseen mail flagged `\Seen` after it is stored). `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
+         * @description Requires the `read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored. A `push` source is live today — its token posts to `/v1/inbound-sources/{id}/push`. A `ses` source's token names the SNS endpoint `/v1/inbound/ses/{token}` an SES receipt rule (S3 action + SNS topic) publishes to. An `imap` source is polled by the worker (or held open with IDLE when the server advertises it; `INBOX`, unseen mail flagged `\Seen` after it is stored), signing in with a mailbox password or with OAuth2 XOAUTH2 when refresh-token credentials are stored. `smtp` and `provider` rows hold the encrypted configuration their transports consume (MX listener, provider adapters).
          */
         get: operations["listInboundSources"];
         put?: never;
         /**
          * Create an inbound source
-         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and `credentials.password` (the mailbox or app password; `port` defaults to 993). Herald polls the INBOX over TLS, stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
+         * @description Requires the `admin` scope. An `imap` source needs `host`, `username` and either `credentials.password` (the mailbox or app password) or the OAuth2 trio `credentials.oauth_client_id`, `credentials.oauth_client_secret` and `credentials.oauth_refresh_token` (with optional `credentials.oauth_provider`, `google` or `microsoft`, inferred from the host when omitted); `port` defaults to 993. Herald polls the INBOX over TLS — or holds it open with IDLE when the server advertises it, falling back to the poll interval — stores unseen mail, then flags it `\Seen` as the acknowledgement. A `ses` source needs `credentials` with `access_key_id` and `secret_access_key` (AWS credentials allowed to read the receipt bucket) and an optional `region` (default `us-east-1`). Any `domain_id` must name a domain in this project. For a `push` or `ses` source herald generates a per-source token (`ins_...`) shown only in this response; herald stores only its SHA-256. Credentials are sealed with the instance secret key and never returned.
          */
         post: operations["createInboundSource"];
         delete?: never;
@@ -739,7 +759,7 @@ export interface paths {
         head?: never;
         /**
          * Update an inbound source
-         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
+         * @description Requires the `admin` scope. Partial update; omitted fields keep their values. A source's `type` cannot change. Sending `credentials` replaces the stored secrets, except that an `imap` source's `password` and OAuth2 fields and a `ses` source's fields merge onto the stored blob (omitted fields keep their values); sending `domain_id` as an empty string unbinds the source from its domain. Secrets are never returned.
          */
         patch: operations["updateInboundSource"];
         trace?: never;
@@ -1611,7 +1631,7 @@ export interface paths {
         put?: never;
         /**
          * Configure an outbound provider with encrypted credentials
-         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. For `brevo`, `api_key` is required; for `scaleway`, `api_key` (IAM secret key) and `project_id` are required and `region` defaults to `fr-par`; for `mailjet`, `api_key` (public key) and `signing_key` (secret key) are required; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Brevo event webhook) and `host` (optional Brevo API base-URL override, for example a test fake) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. For `brevo`, `api_key` is required; for `scaleway`, `api_key` (IAM secret key) and `project_id` are required and `region` defaults to `fr-par`; for `mailjet`, `api_key` (public key) and `signing_key` (secret key) are required; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Brevo event webhook) and `host` (optional Brevo API base-URL override, for example a test fake) are optional. For `cloudflare`, `api_token` and `account_id` are required; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Cloudflare event webhook) and `host` (optional Cloudflare API base-URL override, for example a test fake) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
          */
         post: operations["createProvider"];
         delete?: never;
@@ -1646,6 +1666,26 @@ export interface paths {
          * @description Requires the `admin` scope. Partial update: omitted fields keep their values. Credential fields are write-only; an explicitly empty `password` clears it. The provider `type` cannot be changed.
          */
         patch: operations["updateProvider"];
+        trace?: never;
+    };
+    "/v1/providers/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Per-provider outbound health for this project
+         * @description Requires the `read` scope. One entry per provider row in the project, ordered by name. `status` is `cooldown` while the row's persisted `cooldown_until` is in the future (the worker degrades a provider after three consecutive transient failures and skips it in failover chains for five minutes, §4.3), `degraded` while it has an unbroken transient-failure streak, and `healthy` otherwise; an elapsed cooldown clears the streak, matching the worker's lazy reset. `consecutive_failures`, `last_success_at` and `last_failure_at` are the persisted facts the worker updates on each handoff outcome to that row (`last_failure_at` tracks transient failures only, the failover health signal; permanent rejections are the message's fault and never count). The 24-hour counts are derived from stored events that name the provider row: `sends_24h` counts handoff attempts (`email.suppression_checked` events carrying `provider_id`), `successes_24h` counts `email.sent` events attributed to the latest preceding attempt for the same email, and `failures_24h` counts attributed terminal failures (`email.failed` and retry-queued `email.queued`) plus transient chain failures (`email.failover` with outcome `transient_failure`). Sends to the instance provider (no row) never appear here.
+         */
+        get: operations["listProviderHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/providers/{id}/test-connection": {
@@ -1738,6 +1778,88 @@ export interface paths {
          *     ignored.
          */
         post: operations["postMailgunWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/cloudflare/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cloudflare Email Sending event webhook for one provider row
+         * @description The endpoint a forwarder posts Cloudflare Email Sending events
+         *     to for one `cloudflare` provider row; `{id}` is the herald
+         *     provider row id. Cloudflare publishes lifecycle events to
+         *     Queues via event subscriptions rather than signing an HTTP
+         *     webhook, so there is no Cloudflare signature to verify: a
+         *     Worker forwarder configured with the event subscription posts
+         *     each event here. It is not called with an API key or session.
+         *     When the provider row stores `webhook_username`/`webhook_password`,
+         *     requests must carry matching HTTP Basic Auth; without them the
+         *     unguessable provider row id in the path is the only credential,
+         *     so configuring Basic Auth is recommended. `cf.email.sending.message.*`
+         *     types `delivered`, `deferred`, `bounced`, `failed`, `rejected`
+         *     and `complained` (and tolerant `opened`/`clicked` aliases) map
+         *     onto `email.delivered`, `email.delayed`, `email.bounced`
+         *     (hard/soft class from the bounce detail), `email.complained`,
+         *     `email.opened` and `email.clicked`, correlated by Cloudflare
+         *     `messageId` (the id the send returned) or by the herald email id
+         *     in the `X-Herald-Email-Id` header when a forwarder surfaces it;
+         *     hard bounces and complained recipients are suppressed through
+         *     the same feedback path as SES. A repeated Cloudflare event
+         *     (same `eventId` when present, else the same message id) does
+         *     not apply twice. Events for unknown emails or other projects
+         *     are accepted and ignored, and unknown event types are ignored
+         *     safely.
+         */
+        post: operations["postCloudflareWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/resend/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend delivery-event webhook for one provider row
+         * @description The endpoint a Resend webhook points at for one `resend` provider
+         *     row; `{id}` is the herald provider row id. It is not called with
+         *     an API key or session. When the provider row stores a
+         *     `signing_key`, the Svix signature (`svix-id`, `svix-timestamp`
+         *     and `svix-signature` headers: base64 HMAC-SHA256 of
+         *     `svix-id.svix-timestamp.body` keyed with the signing secret)
+         *     must verify in constant time and the timestamp must be within
+         *     five minutes of now; a repeated `svix-id` does not apply twice.
+         *     Without a signing key the unguessable provider row id in the
+         *     path is the only credential, so configuring one is recommended.
+         *     Event `type` values `email.delivered`, `email.bounced`,
+         *     `email.complained`, `email.delivery_delayed`, `email.opened`
+         *     and `email.clicked` map onto `email.delivered`, `email.bounced`,
+         *     `email.complained`, `email.delayed`, `email.opened` and
+         *     `email.clicked`, correlated by the `herald_email_id` tag sent
+         *     with the message or by Resend's `data.email_id`; hard bounces
+         *     and complained recipients are suppressed through the same
+         *     feedback path as SES. Events for unknown emails or other
+         *     projects are accepted and ignored, and unknown event types are
+         *     ignored safely.
+         */
+        post: operations["postResendWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1908,6 +2030,26 @@ export interface paths {
          * @description Requires the `read` scope. Returns the domain's MTA-STS policy (RFC 8461) as `text/plain`: `v=STSv1`, the domain's `mta_sts_mode` (`testing` or `enforce`), `mx: *.<domain>` and a seven-day `max_age`. This is a hosting helper, not DNS magic: MTA-STS is fetched by sending MTAs from `mta-sts.<domain>` over HTTPS, so the operator points that subdomain at herald (reverse proxy) and forwards `/.well-known/mta-sts.txt` to this endpoint. A domain with `mta_sts_mode: off` publishes no policy (`404 not_found`); a domain that is not receiving mail answers `409 domain_not_receiving`. Set the mode with `PATCH /v1/domains/{id}`.
          */
         get: operations["getDomainMtaStsPolicy"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/domains/{id}/health-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daily DNS and blocklist check history for one domain
+         * @description Requires the `read` scope. Returns one snapshot per daily health-check run for this domain, newest first, cursor-paginated (`limit`/`cursor`, `next_cursor`): when the run happened, whether the required DNS records had drifted from their verified values, how many required records the DNS lookup found (`records_found` is null when that lookup failed and the previous drift state carried forward), and the DNS blocklist zones the domain was listed on. Snapshots are appended only when at least one check succeeded, and are pruned after 180 days by the retention sweeper. A domain outside this project is `404`.
+         */
+        get: operations["listDomainHealthHistory"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2843,6 +2985,17 @@ export interface components {
                 start: string;
             })[];
         };
+        StatsRollups: {
+            /** Format: date */
+            from: string;
+            /** Format: date */
+            to: string;
+            days: (components["schemas"]["StatsCounts"] & {
+                /** Format: date */
+                day: string;
+                received: number;
+            })[];
+        };
         /** @description One `<record>` row of a DMARC aggregate report, as stored. `count` is how many messages the row averages over; `spf`/`dkim` are the report's alignment results for the row (`pass` when any DKIM result passed); `disposition`/`policy` are the evaluated disposition and the policy it was evaluated against. */
         DmarcRecord: {
             count: number;
@@ -3513,10 +3666,21 @@ export interface components {
         SuppressionType: "bounce" | "complaint" | "manual";
         /** @enum {string} */
         InboundSourceType: "push" | "smtp" | "provider" | "imap" | "ses";
-        /** @description Write-only secrets for the source's transport (mailbox password, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
+        /** @description Write-only secrets for the source's transport (mailbox password, OAuth2 client credentials, provider API key, webhook signing secret, SES S3 access key). Sealed at rest and never returned. */
         InboundSourceCredentials: {
-            /** @description Mailbox or app password for an `imap` source */
+            /** @description Mailbox or app password for an `imap` source; not needed when the OAuth2 trio below is set */
             password?: string;
+            /** @description OAuth2 client id for an `imap` source signing in with XOAUTH2 (Google or Microsoft 365); required together with `oauth_client_secret` and `oauth_refresh_token` */
+            oauth_client_id?: string;
+            /** @description OAuth2 client secret for an `imap` XOAUTH2 source */
+            oauth_client_secret?: string;
+            /** @description OAuth2 refresh token for an `imap` XOAUTH2 source; herald exchanges it for an access token at sign-in and persists a rotated refresh token when the provider returns one */
+            oauth_refresh_token?: string;
+            /**
+             * @description OAuth2 token endpoint for an `imap` XOAUTH2 source (`google` or `microsoft`); inferred from the host (Gmail/Google or Outlook/Microsoft 365) when omitted
+             * @enum {string}
+             */
+            oauth_provider?: "google" | "microsoft";
             api_key?: string;
             signing_secret?: string;
             /** @description AWS access key id a `ses` source reads its receipt bucket with */
@@ -4043,13 +4207,32 @@ export interface components {
         DomainList: {
             data: components["schemas"]["Domain"][];
         };
+        DomainHealthCheck: {
+            /** @example dhc_01JE6Z */
+            id: string;
+            domain_id: string;
+            /** Format: date-time */
+            checked_at: string;
+            /** @description Whether the domain's required DNS records had drifted from their verified values at this run (the previous state carried forward when the DNS lookup failed). */
+            dns_drift: boolean;
+            /** @description Required records the DNS lookup found this run; null when the lookup failed. */
+            records_found?: number | null;
+            records_required: number;
+            /** @description DNS blocklist zones the domain was listed on at this run; empty when clean or when the domain does not send. */
+            blocklisted: string[];
+        };
+        DomainHealthCheckList: {
+            data: components["schemas"]["DomainHealthCheck"][];
+            /** @description Pass as `cursor` for the next page; null when no more checks match. */
+            next_cursor: string | null;
+        };
         CreateDomainRequest: {
             name: string;
             /**
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "mailjet";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "mailjet" | "resend" | "sesv2" | "cloudflare";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -4074,7 +4257,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "mailjet";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "mailjet" | "resend" | "sesv2" | "cloudflare";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -4112,6 +4295,38 @@ export interface components {
         ProviderList: {
             data: components["schemas"]["Provider"][];
         };
+        /** @enum {string} */
+        ProviderHealthStatus: "healthy" | "degraded" | "cooldown";
+        ProviderHealth: {
+            /** @example pv_01JE6Z */
+            provider_id: string;
+            name: string;
+            type: components["schemas"]["ProviderType"];
+            status: components["schemas"]["ProviderHealthStatus"];
+            /** @description Consecutive transient handoff failures; reset by a success or by the cooldown expiring. */
+            consecutive_failures: number;
+            /** @description Seconds left in the failover cooldown; 0 unless status is `cooldown`. */
+            cooldown_remaining_seconds: number;
+            /**
+             * Format: date-time
+             * @description Last handoff this provider accepted, when it has ever succeeded.
+             */
+            last_success_at?: string | null;
+            /**
+             * Format: date-time
+             * @description Last transient handoff failure (the failover health signal), when it has ever failed transiently.
+             */
+            last_failure_at?: string | null;
+            /** @description Handoff attempts to this provider in the trailing 24 hours. */
+            sends_24h: number;
+            /** @description Emails this provider accepted in the trailing 24 hours. */
+            successes_24h: number;
+            /** @description Failed handoff attempts to this provider in the trailing 24 hours. */
+            failures_24h: number;
+        };
+        ProviderHealthList: {
+            data: components["schemas"]["ProviderHealth"][];
+        };
         CreateProviderRequest: {
             name: string;
             type: components["schemas"]["ProviderType"];
@@ -4131,6 +4346,10 @@ export interface components {
             webhook_password?: string;
             /** @description Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header), for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`) and for `mailjet` (the Mailjet public key, sent as the HTTP Basic Auth user with `signing_key` as the password). Write-only; stored encrypted, never returned. */
             api_key?: string;
+            /** @description Required for `cloudflare` (the Cloudflare API token, sent as a Bearer token). Write-only; stored encrypted, never returned. */
+            api_token?: unknown;
+            /** @description Required for `cloudflare` (the Cloudflare account id the token is scoped to, used in the Email Sending API path). Stored encrypted with the other credentials, never returned. */
+            account_id?: unknown;
             /** @description Mailgun webhook signing key; for mailjet, the Mailjet secret key (HTTP Basic Auth password). Optional webhook signing key when the schema is used for mailgun, when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned. */
             signing_key?: string;
             /** @description Required for `scaleway` (the Scaleway project ID billed for TEM sends). Write-only; stored encrypted, never returned. */
@@ -4174,6 +4393,10 @@ export interface components {
             api_key?: string;
             /** @description Mailgun and mailjet only. Write-only replacement; an empty value clears it (for mailgun the webhook then relies on the provider row id alone */
             signing_key?: string;
+            /** @description Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an API token) */
+            api_token?: string;
+            /** @description Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an account id) */
+            account_id?: string;
             /** @description Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) */
             project_id?: string;
             /** @description Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address */
@@ -5687,6 +5910,33 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Stats"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getStatsRollups: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StatsRollups"];
                 };
             };
             default: components["responses"]["Error"];
@@ -8317,6 +8567,30 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    listProviderHealth: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderHealthList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     testProviderConnection: {
         parameters: {
             query?: never;
@@ -8383,6 +8657,74 @@ export interface operations {
             header?: never;
             path: {
                 /** @description The herald `mailgun` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postCloudflareWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `cloudflare` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postResendWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `resend` provider row id. */
                 id: string;
             };
             cookie?: never;
@@ -8586,6 +8928,36 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDomainHealthHistory: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainHealthCheckList"];
                 };
             };
             default: components["responses"]["Error"];
