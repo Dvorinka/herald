@@ -3326,6 +3326,65 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/providers/cloudflare/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postCloudflareWebhook
+      summary: Cloudflare Email Sending event webhook for one provider row
+      description: |
+        The endpoint a forwarder posts Cloudflare Email Sending events
+        to for one `cloudflare` provider row; `{id}` is the herald
+        provider row id. Cloudflare publishes lifecycle events to
+        Queues via event subscriptions rather than signing an HTTP
+        webhook, so there is no Cloudflare signature to verify: a
+        Worker forwarder configured with the event subscription posts
+        each event here. It is not called with an API key or session.
+        When the provider row stores `webhook_username`/`webhook_password`,
+        requests must carry matching HTTP Basic Auth; without them the
+        unguessable provider row id in the path is the only credential,
+        so configuring Basic Auth is recommended. `cf.email.sending.message.*`
+        types `delivered`, `deferred`, `bounced`, `failed`, `rejected`
+        and `complained` (and tolerant `opened`/`clicked` aliases) map
+        onto `email.delivered`, `email.delayed`, `email.bounced`
+        (hard/soft class from the bounce detail), `email.complained`,
+        `email.opened` and `email.clicked`, correlated by Cloudflare
+        `messageId` (the id the send returned) or by the herald email id
+        in the `X-Herald-Email-Id` header when a forwarder surfaces it;
+        hard bounces and complained recipients are suppressed through
+        the same feedback path as SES. A repeated Cloudflare event
+        (same `eventId` when present, else the same message id) does
+        not apply twice. Events for unknown emails or other projects
+        are accepted and ignored, and unknown event types are ignored
+        safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `cloudflare` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A Cloudflare Email Sending event payload (`type`, `payload.eventId`, `payload.messageId`, `payload.recipient`, `payload.delivery`, `payload.bounce`, `metadata`).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/providers/brevo/webhook/{id}:
     post:
       tags: [providers]

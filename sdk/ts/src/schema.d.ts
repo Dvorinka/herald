@@ -1744,6 +1744,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/providers/cloudflare/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cloudflare Email Sending event webhook for one provider row
+         * @description The endpoint a forwarder posts Cloudflare Email Sending events
+         *     to for one `cloudflare` provider row; `{id}` is the herald
+         *     provider row id. Cloudflare publishes lifecycle events to
+         *     Queues via event subscriptions rather than signing an HTTP
+         *     webhook, so there is no Cloudflare signature to verify: a
+         *     Worker forwarder configured with the event subscription posts
+         *     each event here. It is not called with an API key or session.
+         *     When the provider row stores `webhook_username`/`webhook_password`,
+         *     requests must carry matching HTTP Basic Auth; without them the
+         *     unguessable provider row id in the path is the only credential,
+         *     so configuring Basic Auth is recommended. `cf.email.sending.message.*`
+         *     types `delivered`, `deferred`, `bounced`, `failed`, `rejected`
+         *     and `complained` (and tolerant `opened`/`clicked` aliases) map
+         *     onto `email.delivered`, `email.delayed`, `email.bounced`
+         *     (hard/soft class from the bounce detail), `email.complained`,
+         *     `email.opened` and `email.clicked`, correlated by Cloudflare
+         *     `messageId` (the id the send returned) or by the herald email id
+         *     in the `X-Herald-Email-Id` header when a forwarder surfaces it;
+         *     hard bounces and complained recipients are suppressed through
+         *     the same feedback path as SES. A repeated Cloudflare event
+         *     (same `eventId` when present, else the same message id) does
+         *     not apply twice. Events for unknown emails or other projects
+         *     are accepted and ignored, and unknown event types are ignored
+         *     safely.
+         */
+        post: operations["postCloudflareWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/brevo/webhook/{id}": {
         parameters: {
             query?: never;
@@ -8355,6 +8398,40 @@ export interface operations {
             header?: never;
             path: {
                 /** @description The herald `mailgun` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postCloudflareWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `cloudflare` provider row id. */
                 id: string;
             };
             cookie?: never;
