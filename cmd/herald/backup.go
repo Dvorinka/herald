@@ -51,6 +51,8 @@ var coreTables = []string{
 	"alert_states",
 	"inbound_routes",
 	"tlsrpt_reports",
+	"event_daily_rollups",
+	"domain_health_checks",
 }
 
 // backupCheck is one named PASS/FAIL line of a verify report.
