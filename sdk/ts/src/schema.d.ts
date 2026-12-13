@@ -1807,6 +1807,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/providers/resend/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resend delivery-event webhook for one provider row
+         * @description The endpoint a Resend webhook points at for one `resend` provider
+         *     row; `{id}` is the herald provider row id. It is not called with
+         *     an API key or session. When the provider row stores a
+         *     `signing_key`, the Svix signature (`svix-id`, `svix-timestamp`
+         *     and `svix-signature` headers: base64 HMAC-SHA256 of
+         *     `svix-id.svix-timestamp.body` keyed with the signing secret)
+         *     must verify in constant time and the timestamp must be within
+         *     five minutes of now; a repeated `svix-id` does not apply twice.
+         *     Without a signing key the unguessable provider row id in the
+         *     path is the only credential, so configuring one is recommended.
+         *     Event `type` values `email.delivered`, `email.bounced`,
+         *     `email.complained`, `email.delivery_delayed`, `email.opened`
+         *     and `email.clicked` map onto `email.delivered`, `email.bounced`,
+         *     `email.complained`, `email.delayed`, `email.opened` and
+         *     `email.clicked`, correlated by the `herald_email_id` tag sent
+         *     with the message or by Resend's `data.email_id`; hard bounces
+         *     and complained recipients are suppressed through the same
+         *     feedback path as SES. Events for unknown emails or other
+         *     projects are accepted and ignored, and unknown event types are
+         *     ignored safely.
+         */
+        post: operations["postResendWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/brevo/webhook/{id}": {
         parameters: {
             query?: never;
@@ -8519,6 +8558,40 @@ export interface operations {
             header?: never;
             path: {
                 /** @description The herald `cloudflare` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postResendWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `resend` provider row id. */
                 id: string;
             };
             cookie?: never;
