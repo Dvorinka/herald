@@ -14,14 +14,14 @@ test("switching language to Czech relabels the dashboard and persists", async ({
   await page.goto("/login");
   await expect(page).toHaveTitle(/herald/);
   await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("en");
-  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Sign in", exact: true })).toBeVisible();
 
   // The auth shell carries the same switcher as the app topbar.
   await page.getByTestId("locale-switcher").click();
   await page.getByTestId("locale-cs").click();
 
   await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("cs");
-  await expect(page.getByRole("heading", { name: "Přihlásit se" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Přihlásit se", exact: true })).toBeVisible();
   await expect(page.getByTestId("login-submit")).toContainText("Přihlásit se");
   await expect.poll(() => page.evaluate(() => localStorage.getItem("herald.locale"))).toBe("cs");
 
@@ -39,11 +39,11 @@ test("switching language to Czech relabels the dashboard and persists", async ({
 
   // A list screen relabels too.
   await page.goto(`${P}/emails`);
-  await expect(page.getByRole("heading", { name: "E-maily" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "E-maily", exact: true })).toBeVisible();
 
   // Switching back from the topbar restores English.
   await page.getByTestId("locale-switcher").click();
   await page.getByTestId("locale-en").click();
   await expect.poll(() => page.evaluate(() => document.documentElement.lang)).toBe("en");
-  await expect(page.getByRole("heading", { name: "Emails" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Emails", exact: true })).toBeVisible();
 });
