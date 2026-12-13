@@ -1921,9 +1921,11 @@ const routes: Route[] = [
     let m = org.members.find((x) => x.email.toLowerCase() === email);
     if (!m) {
       if (email !== me.user.email.toLowerCase()) throw new HttpError(404, "user_not_found", "No account with that email.");
+      // SAFETY: the includes check above proves role is a valid OrganizationMember role.
       m = { user_id: me.user.id, name: me.user.name, email: me.user.email, role: role as "member", joined_at: iso(Date.now()) };
       org.members.push(m);
     }
+    // SAFETY: the includes check above proves role is a valid OrganizationMember role.
     m.role = role as "owner" | "admin" | "member";
     return [200, m];
   }],
@@ -1943,7 +1945,8 @@ const routes: Route[] = [
     const pid = isObj(body) && typeof field(body, "project_id") === "string" ? String(field(body, "project_id")) : "";
     const proj = me.projects.find((x) => x.id === pid);
     if (!proj) throw new HttpError(404, "project_not_found", "No such project, or it is not yours to group.");
-    if (!org.projects.some((x) => x.id === pid)) org.projects.push({ id: proj.id, slug: proj.slug, name: proj.name, created_at: (proj as { created_at?: string }).created_at ?? iso(Date.now()) });
+    if (!org.projects.some((x) => x.id === pid)) org.projects.push({ id: proj.id, slug: proj.slug, name: proj.name, created_at: // SAFETY: Me projects may carry created_at; absent falls back to now.
+      (proj as { created_at?: string }).created_at ?? iso(Date.now()) });
     return [204, "", "text/plain"];
   }],
   ["DELETE", /^\/v1\/organizations\/([\w-]+)\/projects\/([\w-]+)$/, ([, id = "", pid = ""]) => {
