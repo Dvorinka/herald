@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/pushprovider"
@@ -20,14 +21,15 @@ import (
 const Lease = 2 * time.Minute
 
 type Worker struct {
-	store      *store.Store
-	secretKey  secret.Key
-	log        *slog.Logger
-	interval   time.Duration
-	batch      int
-	lease      time.Duration
-	httpClient *http.Client
-	vapid      pushprovider.Config
+	store       *store.Store
+	secretKey   secret.Key
+	log         *slog.Logger
+	interval    time.Duration
+	batch       int
+	concurrency int
+	lease       time.Duration
+	httpClient  *http.Client
+	vapid       pushprovider.Config
 	// newSender builds the sender; tests inject a fake client via WithHTTPClient or a fake sender.
 	newSender func() (pushprovider.Sender, error)
 }
@@ -40,6 +42,16 @@ func WithBatchSize(n int) Option {
 	return func(w *Worker) {
 		if n > 0 {
 			w.batch = n
+		}
+	}
+}
+
+// WithConcurrency bounds in-flight deliveries in one batch. n<=0
+// (the default) means the whole batch runs concurrently.
+func WithConcurrency(n int) Option {
+	return func(w *Worker) {
+		if n > 0 {
+			w.concurrency = n
 		}
 	}
 }
@@ -86,11 +98,24 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, m := range msgs {
-		if err := w.deliver(ctx, m); err != nil {
-			w.log.ErrorContext(ctx, "push deliver", "error", err, "message_id", m.ID)
-		}
+	n := w.concurrency
+	if n <= 0 || n > len(msgs) {
+		n = len(msgs)
 	}
+	sem := make(chan struct{}, max(n, 1))
+	var wg sync.WaitGroup
+	for _, m := range msgs {
+		wg.Add(1)
+		go func(m store.PushMessage) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := w.deliver(ctx, m); err != nil {
+				w.log.ErrorContext(ctx, "push deliver", "error", err, "message_id", m.ID)
+			}
+		}(m)
+	}
+	wg.Wait()
 	return len(msgs) > 0, nil
 }
 

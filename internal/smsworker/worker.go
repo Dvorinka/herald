@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/secret"
@@ -26,13 +27,14 @@ import (
 const Lease = 2 * time.Minute
 
 type Worker struct {
-	store      *store.Store
-	secretKey  secret.Key
-	log        *slog.Logger
-	interval   time.Duration
-	batch      int
-	lease      time.Duration
-	httpClient *http.Client
+	store       *store.Store
+	secretKey   secret.Key
+	log         *slog.Logger
+	interval    time.Duration
+	batch       int
+	concurrency int
+	lease       time.Duration
+	httpClient  *http.Client
 	// newSender builds the adapter for a row; tests inject a fake.
 	newSender func(store.SMSSender, store.SMSCredentials) (smsprovider.Sender, error)
 }
@@ -52,6 +54,17 @@ func WithBatchSize(n int) Option {
 	return func(w *Worker) {
 		if n > 0 {
 			w.batch = n
+		}
+	}
+}
+
+// WithConcurrency bounds in-flight deliveries in one batch. n<=0
+// (the default) means the whole batch runs concurrently - provider
+// HTTP latency, not CPU, dominates each delivery.
+func WithConcurrency(n int) Option {
+	return func(w *Worker) {
+		if n > 0 {
+			w.concurrency = n
 		}
 	}
 }
@@ -86,8 +99,11 @@ func (w *Worker) Run(ctx context.Context) {
 	}
 }
 
-// ProcessOnce reclaims expired claims, then delivers one provider batch.
-// Sequential by design for v1: throughput is provider-bound.
+// ProcessOnce reclaims expired claims, then delivers one provider
+// batch concurrently (bounded by WithConcurrency, default the whole
+// batch): one slow provider response must not stall the rest of the
+// claimed batch. Per-message failures are logged, never fatal - an
+// outcome record failure retries on the next claim after lease lapse.
 func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if _, err := w.store.ReclaimExpiredSMS(ctx, w.lease); err != nil {
 		return false, err
@@ -96,11 +112,24 @@ func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, m := range msgs {
-		if err := w.deliver(ctx, m); err != nil {
-			w.log.ErrorContext(ctx, "sms deliver", "error", err, "message_id", m.ID)
-		}
+	n := w.concurrency
+	if n <= 0 || n > len(msgs) {
+		n = len(msgs)
 	}
+	sem := make(chan struct{}, max(n, 1))
+	var wg sync.WaitGroup
+	for _, m := range msgs {
+		wg.Add(1)
+		go func(m store.SMSMessage) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := w.deliver(ctx, m); err != nil {
+				w.log.ErrorContext(ctx, "sms deliver", "error", err, "message_id", m.ID)
+			}
+		}(m)
+	}
+	wg.Wait()
 	return len(msgs) > 0, nil
 }
 

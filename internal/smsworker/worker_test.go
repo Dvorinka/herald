@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -181,4 +182,56 @@ func TestSMSWorkerReclaimsExpiredProviderClaim(t *testing.T) {
 		t.Fatalf("status=%s want sent after reclaim+redeliver", got.Status)
 	}
 	_ = time.Now
+}
+
+// TestSMSWorkerDeliversBatchConcurrently: a 150ms provider must not
+// serialize a claimed batch - with 4 queued messages the provider
+// should see overlapping calls and all four end sent.
+func TestSMSWorkerDeliversBatchConcurrently(t *testing.T) {
+	ctx := context.Background()
+	pool := testdb.New(t)
+	st := store.New(pool)
+	projectID := smsProject(t, st)
+	var inflight, maxSeen atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := inflight.Add(1)
+		for {
+			m := maxSeen.Load()
+			if n <= m || maxSeen.CompareAndSwap(m, n) {
+				break
+			}
+		}
+		time.Sleep(150 * time.Millisecond)
+		inflight.Add(-1)
+		_, _ = w.Write([]byte(`{"sid":"SM1"}`))
+	}))
+	defer srv.Close()
+	snd := createTwilioSender(t, ctx, st, projectID, srv.URL)
+	var ids []string
+	for i := 0; i < 4; i++ {
+		m, _, err := st.CreateSMSMessage(ctx, store.CreateSMSInput{
+			ProjectID: projectID, SenderID: &snd.ID, ToNumber: "+14155550132", Body: "hello",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, m.ID)
+	}
+	w := New(st, secret.Key{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	start := time.Now()
+	if _, err := w.ProcessOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed >= 450*time.Millisecond {
+		t.Fatalf("batch took %v; deliveries appear serialized (4x150ms)", elapsed)
+	}
+	if maxSeen.Load() < 3 {
+		t.Fatalf("max concurrent provider calls=%d want >=3 of 4", maxSeen.Load())
+	}
+	for _, id := range ids {
+		got, _ := st.GetSMSMessage(ctx, projectID, id)
+		if got.Status != "sent" {
+			t.Fatalf("message %s status=%s want sent", id, got.Status)
+		}
+	}
 }
