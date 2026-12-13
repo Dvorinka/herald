@@ -3322,6 +3322,66 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/providers/sendgrid/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postSendGridWebhook
+      summary: SendGrid Event Webhook for one provider row
+      description: |
+        The endpoint a SendGrid Event Webhook points at for one
+        `sendgrid` provider row; `{id}` is the herald provider row id. It
+        is not called with an API key or session. SendGrid posts a JSON
+        array of event objects. When the provider row stores a
+        `public_key`, the ECDSA signature must verify: the
+        `X-Twilio-Email-Event-Webhook-Signature` header (base64) over
+        `X-Twilio-Email-Event-Webhook-Timestamp` + the raw request body,
+        verified with that P-256 public key (base64 DER or PEM); no
+        timestamp freshness window is enforced, and a repeated
+        `sg_event_id` does not apply twice. Without a public key the
+        unguessable provider row id in the path is the only credential,
+        so configuring one is recommended. Event objects `delivered`,
+        `bounce`, `blocked`, `dropped`, `spamreport`, `open` and
+        `click` map onto `email.delivered`, `email.bounced` (hard/block
+        bounces suppress, soft bounces count toward the threshold),
+        `email.complained`, `email.opened` and `email.clicked`;
+        `deferred` maps to `email.delayed` (SendGrid is still
+        retrying). All apply through the same feedback path as SES.
+        Correlation is by the `herald_email_id` custom arg sent with
+        the message, falling back to `sg_message_id`. `processed`,
+        `unsubscribe`, `group_unsubscribe` and related unsubscribe
+        events are accepted and ignored: they carry no topic, and
+        herald's own unsubscribe state owns consent. Events for
+        unknown emails or other projects are accepted and ignored.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `sendgrid` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: { type: object }
+              description: A SendGrid Event Webhook batch (event objects with `event`, `email`, `timestamp`, `sg_event_id`, `sg_message_id`, `custom_args`, event fields).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/providers/brevo/webhook/{id}:
     post:
       tags: [providers]
