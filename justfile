@@ -26,6 +26,12 @@ broadcast-load:
 load-test:
     go run ./scripts/loadtest -send-requests 3000 -send-concurrency 16 -inbound-requests 200 -inbound-concurrency 8 -webhook-events 200 -list-seed 1000000 -list-reps 20 -outbox-workers 4
 
+# ROADMAP 7.4 verdict method: harness + dedicated Postgres on 2 logical
+# CPUs / 4 GiB combined (minutes per rep; not in `just check`). Extra
+# args pass through to the harness, e.g. `just load-test-constrained -only send`.
+load-test-constrained *args:
+    ./scripts/loadtest-constrained.sh {{args}}
+
 # Validate every Compose overlay (base, dev, mta) parses; starts nothing.
 mta-config:
     docker compose -f docker-compose.yml config -q
