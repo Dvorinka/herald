@@ -7,6 +7,9 @@
 > evidence, not a certification (see [Limitations](#limitations)).
 > A same-day follow-up fixed the two list misses at 1M; see
 > [Follow-up measurement](#follow-up-measurement-list-perf-fix-2026-12-13-same-machine).
+> A later same-day re-run under a 2 vCPU / 4 GB approximation (below)
+> is the §7.4 verdict evidence: send-accept and outbound miss there,
+> so the ROADMAP §7.4 item stays unticked.
 
 ## Run it
 
@@ -298,13 +301,128 @@ scans intersect trigram posting lists that grow with the table
 intersection at 1M), so common-trigram searches may pass 300 ms at
 10M. The ROADMAP item stays unticked on that caveat (and outbound).
 
+## Constrained re-run: 2 vCPU / 4 GB approximation (2026-12-13)
+
+The original runs above were unconstrained on a 16-core host. This
+re-run approximates the §7.4 reference host (2 vCPU / 4 GB, Postgres
+on the same host) as closely as this machine allows. The harness
+binary was built unmeasured from `25f12dba` (#296 batch claim); the
+measured runs used a dedicated Postgres container and the harness
+pinned to the same two logical CPUs, so herald and Postgres *share*
+the 2-CPU budget as on the reference host:
+
+```bash
+docker run -d --name herald-load-pg-constrained --cpus=2 --cpuset-cpus=0,1 \
+  --memory=3g --memory-swap=3g -p 127.0.0.1:55432:5432 \
+  -v herald-load-pgdata-constrained:/var/lib/postgresql/data postgres:16-alpine
+go build -o /tmp/loadtest ./scripts/loadtest        # unmeasured build step
+# per measured run (HERALD_DATABASE_URL points at the container above):
+systemd-run --user --scope -p MemoryMax=1G --setenv=GOMAXPROCS=2 \
+  taskset -c 0,1 /tmp/loadtest -only send,inbound,outbound,webhook \
+  -send-requests 3000 -send-concurrency 16 -inbound-requests 200 \
+  -inbound-concurrency 8 -webhook-events 200 -list-seed 1000 -outbox-workers 1
+systemd-run --user --scope -p MemoryMax=1G --setenv=GOMAXPROCS=2 \
+  taskset -c 0,1 /tmp/loadtest -only list -list-seed 1000000 -list-reps 20
+```
+
+**Enforced:** Postgres cpuset `0,1` plus a `--cpus=2` quota and a
+3 GiB cgroup memory ceiling (swap total also 3 GiB); harness
+`taskset -c 0,1`, `GOMAXPROCS=2` (the harness prints `numcpu=2
+gomaxprocs=2`, confirming the affinity) and a systemd
+`MemoryMax=1G` scope — combined memory ceilings sum to the 4 GB
+reference. Actual peaks were far below the ceilings: harness RSS
+≤104 MiB (`/usr/bin/time -v`), Postgres container ≤852 MiB sampled
+(mostly page cache; ≤231 MiB during the list run).
+
+**Approximate, stated plainly:** on this host logical CPUs 0 and 1
+are SMT siblings of *one* physical core (both `core_id 0`, AMD
+Ryzen 7 5800H), so the enforced budget is 2 logical CPUs on 1
+physical core shared by Postgres and the harness — stricter than a
+2-physical-core reading of "2 vCPU", comparable to a
+2-hyperthread vCPU placement. Per-core speed is *not* constrained
+(5800H boost up to ~4.4 GHz, likely faster than a typical cloud
+vCPU), the disk is the same shared NVMe as the unconstrained runs
+(same device, contested queue — see the discarded attempt below),
+Postgres runs its image defaults (128 MB `shared_buffers`), and
+the host is shared: 14 other containers and other agents' test
+suites were observable, with 1-minute load average 2–5 at counted
+run starts and spikes to ~15 between runs.
+
+Two counted reps of `send,inbound,outbound,webhook` at the
+production-shaped 1 outbox worker, plus one seeded list run
+(20 timed reps per subpath in-harness). Verdicts follow the
+per-phase `RESULT` lines (the harness `SUMMARY` for send-accept
+counts completed requests only).
+
+| §7.4 path | Target | Measured under constraint | Verdict |
+|---|---|---|---|
+| `POST /v1/emails` accept | p99 < 50 ms | p99 **84.6 ms / 83.7 ms** (p50 27.6 / 26.2 ms), 0 errors, reps A/B | **MISS** (~34 ms over) |
+| Sustained outbound (1 worker) | 100 msg/s | steady **71.8/s** (rep A, full drain) and **3.1/s** (rep B, sink 2040/3025 at the 10-min drain deadline) | **MISS** (best rep still 28/s short) |
+| `POST /v1/inbound` 1 MB | p99 < 200 ms to 202 | p99 **181.1 ms / 196.6 ms** (max 221.2 ms in rep B) | **PASS, thin margin** (≤19 ms) |
+| Webhook fan-out lag | p95 < 5 s | p95 **2.31 s / 1.34 s**, n=200 each | **PASS** |
+| Dashboard list views | < 300 ms on 10M emails | At **1M** seed: first page p95 12.9 ms, deep cursor 12.7 ms, status filter 13.3 ms, `q` search 172.9 ms (n=20 each) | **PASS at 1M** (10M: same caveat as below) |
+
+Raw lines (rep A is the 71.8/s drain; rep B differs only in the
+outbound line, plus webhook p95 1337.0 ms):
+
+```
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=27.6ms p95=57.6ms p99=84.6ms max=334.2ms verdict=MISS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=90.7ms p95=150.2ms p99=181.1ms max=190.4ms verdict=PASS
+RESULT phase=outbound target=">=100/s" queued=3025 sink=3025 workers=1 sustained=69.1/s steady=71.8/s drain=44.104s verdict=MISS
+RESULT phase=outbound target=">=100/s" queued=3025 sink=2040 workers=1 sustained=3.4/s steady=3.1/s drain=10m0.001s verdict=MISS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=1325.1ms p95=2312.3ms p99=2407.4ms max=2431.7ms verdict=PASS
+DETAIL phase=list seeded=1000000 in 7m1.619s
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=11.9ms p95=12.9ms … verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=12.0ms p95=12.7ms … verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=11.8ms p95=13.3ms … verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=171.2ms p95=172.9ms … verdict=PASS
+PLAN name=search-q … Bitmap Index Scan on emails_subject_trgm … Execution Time: 28.385 ms
+```
+
+Two honest footnotes. (1) Outbound is bimodal under this
+constraint: diagnostic probes against the same container (killed
+mid-drain, not counted as reps) showed batch-claim picks at
+10–90 ms when unstalled — a first-pick `EXPLAIN ANALYZE` is a
+10.7 ms seq scan + top-N sort over 2,697 due rows — but also
+group-commit waits of ~0.8 s across backends and an autovacuum
+`VACUUM ANALYZE` competing for the one Postgres core; the harness
+itself used 25% CPU over rep A's 60 s but only 2% over rep B's
+10m15s, i.e. it was blocked on Postgres, not computing. Read the
+71.8/s as the unstalled mode and ~3/s as the stalled mode; both
+miss 100/s at one worker. (2) A first constrained attempt at
+14:14 was discarded wholesale: every phase collapsed together
+(send p99 2.6 s, outbound 2.5/s, webhook p95 16.3 s) while host
+load climbed 3.7 → 14.6 and a 200-autocommit probe measured
+~62 ms/commit (vs ~7 ms when the counted reps ran). It is
+evidence of shared-host sensitivity, not of herald on 2 vCPU.
+
+**§7.4 verdict under constraint: not met.** Send-accept p99
+misses by ~34 ms in every counted rep (83.7–84.6 ms vs 50 ms),
+and outbound at the production 1-worker count misses in both
+modes (71.8/s best case, ~3/s stalled, vs 100/s) — the remaining
+wall is the same one named above, now with less CPU to hide it:
+per-pick due-set scans in the claim plus per-send commit chains
+serialising on one Postgres core. Inbound passes with ≤19 ms of
+margin, webhook passes with ≥2× margin, and dashboard lists pass
+at 1M essentially unchanged from the unconstrained run (index
+walks and capped probes barely notice 2 CPUs; the 10M `q` caveat
+below is carried over verbatim). Because send-accept and outbound
+miss under the constraint, the ROADMAP §7.4 item stays unticked;
+the gaps to close are exactly those two numbers (p99 −34 ms,
+outbound +28/s in the best mode). The SMT-sibling pinning above
+is stricter than a 2-physical-core host, so a future tick needs
+either a measured pass on real 2-core hardware or a re-run pinned
+to two physical cores — not this run re-read more optimistically.
+
 ## Limitations
 
-- **Bigger machine than the target spec.** 16 cores / 13.5 GiB here
-  vs 2 vCPU / 4 GB in §7.4, Postgres and sinks sharing the host, no
-  cgroup limits applied. Scale-sensitive results (especially
-  outbound throughput and webhook tail latency) will be worse on
-  the reference host; the linear-scan findings only get worse.
+- **Bigger machine than the target spec** for the original runs:
+  16 cores / 13.5 GiB here vs 2 vCPU / 4 GB in §7.4, Postgres and
+  sinks sharing the host, no cgroup limits applied. The
+  [constrained re-run](#constrained-re-run-2-vcpu--4-gb-approximation-2026-12-13)
+  above covers the reference-sized budget (with its own SMT/disk
+  approximations, stated there); the linear-scan findings in the
+  original runs only get worse at scale.
 - **Phases are isolated**, not one mixed workload: send-accept runs
   with workers stopped (that is what "provider time excluded"
   means), inbound runs before the drain, webhook fires its own

@@ -594,7 +594,12 @@ These run through every release rather than landing once.
 
 Measured 2026-12-13 (1M-row seed, larger-than-reference host):
 [docs/load-testing.md](docs/load-testing.md) — send/inbound/webhook pass,
-outbound throughput and 10M list views miss; the §7.4 item above stays unticked.
+outbound throughput and 10M list views miss. A same-day re-run under a
+2 vCPU / 4 GB approximation (Postgres + harness pinned to logical CPUs
+0–1, combined 4 GiB ceilings): send-accept p99 ~84 ms and outbound at
+1 worker 71.8/s (best rep) still miss, inbound/webhook/1M lists pass —
+see the constrained section in docs/load-testing.md. The §7.4 item
+above stays unticked on those two numbers.
 
 ### 7.5 Developer experience
 
