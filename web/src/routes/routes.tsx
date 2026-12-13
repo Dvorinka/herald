@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { t, tn, useLocale } from "@/lib/i18n";
 
 type Route = Schemas["InboundRoute"];
 type Action = Schemas["InboundRouteAction"];
@@ -127,12 +128,12 @@ export function swapAssignments(rules: Route[], index: number, dir: -1 | 1): { i
 /** One-line match summary for the list; an empty condition set matches everything. */
 export function conditionsSummary(c: Schemas["InboundRouteConditions"]): string {
   const parts: string[] = [];
-  if (c.recipient) parts.push(`to ${c.recipient}`);
-  if (c.sender) parts.push(`from ${c.sender}`);
-  if (c.sender_domain) parts.push(`from @${c.sender_domain}`);
-  if (c.subject_contains) parts.push(`subject contains “${c.subject_contains}”`);
-  if (c.header) parts.push(c.header.value_contains ? `header ${c.header.name}: “${c.header.value_contains}”` : `has header ${c.header.name}`);
-  return parts.length > 0 ? parts.join(" · ") : "Matches every message";
+  if (c.recipient) parts.push(t("to {value}", { value: c.recipient }));
+  if (c.sender) parts.push(t("from {value}", { value: c.sender }));
+  if (c.sender_domain) parts.push(t("from @{domain}", { domain: c.sender_domain }));
+  if (c.subject_contains) parts.push(t("subject contains “{subject}”", { subject: c.subject_contains }));
+  if (c.header) parts.push(c.header.value_contains ? t("header {name}: “{value}”", { name: c.header.name, value: c.header.value_contains }) : t("has header {name}", { name: c.header.name }));
+  return parts.length > 0 ? parts.join(" · ") : t("Matches every message");
 }
 
 export interface RouteTestForm {
@@ -156,9 +157,10 @@ export function testSampleBody(f: RouteTestForm): Schemas["TestInboundRouteReque
 }
 
 const testActionLabel = (a: Schemas["InboundRouteAction"]): string =>
-  a === "webhook" ? "Webhook" : a === "store" ? "Store only" : a === "drop" ? "Drop" : "Forward";
+  a === "webhook" ? t("Webhook") : a === "store" ? t("Store only") : a === "drop" ? t("Drop") : t("Forward");
 
 function RouteTestPanel() {
+  useLocale();
   const test = useTestInboundRoute();
   const [form, setForm] = useState<RouteTestForm>(emptyRouteTestForm);
   const [result, setResult] = useState<Schemas["TestInboundRouteResult"] | null>(null);
@@ -181,33 +183,33 @@ function RouteTestPanel() {
   return (
     <section className="section" aria-labelledby="route-test-heading">
       <div className="section-head">
-        <h2 id="route-test-heading">Test a sample message</h2>
-        <span className="meta">Nothing is stored</span>
+        <h2 id="route-test-heading">{t("Test a sample message")}</h2>
+        <span className="meta">{t("Nothing is stored")}</span>
       </div>
       <form className="grid gap-4" onSubmit={(e) => void submit(e)}>
         <div className="grid grid-cols-2 gap-4">
-          <Field id="route-test-recipient" label="Recipient">
+          <Field id="route-test-recipient" label={t("Recipient")}>
             <Input id="route-test-recipient" type="email" required maxLength={320} value={form.recipient} onChange={(e) => set({ recipient: e.target.value })} placeholder="billing@in.example.com" data-testid="route-test-recipient" />
           </Field>
-          <Field id="route-test-from" label="From (optional)">
+          <Field id="route-test-from" label={t("From (optional)")}>
             <Input id="route-test-from" type="email" maxLength={1000} value={form.from} onChange={(e) => set({ from: e.target.value })} placeholder="alerts@bank.example" data-testid="route-test-from" />
           </Field>
         </div>
-        <Field id="route-test-subject" label="Subject (optional)">
+        <Field id="route-test-subject" label={t("Subject (optional)")}>
           <Input id="route-test-subject" maxLength={1000} value={form.subject} onChange={(e) => set({ subject: e.target.value })} placeholder="Your invoice is ready" data-testid="route-test-subject" />
         </Field>
         <div className="grid grid-cols-2 gap-4">
-          <Field id="route-test-header-name" label="Header name (optional)">
+          <Field id="route-test-header-name" label={t("Header name (optional)")}>
             <Input id="route-test-header-name" maxLength={200} value={form.headerName} onChange={(e) => set({ headerName: e.target.value })} placeholder="X-Route" data-testid="route-test-header-name" />
           </Field>
-          <Field id="route-test-header-value" label="Header value (optional)">
+          <Field id="route-test-header-value" label={t("Header value (optional)")}>
             <Input id="route-test-header-value" maxLength={1000} value={form.headerValue} onChange={(e) => set({ headerValue: e.target.value })} placeholder="ops" data-testid="route-test-header-value" />
           </Field>
         </div>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         <div>
           <Button type="submit" disabled={test.isPending || form.recipient.trim() === ""} data-testid="route-test-submit">
-            {test.isPending ? "Testing" : "Test sample"}
+            {test.isPending ? t("Testing") : t("Test sample")}
           </Button>
         </div>
       </form>
@@ -215,16 +217,16 @@ function RouteTestPanel() {
         <div className="mt-4 grid gap-2" data-testid="route-test-result" aria-live="polite">
           {result.matched_rule_id && result.action ? (
             <p>
-              Matches <strong>{winner?.name ?? result.matched_rule_id}</strong> — {testActionLabel(result.action)}.
+              {t("Matches")} <strong>{winner?.name ?? result.matched_rule_id}</strong>{t(" — {action}.", { action: testActionLabel(result.action) })}
             </p>
           ) : (
-            <p>No rule matches — default handling (fan-out to all webhook endpoints).</p>
+            <p>{t("No rule matches — default handling (fan-out to all webhook endpoints).")}</p>
           )}
           {result.evaluated.length > 0 && (
             <ul className="grid gap-1">
               {result.evaluated.map((e) => (
                 <li key={e.rule_id} className="text-sm">
-                  <span className="mono subtle">{e.matched ? "match" : "no match"}</span> {e.name}
+                  <span className="mono subtle">{e.matched ? t("match") : t("no match")}</span> {e.name}
                 </li>
               ))}
             </ul>
@@ -239,11 +241,11 @@ const endpointLabel = (e: Endpoint): string => (e.description !== "" ? e.descrip
 
 /** One-line action summary; the endpoint's name when the rule posts to one. */
 export function actionSummary(r: Route, endpoints: Endpoint[]): string {
-  if (r.action === "store") return "Store only — no webhook";
-  if (r.action === "drop") return "Drop — stored, no event";
+  if (r.action === "store") return t("Store only — no webhook");
+  if (r.action === "drop") return t("Drop — stored, no event");
   const id = r.action_config.endpoint_id ?? "";
   const ep = endpoints.find((e) => e.id === id);
-  return ep ? `Webhook → ${endpointLabel(ep)}` : `Webhook → ${id}`;
+  return ep ? t("Webhook → {label}", { label: endpointLabel(ep) }) : t("Webhook → {label}", { label: id });
 }
 
 const selectClass = "h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50";
@@ -259,6 +261,7 @@ function Field({ id, label, help, children }: { id: string; label: string; help?
 }
 
 function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null; endpoints: Endpoint[]; open: boolean; onClose: () => void }) {
+  useLocale();
   const create = useCreateInboundRoute();
   const update = useUpdateInboundRoute();
   const editing = route !== null;
@@ -274,15 +277,15 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
       if (route) {
         const body = updateRouteBody(route, form);
         if (Object.keys(body).length === 0) {
-          toast("No changes to save");
+          toast(t("No changes to save"));
           onClose();
           return;
         }
         const saved = await update.mutateAsync({ id: route.id, body });
-        toast.success("Route updated", { description: saved.name });
+        toast.success(t("Route updated"), { description: saved.name });
       } else {
         const saved = await create.mutateAsync(createRouteBody(form));
-        toast.success("Route created", { description: saved.name });
+        toast.success(t("Route created"), { description: saved.name });
       }
       onClose();
     } catch (err) {
@@ -296,74 +299,74 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
     <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="route-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">{editing ? `Edit ${route.name}` : "Add a route"}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{editing ? t("Edit {name}", { name: route?.name ?? "" }) : t("Add a route")}</DialogTitle>
           <DialogDescription>
-            The first enabled rule that matches a message decides what happens to it. All filled conditions must match; leave them blank to match on the rest. An empty set matches every message.
+            {t("The first enabled rule that matches a message decides what happens to it. All filled conditions must match; leave them blank to match on the rest. An empty set matches every message.")}
           </DialogDescription>
         </DialogHeader>
         <form id="route-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
-          <Field id="route-name" label="Name">
+          <Field id="route-name" label={t("Name")}>
             <Input id="route-name" required maxLength={120} value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Billing mailbox to ops webhook" data-testid="route-name" />
           </Field>
           <div className="field">
-            <span className="field-label">State</span>
-            <Seg label="Route state" value={form.enabled ? "on" : "off"} onChange={(v) => set({ enabled: v === "on" })} options={[{ value: "on", label: "Enabled" }, { value: "off", label: "Disabled" }]} />
+            <span className="field-label">{t("State")}</span>
+            <Seg label={t("Route state")} value={form.enabled ? "on" : "off"} onChange={(v) => set({ enabled: v === "on" })} options={[{ value: "on", label: t("Enabled") }, { value: "off", label: t("Disabled") }]} />
           </div>
           <fieldset className="grid gap-4">
-            <legend className="field-label">Conditions (optional)</legend>
+            <legend className="field-label">{t("Conditions (optional)")}</legend>
             <div className="grid grid-cols-2 gap-4">
-              <Field id="route-recipient" label="Recipient">
+              <Field id="route-recipient" label={t("Recipient")}>
                 <Input id="route-recipient" type="email" maxLength={320} value={form.recipient} onChange={(e) => set({ recipient: e.target.value })} placeholder="billing@in.example.com" data-testid="route-recipient" />
               </Field>
-              <Field id="route-sender" label="Sender">
+              <Field id="route-sender" label={t("Sender")}>
                 <Input id="route-sender" type="email" maxLength={320} value={form.sender} onChange={(e) => set({ sender: e.target.value })} placeholder="alerts@bank.example" data-testid="route-sender" />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <Field id="route-sender-domain" label="Sender domain">
+              <Field id="route-sender-domain" label={t("Sender domain")}>
                 <Input id="route-sender-domain" maxLength={253} value={form.senderDomain} onChange={(e) => set({ senderDomain: e.target.value })} placeholder="example.com" data-testid="route-sender-domain" />
               </Field>
-              <Field id="route-subject" label="Subject contains">
+              <Field id="route-subject" label={t("Subject contains")}>
                 <Input id="route-subject" maxLength={200} value={form.subjectContains} onChange={(e) => set({ subjectContains: e.target.value })} placeholder="invoice" data-testid="route-subject" />
               </Field>
             </div>
             <div className="grid grid-cols-2 gap-4">
-              <Field id="route-header-name" label="Header name">
+              <Field id="route-header-name" label={t("Header name")}>
                 <Input id="route-header-name" maxLength={200} value={form.headerName} onChange={(e) => set({ headerName: e.target.value })} placeholder="X-Route" data-testid="route-header-name" />
               </Field>
-              <Field id="route-header-value" label="Header value contains (optional)" help={form.headerName.trim() !== "" && form.headerValue.trim() === "" ? "Matches on the header's presence alone." : undefined}>
+              <Field id="route-header-value" label={t("Header value contains (optional)")} help={form.headerName.trim() !== "" && form.headerValue.trim() === "" ? t("Matches on the header's presence alone.") : undefined}>
                 <Input id="route-header-value" maxLength={1000} value={form.headerValue} onChange={(e) => set({ headerValue: e.target.value })} placeholder="ops" data-testid="route-header-value" />
               </Field>
             </div>
           </fieldset>
           <div className="field">
-            <span className="field-label">Action</span>
+            <span className="field-label">{t("Action")}</span>
             <Seg
-              label="Route action"
+              label={t("Route action")}
               value={form.action}
               onChange={(action) => set({ action })}
               options={[
-                { value: "webhook", label: "Webhook" },
-                { value: "store", label: "Store" },
-                { value: "drop", label: "Drop" },
+                { value: "webhook", label: t("Webhook") },
+                { value: "store", label: t("Store") },
+                { value: "drop", label: t("Drop") },
               ]}
             />
             <span className="field-help">
               {form.action === "webhook"
-                ? "Posts the inbound message to one webhook endpoint only."
+                ? t("Posts the inbound message to one webhook endpoint only.")
                 : form.action === "store"
-                  ? "Stores the message with no webhook delivery."
-                  : "Stores the raw message as dropped, with no event or webhook."}
+                  ? t("Stores the message with no webhook delivery.")
+                  : t("Stores the raw message as dropped, with no event or webhook.")}
             </span>
           </div>
           {form.action === "webhook" && (
             <Field
               id="route-endpoint"
-              label="Webhook endpoint"
-              help={endpoints.length === 0 ? "This project has no webhook endpoints yet — create one on the Webhooks screen first." : undefined}
+              label={t("Webhook endpoint")}
+              help={endpoints.length === 0 ? t("This project has no webhook endpoints yet — create one on the Webhooks screen first.") : undefined}
             >
               <select id="route-endpoint" className={selectClass} value={form.endpointId} onChange={(e) => set({ endpointId: e.target.value })} data-testid="route-endpoint">
-                <option value="">Select an endpoint</option>
+                <option value="">{t("Select an endpoint")}</option>
                 {endpoints.map((ep) => (
                   <option key={ep.id} value={ep.id}>{endpointLabel(ep)} ({ep.url})</option>
                 ))}
@@ -373,9 +376,9 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button type="submit" form="route-form" disabled={!canSubmit} data-testid={editing ? "save-route-submit" : "create-route-submit"}>
-            {pending ? "Saving" : editing ? "Save changes" : "Add route"}
+            {pending ? t("Saving") : editing ? t("Save changes") : t("Add route")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -384,6 +387,7 @@ function RouteDialog({ route, endpoints, open, onClose }: { route: Route | null;
 }
 
 function DeleteRouteDialog({ route, onClose }: { route: Route | null; onClose: () => void }) {
+  useLocale();
   const del = useDeleteInboundRoute();
   const [error, setError] = useState<string | null>(null);
   const submit = async () => {
@@ -391,7 +395,7 @@ function DeleteRouteDialog({ route, onClose }: { route: Route | null; onClose: (
     setError(null);
     try {
       await del.mutateAsync(route.id);
-      toast.success("Route deleted", { description: route.name });
+      toast.success(t("Route deleted"), { description: route.name });
       onClose();
     } catch (err) {
       setError(errorText(err));
@@ -401,16 +405,16 @@ function DeleteRouteDialog({ route, onClose }: { route: Route | null; onClose: (
     <Dialog open={route !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-route-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Delete {route?.name}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{t("Delete {name}", { name: route?.name ?? "" })}</DialogTitle>
           <DialogDescription>
-            Messages that matched it fall through to the next rule, or to the default fan-out when none match. Stored messages keep their history.
+            {t("Messages that matched it fall through to the next rule, or to the default fan-out when none match. Stored messages keep their history.")}
           </DialogDescription>
         </DialogHeader>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button variant="secondary" onClick={onClose}>{t("Cancel")}</Button>
           <Button variant="danger" onClick={() => void submit()} disabled={del.isPending} data-testid="confirm-delete-route">
-            {del.isPending ? "Deleting" : "Delete route"}
+            {del.isPending ? t("Deleting") : t("Delete route")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -419,6 +423,7 @@ function DeleteRouteDialog({ route, onClose }: { route: Route | null; onClose: (
 }
 
 export default function Routes() {
+  useLocale();
   const routes = useInboundRoutes();
   const endpoints = useWebhookEndpoints();
   const update = useUpdateInboundRoute();
@@ -440,9 +445,9 @@ export default function Routes() {
       for (const a of assignments) {
         await update.mutateAsync({ id: a.id, body: { position: a.position } });
       }
-      toast.success("Route moved", { description: moved.name });
+      toast.success(t("Route moved"), { description: moved.name });
     } catch (err) {
-      toast.error("Move failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+      toast.error(t("Move failed"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
     } finally {
       setMovingId(null);
     }
@@ -452,8 +457,8 @@ export default function Routes() {
     update.mutate(
       { id: r.id, body: { enabled: !r.enabled } },
       {
-        onSuccess: () => toast.success(r.enabled ? "Route disabled" : "Route enabled", { description: r.name }),
-        onError: (err) => toast.error("Update failed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+        onSuccess: () => toast.success(r.enabled ? t("Route disabled") : t("Route enabled"), { description: r.name }),
+        onError: (err) => toast.error(t("Update failed"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
       },
     );
   };
@@ -464,26 +469,26 @@ export default function Routes() {
   return (
     <>
       <PageHead
-        title="Routes"
-        sub="Inbound routing rules, first match wins. The first enabled rule whose conditions all match decides what happens to a message; with no match the default fan-out applies."
+        title={t("Routes")}
+        sub={t("Inbound routing rules, first match wins. The first enabled rule whose conditions all match decides what happens to a message; with no match the default fan-out applies.")}
         actions={(
           <>
             <CurlButton path="/v1/inbound-routes" />
-            <Button onClick={() => setCreating(true)} data-testid="open-create-route"><Plus />Add route</Button>
+            <Button onClick={() => setCreating(true)} data-testid="open-create-route"><Plus />{t("Add route")}</Button>
           </>
         )}
       />
       {list.length === 0 ? (
-        <Empty title="No routes yet" action={<Button onClick={() => setCreating(true)}><Plus />Add route</Button>}>
-          Without rules every inbound message fans out to all webhook endpoints. Add a rule to route one sender, mailbox or subject to a single endpoint — or to store it quietly, or drop it.
+        <Empty title={t("No routes yet")} action={<Button onClick={() => setCreating(true)}><Plus />{t("Add route")}</Button>}>
+          {t("Without rules every inbound message fans out to all webhook endpoints. Add a rule to route one sender, mailbox or subject to a single endpoint — or to store it quietly, or drop it.")}
         </Empty>
       ) : (
         <section className="section" aria-labelledby="routes-heading">
           <div className="section-head">
-            <h2 id="routes-heading">Routing rules</h2>
-            <span className="meta">{list.length} in evaluation order</span>
+            <h2 id="routes-heading">{t("Routing rules")}</h2>
+            <span className="meta">{tn(list.length, "{count} rule in evaluation order")}</span>
           </div>
-          <table className="table table-stack" aria-label="Inbound routing rules" data-testid="routes-table">
+          <table className="table table-stack" aria-label={t("Inbound routing rules")} data-testid="routes-table">
             <colgroup>
               <col style={{ width: 96 }} />
               <col />
@@ -494,12 +499,12 @@ export default function Routes() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Order</th>
-                <th scope="col">Rule</th>
-                <th scope="col" data-sm="hide">Matches</th>
-                <th scope="col" data-sm="hide">Action</th>
-                <th scope="col" data-sm="hide">State</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">{t("Order")}</th>
+                <th scope="col">{t("Rule")}</th>
+                <th scope="col" data-sm="hide">{t("Matches")}</th>
+                <th scope="col" data-sm="hide">{t("Action")}</th>
+                <th scope="col" data-sm="hide">{t("State")}</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -507,9 +512,9 @@ export default function Routes() {
                 <tr key={r.id} data-testid="route-row">
                   <td>
                     <span className="flex items-center gap-1">
-                      <span className="mono subtle" title={`position ${r.position}`}>{i + 1}</span>
-                      <Button variant="secondary" size="icon" onClick={() => void move(i, -1)} disabled={i === 0 || movingId !== null} aria-label={`Move ${r.name} up`} title="Move up — evaluates earlier" data-testid={`move-up-${r.id}`}><ChevronUp /></Button>
-                      <Button variant="secondary" size="icon" onClick={() => void move(i, 1)} disabled={i === list.length - 1 || movingId !== null} aria-label={`Move ${r.name} down`} title="Move down — evaluates later" data-testid={`move-down-${r.id}`}><ChevronDown /></Button>
+                      <span className="mono subtle" title={t("position {position}", { position: r.position })}>{i + 1}</span>
+                      <Button variant="secondary" size="icon" onClick={() => void move(i, -1)} disabled={i === 0 || movingId !== null} aria-label={t("Move {name} up", { name: r.name })} title={t("Move up — evaluates earlier")} data-testid={`move-up-${r.id}`}><ChevronUp /></Button>
+                      <Button variant="secondary" size="icon" onClick={() => void move(i, 1)} disabled={i === list.length - 1 || movingId !== null} aria-label={t("Move {name} down", { name: r.name })} title={t("Move down — evaluates later")} data-testid={`move-down-${r.id}`}><ChevronDown /></Button>
                     </span>
                   </td>
                   <td>
@@ -522,13 +527,13 @@ export default function Routes() {
                   <td data-sm="hide">{actionSummary(r, endpointList)}</td>
                   <td data-sm="hide">
                     <Button variant="secondary" size="sm" onClick={() => toggle(r)} disabled={update.isPending} aria-pressed={r.enabled} data-testid={`toggle-${r.id}`}>
-                      {r.enabled ? "Enabled" : "Disabled"}
+                      {r.enabled ? t("Enabled") : t("Disabled")}
                     </Button>
                   </td>
                   <td className="num" data-sm="end">
                     <span className="flex justify-end gap-2">
-                      <Button variant="secondary" size="sm" onClick={() => setEditing(r)} data-testid={`edit-${r.id}`}><Pencil />Edit</Button>
-                      <Button variant="danger" size="sm" onClick={() => setDeleting(r)} data-testid={`delete-${r.id}`}><Trash2 />Delete</Button>
+                      <Button variant="secondary" size="sm" onClick={() => setEditing(r)} data-testid={`edit-${r.id}`}><Pencil />{t("Edit")}</Button>
+                      <Button variant="danger" size="sm" onClick={() => setDeleting(r)} data-testid={`delete-${r.id}`}><Trash2 />{t("Delete")}</Button>
                     </span>
                   </td>
                 </tr>
@@ -536,7 +541,7 @@ export default function Routes() {
             </tbody>
           </table>
           <div className="list-foot">
-            <span>Rules are evaluated top to bottom; the first enabled match wins. Move a rule up to evaluate it earlier.</span>
+            <span>{t("Rules are evaluated top to bottom; the first enabled match wins. Move a rule up to evaluate it earlier.")}</span>
           </div>
         </section>
       )}

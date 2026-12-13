@@ -10,7 +10,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { LEGACY_SCOPES, SCOPE_GROUPS, toggleScope } from "@/lib/scopes";
 
 type ApiKey = Schemas["ApiKey"];
@@ -38,6 +39,7 @@ function scopeTags(scopes: string[]) {
 }
 
 function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  useLocale();
   const create = useCreateApiKey();
   const [name, setName] = useState("");
   const [scopes, setScopes] = useState<Scope[]>(["send"]);
@@ -65,12 +67,12 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
       const key = await create.mutateAsync({ name: name.trim(), scopes, mode: "live" });
       setCreated(key);
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
     }
   };
   const copySecret = () => {
     if (!created) return;
-    void navigator.clipboard.writeText(created.key).then(() => toast.success("API key copied", { description: "herald will not show it again." }));
+    void navigator.clipboard.writeText(created.key).then(() => toast.success(t("API key copied"), { description: t("herald will not show it again.") }));
   };
   const requestOpenChange = (next: boolean) => {
     if (!next && created) return;
@@ -83,47 +85,47 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
         {created ? (
           <>
             <DialogHeader>
-              <DialogTitle className="text-lg font-semibold">Store this key now</DialogTitle>
-              <DialogDescription>herald stores only its hash. This is the only time the plaintext key is shown.</DialogDescription>
+              <DialogTitle className="text-lg font-semibold">{t("Store this key now")}</DialogTitle>
+              <DialogDescription>{t("herald stores only its hash. This is the only time the plaintext key is shown.")}</DialogDescription>
             </DialogHeader>
             <div className="grid gap-3">
               <div className="field">
-                <span className="field-label">API key</span>
+                <span className="field-label">{t("API key")}</span>
                 <div className="flex items-center gap-2">
                   <code className="code min-w-0 flex-1 overflow-x-auto whitespace-nowrap px-3 py-2" data-testid="created-key-value">{created.key}</code>
-                  <Button variant="secondary" size="icon" aria-label="Copy API key" onClick={copySecret}><Copy /></Button>
+                  <Button variant="secondary" size="icon" aria-label={t("Copy API key")} onClick={copySecret}><Copy /></Button>
                 </div>
               </div>
               <label className="flex items-start gap-2 text-sm text-fg-muted">
                 <input type="checkbox" className="mt-1 size-4 accent-current" checked={stored} onChange={(e) => setStored(e.target.checked)} data-testid="stored-key" />
-                <span>I have stored this key somewhere safe.</span>
+                <span>{t("I have stored this key somewhere safe.")}</span>
               </label>
             </div>
             <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-              <Button onClick={() => close(false)} disabled={!stored} data-testid="done-create-key">Done</Button>
+              <Button onClick={() => close(false)} disabled={!stored} data-testid="done-create-key">{t("Done")}</Button>
             </DialogFooter>
           </>
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle className="text-lg font-semibold">Create API key</DialogTitle>
-              <DialogDescription>Keys authenticate the public API. Use the narrowest scopes that work.</DialogDescription>
+              <DialogTitle className="text-lg font-semibold">{t("Create API key")}</DialogTitle>
+              <DialogDescription>{t("Keys authenticate the public API. Use the narrowest scopes that work.")}</DialogDescription>
             </DialogHeader>
             <form id="create-key-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
               <div className="field">
-                <Label htmlFor="key-name">Name</Label>
+                <Label htmlFor="key-name">{t("Name")}</Label>
                 <Input id="key-name" required maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="Production sender" data-testid="key-name" />
               </div>
               <fieldset className="field">
-                <legend className="field-label">Scopes</legend>
-                <p className="field-help">Legacy bundles keep their original rights. Or pick exact per-resource actions below; a key then gets only those.</p>
+                <legend className="field-label">{t("Scopes")}</legend>
+                <p className="field-help">{t("Legacy bundles keep their original rights. Or pick exact per-resource actions below; a key then gets only those.")}</p>
                 <div className="grid gap-2">
                   {SCOPES.map((scope) => (
                     <div key={scope.value} className="flex items-start gap-3 rounded-md border border-border-strong px-3 py-2 text-sm has-checked:border-fg has-checked:bg-bg-hover">
                       <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(scope.value)} onChange={() => toggle(scope.value)} data-testid={`scope-${scope.value}`} />
                       <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
-                        <span className="font-medium">{scope.label}</span>
-                        <span className="text-fg-muted">{scope.help}</span>
+                        <span className="font-medium">{tText(scope.label)}</span>
+                        <span className="text-fg-muted">{tText(scope.help)}</span>
                       </Label>
                     </div>
                   ))}
@@ -131,14 +133,14 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                 <div className="grid gap-3">
                   {SCOPE_GROUPS.map((group) => (
                     <fieldset key={group.resource} className="grid gap-2">
-                      <legend className="text-sm font-medium">{group.label}</legend>
+                      <legend className="text-sm font-medium">{tText(group.label)}</legend>
                       <div className="flex flex-wrap gap-2">
                         {group.scopes.map((scope) => (
                           <div key={scope.value} className="flex items-start gap-2 rounded-md border border-border-strong px-2.5 py-1.5 text-sm has-checked:border-fg has-checked:bg-bg-hover">
                             <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(/* SAFETY: scope.value only comes from lib/scopes.ts vocabulary, all members of the spec scope enum. */ scope.value as Scope)} onChange={() => toggle(/* SAFETY: same invariant as checked above; scope.value is only ever a lib/scopes.ts vocabulary value. */ scope.value as Scope)} data-testid={`scope-${scope.value}`} />
                             <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
-                              <span className="font-medium">{scope.label} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>
-                              <span className="text-fg-muted">{scope.help}</span>
+                              <span className="font-medium">{tText(scope.label)} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>
+                              <span className="text-fg-muted">{tText(scope.help, { resource: tText(group.label).toLowerCase() })}</span>
                             </Label>
                           </div>
                         ))}
@@ -146,14 +148,14 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                     </fieldset>
                   ))}
                 </div>
-                {scopes.length === 0 && <p className="field-help text-gules-text">Choose at least one scope.</p>}
+                {scopes.length === 0 && <p className="field-help text-gules-text">{t("Choose at least one scope.")}</p>}
               </fieldset>
               {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
             </form>
             <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-              <Button variant="secondary" onClick={() => close(false)}>Cancel</Button>
+              <Button variant="secondary" onClick={() => close(false)}>{t("Cancel")}</Button>
               <Button type="submit" form="create-key-form" disabled={create.isPending || name.trim() === "" || scopes.length === 0} data-testid="create-key-submit">
-                {create.isPending ? "Creating" : "Create API key"}
+                {create.isPending ? t("Creating") : t("Create API key")}
               </Button>
             </DialogFooter>
           </>
@@ -164,6 +166,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
 }
 
 function RevokeKeyDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: () => void }) {
+  useLocale();
   const revoke = useRevokeApiKey();
   const [confirmation, setConfirmation] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -178,10 +181,10 @@ function RevokeKeyDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: 
     setError(null);
     try {
       await revoke.mutateAsync(apiKey.id);
-      toast.success("Key revoked", { description: apiKey.name });
+      toast.success(t("Key revoked"), { description: apiKey.name });
       close();
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
     }
   };
 
@@ -189,20 +192,20 @@ function RevokeKeyDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: 
     <Dialog open={apiKey !== null} onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="revoke-key-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Revoke {apiKey?.name}</DialogTitle>
-          <DialogDescription>Revocation is immediate and cannot be undone. Applications using this key will fail authentication.</DialogDescription>
+          <DialogTitle className="text-lg font-semibold">{t("Revoke {name}", { name: apiKey?.name ?? "" })}</DialogTitle>
+          <DialogDescription>{t("Revocation is immediate and cannot be undone. Applications using this key will fail authentication.")}</DialogDescription>
         </DialogHeader>
         {needsTyping && apiKey && (
           <div className="field">
-            <Label htmlFor="revoke-confirmation">This key was used in the last 24 hours. Type its name to confirm.</Label>
+            <Label htmlFor="revoke-confirmation">{t("This key was used in the last 24 hours. Type its name to confirm.")}</Label>
             <Input id="revoke-confirmation" value={confirmation} onChange={(e) => setConfirmation(e.target.value)} placeholder={apiKey.name} data-testid="revoke-confirmation" />
           </div>
         )}
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={close}>Cancel</Button>
+          <Button variant="secondary" onClick={close}>{t("Cancel")}</Button>
           <Button variant="danger" onClick={() => void submit()} disabled={revoke.isPending || (needsTyping && confirmation !== apiKey?.name)} data-testid="confirm-revoke-key">
-            {revoke.isPending ? "Revoking" : "Revoke key"}
+            {revoke.isPending ? t("Revoking") : t("Revoke key")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -211,6 +214,7 @@ function RevokeKeyDialog({ apiKey, onClose }: { apiKey: ApiKey | null; onClose: 
 }
 
 export default function ApiKeys() {
+  useLocale();
   const keys = useApiKeys();
   const [creating, setCreating] = useState(false);
   const [revoking, setRevoking] = useState<ApiKey | null>(null);
@@ -223,26 +227,26 @@ export default function ApiKeys() {
   return (
     <>
       <PageHead
-        title="API keys"
-        sub="Credentials applications use to call the public API. Plaintext keys are shown once; herald stores only hashes."
+        title={t("API keys")}
+        sub={t("Credentials applications use to call the public API. Plaintext keys are shown once; herald stores only hashes.")}
         actions={
           <>
             <CurlButton path="/v1/api-keys" />
-            <Button onClick={() => setCreating(true)} data-testid="open-create-key"><Plus />Create API key</Button>
+            <Button onClick={() => setCreating(true)} data-testid="open-create-key"><Plus />{t("Create API key")}</Button>
           </>
         }
       />
       {list.length === 0 ? (
-        <Empty title="No API keys yet" action={<Button onClick={() => setCreating(true)}><Plus />Create API key</Button>}>
-          Create a scoped key for each application or pusher. A leaked key can then be revoked without rotating the rest.
+        <Empty title={t("No API keys yet")} action={<Button onClick={() => setCreating(true)}><Plus />{t("Create API key")}</Button>}>
+          {t("Create a scoped key for each application or pusher. A leaked key can then be revoked without rotating the rest.")}
         </Empty>
       ) : (
         <section className="section" aria-labelledby="api-keys-heading">
           <div className="section-head">
-            <h2 id="api-keys-heading">Keys</h2>
-            <span className="meta">{activeCount} active{list.length - activeCount > 0 ? `, ${list.length - activeCount} revoked` : ""}</span>
+            <h2 id="api-keys-heading">{t("Keys")}</h2>
+            <span className="meta">{tn(activeCount, "{count} active")}{list.length - activeCount > 0 ? t(", {count} revoked", { count: formatNumber(list.length - activeCount) }) : ""}</span>
           </div>
-          <table className="table table-stack" aria-label="API keys" data-testid="api-keys-table">
+          <table className="table table-stack" aria-label={t("API keys")} data-testid="api-keys-table">
             <colgroup>
               <col style={{ width: 52 }} />
               <col />
@@ -253,18 +257,18 @@ export default function ApiKeys() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Status</th>
-                <th scope="col">Name and prefix</th>
-                <th scope="col" data-sm="hide">Scopes</th>
-                <th scope="col" data-sm="hide">Created</th>
-                <th scope="col" className="num" data-sm="hide">Last used</th>
-                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("Name and prefix")}</th>
+                <th scope="col" data-sm="hide">{t("Scopes")}</th>
+                <th scope="col" data-sm="hide">{t("Created")}</th>
+                <th scope="col" className="num" data-sm="hide">{t("Last used")}</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">{t("Actions")}</span></th>
               </tr>
             </thead>
             <tbody>
               {list.map((key) => (
                 <tr key={key.id} data-testid="api-key-row">
-                  <td><Status status={active(key) ? "enabled" : "disabled"}>{active(key) ? "Active" : "Revoked"}</Status></td>
+                  <td><Status status={active(key) ? "enabled" : "disabled"}>{active(key) ? t("Active") : t("Revoked")}</Status></td>
                   <td>
                     <div className="two">
                       <span>{key.name}</span>
@@ -273,11 +277,11 @@ export default function ApiKeys() {
                   </td>
                   <td data-sm="hide">{scopeTags(key.scopes)}</td>
                   <td className="subtle" data-sm="hide" title={key.created_at}>{formatRelative(key.created_at)}</td>
-                  <td className="num subtle" data-sm="hide" title={key.last_used_at ?? "Never used"}>{key.last_used_at ? formatRelative(key.last_used_at) : "Never"}</td>
+                  <td className="num subtle" data-sm="hide" title={key.last_used_at ?? t("Never used")}>{key.last_used_at ? formatRelative(key.last_used_at) : t("Never")}</td>
                   <td className="num" data-sm="end">
                     {active(key) && (
                       <Button variant="danger" size="sm" onClick={() => setRevoking(key)} data-testid={`revoke-${key.id}`}>
-                        <Trash2 />Revoke
+                        <Trash2 />{t("Revoke")}
                       </Button>
                     )}
                   </td>
@@ -286,7 +290,7 @@ export default function ApiKeys() {
             </tbody>
           </table>
           <div className="list-foot">
-            <span><KeyRound size={14} /> Keys are project-scoped. The admin scope passes every scope check.</span>
+            <span><KeyRound size={14} /> {t("Keys are project-scoped. The admin scope passes every scope check.")}</span>
           </div>
         </section>
       )}

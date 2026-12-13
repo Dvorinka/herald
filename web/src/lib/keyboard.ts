@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
 import { toast } from "sonner";
 
+import { t } from "./i18n";
+
 /** Selection index after moving `dir` rows in a list of `count`, clamped. */
 export function moveSel(sel: number, count: number, dir: 1 | -1) {
   if (count <= 0) return 0;
@@ -26,8 +28,8 @@ export function isTypingTarget(target: EventTarget | null) {
 function copyText(value: string) {
   void navigator.clipboard
     .writeText(value)
-    .then(() => toast.success("Copied", { description: value }))
-    .catch(() => toast.error("Not copied", { description: "The clipboard was unavailable." }));
+    .then(() => toast.success(t("Copied"), { description: value }))
+    .catch(() => toast.error(t("Not copied"), { description: t("The clipboard was unavailable.") }));
 }
 
 export interface ListKeys {

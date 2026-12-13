@@ -11,7 +11,9 @@ import { templateName, topicName } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
+import { statusOf } from "@/lib/status";
 
 import { BroadcastStats, broadcastAudienceLine } from "./broadcasts";
 
@@ -33,6 +35,7 @@ function actionsFor(status: Broadcast["status"]): Action[] {
 }
 
 export default function BroadcastDetail() {
+  useLocale();
   const project = useProject();
   const { id = "" } = useParams();
   const broadcastQ = useBroadcast(id);
@@ -55,8 +58,8 @@ export default function BroadcastDetail() {
     setError(null);
     try {
       const updated = await action.mutateAsync({ id: b.id, action: which });
-      toast.success(`Broadcast ${which === "start" ? "started" : which === "pause" ? "paused" : which === "resume" ? "resumed" : "canceled"}`, {
-        description: `${updated.name}: ${formatNumber(updated.recipient_count)} reached so far`,
+      toast.success(t("Broadcast {state}", { state: which === "start" ? t("started") : which === "pause" ? t("paused") : which === "resume" ? t("resumed") : t("canceled") }), {
+        description: t("{name}: {count} reached so far", { name: updated.name, count: formatNumber(updated.recipient_count) }),
       });
       setConfirmCancel(false);
     } catch (err) {
@@ -69,7 +72,7 @@ export default function BroadcastDetail() {
     <>
       <p className="text-sm">
         <Link className="link inline-flex items-center gap-1" to={`/p/${project}/broadcasts`}>
-          <ArrowLeft size={14} /> Broadcasts
+          <ArrowLeft size={14} /> {t("Broadcasts")}
         </Link>
       </p>
       <PageHead
@@ -85,35 +88,35 @@ export default function BroadcastDetail() {
 
       <section className="section" aria-labelledby="broadcast-stats-heading">
         <div className="section-head">
-          <h2 id="broadcast-stats-heading">Results</h2>
-          <span className="meta">{formatNumber(b.recipient_count)} reached</span>
+          <h2 id="broadcast-stats-heading">{t("Results")}</h2>
+          <span className="meta">{t("{count} reached", { count: formatNumber(b.recipient_count) })}</span>
         </div>
         <BroadcastStats broadcast={b} testId="broadcast-stats" />
         <dl className="dl mt-4 max-w-2xl">
-          <dt>Template</dt>
+          <dt>{t("Template")}</dt>
           <dd>{templateName(templates, b.template_id)}</dd>
-          <dt>From</dt>
+          <dt>{t("From")}</dt>
           <dd><span className="mono">{b.from}</span></dd>
-          <dt>Segment</dt>
-          <dd>{segmentName ?? "None"}</dd>
-          <dt>Topic</dt>
-          <dd>{b.topic_id ? topicName(topics, b.topic_id) : "None"}</dd>
+          <dt>{t("Segment")}</dt>
+          <dd>{segmentName ?? t("None")}</dd>
+          <dt>{t("Topic")}</dt>
+          <dd>{b.topic_id ? topicName(topics, b.topic_id) : t("None")}</dd>
           {b.scheduled_at && (
             <>
-              <dt>Scheduled</dt>
+              <dt>{t("Scheduled")}</dt>
               <dd title={b.scheduled_at}>{formatDateTime(b.scheduled_at)}</dd>
             </>
           )}
-          <dt>Created</dt>
+          <dt>{t("Created")}</dt>
           <dd title={b.created_at}>{formatDateTime(b.created_at)}</dd>
-          <dt>Broadcast id</dt>
+          <dt>{t("Broadcast id")}</dt>
           <dd><span className="mono">{b.id}</span></dd>
         </dl>
       </section>
 
       {error && (
         <div className="notice t-gules mt-4" role="alert" data-testid="broadcast-action-error">
-          <div className="title">That action did not fit</div>
+          <div className="title">{t("That action did not fit")}</div>
           <p className="text">{error}</p>
         </div>
       )}
@@ -121,39 +124,39 @@ export default function BroadcastDetail() {
       <div className="mt-4 flex flex-wrap gap-2">
         {actionsFor(b.status).includes("start") && (
           <Button onClick={() => void run("start")} disabled={action.isPending} data-testid="broadcast-start">
-            <Play />Start broadcast
+            <Play />{t("Start broadcast")}
           </Button>
         )}
         {actionsFor(b.status).includes("pause") && (
           <Button variant="secondary" onClick={() => void run("pause")} disabled={action.isPending} data-testid="broadcast-pause">
-            <Pause />Pause
+            <Pause />{t("Pause")}
           </Button>
         )}
         {actionsFor(b.status).includes("resume") && (
           <Button onClick={() => void run("resume")} disabled={action.isPending} data-testid="broadcast-resume">
-            <RotateCw />Resume
+            <RotateCw />{t("Resume")}
           </Button>
         )}
         {actionsFor(b.status).includes("cancel") && (
           <Button variant="danger" onClick={() => setConfirmCancel(true)} disabled={action.isPending} data-testid="broadcast-cancel">
-            <Square />Cancel broadcast
+            <Square />{t("Cancel broadcast")}
           </Button>
         )}
-        {actionsFor(b.status).length === 0 && <p className="text-sm text-fg-muted">This broadcast is {b.status}; no further actions fit.</p>}
+        {actionsFor(b.status).length === 0 && <p className="text-sm text-fg-muted">{t("This broadcast is {status}; no further actions fit.", { status: statusOf(b.status).label })}</p>}
       </div>
 
       <Dialog open={confirmCancel} onOpenChange={(open) => { if (!open) setConfirmCancel(false); }}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="cancel-broadcast-dialog">
           <DialogHeader>
-            <DialogTitle className="text-lg font-semibold">Cancel {b.name}</DialogTitle>
-            <DialogDescription>Fan-out stops. Emails already queued still send.</DialogDescription>
+            <DialogTitle className="text-lg font-semibold">{t("Cancel {name}", { name: b.name })}</DialogTitle>
+            <DialogDescription>{t("Fan-out stops. Emails already queued still send.")}</DialogDescription>
           </DialogHeader>
           <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
             <Button variant="secondary" onClick={() => setConfirmCancel(false)}>
-              <X />Keep sending
+              <X />{t("Keep sending")}
             </Button>
             <Button variant="danger" onClick={() => void run("cancel")} disabled={action.isPending} data-testid="confirm-cancel-broadcast">
-              Cancel broadcast
+              {t("Cancel broadcast")}
             </Button>
           </DialogFooter>
         </DialogContent>

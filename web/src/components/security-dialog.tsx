@@ -8,6 +8,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDateTime } from "@/lib/format";
+import { t, tn, useLocale } from "@/lib/i18n";
 
 const errText = (err: unknown, fallback: string) => (err instanceof ApiError ? err.message : fallback);
 
@@ -21,6 +22,7 @@ export function SecurityDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 }
 
 function SecurityForm({ onClose }: { onClose: () => void }) {
+  useLocale();
   const me = useMe();
   const enroll = useTotpEnroll();
   const confirm = useTotpConfirm();
@@ -49,7 +51,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
     try {
       setEnrollment(await enroll.mutateAsync());
     } catch (err) {
-      setError(errText(err, "Could not start enrollment."));
+      setError(errText(err, t("Could not start enrollment.")));
     }
   };
 
@@ -60,7 +62,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
       setEnrollment(null);
       setRecoveryCodes(res.recovery_codes);
     } catch (err) {
-      setError(errText(err, "Could not enable authenticator sign-in."));
+      setError(errText(err, t("Could not enable authenticator sign-in.")));
     }
   };
 
@@ -71,7 +73,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
       setActionCode("");
       setRecoveryCodes(res.recovery_codes);
     } catch (err) {
-      setError(errText(err, "Could not replace the recovery codes."));
+      setError(errText(err, t("Could not replace the recovery codes.")));
     }
   };
 
@@ -79,10 +81,10 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
     setError(null);
     try {
       await disable.mutateAsync(actionCode.trim());
-      toast.success("Authenticator sign-in turned off");
+      toast.success(t("Authenticator sign-in turned off"));
       onClose();
     } catch (err) {
-      setError(errText(err, "Could not turn off authenticator sign-in."));
+      setError(errText(err, t("Could not turn off authenticator sign-in.")));
     }
   };
 
@@ -95,25 +97,25 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
       setNewPassword("");
       setPasswordDone(true);
     } catch (err) {
-      setPasswordError(errText(err, "Could not change your password."));
+      setPasswordError(errText(err, t("Could not change your password.")));
     }
   };
 
   const revokeOne = async (sessionId: string) => {
     try {
       await revokeSession.mutateAsync(sessionId);
-      toast.success("Session revoked");
+      toast.success(t("Session revoked"));
     } catch (err) {
-      toast.error(errText(err, "Could not revoke that session."));
+      toast.error(errText(err, t("Could not revoke that session.")));
     }
   };
 
   const revokeAllOthers = async () => {
     try {
       const res = await revokeOthers.mutateAsync();
-      toast.success(res.revoked === 1 ? "Revoked 1 other session" : `Revoked ${res.revoked} other sessions`);
+      toast.success(tn(res.revoked, "Revoked {count} other session"));
     } catch (err) {
-      toast.error(errText(err, "Could not revoke your other sessions."));
+      toast.error(errText(err, t("Could not revoke your other sessions.")));
     }
   };
 
@@ -123,14 +125,14 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
   return (
     <DialogContent className="max-h-[85vh] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-lg" data-testid="security-dialog">
       <DialogHeader>
-        <DialogTitle>Security</DialogTitle>
-        <DialogDescription>Your password, authenticator sign-in and signed-in sessions.</DialogDescription>
+        <DialogTitle>{t("Security")}</DialogTitle>
+        <DialogDescription>{t("Your password, authenticator sign-in and signed-in sessions.")}</DialogDescription>
       </DialogHeader>
 
       {recoveryCodes ? (
         <div className="grid gap-3">
           <p className="text-sm">
-            Save these recovery codes somewhere safe. Each one signs you in once, and herald only stores their hashes — they will not be shown again.
+            {t("Save these recovery codes somewhere safe. Each one signs you in once, and herald only stores their hashes — they will not be shown again.")}
           </p>
           <ul className="grid gap-1 font-mono text-sm" data-testid="totp-recovery-codes">
             {recoveryCodes.map((code) => (
@@ -138,63 +140,63 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
             ))}
           </ul>
           <DialogFooter>
-            <Button variant="primary" onClick={onClose} data-testid="totp-done">Done</Button>
+            <Button variant="primary" onClick={onClose} data-testid="totp-done">{t("Done")}</Button>
           </DialogFooter>
         </div>
       ) : (
         <>
           <div className="grid gap-3">
-            <h3 className="text-sm font-semibold">Password</h3>
+            <h3 className="text-sm font-semibold">{t("Password")}</h3>
             <div className="grid gap-2">
-              <Label htmlFor="pwd-current">Current password</Label>
+              <Label htmlFor="pwd-current">{t("Current password")}</Label>
               <Input id="pwd-current" type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} autoComplete="current-password" data-testid="pwd-current" />
             </div>
             <div className="grid gap-2">
-              <Label htmlFor="pwd-new">New password</Label>
-              <Input id="pwd-new" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" placeholder="12 or more characters" data-testid="pwd-new" />
+              <Label htmlFor="pwd-new">{t("New password")}</Label>
+              <Input id="pwd-new" type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} autoComplete="new-password" placeholder={t("12 or more characters")} data-testid="pwd-new" />
             </div>
             {passwordError && <p className="text-sm text-gules-text" role="alert" data-testid="pwd-error">{passwordError}</p>}
-            {passwordDone && <p className="text-sm text-fg-muted" data-testid="pwd-done">Password changed. Other sessions were signed out.</p>}
+            {passwordDone && <p className="text-sm text-fg-muted" data-testid="pwd-done">{t("Password changed. Other sessions were signed out.")}</p>}
             <DialogFooter>
               <Button variant="primary" disabled={changePassword.isPending || currentPassword === "" || newPassword === ""} onClick={() => void submitPassword()} data-testid="pwd-submit">
-                {changePassword.isPending ? "Changing" : "Change password"}
+                {changePassword.isPending ? t("Changing") : t("Change password")}
               </Button>
             </DialogFooter>
           </div>
 
           <div className="grid gap-3 border-t pt-4">
-            <h3 className="text-sm font-semibold">Authenticator sign-in</h3>
+            <h3 className="text-sm font-semibold">{t("Authenticator sign-in")}</h3>
             <p className="text-sm text-fg-muted">
-              {enabled ? "A six-digit code from your authenticator app (or a recovery code) is required at sign-in." : "Add a second factor: sign-in will ask for a code from your authenticator app."}
+              {enabled ? t("A six-digit code from your authenticator app (or a recovery code) is required at sign-in.") : t("Add a second factor: sign-in will ask for a code from your authenticator app.")}
             </p>
             {enabled ? (
               <div className="grid gap-4">
-                <p className="text-sm text-fg-muted" data-testid="totp-enabled">Authenticator sign-in is on for this account.</p>
+                <p className="text-sm text-fg-muted" data-testid="totp-enabled">{t("Authenticator sign-in is on for this account.")}</p>
                 <div className="grid gap-2">
-                  <Label htmlFor="totp-action-code">Current code</Label>
-                  <Input id="totp-action-code" value={actionCode} onChange={(e) => setActionCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder="123456 or a recovery code" data-testid="totp-action-code" />
+                  <Label htmlFor="totp-action-code">{t("Current code")}</Label>
+                  <Input id="totp-action-code" value={actionCode} onChange={(e) => setActionCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder={t("123456 or a recovery code")} data-testid="totp-action-code" />
                 </div>
                 {error && <p className="text-sm text-gules-text" role="alert" data-testid="totp-error">{error}</p>}
                 <DialogFooter>
-                  <Button variant="secondary" disabled={busy || actionCode.trim() === ""} onClick={() => void turnOff()} data-testid="totp-disable">Turn off</Button>
-                  <Button variant="primary" disabled={busy || actionCode.trim() === ""} onClick={() => void regenerate()} data-testid="totp-regen">New recovery codes</Button>
+                  <Button variant="secondary" disabled={busy || actionCode.trim() === ""} onClick={() => void turnOff()} data-testid="totp-disable">{t("Turn off")}</Button>
+                  <Button variant="primary" disabled={busy || actionCode.trim() === ""} onClick={() => void regenerate()} data-testid="totp-regen">{t("New recovery codes")}</Button>
                 </DialogFooter>
               </div>
             ) : enrollment ? (
               <div className="grid gap-4">
                 <p className="text-sm">
-                  Add this secret to your authenticator app, or scan its otpauth URL:
+                  {t("Add this secret to your authenticator app, or scan its otpauth URL:")}
                 </p>
                 <p className="font-mono text-sm break-all" data-testid="totp-secret">{enrollment.secret}</p>
                 <p className="font-mono text-xs break-all text-fg-muted" data-testid="totp-otpauth">{enrollment.otpauth_url}</p>
                 <div className="grid gap-2">
-                  <Label htmlFor="totp-confirm-code">Code from the app</Label>
+                  <Label htmlFor="totp-confirm-code">{t("Code from the app")}</Label>
                   <Input id="totp-confirm-code" value={confirmCode} onChange={(e) => setConfirmCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder="123456" data-testid="totp-confirm-code" />
                 </div>
                 {error && <p className="text-sm text-gules-text" role="alert" data-testid="totp-error">{error}</p>}
                 <DialogFooter>
                   <Button variant="primary" disabled={busy || confirmCode.trim() === ""} onClick={() => void enable()} data-testid="totp-confirm-submit">
-                    {confirm.isPending ? "Enabling" : "Enable authenticator sign-in"}
+                    {confirm.isPending ? t("Enabling") : t("Enable authenticator sign-in")}
                   </Button>
                 </DialogFooter>
               </div>
@@ -203,7 +205,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
                 {error && <p className="text-sm text-gules-text" role="alert" data-testid="totp-error">{error}</p>}
                 <DialogFooter>
                   <Button variant="primary" disabled={busy} onClick={() => void start()} data-testid="totp-enroll-start">
-                    {enroll.isPending ? "Starting" : "Set up authenticator app"}
+                    {enroll.isPending ? t("Starting") : t("Set up authenticator app")}
                   </Button>
                 </DialogFooter>
               </div>
@@ -211,28 +213,28 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="grid gap-3 border-t pt-4">
-            <h3 className="text-sm font-semibold">Sessions</h3>
-            <p className="text-sm text-fg-muted">Devices signed in to your account. Revoking a session signs it out immediately.</p>
+            <h3 className="text-sm font-semibold">{t("Sessions")}</h3>
+            <p className="text-sm text-fg-muted">{t("Devices signed in to your account. Revoking a session signs it out immediately.")}</p>
             {sessions.isPending ? (
-              <p className="text-sm text-fg-muted" data-testid="sessions-loading">Loading sessions…</p>
+              <p className="text-sm text-fg-muted" data-testid="sessions-loading">{t("Loading sessions…")}</p>
             ) : sessions.isError ? (
-              <p className="text-sm text-gules-text" role="alert" data-testid="sessions-error">Could not load your sessions.</p>
+              <p className="text-sm text-gules-text" role="alert" data-testid="sessions-error">{t("Could not load your sessions.")}</p>
             ) : (
               <ul className="grid gap-2" data-testid="sessions-list">
                 {listed.map((s) => (
                   <li key={s.id} className="flex items-center justify-between gap-3" data-testid="session-row">
                     <div className="grid min-w-0">
-                      <span className="text-sm font-medium">{s.current ? "This device" : "Signed-in session"}</span>
-                      <span className="text-xs text-fg-muted tabular">Signed in {formatDateTime(s.created_at)}{s.last_seen_at ? ` · last seen ${formatDateTime(s.last_seen_at)}` : ""}</span>
+                      <span className="text-sm font-medium">{s.current ? t("This device") : t("Signed-in session")}</span>
+                      <span className="text-xs text-fg-muted tabular">{t("Signed in {when}", { when: formatDateTime(s.created_at) })}{s.last_seen_at ? t(" · last seen {when}", { when: formatDateTime(s.last_seen_at) }) : ""}</span>
                       {(s.ip_address || s.user_agent) && (
                         <span className="text-xs text-fg-muted tabular truncate" title={[s.ip_address, s.user_agent].filter(Boolean).join(" · ")} data-testid="session-provenance">
-                          {s.ip_address ?? "Unknown address"}{s.user_agent ? ` · ${s.user_agent}` : ""}
+                          {s.ip_address ?? t("Unknown address")}{s.user_agent ? ` · ${s.user_agent}` : ""}
                         </span>
                       )}
                     </div>
                     {!s.current && (
                       <Button variant="secondary" disabled={revokeSession.isPending} onClick={() => void revokeOne(s.id)} data-testid="revoke-session">
-                        Revoke
+                        {t("Revoke")}
                       </Button>
                     )}
                   </li>
@@ -242,7 +244,7 @@ function SecurityForm({ onClose }: { onClose: () => void }) {
             {others.length > 0 && (
               <DialogFooter>
                 <Button variant="secondary" disabled={revokeOthers.isPending} onClick={() => void revokeAllOthers()} data-testid="revoke-others">
-                  {revokeOthers.isPending ? "Revoking" : "Revoke other sessions"}
+                  {revokeOthers.isPending ? t("Revoking") : t("Revoke other sessions")}
                 </Button>
               </DialogFooter>
             )}

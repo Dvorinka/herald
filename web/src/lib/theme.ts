@@ -2,6 +2,8 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { api } from "../api/client";
 
+import { applyServerLocale } from "./i18n";
+
 export type ThemePref = "light" | "dark" | "system";
 export type Theme = "light" | "dark";
 export type Density = "comfortable" | "compact";
@@ -114,11 +116,11 @@ function savePreference(body: { theme: ThemePref } | { density: Density }) {
 }
 
 /**
- * Loads the signed-in user's preferences once and applies theme and density
- * (and returns the timezone for format.ts). Best-effort: logged-out visitors
- * and ?theme= screenshot runs keep today's local behaviour. Returns "" for
- * the timezone when nothing could be loaded or the user picked the browser
- * zone.
+ * Loads the signed-in user's preferences once and applies theme, density
+ * and locale (and returns the timezone for format.ts). Best-effort:
+ * logged-out visitors and ?theme= screenshot runs keep today's local
+ * behaviour. Returns "" for the timezone when nothing could be loaded or
+ * the user picked the browser zone.
  */
 let hydrated = false;
 export async function hydratePreferences(): Promise<string> {
@@ -138,6 +140,9 @@ export async function hydratePreferences(): Promise<string> {
       storeDensityLocal(data.density);
       emitDensity();
     }
+    // Locale follows the same server-wins rule (localStorage is only the
+    // pre-paint cache; ?lang= forces and skips hydration here via apply).
+    applyServerLocale(data.locale);
     return data.timezone ?? "";
   } catch {
     return "";

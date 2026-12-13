@@ -18,25 +18,27 @@ export interface ScopeOption {
   help: string;
 }
 
+// `help` is a catalogue template: the screen renders it with t() and the
+// translated group label as {resource} (see routes/api-keys.tsx).
 const read = (resource: string): ScopeOption => ({
   value: `${resource}:read`,
   label: "Read",
-  help: `Read ${resource}.`,
+  help: "Read {resource}.",
 });
 const write = (resource: string): ScopeOption => ({
   value: `${resource}:write`,
   label: "Write",
-  help: `Create and change ${resource}.`,
+  help: "Create and change {resource}.",
 });
 const send = (resource: string): ScopeOption => ({
   value: `${resource}:send`,
   label: "Send",
-  help: `Send through ${resource}.`,
+  help: "Send through {resource}.",
 });
 const admin = (resource: string): ScopeOption => ({
   value: `${resource}:admin`,
   label: "Admin",
-  help: `Full control of ${resource} (admin-gated before v1.0).`,
+  help: "Full control of {resource} (admin-gated before v1.0).",
 });
 
 /** Granular scopes grouped by resource, in the spec enum's order. */

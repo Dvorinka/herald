@@ -9,6 +9,7 @@ import { QuietTrumpet } from "@/components/brand/marks";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { springLayout } from "@/lib/motion";
+import { t, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
 export function PageHead({ title, sub, actions, eyebrow }: { title: ReactNode; sub?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
@@ -53,32 +54,32 @@ export function Tabs<T extends string>({ value, tabs, onChange, label, idPrefix 
     const d = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
     if (!d) return;
     const next = (i + d + tabs.length) % tabs.length;
-    const t = tabs[next];
-    if (t) onChange(t.value);
+    const tab = tabs[next];
+    if (tab) onChange(tab.value);
     refs.current[next]?.focus();
   };
   return (
     <div className="tabs" role="tablist" aria-label={label}>
-      {tabs.map((t, i) => (
+      {tabs.map((tab, i) => (
         <button
-          key={t.value}
+          key={tab.value}
           ref={(el) => {
             refs.current[i] = el;
           }}
           className="tab"
           role="tab"
           type="button"
-          id={`${id}-${t.value}`}
-          aria-controls={`${id}-panel-${t.value}`}
-          aria-selected={t.value === value}
-          tabIndex={t.value === value ? 0 : -1}
-          onClick={() => onChange(t.value)}
+          id={`${id}-${tab.value}`}
+          aria-controls={`${id}-panel-${tab.value}`}
+          aria-selected={tab.value === value}
+          tabIndex={tab.value === value ? 0 : -1}
+          onClick={() => onChange(tab.value)}
           onKeyDown={(e) => onKey(e, i)}
-          data-testid={`tab-${t.value}`}
+          data-testid={`tab-${tab.value}`}
         >
-          {t.label}
-          {t.count !== undefined && <span className="n">{t.count}</span>}
-          {t.value === value && <motion.span layoutId={`tab-${id}`} className="tab-line" transition={springLayout} />}
+          {tab.label}
+          {tab.count !== undefined && <span className="n">{tab.count}</span>}
+          {tab.value === value && <motion.span layoutId={`tab-${id}`} className="tab-line" transition={springLayout} />}
         </button>
       ))}
     </div>
@@ -99,22 +100,23 @@ export function Empty({ title, children, action }: { title: string; children: Re
 
 /** What failed, the API error code, the request id, and Retry. Never "something went wrong". */
 export function ErrorState({ error, retry }: { error: unknown; retry?: () => void }) {
+  useLocale();
   const e = error instanceof ApiError ? error : null;
   return (
     <div className="notice t-gules" role="alert" data-testid="error">
-      <div className="title">{e?.status === 404 ? "Not found" : "herald could not load this"}</div>
+      <div className="title">{e?.status === 404 ? t("Not found") : t("herald could not load this")}</div>
       <div className="text">
-        {e ? e.message : error instanceof Error ? error.message : "The request failed."}
+        {e ? e.message : error instanceof Error ? error.message : t("The request failed.")}
         {e && (
           <span className="mt-2 block font-mono text-xs text-fg-subtle">
             {e.code}
-            {e.requestId ? ` - request ${e.requestId}` : ""}
+            {e.requestId ? t(" - request {id}", { id: e.requestId }) : ""}
           </span>
         )}
       </div>
       {retry && (
         <div className="actions">
-          <Button variant="secondary" size="sm" onClick={retry}>Retry</Button>
+          <Button variant="secondary" size="sm" onClick={retry}>{t("Retry")}</Button>
         </div>
       )}
     </div>
@@ -122,8 +124,9 @@ export function ErrorState({ error, retry }: { error: unknown; retry?: () => voi
 }
 
 export function Loading({ rows = 3 }: { rows?: number }) {
+  useLocale();
   return (
-    <div className="grid gap-3" aria-busy="true" aria-label="Loading">
+    <div className="grid gap-3" aria-busy="true" aria-label={t("Loading")}>
       {Array.from({ length: rows }, (_, i) => (
         <Skeleton key={i} className="h-14 w-full rounded-md bg-bg-hover" />
       ))}
@@ -133,7 +136,8 @@ export function Loading({ rows = 3 }: { rows?: number }) {
 
 /** The SSE connection state for a live list (ui.md section 2.10): the list keeps working on its poll while the stream reconnects. */
 export function LiveIndicator({ state, testId }: { state: EventStreamState; testId: string }) {
-  const label = state === "live" ? "Live" : state === "connecting" ? "Connecting…" : state === "reconnecting" ? "Reconnecting…" : "Paused";
+  useLocale();
+  const label = state === "live" ? t("Live") : state === "connecting" ? t("Connecting…") : state === "reconnecting" ? t("Reconnecting…") : t("Paused");
   return (
     <span className="live ms-auto" role="status" data-testid={testId} data-state={state}>
       {label}
@@ -143,6 +147,7 @@ export function LiveIndicator({ state, testId }: { state: EventStreamState; test
 
 /** Copy as cURL: the API call behind what is on screen (ui.md section 2). */
 export function CurlButton({ method = "GET", path, body }: { method?: string; path: string; body?: unknown }) {
+  useLocale();
   const project = useProject();
   const [busy, setBusy] = useState(false);
   const cmd = [
@@ -157,14 +162,14 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
       variant="secondary"
       size="icon"
       className="hide-sm"
-      aria-label="Copy as cURL"
-      title="Copy the API request behind this view"
+      aria-label={t("Copy as cURL")}
+      title={t("Copy the API request behind this view")}
       disabled={busy}
       onClick={() => {
         setBusy(true);
         void navigator.clipboard
           .writeText(cmd)
-          .then(() => toast.success("Copied as cURL", { description: `${method} ${path}` }))
+          .then(() => toast.success(t("Copied as cURL"), { description: `${method} ${path}` }))
           .finally(() => setBusy(false));
       }}
     >
@@ -175,7 +180,7 @@ export function CurlButton({ method = "GET", path, body }: { method?: string; pa
 
 /** `message (code)` for an ApiError, plain words otherwise. */
 export function errorText(err: unknown): string {
-  return err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.";
+  return err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed.");
 }
 
 /** J/K/Enter// for a list screen (ui.md section 1.5); returns the selected row index. */

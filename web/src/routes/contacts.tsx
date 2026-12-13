@@ -20,13 +20,14 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { asProperties, parsePropertiesJson, patchProperties, propertiesOf, propertyColumns, propertyValueText } from "@/lib/contacts";
-import { formatDateTime, formatRelative } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
 
 type Contact = Schemas["Contact"];
 
-const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
 const mailbox = (raw: string) => raw.trim().toLowerCase().replace(/^.*<([^<>]+)>$/, "$1").trim();
 const emailValid = (raw: string) => {
   const box = mailbox(raw);
@@ -46,6 +47,7 @@ function ContactFormDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  useLocale();
   const create = useCreateContact();
   const update = useUpdateContact();
   const editing = contact !== null;
@@ -87,7 +89,7 @@ function ContactFormDialog({
     try {
       if (!editing) {
         const created = await create.mutateAsync({ email_address: email.trim(), properties: asProperties(parsed.properties) });
-        toast.success("Contact added", { description: created.email_address });
+        toast.success(t("Contact added"), { description: created.email_address });
       } else {
         const updated = await update.mutateAsync({
           id: contact.id,
@@ -96,7 +98,7 @@ function ContactFormDialog({
             ...(Object.keys(patch).length > 0 ? { properties: asProperties(patch) } : {}),
           },
         });
-        toast.success("Contact updated", { description: updated.email_address });
+        toast.success(t("Contact updated"), { description: updated.email_address });
       }
       close(false);
     } catch (err) {
@@ -108,16 +110,16 @@ function ContactFormDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid={editing ? "edit-contact-dialog" : "add-contact-dialog"}>
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">{editing ? "Edit contact" : "Add contact"}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{editing ? t("Edit contact") : t("Add contact")}</DialogTitle>
           <DialogDescription>
             {editing
-              ? "Change the address or the properties. Only the keys that differ are sent."
-              : "One person per project. A second contact with the same address is refused."}
+              ? t("Change the address or the properties. Only the keys that differ are sent.")
+              : t("One person per project. A second contact with the same address is refused.")}
           </DialogDescription>
         </DialogHeader>
         <form id="contact-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
           <div className="field">
-            <Label htmlFor="contact-email">Email address</Label>
+            <Label htmlFor="contact-email">{t("Email address")}</Label>
             <Input
               id="contact-email"
               required
@@ -128,12 +130,12 @@ function ContactFormDialog({
               data-testid="contact-email"
             />
             {email.trim() !== "" && !emailValid(email) && (
-              <p className="text-sm text-gules-text" role="alert">Enter a valid email address.</p>
+              <p className="text-sm text-gules-text" role="alert">{t("Enter a valid email address.")}</p>
             )}
           </div>
           <div className="field">
             <Label htmlFor="contact-properties">
-              Properties <span className="text-fg-subtle">JSON, optional</span>
+              {t("Properties")} <span className="text-fg-subtle">{t("JSON, optional")}</span>
             </Label>
             <textarea
               id="contact-properties"
@@ -150,22 +152,22 @@ function ContactFormDialog({
             ) : (
               <p className="field-help">
                 {editing
-                  ? "A JSON object. Removing a key here deletes that property; setting it to null does the same."
-                  : "A JSON object of anything you know about this person: name, plan, customer id. Keys become table columns."}
+                  ? t("A JSON object. Removing a key here deletes that property; setting it to null does the same.")
+                  : t("A JSON object of anything you know about this person: name, plan, customer id. Keys become table columns.")}
               </p>
             )}
           </div>
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={() => close(false)}>Cancel</Button>
+          <Button variant="secondary" onClick={() => close(false)}>{t("Cancel")}</Button>
           <Button
             type="submit"
             form="contact-form"
             disabled={pending || !emailValid(email) || parsed.error !== null || unchanged}
             data-testid={editing ? "save-contact-submit" : "create-contact-submit"}
           >
-            {pending ? "Saving" : editing ? "Save changes" : "Add contact"}
+            {pending ? t("Saving") : editing ? t("Save changes") : t("Add contact")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -210,7 +212,7 @@ export function contactTimelineRow(item: TimelineItem): ContactTimelineRow {
   }
   const type = item.type ?? "";
   return {
-    summary: EVENT_LABEL.get(type) ?? (type || "Event"),
+    summary: tText(EVENT_LABEL.get(type) ?? (type || t("Event"))),
     meta: type,
     mark: EVENT_MARK.get(type) ?? "none",
     detail: null,
@@ -219,12 +221,13 @@ export function contactTimelineRow(item: TimelineItem): ContactTimelineRow {
 
 /** The contact's unified timeline (its own events plus the emails sent to it), newest first as the API returns it. */
 function ContactTimeline({ contact }: { contact: Contact }) {
+  useLocale();
   const project = useProject();
   const timeline = useContactTimeline(contact.id);
-  if (timeline.isPending) return <p className="text-sm text-fg-muted" role="status">Loading the timeline</p>;
+  if (timeline.isPending) return <p className="text-sm text-fg-muted" role="status">{t("Loading the timeline")}</p>;
   if (timeline.isError) return <ErrorState error={timeline.error} retry={() => void timeline.refetch()} />;
   const list = timeline.data?.pages.flatMap((p) => p.data) ?? [];
-  if (list.length === 0) return <p className="text-sm text-fg-muted">No events or emails recorded for this contact yet.</p>;
+  if (list.length === 0) return <p className="text-sm text-fg-muted">{t("No events or emails recorded for this contact yet.")}</p>;
   return (
     <>
       <ol className="timeline" data-testid="contact-timeline">
@@ -258,7 +261,7 @@ function ContactTimeline({ contact }: { contact: Contact }) {
             disabled={timeline.isFetchingNextPage}
             data-testid="load-more-contact-timeline"
           >
-            {timeline.isFetchingNextPage ? "Loading" : "Load more"}
+            {timeline.isFetchingNextPage ? t("Loading") : t("Load more")}
           </button>
         </p>
       )}
@@ -277,16 +280,17 @@ function ContactDetailDialog({
   onEdit: (c: Contact) => void;
   onDelete: (c: Contact) => void;
 }) {
+  useLocale();
   const props = contact ? propertiesOf(contact) : {};
   const keys = Object.keys(props).toSorted();
   return (
     <Dialog open={contact !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
       <DialogContent className="max-h-[calc(100vh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-xl" data-testid="contact-detail-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold break-anywhere">{contact?.email_address ?? "Contact"}</DialogTitle>
+          <DialogTitle className="text-lg font-semibold break-anywhere">{contact?.email_address ?? t("Contact")}</DialogTitle>
           <DialogDescription>
             {contact ? (
-              <>Contact <span className="mono">{contact.id}</span> · added {formatRelative(contact.created_at)} · updated {formatRelative(contact.updated_at)}</>
+              <>{t("Contact")} <span className="mono">{contact.id}</span>{t(" · added {added} · updated {updated}", { added: formatRelative(contact.created_at), updated: formatRelative(contact.updated_at) })}</>
             ) : (
               ""
             )}
@@ -294,9 +298,9 @@ function ContactDetailDialog({
         </DialogHeader>
         <div className="grid gap-6">
           <section aria-labelledby="contact-properties-heading">
-            <h3 id="contact-properties-heading" className="mb-2 text-md font-semibold">Properties</h3>
+            <h3 id="contact-properties-heading" className="mb-2 text-md font-semibold">{t("Properties")}</h3>
             {keys.length === 0 ? (
-              <p className="text-sm text-fg-muted">No properties on this contact.</p>
+              <p className="text-sm text-fg-muted">{t("No properties on this contact.")}</p>
             ) : (
               <dl className="dl">
                 {keys.map((key) => (
@@ -311,18 +315,18 @@ function ContactDetailDialog({
             )}
           </section>
           <section aria-labelledby="contact-timeline-heading">
-            <h3 id="contact-timeline-heading" className="mb-3 text-md font-semibold">Timeline</h3>
-            <p className="mb-3 text-sm text-fg-muted">Events and emails for this contact, newest first.</p>
+            <h3 id="contact-timeline-heading" className="mb-3 text-md font-semibold">{t("Timeline")}</h3>
+            <p className="mb-3 text-sm text-fg-muted">{t("Events and emails for this contact, newest first.")}</p>
             {contact && <ContactTimeline contact={contact} />}
           </section>
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={onClose}>Close</Button>
+          <Button variant="secondary" onClick={onClose}>{t("Close")}</Button>
           <Button variant="danger" onClick={() => contact && onDelete(contact)} disabled={!contact} data-testid="detail-delete-contact">
-            <Trash2 />Delete
+            <Trash2 />{t("Delete")}
           </Button>
           <Button onClick={() => contact && onEdit(contact)} disabled={!contact} data-testid="detail-edit-contact">
-            <Pencil />Edit contact
+            <Pencil />{t("Edit contact")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -331,6 +335,7 @@ function ContactDetailDialog({
 }
 
 function DeleteContactDialog({ contact, onClose }: { contact: Contact | null; onClose: () => void }) {
+  useLocale();
   const remove = useDeleteContact();
   const [error, setError] = useState<string | null>(null);
   const close = () => {
@@ -342,7 +347,7 @@ function DeleteContactDialog({ contact, onClose }: { contact: Contact | null; on
     setError(null);
     try {
       await remove.mutateAsync(contact.id);
-      toast.success("Contact deleted", { description: contact.email_address });
+      toast.success(t("Contact deleted"), { description: contact.email_address });
       close();
     } catch (err) {
       setError(errorText(err));
@@ -352,14 +357,14 @@ function DeleteContactDialog({ contact, onClose }: { contact: Contact | null; on
     <Dialog open={contact !== null} onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-contact-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Delete {contact?.email_address ?? "contact"}</DialogTitle>
-          <DialogDescription>The contact and its properties leave this project. Its events stay in the log.</DialogDescription>
+          <DialogTitle className="text-lg font-semibold">{t("Delete {email}", { email: contact?.email_address ?? t("contact") })}</DialogTitle>
+          <DialogDescription>{t("The contact and its properties leave this project. Its events stay in the log.")}</DialogDescription>
         </DialogHeader>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={close}>Cancel</Button>
+          <Button variant="secondary" onClick={close}>{t("Cancel")}</Button>
           <Button variant="danger" onClick={() => void submit()} disabled={remove.isPending} data-testid="confirm-delete-contact">
-            {remove.isPending ? "Deleting" : "Delete contact"}
+            {remove.isPending ? t("Deleting") : t("Delete contact")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -368,6 +373,7 @@ function DeleteContactDialog({ contact, onClose }: { contact: Contact | null; on
 }
 
 function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  useLocale();
   const importContacts = useImportContactsCsv();
   const [text, setText] = useState("");
   const [result, setResult] = useState<Schemas["ContactImportResult"] | null>(null);
@@ -401,15 +407,14 @@ function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-h-[calc(100vh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-xl" data-testid="import-contacts-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Import CSV</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{t("Import CSV")}</DialogTitle>
           <DialogDescription>
-            The header row must contain an email_address column; every other column becomes a property on that row. Up to
-            1000 contacts at a time. Addresses already in this project are counted as existing and left unchanged.
+            {t("The header row must contain an email_address column; every other column becomes a property on that row. Up to 1000 contacts at a time. Addresses already in this project are counted as existing and left unchanged.")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
           <div className="field">
-            <Label htmlFor="import-contacts-csv">CSV</Label>
+            <Label htmlFor="import-contacts-csv">{t("CSV")}</Label>
             <textarea
               id="import-contacts-csv"
               value={text}
@@ -422,14 +427,14 @@ function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             />
             <div className="flex items-center gap-3">
               <Button variant="secondary" size="sm" onClick={() => file.current?.click()}>
-                <Upload />Choose a .csv file
+                <Upload />{t("Choose a .csv file")}
               </Button>
               <input
                 ref={file}
                 type="file"
                 accept=".csv,text/csv,text/plain"
                 className="hidden"
-                aria-label="Choose a CSV file"
+                aria-label={t("Choose a CSV file")}
                 data-testid="import-contacts-file"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
@@ -437,29 +442,29 @@ function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
                   e.target.value = "";
                 }}
               />
-              <p className="field-help">The file stays in this browser; only the rows below are sent.</p>
+              <p className="field-help">{t("The file stays in this browser; only the rows below are sent.")}</p>
             </div>
           </div>
           {result && (
             <div data-testid="import-contacts-result" role="status">
               <p className="text-sm">
-                Import finished: <b>{result.created}</b> created, <b>{result.existing}</b> already contacts,{" "}
-                <b>{result.invalid.length}</b> invalid.
+                {t("Import finished:")} <b>{formatNumber(result.created)}</b> {t("created,")} <b>{formatNumber(result.existing)}</b> {t("already contacts,")}{" "}
+                <b>{formatNumber(result.invalid.length)}</b> {t("invalid.")}
               </p>
               {result.invalid.slice(0, 5).map((inv) => (
                 <p key={inv.index} className="text-sm text-fg-muted">
-                  Row {inv.index + 1}: {inv.message}
+                  {t("Row {line}: {message}", { line: inv.index + 1, message: inv.message })}
                 </p>
               ))}
-              {result.invalid.length > 5 && <p className="text-sm text-fg-muted">And {result.invalid.length - 5} more invalid rows.</p>}
+              {result.invalid.length > 5 && <p className="text-sm text-fg-muted">{tn(result.invalid.length - 5, "And {count} more invalid row.")}</p>}
             </div>
           )}
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={() => close(false)} data-testid="close-import-contacts">Close</Button>
+          <Button variant="secondary" onClick={() => close(false)} data-testid="close-import-contacts">{t("Close")}</Button>
           <Button onClick={() => void submit()} disabled={importContacts.isPending || text.trim() === ""} data-testid="import-contacts-submit">
-            {importContacts.isPending ? "Importing" : "Import contacts"}
+            {importContacts.isPending ? t("Importing") : t("Import contacts")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -468,6 +473,7 @@ function ImportContactsDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 export default function Contacts() {
+  useLocale();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const [draft, setDraft] = useState(q);
@@ -526,9 +532,9 @@ export default function Contacts() {
       a.download = "contacts.csv";
       a.click();
       URL.revokeObjectURL(url);
-      toast.success("Contacts exported", { description: "contacts.csv" });
+      toast.success(t("Contacts exported"), { description: "contacts.csv" });
     } catch (err) {
-      toast.error("Export failed", { description: errorText(err) });
+      toast.error(t("Export failed"), { description: errorText(err) });
     }
   };
 
@@ -537,8 +543,8 @@ export default function Contacts() {
   return (
     <>
       <PageHead
-        title="Contacts"
-        sub="Your audience: one person per project, with the properties you know about them."
+        title={t("Contacts")}
+        sub={t("Your audience: one person per project, with the properties you know about them.")}
         actions={
           <>
             <CurlButton path={`/v1/contacts${q ? `?q=${encodeURIComponent(q)}` : ""}`} />
@@ -548,13 +554,13 @@ export default function Contacts() {
               disabled={rows.length === 0 || exportContacts.isPending}
               data-testid="export-contacts"
             >
-              <Download />Export
+              <Download />{t("Export")}
             </Button>
             <Button variant="secondary" onClick={() => setImporting(true)} data-testid="open-import-contacts">
-              <Upload />Import CSV
+              <Upload />{t("Import CSV")}
             </Button>
             <Button onClick={() => setAdding(true)} data-testid="open-add-contact">
-              <Plus />Add contact
+              <Plus />{t("Add contact")}
             </Button>
           </>
         }
@@ -574,8 +580,8 @@ export default function Contacts() {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => draft.trim() !== q && setParam("q", draft.trim())}
-            placeholder="Search by email address"
-            aria-label="Search contacts"
+            placeholder={t("Search by email address")}
+            aria-label={t("Search contacts")}
             className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="contact-search"
           />
@@ -585,30 +591,30 @@ export default function Contacts() {
         <Loading rows={4} />
       ) : rows.length === 0 ? (
         q ? (
-          <Empty title="No contacts match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</Button>}>
-            Nothing matching &ldquo;{q}&rdquo; in this project.
+          <Empty title={t("No contacts match")} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>{t("Clear filters")}</Button>}>
+            {t("Nothing matching \u201c{q}\u201d in this project.", { q })}
           </Empty>
         ) : (
           <Empty
-            title="No contacts yet"
+            title={t("No contacts yet")}
             action={
               <>
-                <Button onClick={() => setAdding(true)}><Plus />Add contact</Button>{" "}
-                <Button variant="secondary" onClick={() => setImporting(true)}><Upload />Import CSV</Button>
+                <Button onClick={() => setAdding(true)}><Plus />{t("Add contact")}</Button>{" "}
+                <Button variant="secondary" onClick={() => setImporting(true)}><Upload />{t("Import CSV")}</Button>
               </>
             }
           >
-            Contacts show up here when you add them or import a CSV with an email_address column.
+            {t("Contacts show up here when you add them or import a CSV with an email_address column.")}
           </Empty>
         )
       ) : (
         <section className="section" aria-labelledby="contacts-heading">
           <div className="section-head">
-            <h2 id="contacts-heading">Audience</h2>
-            <span className="meta">{rows.length} shown{q ? " matching" : ""}</span>
+            <h2 id="contacts-heading">{t("Audience")}</h2>
+            <span className="meta">{tn(rows.length, "{count} shown")}{q ? t(" matching") : ""}</span>
           </div>
           <div style={{ opacity: contacts.isPlaceholderData ? 0.6 : 1 }}>
-            <table className="table table-stack contacts" aria-label="Contacts" data-testid="contacts-table">
+            <table className="table table-stack contacts" aria-label={t("Contacts")} data-testid="contacts-table">
               <colgroup>
                 <col style={{ width: 250 }} />
                 {columns.map((key) => (
@@ -619,13 +625,13 @@ export default function Contacts() {
               </colgroup>
               <thead>
                 <tr>
-                  <th scope="col">Email</th>
+                  <th scope="col">{t("Email")}</th>
                   {columns.map((key) => (
                     <th scope="col" key={key} data-sm="hide">{key}</th>
                   ))}
-                  <th scope="col" className="num" data-sm="hide">Added</th>
+                  <th scope="col" className="num" data-sm="hide">{t("Added")}</th>
                   <th scope="col" className="num" data-sm="end">
-                    <span className="sr-only">Actions</span>
+                    <span className="sr-only">{t("Actions")}</span>
                   </th>
                 </tr>
               </thead>
@@ -669,7 +675,7 @@ export default function Contacts() {
                             }}
                             data-testid={`edit-${c.id}`}
                           >
-                            <Pencil />Edit
+                            <Pencil />{t("Edit")}
                           </Button>
                           <Button
                             variant="danger"
@@ -680,7 +686,7 @@ export default function Contacts() {
                             }}
                             data-testid={`delete-${c.id}`}
                           >
-                            <Trash2 />Delete
+                            <Trash2 />{t("Delete")}
                           </Button>
                         </span>
                       </td>
@@ -692,19 +698,19 @@ export default function Contacts() {
           </div>
           <div className="list-foot">
             <span className="inline-flex items-center gap-2">
-              <Users size={14} /> {rows.length} shown
+              <Users size={14} /> {tn(rows.length, "{count} shown")}
               {contacts.hasNextPage && (
                 <>
                   {" - "}
                   <button type="button" className="link underline decoration-border-strong underline-offset-3" onClick={() => void contacts.fetchNextPage()} disabled={contacts.isFetchingNextPage} data-testid="load-more-contacts">
-                    {contacts.isFetchingNextPage ? "Loading" : "Load more"}
+                    {contacts.isFetchingNextPage ? t("Loading") : t("Load more")}
                   </button>
                 </>
               )}
             </span>
             <span className="keys hide-sm">
-              <span><kbd className="kbd">J</kbd><kbd className="kbd">K</kbd> Move</span>
-              <span><kbd className="kbd">Enter</kbd> Open</span>
+              <span><kbd className="kbd">J</kbd><kbd className="kbd">K</kbd> {t("Move")}</span>
+              <span><kbd className="kbd">Enter</kbd> {t("Open")}</span>
             </span>
           </div>
         </section>

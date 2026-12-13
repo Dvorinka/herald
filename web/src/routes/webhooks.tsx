@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatCountdown, formatHour, formatPercent, formatTime } from "@/lib/format";
+import { formatCountdown, formatHour, formatNumber, formatPercent, formatTime } from "@/lib/format";
+import { intlLocale, t, tn, useLocale } from "@/lib/i18n";
 import { useListKeys } from "@/lib/keyboard";
 import { useNow } from "@/lib/now";
 import { useProject } from "@/lib/project";
@@ -24,8 +25,8 @@ type Delivery = Schemas["WebhookDelivery"];
 const DAY = 86_400_000;
 const SLOT = 15 * 60_000;
 const ok = (code: number | null | undefined) => code != null && code >= 200 && code < 300;
-const due = (iso: string, now: number) => (new Date(iso).getTime() <= now ? "due now" : `in ${formatCountdown(iso, now)}`);
-const dur = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)} s` : `${n} ms`);
+const due = (iso: string, now: number) => (new Date(iso).getTime() <= now ? t("due now") : t("in {when}", { when: formatCountdown(iso, now) }));
+const dur = (n: number) => (n >= 1000 ? `${new Intl.NumberFormat(intlLocale(), { maximumFractionDigits: n >= 10_000 ? 0 : 1 }).format(n / 1000)} s` : `${formatNumber(n)} ms`);
 
 /** The disable window as day cells, each filled by how much of it has burned. */
 export function fuseDays(since: string, until: string, now: number) {
@@ -33,7 +34,7 @@ export function fuseDays(since: string, until: string, now: number) {
   const end = new Date(until).getTime();
   const days = Math.max(1, Math.ceil((end - start) / DAY));
   return Array.from({ length: days }, (_, i) => ({
-    label: new Date(start + i * DAY).toLocaleDateString("en-US", { weekday: "short", day: "numeric" }),
+    label: new Date(start + i * DAY).toLocaleDateString(intlLocale(), { weekday: "short", day: "numeric" }),
     used: Math.min(1, Math.max(0, (now - start - i * DAY) / DAY)),
   }));
 }
@@ -44,14 +45,14 @@ export function slots(deliveries: Delivery[], now: number) {
   for (let i = 95; i >= 0; i--) {
     const from = now - (i + 1) * SLOT;
     const inSlot = deliveries.filter((d) => {
-      const t = new Date(d.created_at).getTime();
-      return t > from && t <= from + SLOT;
+      const at = new Date(d.created_at).getTime();
+      return at > from && at <= from + SLOT;
     });
     const failing = inSlot.filter((d) => d.status !== "delivered").length;
     out.push({
       key: String(i),
       tincture: inSlot.length === 0 ? "none" : failing > 0 ? "gules" : "vert",
-      title: `${formatHour(new Date(from).toISOString())}: ${inSlot.length === 0 ? "nothing to send" : `${inSlot.length - failing} delivered${failing ? `, ${failing} failing` : ""}`}`,
+      title: `${formatHour(new Date(from).toISOString())}: ${inSlot.length === 0 ? t("nothing to send") : `${formatNumber(inSlot.length - failing)} ${t("delivered")}${failing ? t(", {count} failing", { count: formatNumber(failing) }) : ""}`}`,
     });
   }
   return out;
@@ -73,32 +74,33 @@ function subjectOf(d: Delivery): { kind: "emails" | "inbound"; id: string } | nu
 }
 
 function Countdown({ ep }: { ep: Endpoint }) {
+  useLocale();
   const now = useNow(60_000);
   if (!ep.failing_since || !ep.disable_at) return null;
   const left = formatCountdown(ep.disable_at, now);
   const days = fuseDays(ep.failing_since, ep.disable_at, now);
-  const date = new Date(ep.disable_at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const date = new Date(ep.disable_at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" });
   return (
     <div className="notice t-or" data-testid="fuse-notice">
       <div className="countdown">
         <div>
-          <div className="title"><Mark status="failing" label="" />herald will switch this endpoint off on {date}</div>
+          <div className="title"><Mark status="failing" label="" />{t("herald will switch this endpoint off on {date}", { date })}</div>
           <p className="text mt-2">
-            It keeps retrying on schedule until then and drops nothing. Fix the endpoint and the {ep.waiting ?? 0} waiting {(ep.waiting ?? 0) === 1 ? "delivery goes" : "deliveries go"} out on their next attempt, or replay one now.
+            {t("It keeps retrying on schedule until then and drops nothing. Fix the endpoint and the ")}{tn(ep.waiting ?? 0, "{count} waiting delivery goes out on their next attempt")}{t(", or replay one now.")}
           </p>
         </div>
         <div className="clock">
           <div className="figure">{left.split(" ").map((part) => <Fragment key={part}>{part.slice(0, -1)}<small>{part.slice(-1)}</small></Fragment>)}</div>
-          <div className="figure-l">left to fix it</div>
+          <div className="figure-l">{t("left to fix it")}</div>
         </div>
-        <div className="fuse t-or" role="img" aria-label={`${days.length} day disable window, ${left} left`}>
+        <div className="fuse t-or" role="img" aria-label={tn(days.length, "{count} day disable window, {left} left", { left })}>
           <div className="days" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr)) auto` }}>
             {days.map((x) => <span key={x.label} className="day"><i style={{ width: `${x.used * 100}%` }} /></span>)}
-            <span className="end">Off</span>
+            <span className="end">{t("Off")}</span>
           </div>
           <div className="labels" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr)) auto` }}>
             {days.map((x) => <span key={x.label}>{x.label}</span>)}
-            <span>Off</span>
+            <span>{t("Off")}</span>
           </div>
         </div>
       </div>
@@ -107,6 +109,7 @@ function Countdown({ ep }: { ep: Endpoint }) {
 }
 
 function Strip({ ep, deliveries }: { ep: Endpoint; deliveries: Delivery[] }) {
+  useLocale();
   const now = useNow(60_000);
   const recent = deliveries.filter((d) => now - new Date(d.created_at).getTime() < DAY);
   const ticks = slots(recent, now);
@@ -115,25 +118,26 @@ function Strip({ ep, deliveries }: { ep: Endpoint; deliveries: Delivery[] }) {
   const axis = [0, 6, 12, 18].map((h) => formatHour(new Date(now - DAY + h * 3_600_000).toISOString()));
   return (
     <section className="section strip" aria-labelledby="h-24">
-      <div className="section-head"><h2 id="h-24">Last 24 hours</h2><span className="meta">each mark is 15 minutes</span></div>
-      <TickStrip ticks={ticks} label={`Deliveries per 15 minutes: ${delivered} of ${recent.length} delivered`} />
-      <div className="strip-axis">{axis.map((a) => <span key={a}>{a}</span>)}<span>Now</span></div>
+      <div className="section-head"><h2 id="h-24">{t("Last 24 hours")}</h2><span className="meta">{t("each mark is 15 minutes")}</span></div>
+      <TickStrip ticks={ticks} label={t("Deliveries per 15 minutes: {delivered} of {total} delivered", { delivered: formatNumber(delivered), total: formatNumber(recent.length) })} />
+      <div className="strip-axis">{axis.map((a) => <span key={a}>{a}</span>)}<span>{t("Now")}</span></div>
       <div className="legend mt-5">
-        <span><Swatch tincture="vert" />Delivered <b>{recent.length ? `${formatPercent(delivered / recent.length)}%` : "-"}</b></span>
-        {(ep.waiting ?? 0) > 0 && <span><Swatch tincture="gules" />Failing <b>{ep.waiting}</b> waiting to retry</span>}
-        <span><i className="swatch" style={{ background: "var(--bg-selected)" }} />Nothing to send</span>
-        {lastOk && <span>Last success <b>{formatTime(lastOk)}</b></span>}
+        <span><Swatch tincture="vert" />{t("Delivered")} <b>{recent.length ? `${formatPercent(delivered / recent.length)}%` : "-"}</b></span>
+        {(ep.waiting ?? 0) > 0 && <span><Swatch tincture="gules" />{t("Failing")} <b>{formatNumber(ep.waiting ?? 0)}</b> {t("waiting to retry")}</span>}
+        <span><i className="swatch" style={{ background: "var(--bg-selected)" }} />{t("Nothing to send")}</span>
+        {lastOk && <span>{t("Last success")} <b>{formatTime(lastOk)}</b></span>}
       </div>
     </section>
   );
 }
 
-const gap = (t: number) => (t < 60_000 ? `+${Math.round(t / 1000)} s` : t < 3_600_000 ? `+${Math.round(t / 60_000)} m` : `+${Math.round(t / 3_600_000)} h`);
+const gap = (ms: number) => (ms < 60_000 ? `+${Math.round(ms / 1000)} s` : ms < 3_600_000 ? `+${Math.round(ms / 60_000)} m` : `+${Math.round(ms / 3_600_000)} h`);
 
 function Ladder({ d, now }: { d: Delivery; now: number }) {
+  useLocale();
   const max = d.max_attempts ?? 8;
   return (
-    <ol className="ladder" style={{ gridTemplateColumns: `repeat(${max}, minmax(0, 1fr))` }} aria-label={`Attempts, ${d.attempts.length} of ${max} used`}>
+    <ol className="ladder" style={{ gridTemplateColumns: `repeat(${max}, minmax(0, 1fr))` }} aria-label={t("Attempts, {done} of {max} used", { done: formatNumber(d.attempts.length), max: formatNumber(max) })}>
       {Array.from({ length: max }, (_, i) => {
         const a = d.attempts[i];
         const isNext = !a && i === d.attempts.length && d.next_attempt_at;
@@ -142,7 +146,7 @@ function Ladder({ d, now }: { d: Delivery; now: number }) {
         const when = a ? (i === 0 ? formatTime(a.at) : prev ? gap(new Date(a.at).getTime() - new Date(prev.at).getTime()) : "") : isNext && d.next_attempt_at ? due(d.next_attempt_at, now) : "";
         return (
           <li key={i} className={cls}>
-            <span className="node"><Mark status={a ? (ok(a.status_code) ? "delivered" : "failed") : isNext ? "next" : "neutral"} label={a ? `Attempt ${i + 1}: ${a.status_code ?? "no answer"}` : isNext ? "Next attempt" : "Not used"} /></span>
+            <span className="node"><Mark status={a ? (ok(a.status_code) ? "delivered" : "failed") : isNext ? "next" : "neutral"} label={a ? t("Attempt {index}: {code}", { index: i + 1, code: a.status_code ?? t("no answer") }) : isNext ? t("Next attempt") : t("Not used")} /></span>
             <span className="n">{i + 1}</span>
             <span className="w" title={a?.at}>{when}</span>
           </li>
@@ -153,6 +157,7 @@ function Ladder({ d, now }: { d: Delivery; now: number }) {
 }
 
 function Inspector({ d }: { d: Delivery }) {
+  useLocale();
   const project = useProject();
   const replay = useReplayDelivery();
   const now = useNow(1000);
@@ -164,49 +169,48 @@ function Inspector({ d }: { d: Delivery }) {
     replay.mutate(d.id, {
       onSuccess: (r) => {
         const a = r.attempts.at(-1);
-        if (r.status === "delivered") toast.success("Replayed and delivered", { description: `${a?.status_code ?? ""} in ${dur(a?.duration_ms ?? 0)}` });
-        else toast.error("Replayed, still failing", { description: a?.error ?? `HTTP ${a?.status_code ?? "no answer"}` });
+        if (r.status === "delivered") toast.success(t("Replayed and delivered"), { description: t("{code} in {duration}", { code: a?.status_code ?? "", duration: dur(a?.duration_ms ?? 0) }) });
+        else toast.error(t("Replayed, still failing"), { description: a?.error ?? t("HTTP {code}", { code: a?.status_code ?? t("no answer") }) });
       },
-      onError: (err) => toast.error("Not replayed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      onError: (err) => toast.error(t("Not replayed"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
     });
   return (
-    <section className="card insp" aria-label="Delivery inspector" data-testid="inspector">
+    <section className="card insp" aria-label={t("Delivery inspector")} data-testid="inspector">
       <div className="t"><Mark status={d.status} label={s.label} /><span className="mono text-[15px]">{d.event_type}</span></div>
       <div className="s">
-        {subject ? <>For <Link className="link" to={`/p/${project}/${subject.kind}/${subject.id}`}>{subject.id}</Link>, </> : null}
-        event <span className="mono">{d.event_id}</span>
+        {subject ? <>{t("For")} <Link className="link" to={`/p/${project}/${subject.kind}/${subject.id}`}>{subject.id}</Link>{t(", event ")}<span className="mono">{d.event_id}</span></> : <>{t("event")} <span className="mono">{d.event_id}</span></>}
       </div>
       <Ladder d={d} now={now} />
       <div className="nextline">
         <Clock size={16} />
         {d.next_attempt_at ? (
-          <span>Attempt {d.attempts.length + 1} at <b>{formatTime(d.next_attempt_at)}</b>, {due(d.next_attempt_at, now)}</span>
+          <span>{t("Attempt {index} at {when}", { index: formatNumber(d.attempts.length + 1), when: formatTime(d.next_attempt_at) })}, {due(d.next_attempt_at, now)}</span>
         ) : d.status === "delivered" ? (
-          <span>Delivered on attempt <b>{d.attempts.length}</b></span>
+          <span>{t("Delivered on attempt")} <b>{formatNumber(d.attempts.length)}</b></span>
         ) : (
-          <span>No more attempts scheduled</span>
+          <span>{t("No more attempts scheduled")}</span>
         )}
         <Button variant="secondary" size="sm" className="ml-auto" onClick={go} disabled={replay.isPending} data-testid="replay">
           <RotateCw className={replay.isPending ? "animate-spin" : ""} />
-          {replay.isPending ? "Replaying" : d.status === "delivered" ? "Replay" : "Replay now"}
+          {replay.isPending ? t("Replaying") : d.status === "delivered" ? t("Replay") : t("Replay now")}
         </Button>
       </div>
-      <Tabs label={`Attempt ${d.attempts.length}`} idPrefix="delivery-attempt" value={tab} onChange={setTab} tabs={[{ value: "response", label: "Response" }, { value: "request", label: "Request" }]} />
-      <div role="tabpanel" id={`delivery-attempt-panel-${tab}`} aria-labelledby={`delivery-attempt-${tab}`}>
+      <Tabs label={t("Attempt {count}", { count: formatNumber(d.attempts.length) })} idPrefix="webhook-attempt" value={tab} onChange={setTab} tabs={[{ value: "response", label: t("Response") }, { value: "request", label: t("Request") }]} />
+      <div role="tabpanel" id={`webhook-attempt-panel-${tab}`} aria-labelledby={`webhook-attempt-${tab}`}>
         {tab === "response" ? (
           <>
             <dl className="kv">
-              <dt>status</dt>
-              <dd>{last ? `${last.error ?? last.status_code ?? "no answer"}, ${dur(last.duration_ms)}` : "not attempted yet"}</dd>
+              <dt>{t("status")}</dt>
+              <dd>{last ? `${last.error ?? last.status_code ?? t("no answer")}, ${dur(last.duration_ms)}` : t("not attempted yet")}</dd>
             </dl>
-            <pre className="code">{d.response_body ?? "No response body."}</pre>
+            <pre className="code">{d.response_body ?? t("No response body.")}</pre>
           </>
         ) : (
           <>
             <dl className="kv">
-              <dt>event</dt><dd>{d.event_id}</dd>
-              <dt>created</dt><dd>{d.created_at}</dd>
-              <dt>updated</dt><dd>{d.updated_at}</dd>
+              <dt>{t("event")}</dt><dd>{d.event_id}</dd>
+              <dt>{t("created")}</dt><dd>{d.created_at}</dd>
+              <dt>{t("updated")}</dt><dd>{d.updated_at}</dd>
             </dl>
             <pre className="code">{d.request_body}</pre>
           </>
@@ -224,6 +228,7 @@ const selectCls = "h-10 w-full min-w-0 rounded-md border border-border-strong bg
 
 /** Bulk replay by filter: a dry-run preview counts the matches first (ui.md 3.7/4.4), then the replay resets the oldest 100 to pending. */
 function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: boolean; onOpenChange: (v: boolean) => void }) {
+  useLocale();
   const preview = useBulkReplayDeliveries();
   const replay = useBulkReplayDeliveries();
   const [status, setStatus] = useState("failed");
@@ -257,55 +262,55 @@ function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: bool
       { id: ep.id, body: filterBody(false) },
       {
         onSuccess: (r) => {
-          toast.success(`Replayed ${r.replayed} ${r.replayed === 1 ? "delivery" : "deliveries"}`, {
-            description: r.truncated ? `${r.matched} matched in all — run it again to drain the rest.` : undefined,
+          toast.success(tn(r.replayed, "Replayed {count} delivery"), {
+            description: r.truncated ? t("{matched} matched in all — run it again to drain the rest.", { matched: formatNumber(r.matched) }) : undefined,
           });
           onOpenChange(false);
         },
-        onError: (err) => toast.error("Not replayed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+        onError: (err) => toast.error(t("Not replayed"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
       },
     );
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Replay deliveries</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{t("Replay deliveries")}</DialogTitle>
           <DialogDescription>
-            Matching deliveries to this endpoint go back to pending and are sent again, oldest first, up to 100 at a time. Your app dedupes on webhook-id.
+            {t("Matching deliveries to this endpoint go back to pending and are sent again, oldest first, up to 100 at a time. Your app dedupes on webhook-id.")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
           <div className="grid gap-2">
-            <Label htmlFor="bulk-replay-status">Status</Label>
+            <Label htmlFor="bulk-replay-status">{t("Status")}</Label>
             <select id="bulk-replay-status" className={selectCls} value={status} onChange={(e) => setStatus(e.target.value)} data-testid="bulk-replay-status">
-              <option value="failed">Failed</option>
-              <option value="retrying">Retrying</option>
-              <option value="delivered">Delivered</option>
-              <option value="pending">Pending</option>
-              <option value="">Any status</option>
+              <option value="failed">{t("Failed")}</option>
+              <option value="retrying">{t("Retrying")}</option>
+              <option value="delivered">{t("Delivered")}</option>
+              <option value="pending">{t("Pending")}</option>
+              <option value="">{t("Any status")}</option>
             </select>
           </div>
           <div className="grid gap-2">
-            <Label htmlFor="bulk-replay-since">Created since <span className="subtle">(optional)</span></Label>
+            <Label htmlFor="bulk-replay-since">{t("Created since")} <span className="subtle">{t("(optional)")}</span></Label>
             <Input id="bulk-replay-since" type="datetime-local" value={since} onChange={(e) => setSince(e.target.value)} data-testid="bulk-replay-since" />
           </div>
           <p className="text-sm subtle" role="status" data-testid="bulk-replay-preview">
             {preview.isPending
-              ? "Counting matching deliveries…"
+              ? t("Counting matching deliveries…")
               : preview.isError
                 ? preview.error instanceof ApiError
                   ? preview.error.message
-                  : "Could not count matching deliveries."
+                  : t("Could not count matching deliveries.")
                 : matched === 0
-                  ? "No deliveries match."
-                  : `${matched} ${matched === 1 ? "delivery matches" : "deliveries match"}${preview.data?.truncated ? " — the oldest 100 replay now; run it again for the rest." : "."}`}
+                  ? t("No deliveries match.")
+                  : `${tn(matched, "{count} delivery matches")}${preview.data?.truncated ? t(" — the oldest 100 replay now; run it again for the rest.") : "."}`}
           </p>
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={() => onOpenChange(false)}>Cancel</Button>
+          <Button variant="secondary" onClick={() => onOpenChange(false)}>{t("Cancel")}</Button>
           <Button onClick={run} disabled={replay.isPending || preview.isPending || matched === 0} data-testid="bulk-replay-confirm">
             <RotateCw className={replay.isPending ? "animate-spin" : ""} />
-            {replay.isPending ? "Replaying" : "Replay deliveries"}
+            {replay.isPending ? t("Replaying") : t("Replay deliveries")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -315,6 +320,7 @@ function BulkReplayDialog({ ep, open, onOpenChange }: { ep: Endpoint; open: bool
 
 /** Create/edit form for a webhook endpoint. Event filters are preset globs, one per line of the catalog. */
 function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret?: string) => void }) {
+  useLocale();
   const create = useCreateWebhook();
   const update = useUpdateWebhook();
   const [url, setUrl] = useState(initial?.url ?? "");
@@ -325,18 +331,18 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
   const submit = (ev: React.FormEvent) => {
     ev.preventDefault();
     setError(null);
-    if (!/^https?:\/\//.test(url.trim())) return setError("Enter a public http(s) URL.");
-    if (events.length === 0) return setError("Pick at least one event.");
-    const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : "The request failed.");
+    if (!/^https?:\/\//.test(url.trim())) return setError(t("Enter a public http(s) URL."));
+    if (events.length === 0) return setError(t("Pick at least one event."));
+    const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : t("The request failed."));
     if (initial) {
       update.mutate(
         { id: initial.id, body: { url: url.trim(), description: description.trim(), events, inbound_include: initial.inbound_include ?? [] } },
-        { onSuccess: () => { toast.success("Endpoint updated"); onDone(); }, onError: fail },
+        { onSuccess: () => { toast.success(t("Endpoint updated")); onDone(); }, onError: fail },
       );
     } else {
       create.mutate(
         { url: url.trim(), description: description.trim(), events, inbound_include: [] },
-        { onSuccess: (r) => { toast.success("Endpoint created"); onDone(r.secret); }, onError: fail },
+        { onSuccess: (r) => { toast.success(t("Endpoint created")); onDone(r.secret); }, onError: fail },
       );
     }
   };
@@ -344,15 +350,15 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
   return (
     <form onSubmit={submit} className="card grid gap-4 p-5" data-testid="endpoint-form">
       <div className="grid gap-2">
-        <Label htmlFor="ep-url">URL</Label>
+        <Label htmlFor="ep-url">{t("URL")}</Label>
         <Input id="ep-url" type="url" required value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-app.example.com/herald/webhooks" data-testid="endpoint-url" />
       </div>
       <div className="grid gap-2">
-        <Label htmlFor="ep-desc">Description <span className="subtle">(optional)</span></Label>
+        <Label htmlFor="ep-desc">{t("Description")} <span className="subtle">{t("(optional)")}</span></Label>
         <Input id="ep-desc" value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1024} placeholder="Production events" data-testid="endpoint-description" />
       </div>
       <fieldset className="grid gap-2">
-        <legend className="text-sm font-medium">Events</legend>
+        <legend className="text-sm font-medium">{t("Events")}</legend>
         {EVENT_PRESETS.map((e) => (
           <label key={e} className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={events.includes(e)} onChange={() => toggle(e)} data-testid={`endpoint-event-${e}`} />
@@ -367,23 +373,25 @@ function EndpointForm({ initial, onDone }: { initial?: Endpoint; onDone: (secret
         ))}
       </fieldset>
       {error && <p className="text-sm" role="alert" data-testid="endpoint-error">{error}</p>}
-      <div><Button type="submit" disabled={busy} data-testid="endpoint-save">{busy ? "Saving" : initial ? "Save changes" : "Create endpoint"}</Button></div>
+      <div><Button type="submit" disabled={busy} data-testid="endpoint-save">{busy ? t("Saving") : initial ? t("Save changes") : t("Create endpoint")}</Button></div>
     </form>
   );
 }
 
 /** A signing secret is shown exactly once, at creation or rotation. */
 function SecretNotice({ secret }: { secret: string }) {
+  useLocale();
   return (
     <div className="notice" role="alert" data-testid="secret-notice">
-      <div className="title"><KeyRound size={16} /> Signing secret — copy it now, it will not be shown again</div>
+      <div className="title"><KeyRound size={16} /> {t("Signing secret — copy it now, it will not be shown again")}</div>
       <pre className="code mt-2">{secret}</pre>
-      <p className="subtle mt-2">Verify Standard Webhooks signatures with this secret. After a rotation the old secret keeps verifying for 24 hours.</p>
+      <p className="subtle mt-2">{t("Verify Standard Webhooks signatures with this secret. After a rotation the old secret keeps verifying for 24 hours.")}</p>
     </div>
   );
 }
 
 function EndpointView({ ep }: { ep: Endpoint }) {
+  useLocale();
   const deliveries = useDeliveries(ep.id);
   const test = useTestWebhook();
   const [params, setParams] = useSearchParams();
@@ -399,12 +407,12 @@ function EndpointView({ ep }: { ep: Endpoint }) {
   const rotateSecret = () =>
     rotate.mutate(ep.id, {
       onSuccess: (r) => setSecret(r.secret),
-      onError: (err) => toast.error("Secret not rotated", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      onError: (err) => toast.error(t("Secret not rotated"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
     });
   const deleteEndpoint = () =>
     remove.mutate(ep.id, {
-      onSuccess: () => { toast.success("Endpoint deleted"); void navigate(`/p/${project}/webhooks`); },
-      onError: (err) => toast.error("Not deleted", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      onSuccess: () => { toast.success(t("Endpoint deleted")); void navigate(`/p/${project}/webhooks`); },
+      onError: (err) => toast.error(t("Not deleted"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
     });
   const list = deliveries.data?.data ?? [];
   const rows = filter === "failed" ? list.filter((d) => d.status !== "delivered") : list;
@@ -437,12 +445,12 @@ function EndpointView({ ep }: { ep: Endpoint }) {
     test.mutate(ep.id, {
       onSuccess: (d) => {
         const a = d.attempts.at(-1);
-        if (d.status === "delivered") toast.success("Test event delivered", { description: `${a?.status_code ?? ""} in ${dur(a?.duration_ms ?? 0)}` });
-        else toast.error("Test event failed", { description: a?.error ?? `HTTP ${a?.status_code ?? "no answer"}` });
+        if (d.status === "delivered") toast.success(t("Test event delivered"), { description: t("{code} in {duration}", { code: a?.status_code ?? "", duration: dur(a?.duration_ms ?? 0) }) });
+        else toast.error(t("Test event failed"), { description: a?.error ?? t("HTTP {code}", { code: a?.status_code ?? t("no answer") }) });
         setParams({ d: d.id }, { replace: true });
         setFilter("all");
       },
-      onError: (err) => toast.error("Not sent", { description: err instanceof ApiError ? err.message : "The request failed." }),
+      onError: (err) => toast.error(t("Not sent"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
     });
 
   return (
@@ -451,7 +459,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
         eyebrow={
           <>
             <span className={`pill t-${s.tincture}`}><Mark status={ep.status} label="" />{s.label}</span>
-            {ep.failing_since && <span className="subtle text-sm">every delivery since {formatTime(ep.failing_since)}</span>}
+            {ep.failing_since && <span className="subtle text-sm">{t("every delivery since {when}", { when: formatTime(ep.failing_since) })}</span>}
           </>
         }
         title={ep.description || ep.url}
@@ -466,26 +474,26 @@ function EndpointView({ ep }: { ep: Endpoint }) {
             <CurlButton method="POST" path={`/v1/webhook-endpoints/${ep.id}/test`} />
             <Button variant="secondary" onClick={sendTest} disabled={test.isPending} data-testid="send-test-event">
               <Send />
-              {test.isPending ? "Sending" : "Send test event"}
+              {test.isPending ? t("Sending") : t("Send test event")}
             </Button>
             <Button variant="secondary" onClick={() => setBulkReplay(true)} data-testid="replay-bulk">
               <RotateCw />
-              Replay deliveries
+              {t("Replay deliveries")}
             </Button>
-            <Button variant="secondary" onClick={() => setEditing((v) => !v)} aria-expanded={editing} data-testid="edit-endpoint">Edit</Button>
+            <Button variant="secondary" onClick={() => setEditing((v) => !v)} aria-expanded={editing} data-testid="edit-endpoint">{t("Edit")}</Button>
             <Button variant="secondary" onClick={rotateSecret} disabled={rotate.isPending} data-testid="rotate-secret">
               <KeyRound />
-              {rotate.isPending ? "Rotating" : "Rotate secret"}
+              {rotate.isPending ? t("Rotating") : t("Rotate secret")}
             </Button>
             {confirmDelete ? (
               <Button variant="danger" onClick={deleteEndpoint} disabled={remove.isPending} data-testid="confirm-delete-endpoint">
                 <Trash2 />
-                {remove.isPending ? "Deleting" : "Confirm delete"}
+                {remove.isPending ? t("Deleting") : t("Confirm delete")}
               </Button>
             ) : (
               <Button variant="secondary" onClick={() => setConfirmDelete(true)} data-testid="delete-endpoint">
                 <Trash2 />
-                Delete
+                {t("Delete")}
               </Button>
             )}
           </>
@@ -500,26 +508,26 @@ function EndpointView({ ep }: { ep: Endpoint }) {
       ) : !deliveries.data ? (
         <Loading rows={5} />
       ) : list.length === 0 ? (
-        <Empty title="No deliveries yet" action={<Button variant="secondary" onClick={sendTest}><Send />Send test event</Button>}>
-          herald posts here when one of the subscribed events happens. Send a test event to see the request and your endpoint's answer.
+        <Empty title={t("No deliveries yet")} action={<Button variant="secondary" onClick={sendTest}><Send />{t("Send test event")}</Button>}>
+          {t("herald posts here when one of the subscribed events happens. Send a test event to see the request and your endpoint's answer.")}
         </Empty>
       ) : (
         <>
           <Strip ep={ep} deliveries={list} />
-          <section className="section wh-split" aria-label="Deliveries">
+          <section className="section wh-split" aria-label={t("Deliveries")}>
             <div className="min-w-0">
               <div className="section-head">
-                <h2>Deliveries</h2>
+                <h2>{t("Deliveries")}</h2>
                 <div className="actions">
-                  <Seg label="Filter" value={filter} onChange={setFilter} options={[{ value: "all", label: "All" }, { value: "failed", label: "Failed" }]} />
+                  <Seg label={t("Filter")} value={filter} onChange={setFilter} options={[{ value: "all", label: t("All") }, { value: "failed", label: t("Failed") }]} />
                 </div>
               </div>
               {rows.length === 0 ? (
-                <p className="subtle py-6">Nothing failing. Every delivery got through.</p>
+                <p className="subtle py-6">{t("Nothing failing. Every delivery got through.")}</p>
               ) : (
-                <table className="table table-stack" aria-label="Deliveries" data-testid="deliveries">
+                <table className="table table-stack" aria-label={t("Deliveries")} data-testid="deliveries">
                   <colgroup><col style={{ width: 44 }} /><col /><col style={{ width: 100 }} /><col style={{ width: 64 }} /></colgroup>
-                  <thead><tr><th scope="col"><span className="sr-only">Status</span></th><th scope="col">Event</th><th scope="col" className="num">Time</th><th scope="col" className="num">Code</th></tr></thead>
+                  <thead><tr><th scope="col"><span className="sr-only">{t("Status")}</span></th><th scope="col">{t("Event")}</th><th scope="col" className="num">{t("Time")}</th><th scope="col" className="num">{t("Code")}</th></tr></thead>
                   <tbody>
                     {rows.slice(0, 50).map((d) => {
                       const last = d.attempts.at(-1);
@@ -541,11 +549,11 @@ function EndpointView({ ep }: { ep: Endpoint }) {
                 </table>
               )}
               <div className="list-foot">
-                <span>{rows.length > 50 ? `Showing the latest 50 of ${rows.length}.` : `${rows.length} shown`}</span>
+                <span>{rows.length > 50 ? t("Showing the latest 50 of {count}.", { count: formatNumber(rows.length) }) : tn(rows.length, "{count} shown")}</span>
                 <span className="keys hide-sm">
-                  <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
-                  <span><Kbd>R</Kbd> Refresh</span>
-                  <span><Kbd>?</Kbd> Shortcuts</span>
+                  <span><Kbd>J</Kbd><Kbd>K</Kbd> {t("Move")}</span>
+                  <span><Kbd>R</Kbd> {t("Refresh")}</span>
+                  <span><Kbd>?</Kbd> {t("Shortcuts")}</span>
                 </span>
               </div>
             </div>
@@ -558,6 +566,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
 }
 
 export default function Webhooks() {
+  useLocale();
   const { id } = useParams();
   const [params, setParams] = useSearchParams();
   const project = useProject();
@@ -582,10 +591,10 @@ export default function Webhooks() {
   if (list.length === 0) {
     return (
       <>
-        <PageHead title="Webhooks" sub="Where herald tells your app what happened." />
+        <PageHead title={t("Webhooks")} sub={t("Where herald tells your app what happened.")} />
         {newSecret && <SecretNotice secret={newSecret} />}
-        <Empty title="No webhook endpoints yet">
-          herald posts signed events to the endpoints registered for this project, and none are registered yet. Deliveries and retries show up here once one is.
+        <Empty title={t("No webhook endpoints yet")}>
+          {t("herald posts signed events to the endpoints registered for this project, and none are registered yet. Deliveries and retries show up here once one is.")}
         </Empty>
         <EndpointForm onDone={(s) => setNewSecret(s ?? null)} />
       </>
@@ -604,7 +613,7 @@ export default function Webhooks() {
   return (
     <>
       {list.length > 1 && (
-        <nav className="switcher" aria-label="Endpoints">
+        <nav className="switcher" aria-label={t("Endpoints")}>
           {list.map((e) => (
             <button key={e.id} type="button" className="chip" aria-pressed={e.id === id} onClick={() => void navigate(`/p/${project}/webhooks/${e.id}`, { replace: true })} data-testid="endpoint-chip">
               <Mark status={e.status} label="" />
@@ -614,11 +623,11 @@ export default function Webhooks() {
         </nav>
       )}
       <div className="mb-4 flex justify-end">
-        <Button variant="secondary" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint">New endpoint</Button>
+        <Button variant="secondary" onClick={() => setCreating((v) => !v)} aria-expanded={creating} data-testid="new-endpoint">{t("New endpoint")}</Button>
       </div>
       {newSecret && <SecretNotice secret={newSecret} />}
       {creating && <EndpointForm onDone={(s) => { setCreating(false); clearNew(); if (s) setNewSecret(s); }} />}
-      {ep ? <EndpointView key={ep.id} ep={ep} /> : <ErrorState error={new Error("This endpoint is not in this project.")} />}
+      {ep ? <EndpointView key={ep.id} ep={ep} /> : <ErrorState error={new Error(t("This endpoint is not in this project."))} />}
     </>
   );
 }

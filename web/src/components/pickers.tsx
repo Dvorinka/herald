@@ -1,4 +1,5 @@
 import type { Schemas } from "@/api/client";
+import { t } from "@/lib/i18n";
 
 /** Native select styled with the shared .select class; "" is the "none" choice where allowed. */
 export function Picker({
@@ -29,18 +30,18 @@ export function Picker({
 }
 
 export function templateOptions(templates: Schemas["TemplateSummary"][]) {
-  return templates.map((t) => ({ id: t.id, label: `${t.name} (v${t.version})` }));
+  return templates.map((x) => ({ id: x.id, label: `${x.name} (v${x.version})` }));
 }
 
 export function topicOptions(topics: Schemas["Topic"][]) {
-  return topics.map((t) => ({ id: t.id, label: t.name }));
+  return topics.map((x) => ({ id: x.id, label: x.name }));
 }
 
 export function templateName(templates: Schemas["TemplateSummary"][], id: string): string {
-  return templates.find((t) => t.id === id)?.name ?? id;
+  return templates.find((x) => x.id === id)?.name ?? id;
 }
 
 export function topicName(topics: Schemas["Topic"][], id: string | null | undefined): string {
-  if (!id) return "No topic";
-  return topics.find((t) => t.id === id)?.name ?? id;
+  if (!id) return t("No topic");
+  return topics.find((x) => x.id === id)?.name ?? id;
 }

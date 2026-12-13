@@ -12,7 +12,8 @@ import { Mark, Status } from "@/components/brand/marks";
 import { CurlButton, ErrorState, LiveIndicator, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { Timeline } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
-import { formatBytes, formatDateTime, formatRelative, formatRetention, formatTime } from "@/lib/format";
+import { formatBytes, formatDateTime, formatNumber, formatRelative, formatRetention, formatTime } from "@/lib/format";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { useDetailKeys } from "@/lib/keyboard";
 import { mimeLines } from "@/lib/mime";
 import { useFirstTime } from "@/lib/motion";
@@ -28,32 +29,33 @@ const step = (key: string, label: string, state: JourneyStep["state"], status: s
 
 /** Received, stored, parsed, routed: where this message got to (ui.md section 3.4). */
 export function inboundJourney(m: Msg, events: Ev[]): JourneyStep[] {
-  const time = (t: Ev["type"]) => {
-    const x = events.find((e) => e.type === t);
+  const time = (evType: Ev["type"]) => {
+    const x = events.find((e) => e.type === evType);
     return x ? formatTime(x.created_at) : undefined;
   };
   const received = m.status === "duplicate"
-    ? step("rcv", "Duplicate copy", "done", "duplicate", time("inbound.duplicate"), "argent")
-    : step("rcv", "Received", "done", "ok", time("inbound.received"));
-  const stored = step("sto", "Stored, 202 sent", "done", "ok", time("inbound.stored"));
+    ? step("rcv", t("Duplicate copy"), "done", "duplicate", time("inbound.duplicate"), "argent")
+    : step("rcv", t("Received"), "done", "ok", time("inbound.received"));
+  const stored = step("sto", t("Stored, 202 sent"), "done", "ok", time("inbound.stored"));
   const parseFailed = m.error?.code === "parse_failed";
   const routeFailed = m.error?.code === "route_failed";
   const parsed = parseFailed
-    ? step("prs", "Parse failed", "terminal", "failed", m.error?.part ? `part ${m.error.part}` : undefined, "gules")
+    ? step("prs", t("Parse failed"), "terminal", "failed", m.error?.part ? t("part {part}", { part: m.error.part }) : undefined, "gules")
     : m.status === "received"
-      ? step("prs", "Parsed", "pending", "pending", "waiting")
-      : step("prs", "Parsed", "done", "ok", `${m.parts.length} parts`);
+      ? step("prs", t("Parsed"), "pending", "pending", t("waiting"))
+      : step("prs", t("Parsed"), "done", "ok", tn(m.parts.length, "{count} part"));
   const routed = routeFailed
-    ? step("rte", "Route failed", "terminal", "failed", m.route ?? "no answer", "gules")
+    ? step("rte", t("Route failed"), "terminal", "failed", m.route ?? t("no answer"), "gules")
     : m.status === "duplicate"
-      ? step("rte", "Not routed", "terminal", "duplicate", "duplicate copy", "argent")
+      ? step("rte", t("Not routed"), "terminal", "duplicate", t("duplicate copy"), "argent")
       : m.status === "routed"
-        ? step("rte", "Routed", "terminal", "routed", m.route ?? undefined, "vert")
-        : step("rte", "Route", "pending", "pending", "not reached");
+        ? step("rte", t("Routed"), "terminal", "routed", m.route ?? undefined, "vert")
+        : step("rte", t("Route"), "pending", "pending", t("not reached"));
   return [received, stored, parsed, routed];
 }
 
 function RawView({ raw, failingPart, expected }: { raw: RawMessage; failingPart: string | null; expected: string }) {
+  useLocale();
   const lines = useMemo(() => mimeLines(raw.text), [raw.text]);
   // ponytail: renders up to 4,000 lines without virtualising; the download has the rest.
   const shown = lines.slice(0, 4000);
@@ -77,18 +79,18 @@ function RawView({ raw, failingPart, expected }: { raw: RawMessage; failingPart:
   return (
     <div>
       <div className="rawbar">
-        {match === true && <span className="pill t-vert" data-testid="byte-identical"><Mark status="ok" label="" />Byte-identical</span>}
-        {match === false && <span className="pill t-gules"><Mark status="failed" label="" />Hash differs</span>}
+        {match === true && <span className="pill t-vert" data-testid="byte-identical"><Mark status="ok" label="" />{t("Byte-identical")}</span>}
+        {match === false && <span className="pill t-gules"><Mark status="failed" label="" />{t("Hash differs")}</span>}
         <span className="mono subtle" title={expected}>sha256 {expected.slice(0, 6)}...{expected.slice(-4)}</span>
-        <Button variant="ghost" size="sm" onClick={() => setWrap((v) => !v)} aria-pressed={wrap} data-testid="raw-wrap">Wrap</Button>
+        <Button variant="ghost" size="sm" onClick={() => setWrap((v) => !v)} aria-pressed={wrap} data-testid="raw-wrap">{t("Wrap")}</Button>
         <span className="flex items-center gap-2">
-          <label className="subtle" htmlFor="raw-goto">Line</label>
+          <label className="subtle" htmlFor="raw-goto">{t("Line")}</label>
           <input id="raw-goto" className="raw-goto" inputMode="numeric" value={gotoText} onChange={(e) => setGotoText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") go(); }} data-testid="raw-goto-input" />
-          <Button variant="ghost" size="sm" onClick={go} data-testid="raw-goto">Go</Button>
+          <Button variant="ghost" size="sm" onClick={go} data-testid="raw-goto">{t("Go")}</Button>
         </span>
-        <div className="right">{lines.length.toLocaleString("en-US")} lines, {formatBytes(raw.bytes.byteLength)}</div>
+        <div className="right">{t("{lines} lines, {size}", { lines: formatNumber(lines.length), size: formatBytes(raw.bytes.byteLength) })}</div>
       </div>
-      {match === null && <p className="subtle mb-3 text-sm">This browser cannot hash the download over plain http, so the stored hash is shown unchecked.</p>}
+      {match === null && <p className="subtle mb-3 text-sm">{t("This browser cannot hash the download over plain http, so the stored hash is shown unchecked.")}</p>}
       <div className={`raw${wrap ? " wrap" : ""}`} data-testid="raw">
         <div className="ln" aria-hidden="true">{shown.map((_, i) => i + 1).join("\n")}</div>
         <div className="src">
@@ -106,15 +108,16 @@ function RawView({ raw, failingPart, expected }: { raw: RawMessage; failingPart:
           })}
         </div>
       </div>
-      {lines.length > shown.length && <p className="subtle mt-3 text-sm">Showing the first {shown.length.toLocaleString("en-US")} lines. Download the .eml for all of it.</p>}
+      {lines.length > shown.length && <p className="subtle mt-3 text-sm">{t("Showing the first {count} lines. Download the .eml for all of it.", { count: formatNumber(shown.length) })}</p>}
     </div>
   );
 }
 
 function Structure({ m }: { m: Msg }) {
+  useLocale();
   const bad = m.error?.part ?? null;
   return (
-    <ol className="mime" aria-label="MIME structure">
+    <ol className="mime" aria-label={t("MIME structure")}>
       {m.parts.map((p) => {
         const failed = p.path === bad || p.error;
         const note = p.content_type.startsWith("multipart/") ? null : failed ? "failed" : p.filename ? "neutral" : "ok";
@@ -127,7 +130,7 @@ function Structure({ m }: { m: Msg }) {
               {p.error && <small className="err">{p.error}</small>}
             </span>
             <span className="sz">{formatBytes(p.size_bytes)}</span>
-            {note ? <Mark status={note} label={note === "failed" ? "Failed" : note === "ok" ? "Parsed" : "Attachment"} /> : <span />}
+            {note ? <Mark status={note} label={note === "failed" ? t("Failed") : note === "ok" ? t("Parsed") : t("Attachment")} /> : <span />}
           </li>
         );
       })}
@@ -136,6 +139,7 @@ function Structure({ m }: { m: Msg }) {
 }
 
 function Headers({ m }: { m: Msg }) {
+  useLocale();
   const [all, setAll] = useState(false);
   const pick = (name: string) => m.headers.find((h) => h.name.toLowerCase() === name)?.value;
   const rows = all ? m.headers : [{ name: "Date", value: pick("date") ?? "" }, { name: "Message-ID", value: m.message_id }].filter((h) => h.value);
@@ -148,7 +152,7 @@ function Headers({ m }: { m: Msg }) {
             <dd className={h.name === "Message-ID" ? "mono" : ""} title={h.value}>{h.value}</dd>
           </div>
         ))}
-        <dt>Checks</dt>
+        <dt>{t("Checks")}</dt>
         <dd>
           <span className="auth">
             {(["spf", "dkim", "dmarc"] as const).map((k) => (
@@ -167,18 +171,19 @@ function Headers({ m }: { m: Msg }) {
         </dd>
       </dl>
       <button type="button" className="more" onClick={() => setAll((v) => !v)} aria-expanded={all}>
-        {all ? "Fewer headers" : `All ${m.headers.length} headers`}
+        {all ? t("Fewer headers") : tn(m.headers.length, "All {count} header") }
       </button>
     </>
   );
 }
 
 function BodyView({ m }: { m: Msg }) {
+  useLocale();
   const [part, setPart] = useState<"html" | "text">(m.html ? "html" : "text");
   if (!m.html && !m.text) {
     return (
       <p className="subtle py-6" data-testid="inbound-body-notice">
-        {m.raw_present ? "This message has no plain-text or HTML part." : "Content removed by the retention policy. Metadata and events are kept."}
+        {m.raw_present ? t("This message has no plain-text or HTML part.") : t("Content removed by the retention policy. Metadata and events are kept.")}
       </p>
     );
   }
@@ -187,32 +192,34 @@ function BodyView({ m }: { m: Msg }) {
   return (
     <div>
       <div className="row mb-3 flex-wrap">
-        <Seg label="Part" value={part} onChange={setPart} options={[{ value: "html", label: "HTML" }, { value: "text", label: "Plain text" }]} />
-        <span className="ml-auto text-xs text-fg-subtle">Sandboxed. Scripts blocked; remote images off.</span>
+        <Seg label={t("Part")} value={part} onChange={setPart} options={[{ value: "html", label: t("HTML") }, { value: "text", label: t("Plain text") }]} />
+        <span className="ml-auto text-xs text-fg-subtle">{t("Sandboxed. Scripts blocked; remote images off.")}</span>
       </div>
       {part === "html" && m.html ? (
-        <iframe title="Inbound preview" sandbox="" srcDoc={csp + m.html} className="mail-frame" data-testid="inbound-preview" />
+        <iframe title={t("Inbound preview")} sandbox="" srcDoc={csp + m.html} className="mail-frame" data-testid="inbound-preview" />
       ) : (
-        <pre className="code whitespace-pre-wrap" data-testid="inbound-text">{m.text || "This message has no plain-text part."}</pre>
+        <pre className="code whitespace-pre-wrap" data-testid="inbound-text">{m.text || t("This message has no plain-text part.")}</pre>
       )}
     </div>
   );
 }
 
 function Diagnosis({ m }: { m: Msg }) {
+  useLocale();
   if (!m.error) return null;
   const tail =
     m.error.code === "parse_failed"
-      ? "The message is stored byte for byte and the sender got its 202. Reprocess replays it from those bytes."
-      : "The message is stored and parsed. Reprocess runs the route again.";
+      ? t("The message is stored byte for byte and the sender got its 202. Reprocess replays it from those bytes.")
+      : t("The message is stored and parsed. Reprocess runs the route again.");
   return (
-    <Notice tincture="gules" status="failed" title="Nothing was lost">
+    <Notice tincture="gules" status="failed" title={t("Nothing was lost")}>
       {m.error.message} {tail}
     </Notice>
   );
 }
 
 export default function InboundMessage() {
+  useLocale();
   const { id = "" } = useParams();
   const project = useProject();
   const navigate = useNavigate();
@@ -260,7 +267,7 @@ export default function InboundMessage() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+      toast.error(t("Download failed"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
     } finally {
       setDownloading(false);
     }
@@ -275,7 +282,7 @@ export default function InboundMessage() {
       a.click();
       URL.revokeObjectURL(url);
     } catch (err) {
-      toast.error("Download failed", { description: err instanceof ApiError ? err.message : "The request failed." });
+      toast.error(t("Download failed"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
     } finally {
       setDownloadingFile(null);
     }
@@ -284,10 +291,10 @@ export default function InboundMessage() {
   const run = async () => {
     try {
       const res = await reprocess.mutateAsync(id);
-      if (res.status === "failed") toast.error("Reprocessed, still failing", { description: "The stored bytes fail the same way. See the timeline." });
-      else toast.success("Reprocessed", { description: `Now ${statusOf(res.status).label.toLowerCase()}` });
+      if (res.status === "failed") toast.error(t("Reprocessed, still failing"), { description: t("The stored bytes fail the same way. See the timeline.") });
+      else toast.success(t("Reprocessed"), { description: t("Now {status}", { status: statusOf(res.status).label.toLowerCase() }) });
     } catch (err) {
-      toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
+      toast.error(t("Not reprocessed"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
     }
   };
 
@@ -297,15 +304,15 @@ export default function InboundMessage() {
         eyebrow={
           <>
             <span className={`pill t-${s.tincture}`}><Mark status={m.status} label="" />{s.label}</span>
-            <span className="subtle text-sm">received {formatRelative(m.received_at)}, raw message stored</span>
+            <span className="subtle text-sm">{t("received {when}, raw message stored", { when: formatRelative(m.received_at) })}</span>
             <LiveIndicator state={streamState} testId="inbound-detail-live" />
           </>
         }
-        title={m.subject || "(no subject)"}
+        title={m.subject || t("(no subject)")}
         sub={
           <div className="head-meta">
-            <span>From <b>{m.from}</b></span>
-            <span className="hide-sm">To <b>{m.to.join(", ")}</b></span>
+            <span>{t("From")} <b>{m.from}</b></span>
+            <span className="hide-sm">{t("To")} <b>{m.to.join(", ")}</b></span>
           </div>
         }
         actions={
@@ -313,12 +320,12 @@ export default function InboundMessage() {
             <CurlButton path={`/v1/inbound/${m.id}`} />
             <Button variant="secondary" onClick={() => void download()} disabled={downloading} data-testid="download-eml">
               <Download />
-              Download .eml
+              {t("Download .eml")}
             </Button>
             {m.status === "failed" && (
               <Button onClick={() => void run()} disabled={reprocess.isPending} data-testid="reprocess">
                 <RotateCw />
-                {reprocess.isPending ? "Reprocessing" : "Reprocess"}
+                {reprocess.isPending ? t("Reprocessing") : t("Reprocess")}
               </Button>
             )}
           </>
@@ -329,15 +336,15 @@ export default function InboundMessage() {
       <div className="grid-2">
         <div className="min-w-0">
           <Tabs
-            label="Message views"
+            label={t("Message views")}
             idPrefix="inbound-sections"
             value={tab}
             onChange={setTab}
             tabs={[
-              { value: "parsed", label: "Parsed" },
-              { value: "raw", label: "Raw MIME" },
-              { value: "attachments", label: "Attachments", count: files.length },
-              { value: "events", label: "Events", count: evs.length },
+              { value: "parsed", label: t("Parsed") },
+              { value: "raw", label: t("Raw MIME") },
+              { value: "attachments", label: t("Attachments"), count: files.length },
+              { value: "events", label: t("Events"), count: evs.length },
             ]}
           />
           <div role="tabpanel" id={`inbound-sections-panel-${tab}`} aria-labelledby={`inbound-sections-${tab}`}>
@@ -345,17 +352,17 @@ export default function InboundMessage() {
               <div className="grid gap-10">
                 <section>
                   <div className="section-head mb-3">
-                    <h2 className="text-lg">Structure</h2>
-                    <span className="meta">{m.parts.length} parts{m.error?.part ? ", the failing one marked" : ""}</span>
+                    <h2 className="text-lg">{t("Structure")}</h2>
+                    <span className="meta">{tn(m.parts.length, "{count} part")}{m.error?.part ? t(", the failing one marked") : ""}</span>
                   </div>
                   <Structure m={m} />
                 </section>
                 <section>
-                  <div className="section-head mb-3"><h2 className="text-lg">Body</h2></div>
+                  <div className="section-head mb-3"><h2 className="text-lg">{t("Body")}</h2></div>
                   <BodyView m={m} />
                 </section>
                 <section>
-                  <div className="section-head mb-2"><h2 className="text-lg">Headers</h2></div>
+                  <div className="section-head mb-2"><h2 className="text-lg">{t("Headers")}</h2></div>
                   <Headers m={m} />
                 </section>
               </div>
@@ -363,11 +370,11 @@ export default function InboundMessage() {
             {tab === "raw" && (raw.isError ? <ErrorState error={raw.error} retry={() => void raw.refetch()} /> : raw.data ? <RawView raw={raw.data} failingPart={m.error?.part ?? null} expected={m.sha256} /> : <Loading rows={6} />)}
             {tab === "attachments" &&
               (files.length === 0 ? (
-                <p className="subtle py-6">This message has no attachments.</p>
+                <p className="subtle py-6">{t("This message has no attachments.")}</p>
               ) : (
                 <>
-                  <table className="table table-plain table-stack" aria-label="Attachments">
-                    <thead><tr><th scope="col">File</th><th scope="col">Type</th><th scope="col" className="num">Size</th><th scope="col"><span className="sr-only">Download</span></th></tr></thead>
+                  <table className="table table-plain table-stack" aria-label={t("Attachments")}>
+                    <thead><tr><th scope="col">{t("File")}</th><th scope="col">{t("Type")}</th><th scope="col" className="num">{t("Size")}</th><th scope="col"><span className="sr-only">{t("Download")}</span></th></tr></thead>
                     <tbody>
                       {files.map((f) => (
                         <tr key={f.path}>
@@ -376,67 +383,67 @@ export default function InboundMessage() {
                           <td className="num whitespace-nowrap" data-sm="hide">{formatBytes(f.size_bytes)}</td>
                           <td className="num whitespace-nowrap">
                             <Button variant="ghost" size="sm" disabled={!m.raw_present || downloadingFile !== null} onClick={() => void downloadFile(f.path, f.filename ?? f.path)}>
-                              <Download />{downloadingFile === f.path ? "Saving" : "Download"}
+                              <Download />{downloadingFile === f.path ? t("Saving") : t("Download")}
                             </Button>
                           </td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
-                  {!m.raw_present && <p className="subtle mt-3 text-sm">The stored message was removed by the retention sweeper, so its attachments can no longer be downloaded.</p>}
+                  {!m.raw_present && <p className="subtle mt-3 text-sm">{t("The stored message was removed by the retention sweeper, so its attachments can no longer be downloaded.")}</p>}
                 </>
               ))}
             {tab === "events" && (events.isError ? <ErrorState error={events.error} retry={() => void events.refetch()} /> : events.data ? <Timeline events={evs} /> : <Loading />)}
           </div>
         </div>
-        <aside className="card card-sunken" aria-label="Details">
-          <div className="card-head"><h2>Details</h2></div>
+        <aside className="card card-sunken" aria-label={t("Details")}>
+          <div className="card-head"><h2>{t("Details")}</h2></div>
           <dl className="dl">
-            <dt>ID</dt>
-            <dd><span className="mono trunc">{m.id}</span><CopyButton value={m.id} label="Copy id" /></dd>
-            <dt>Received</dt>
+            <dt>{t("ID")}</dt>
+            <dd><span className="mono trunc">{m.id}</span><CopyButton value={m.id} label={t("Copy id")} /></dd>
+            <dt>{t("Received")}</dt>
             <dd className="tabular">{formatDateTime(m.received_at)}</dd>
-            <dt>Source</dt>
+            <dt>{t("Source")}</dt>
             <dd>{m.source}</dd>
-            {m.processed_at && (<><dt>Processed</dt><dd className="tabular">{formatDateTime(m.processed_at)}</dd></>)}
-            <dt>Size</dt>
-            <dd>{formatBytes(m.size_bytes)}{files.length > 0 && `, ${files.length} ${files.length === 1 ? "file" : "files"}`}</dd>
-            {m.pusher_api_key_id && (<><dt>Pusher</dt><dd>{m.pusher_api_key_name ? <span className="trunc">{m.pusher_api_key_name}</span> : <span className="mono trunc">{m.pusher_api_key_id}</span>}<CopyButton value={m.pusher_api_key_id} label="Copy pusher API key id" /></dd></>)}
-            <dt>Route</dt>
-            <dd>{m.route ?? <span className="subtle">none yet</span>}</dd>
-            <dt>Raw retention</dt>
+            {m.processed_at && (<><dt>{t("Processed")}</dt><dd className="tabular">{formatDateTime(m.processed_at)}</dd></>)}
+            <dt>{t("Size")}</dt>
+            <dd>{formatBytes(m.size_bytes)}{files.length > 0 ? t(", {files}", { files: tn(files.length, "{count} file") }) : ""}</dd>
+            {m.pusher_api_key_id && (<><dt>{t("Pusher")}</dt><dd>{m.pusher_api_key_name ? <span className="trunc">{m.pusher_api_key_name}</span> : <span className="mono trunc">{m.pusher_api_key_id}</span>}<CopyButton value={m.pusher_api_key_id} label={t("Copy pusher API key id")} /></dd></>)}
+            <dt>{t("Route")}</dt>
+            <dd>{m.route ?? <span className="subtle">{t("none yet")}</span>}</dd>
+            <dt>{t("Raw retention")}</dt>
             <dd className="tabular">{formatRetention(m.raw_retention_days, m.raw_present)}</dd>
-            <dt>Checks</dt>
+            <dt>{t("Checks")}</dt>
             <dd>
               <Status status={m.auth.spf === "pass" && m.auth.dkim === "pass" && m.auth.dmarc === "pass" ? "pass" : "softfail"}>
-                {m.auth.spf === "pass" && m.auth.dkim === "pass" && m.auth.dmarc === "pass" ? "All passed" : "See headers"}
+                {m.auth.spf === "pass" && m.auth.dkim === "pass" && m.auth.dmarc === "pass" ? t("All passed") : t("See headers")}
               </Status>
             </dd>
-            <dt>SHA-256</dt>
-            <dd><span className="mono trunc">{m.sha256}</span><CopyButton value={m.sha256} label="Copy hash" /></dd>
+            <dt>{t("SHA-256")}</dt>
+            <dd><span className="mono trunc">{m.sha256}</span><CopyButton value={m.sha256} label={t("Copy hash")} /></dd>
             {allFields && m.duplicate_of && (
               <>
-                <dt>Duplicate of</dt>
-                <dd><span className="mono trunc">{m.duplicate_of}</span><CopyButton value={m.duplicate_of} label="Copy canonical id" /></dd>
+                <dt>{t("Duplicate of")}</dt>
+                <dd><span className="mono trunc">{m.duplicate_of}</span><CopyButton value={m.duplicate_of} label={t("Copy canonical id")} /></dd>
               </>
             )}
             {allFields && (
               <>
-                <dt>Envelope recipients</dt>
+                <dt>{t("Envelope recipients")}</dt>
                 <dd title={m.recipients.join(", ")}>{m.recipients.join(", ")}</dd>
-                <dt>Message-ID</dt>
-                <dd><span className="mono trunc">{m.message_id}</span><CopyButton value={m.message_id} label="Copy message id" /></dd>
+                <dt>{t("Message-ID")}</dt>
+                <dd><span className="mono trunc">{m.message_id}</span><CopyButton value={m.message_id} label={t("Copy message id")} /></dd>
                 {m.pusher_ip && (
                   <>
-                    <dt>Pusher IP</dt>
-                    <dd><span className="mono trunc">{m.pusher_ip}</span><CopyButton value={m.pusher_ip} label="Copy pusher IP" /></dd>
+                    <dt>{t("Pusher IP")}</dt>
+                    <dd><span className="mono trunc">{m.pusher_ip}</span><CopyButton value={m.pusher_ip} label={t("Copy pusher IP")} /></dd>
                   </>
                 )}
               </>
             )}
           </dl>
           <button type="button" className="more" onClick={() => setAllFields((v) => !v)} aria-expanded={allFields} data-testid="inbound-all-fields">
-            {allFields ? "Fewer fields" : "All fields"}
+            {allFields ? t("Fewer fields") : t("All fields")}
           </button>
         </aside>
       </div>

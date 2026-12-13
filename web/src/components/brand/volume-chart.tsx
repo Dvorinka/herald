@@ -2,7 +2,8 @@ import { useState } from "react";
 
 import type { Schemas } from "@/api/client";
 import { Button } from "@/components/ui/button";
-import { formatNumber } from "@/lib/format";
+import { formatHour, formatNumber } from "@/lib/format";
+import { intlLocale, t, useLocale } from "@/lib/i18n";
 
 import { Swatch } from "./devices";
 
@@ -35,13 +36,14 @@ export function smoothPath(pts: [number, number][], floor = 100): string {
 const stopped = (b: Bucket) => b.failed + b.suppressed;
 
 export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: boolean }) {
+  useLocale();
   const [hover, setHover] = useState<number | null>(null);
   const [asTable, setAsTable] = useState(false);
   const n = buckets.length;
   const label = (b: Bucket) =>
     hourly
-      ? new Date(b.start).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
-      : new Date(b.start).toLocaleDateString("en-US", { weekday: "short", day: "numeric" });
+      ? formatHour(b.start)
+      : new Date(b.start).toLocaleDateString(intlLocale(), { weekday: "short", day: "numeric" });
   const vMax = niceMax(Math.max(...buckets.map((b) => b.sent)));
   const eMax = niceMax(Math.max(3, ...buckets.map((b) => b.bounced + b.complained + stopped(b))));
   const pts = buckets.map((b, i): [number, number] => [((i + 0.5) / n) * 240, 100 - (b.sent / vMax) * 100]);
@@ -54,11 +56,11 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
   return (
     <section className="section card" aria-labelledby="vol-title" data-testid="volume">
       <div className="card-head">
-        <h2 id="vol-title">Sent per {hourly ? "hour" : "day"}</h2>
-        <span className="meta hidden sm:inline">volume above, what went wrong below, same {hourly ? "hours" : "days"}</span>
+        <h2 id="vol-title">{hourly ? t("Sent per hour") : t("Sent per day")}</h2>
+        <span className="meta hidden sm:inline">{hourly ? t("volume above, what went wrong below, same hours") : t("volume above, what went wrong below, same days")}</span>
         <div className="actions">
           <Button variant="ghost" size="sm" onClick={() => setAsTable((v) => !v)} aria-pressed={asTable}>
-            {asTable ? "Show as chart" : "Show as table"}
+            {asTable ? t("Show as chart") : t("Show as table")}
           </Button>
         </div>
       </div>
@@ -68,12 +70,12 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
           <table className="table table-plain table-compact">
             <thead>
               <tr>
-                <th scope="col">{hourly ? "Hour" : "Day"}</th>
-                <th scope="col" className="num">Sent</th>
-                <th scope="col" className="num">Delivered</th>
-                <th scope="col" className="num">Bounced</th>
-                <th scope="col" className="num">Complained</th>
-                <th scope="col" className="num">Failed or suppressed</th>
+                <th scope="col">{hourly ? t("Hour") : t("Day")}</th>
+                <th scope="col" className="num">{t("Sent")}</th>
+                <th scope="col" className="num">{t("Delivered")}</th>
+                <th scope="col" className="num">{t("Bounced")}</th>
+                <th scope="col" className="num">{t("Complained")}</th>
+                <th scope="col" className="num">{t("Failed or suppressed")}</th>
               </tr>
             </thead>
             <tbody>
@@ -94,7 +96,7 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
         <div className="relative" onMouseLeave={() => setHover(null)}>
           <div className="vol" style={{ height: 200 }}>
             <div className="y"><span>{formatNumber(vMax)}</span><span>{formatNumber(vMax / 2)}</span><span>0</span></div>
-            <div className="plot" role="img" aria-label={peak ? `Emails sent per ${hourly ? "hour" : "day"}, peak ${formatNumber(peak.sent)} at ${label(peak)}` : "No emails sent"}>
+            <div className="plot" role="img" aria-label={peak ? t("Emails sent per {unit}, peak {peak} at {when}", { unit: hourly ? t("hour") : t("day"), peak: formatNumber(peak.sent), when: label(peak) }) : t("No emails sent")}>
               <div className="g"><i /><i /><i /></div>
               <svg className="area" viewBox="0 0 240 100" preserveAspectRatio="none" aria-hidden="true">
                 <path className="fill" d={`${line} L${pts.at(-1)?.[0] ?? 240} 100 L${pts[0]?.[0] ?? 0} 100 Z`} />
@@ -102,21 +104,21 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
               </svg>
               {peak && peak.sent > 0 && (
                 <div className={`peak ${peakI > n * 0.7 ? "left" : ""}`} style={{ left: `${((peakI + 0.5) / n) * 100}%`, top: `${100 - (peak.sent / vMax) * 100}%` }} data-testid="peak">
-                  <span className="flag">Peak {formatNumber(peak.sent)} {hourly ? "at" : "on"} {label(peak)}</span>
+                  <span className="flag">{hourly ? t("Peak {count} at {when}", { count: formatNumber(peak.sent), when: label(peak) }) : t("Peak {count} on {when}", { count: formatNumber(peak.sent), when: label(peak) })}</span>
                   <span className="pole" />
                 </div>
               )}
             </div>
           </div>
           <div className="plot-label">
-            <span><b>Exceptions</b></span>
-            <span className="row-3"><Swatch tincture="gules" />Bounced</span>
-            <span className="row-3"><Swatch tincture="purpure" />Complained</span>
-            <span className="row-3"><Swatch tincture="sable" />Failed or suppressed</span>
+            <span><b>{t("Exceptions")}</b></span>
+            <span className="row-3"><Swatch tincture="gules" />{t("Bounced")}</span>
+            <span className="row-3"><Swatch tincture="purpure" />{t("Complained")}</span>
+            <span className="row-3"><Swatch tincture="sable" />{t("Failed or suppressed")}</span>
           </div>
           <div className="vol" style={{ height: 110 }}>
             <div className="y"><span>{eMax}</span><span>{eMax / 2}</span><span>0</span></div>
-            <div className="plot" role="img" aria-label={`Exceptions per ${hourly ? "hour" : "day"}`}>
+            <div className="plot" role="img" aria-label={hourly ? t("Exceptions per hour") : t("Exceptions per day")}>
               <div className="g"><i /><i /><i /></div>
               <div className="exc">
                 {buckets.map((b) => (
@@ -145,11 +147,11 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
           {hb && hover !== null && (
             <div className="tip on" style={{ left: `clamp(0px, calc(56px + ${((hover + 0.5) / n) * 100}% - 95px), calc(100% - 200px))`, top: 8 }}>
               <div className="h">{label(hb)}</div>
-              <div className="r">Sent<b>{formatNumber(hb.sent)}</b></div>
-              <div className="r"><Swatch tincture="argent" />Delivered<b>{formatNumber(hb.delivered)}</b></div>
-              <div className="r"><Swatch tincture="gules" />Bounced<b>{formatNumber(hb.bounced)}</b></div>
-              <div className="r"><Swatch tincture="purpure" />Complained<b>{formatNumber(hb.complained)}</b></div>
-              <div className="r"><Swatch tincture="sable" />Failed or suppressed<b>{formatNumber(stopped(hb))}</b></div>
+              <div className="r">{t("Sent")}<b>{formatNumber(hb.sent)}</b></div>
+              <div className="r"><Swatch tincture="argent" />{t("Delivered")}<b>{formatNumber(hb.delivered)}</b></div>
+              <div className="r"><Swatch tincture="gules" />{t("Bounced")}<b>{formatNumber(hb.bounced)}</b></div>
+              <div className="r"><Swatch tincture="purpure" />{t("Complained")}<b>{formatNumber(hb.complained)}</b></div>
+              <div className="r"><Swatch tincture="sable" />{t("Failed or suppressed")}<b>{formatNumber(stopped(hb))}</b></div>
             </div>
           )}
         </div>

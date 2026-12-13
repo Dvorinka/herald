@@ -297,12 +297,12 @@ export interface paths {
         };
         /**
          * The signed-in user's personal preferences
-         * @description Returns the session user's theme, density and time zone preferences, with defaults (`system`, `comfortable`, browser zone) for fields the user has never set. Session cookie only; API keys are not accepted.
+         * @description Returns the session user's theme, density, time zone and locale preferences, with defaults (`system`, `comfortable`, browser zone, browser language) for fields the user has never set. Session cookie only; API keys are not accepted.
          */
         get: operations["getMyPreferences"];
         /**
          * Update the signed-in user's personal preferences
-         * @description Merges the given fields into the user's preferences and returns the full resulting object. Omitted fields keep their current values. `timezone` is an IANA name such as `Europe/Prague`, or empty to mean the browser's zone. Session cookie plus CSRF header only; API keys are not accepted.
+         * @description Merges the given fields into the user's preferences and returns the full resulting object. Omitted fields keep their current values. `timezone` is an IANA name such as `Europe/Prague`, or empty to mean the browser's zone. `locale` is `en` or `cs`, or empty to mean the browser's language. Session cookie plus CSRF header only; API keys are not accepted.
          */
         put: operations["updateMyPreferences"];
         post?: never;
@@ -3196,6 +3196,11 @@ export interface components {
             density: "comfortable" | "compact";
             /** @description IANA time zone name, or empty for the browser's zone */
             timezone: string;
+            /**
+             * @description Dashboard language, or empty for the browser's language
+             * @enum {string}
+             */
+            locale: "" | "en" | "cs";
         };
         PreferencesUpdate: {
             /** @enum {string} */
@@ -3204,6 +3209,11 @@ export interface components {
             density?: "comfortable" | "compact";
             /** @description IANA time zone name, or empty for the browser's zone */
             timezone?: string;
+            /**
+             * @description Dashboard language, or empty for the browser's language
+             * @enum {string}
+             */
+            locale?: "" | "en" | "cs";
         };
         TotpEnrollResponse: {
             /** @description Base32 TOTP secret, shown once so the user can add it to an authenticator app by hand. */
@@ -6082,7 +6092,7 @@ export interface operations {
                     "application/json": components["schemas"]["Preferences"];
                 };
             };
-            /** @description Unknown theme or density, or timezone is not an IANA name */
+            /** @description Unknown theme, density or locale, or timezone is not an IANA name */
             400: {
                 headers: {
                     [name: string]: unknown;

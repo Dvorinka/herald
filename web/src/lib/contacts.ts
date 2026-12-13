@@ -1,5 +1,7 @@
 import type { Schemas } from "@/api/client";
 
+import { t } from "./i18n";
+
 /** Any value JSON can carry. Contact properties are free-form JSONB, so this is the honest shape. */
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
@@ -66,10 +68,10 @@ export function parsePropertiesJson(text: string): ParsedProperties {
   try {
     value = JSON.parse(text);
   } catch {
-    return { properties: null, error: "Properties must be a JSON object." };
+    return { properties: null, error: t("Properties must be a JSON object.") };
   }
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return { properties: null, error: "Properties must be a JSON object." };
+    return { properties: null, error: t("Properties must be a JSON object.") };
   }
   return { properties: asJsonObject(value), error: null };
 }

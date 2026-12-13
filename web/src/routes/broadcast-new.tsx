@@ -10,9 +10,11 @@ import { Picker, templateOptions, topicOptions } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
 export default function BroadcastNew() {
+  useLocale();
   const project = useProject();
   const navigate = useNavigate();
   const templatesQ = useTemplates();
@@ -64,7 +66,7 @@ export default function BroadcastNew() {
     };
     try {
       const created = await create.mutateAsync(body);
-      toast.success("Broadcast created", { description: created.name });
+      toast.success(t("Broadcast created"), { description: created.name });
       void navigate(`/p/${project}/broadcasts/${created.id}`);
     } catch (err) {
       setError(errorText(err));
@@ -78,55 +80,55 @@ export default function BroadcastNew() {
     <>
       <p className="text-sm">
         <Link className="link inline-flex min-h-6 items-center gap-1" to={`/p/${project}/broadcasts`}>
-          <ArrowLeft size={14} /> Broadcasts
+          <ArrowLeft size={14} /> {t("Broadcasts")}
         </Link>
       </p>
-      <PageHead title="New broadcast" sub="A draft until you start it, unless you schedule it. The from domain must be verified." />
+      <PageHead title={t("New broadcast")} sub={t("A draft until you start it, unless you schedule it. The from domain must be verified.")} />
       {templates.length === 0 ? (
-        <p className="text-fg-muted" role="status">No templates in this project yet. Create one before composing a broadcast.</p>
+        <p className="text-fg-muted" role="status">{t("No templates in this project yet. Create one before composing a broadcast.")}</p>
       ) : (
         <form className="grid max-w-xl gap-4" onSubmit={(e) => void submit(e)} data-testid="broadcast-form">
           <div className="field">
-            <Label htmlFor="broadcast-name">Name</Label>
+            <Label htmlFor="broadcast-name">{t("Name")}</Label>
             <Input id="broadcast-name" required value={name} onChange={(e) => setName(e.target.value)} placeholder="December product news" data-testid="broadcast-name" />
           </div>
           <div className="field">
-            <Label htmlFor="broadcast-template">Template</Label>
+            <Label htmlFor="broadcast-template">{t("Template")}</Label>
             <Picker id="broadcast-template" value={templateId} onChange={setTemplateId} options={templateOptions(templates)} testId="broadcast-template" />
           </div>
           <div className="field">
-            <Label htmlFor="broadcast-from">From</Label>
+            <Label htmlFor="broadcast-from">{t("From")}</Label>
             <Input id="broadcast-from" required type="email" value={from} onChange={(e) => setFrom(e.target.value)} placeholder="billing@mail.acme.test" data-testid="broadcast-from" />
-            <p className="field-help">Its domain must be verified and sending-enabled in this project.</p>
+            <p className="field-help">{t("Its domain must be verified and sending-enabled in this project.")}</p>
           </div>
           <div className="field">
-            <Label htmlFor="broadcast-segment">Segment</Label>
-            <Picker id="broadcast-segment" value={segmentId} onChange={setSegmentId} options={segments.map((s) => ({ id: s.id, label: `${s.name} (${s.contact_count})` }))} noneLabel="No segment" testId="broadcast-segment" />
+            <Label htmlFor="broadcast-segment">{t("Segment")}</Label>
+            <Picker id="broadcast-segment" value={segmentId} onChange={setSegmentId} options={segments.map((s) => ({ id: s.id, label: `${s.name} (${s.contact_count})` }))} noneLabel={t("No segment")} testId="broadcast-segment" />
           </div>
           <div className="field">
-            <Label htmlFor="broadcast-topic">Topic</Label>
-            <Picker id="broadcast-topic" value={topicId} onChange={setTopicId} options={topicOptions(topics)} noneLabel="No topic" testId="broadcast-topic" />
-            {audienceMissing && <p className="field-help" role="status">Pick a segment and/or a topic: at least one audience is required.</p>}
+            <Label htmlFor="broadcast-topic">{t("Topic")}</Label>
+            <Picker id="broadcast-topic" value={topicId} onChange={setTopicId} options={topicOptions(topics)} noneLabel={t("No topic")} testId="broadcast-topic" />
+            {audienceMissing && <p className="field-help" role="status">{t("Pick a segment and/or a topic: at least one audience is required.")}</p>}
           </div>
           <div className="field">
             <Label htmlFor="broadcast-scheduled">
-              Scheduled start <span className="text-fg-subtle">optional</span>
+              {t("Scheduled start")} <span className="text-fg-subtle">{t("optional")}</span>
             </Label>
             <Input id="broadcast-scheduled" type="datetime-local" value={scheduledAt} onChange={(e) => setScheduledAt(e.target.value)} data-testid="broadcast-scheduled" />
-            <p className="field-help">Leave empty to save as a draft and start it yourself.</p>
+            <p className="field-help">{t("Leave empty to save as a draft and start it yourself.")}</p>
           </div>
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
           <div className="flex gap-2">
             <Button type="submit" disabled={!ready} data-testid="broadcast-submit">
-              {create.isPending ? "Creating" : scheduledAt ? "Schedule broadcast" : "Create draft"}
+              {create.isPending ? t("Creating") : scheduledAt ? t("Schedule broadcast") : t("Create draft")}
             </Button>
             <Button variant="secondary" type="button" onClick={() => void navigate(`/p/${project}/broadcasts`)}>
-              Cancel
+              {t("Cancel")}
             </Button>
           </div>
           {broadcastsQ.data && broadcastsQ.data.data.length > 0 && (
             <p className="field-help" data-testid="broadcast-existing-count">
-              {broadcastsQ.data.data.length} {broadcastsQ.data.data.length === 1 ? "broadcast" : "broadcasts"} already in this project.
+              {tn(broadcastsQ.data.data.length, "{count} broadcast already in this project.")}
             </p>
           )}
         </form>

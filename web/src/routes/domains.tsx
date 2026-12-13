@@ -15,6 +15,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { outstanding } from "@/lib/dns";
+import { formatNumber } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
 import { routingSummary } from "./providers";
@@ -23,85 +25,86 @@ import { statusOf } from "@/lib/status";
 type Domain = Schemas["Domain"];
 type Rec = Schemas["DnsRecord"];
 
-const role = (d: Domain) => (d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : d.sending ? "sending" : "paused");
+const role = (d: Domain) => tText(d.sending && d.receiving ? "sending and receiving" : d.receiving ? "receiving" : d.sending ? "sending" : "paused");
 
 export interface VerifyCopy {
   title: string;
   text: string;
 }
 
+const itWord = (n2: number) => (n2 === 1 ? t("it") : t("them"));
+
 /** The headline and explanation for where verification stands, in plain words. */
 export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   const failed = records.filter((r) => r.required && r.state === "error");
   if (failed.length > 0) {
     return {
-      title: "Herald can't check DNS right now",
-      text: `The lookup itself failed on this instance, so herald can't tell whether ${failed.length === 1 ? "the record is" : "the records are"} published yet. Nothing was marked missing or failing; check again shortly.`,
+      title: t("Herald can't check DNS right now"),
+      text: `${t("The lookup itself failed on this instance, so herald can't tell whether ")}${tn(failed.length, "the record is")}${t(" published yet. Nothing was marked missing or failing; check again shortly.")}`,
     };
   }
   const left = outstanding(records);
   const n = records.filter((r) => r.required).length;
-  const goal = d.sending ? `herald starts sending from ${d.name}` : `Mail to ${d.name} reaches herald`;
+  const goal = d.sending ? t("herald starts sending from {name}", { name: d.name }) : t("Mail to {name} reaches herald", { name: d.name });
   if (left.length === 0) {
     return {
-      title: `${d.name} is verified`,
-      text: d.sending ? (d.provider === "ses" ? `All ${n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.` : d.provider === "postmark" ? `All ${n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.` : d.provider === "mailgun" ? `All ${n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.` : d.provider === "brevo" ? `All ${n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.` : d.provider === "sparkpost" ? `All ${n} records herald can check resolve. SparkPost signs after its sending-domain setup is complete in SparkPost.` : d.provider === "scaleway" ? `All ${n} records herald can check resolve. Scaleway signs after its sender-domain setup is complete in Scaleway.` : d.provider === "mailjet" ? `All ${n} records herald can check resolve. Mailjet signs after its sender-domain setup is complete in Mailjet.` : `All ${n} required records resolve, so herald can sign and send from ${d.name}.`) : `The MX record resolves, so mail to ${d.name} reaches herald.`,
+      title: t("{name} is verified", { name: d.name }),
+      text: d.sending ? (d.provider === "ses" ? t("All {n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.", { n: formatNumber(n) }) : d.provider === "postmark" ? t("All {n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.", { n: formatNumber(n) }) : d.provider === "mailgun" ? t("All {n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.", { n: formatNumber(n) }) : d.provider === "brevo" ? t("All {n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.", { n: formatNumber(n) }) : d.provider === "sparkpost" ? t("All {n} records herald can check resolve. SparkPost signs after its sending-domain setup is complete in SparkPost.", { n: formatNumber(n) }) : d.provider === "scaleway" ? t("All {n} records herald can check resolve. Scaleway signs after its sender-domain setup is complete in Scaleway.", { n: formatNumber(n) }) : d.provider === "mailjet" ? t("All {n} records herald can check resolve. Mailjet signs after its sender-domain setup is complete in Mailjet.", { n: formatNumber(n) }) : t("All {n} required records resolve, so herald can sign and send from {name}.", { n: formatNumber(n), name: d.name })) : t("The MX record resolves, so mail to {name} reaches herald.", { name: d.name }),
     };
   }
   if (d.status === "failing") {
     return {
-      title: left.length === 1 ? `${left[0]?.purpose ?? "A record"} stopped resolving` : `${left.length} records stopped resolving`,
-      text: `herald found ${left.length === 1 ? "it" : "them"} before, but not on the last check. Put ${left.length === 1 ? "it" : "them"} back at your DNS host; receivers may reject mail from ${d.name} until then.`,
+      title: left.length === 1 ? t("{purpose} stopped resolving", { purpose: left[0]?.purpose ?? t("A record") }) : tn(left.length, "{count} record stopped resolving"),
+      text: t("herald found {it} before, but not on the last check. Put {it} back at your DNS host; receivers may reject mail from {name} until then.", { it: itWord(left.length), name: d.name }),
     };
   }
   return {
-    title: left.length === 1 ? `${left[0]?.purpose ?? "One record"} is missing` : left.length === n ? `Add ${n} records to verify ${d.name}` : `${left.length} records are missing`,
+    title: left.length === 1 ? t("{purpose} is missing", { purpose: left[0]?.purpose ?? t("One record") }) : left.length === n ? t("Add {n} records to verify {name}", { n: formatNumber(n), name: d.name }) : tn(left.length, "{count} record is missing"),
     text: d.provider === "scaleway" && d.sending
-      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Scaleway sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
+      ? t("Add {it} at your DNS host. This completes herald's local DNS check; finish the Scaleway sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.", { it: itWord(left.length) })
       : d.provider === "brevo" && d.sending
-      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Brevo sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
+      ? t("Add {it} at your DNS host. This completes herald's local DNS check; finish the Brevo sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.", { it: itWord(left.length) })
       : d.provider === "sparkpost" && d.sending
-      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the SparkPost sending-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
+      ? t("Add {it} at your DNS host. This completes herald's local DNS check; finish the SparkPost sending-domain setup below before sending. Most hosts publish within minutes, some take up to a day.", { it: itWord(left.length) })
       : d.provider === "mailgun" && d.sending
-      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Mailgun sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
+      ? t("Add {it} at your DNS host. This completes herald's local DNS check; finish the Mailgun sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.", { it: itWord(left.length) })
       : d.provider === "postmark" && d.sending
-      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Postmark sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
+      ? t("Add {it} at your DNS host. This completes herald's local DNS check; finish the Postmark sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.", { it: itWord(left.length) })
       : (d.provider === "ses" || d.provider === "sesv2") && d.sending
-      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the SES identity and Easy DKIM steps below before sending. Most hosts publish within minutes, some take up to a day.`
-      : `Add ${left.length === 1 ? "it" : "them"} at your DNS host. ${goal} as soon as all ${n} resolve. Most hosts publish within minutes, some take up to a day.`,
+      ? t("Add {it} at your DNS host. This completes herald's local DNS check; finish the SES identity and Easy DKIM steps below before sending. Most hosts publish within minutes, some take up to a day.", { it: itWord(left.length) })
+      : t("Add {it} at your DNS host. {goal} as soon as all {n} resolve. Most hosts publish within minutes, some take up to a day.", { it: itWord(left.length), goal, n: formatNumber(n) }),
   };
 }
 
 function Verify({ d, records }: { d: Domain; records: Rec[] }) {
+  useLocale();
   const s = statusOf(d.status);
   const done = d.status === "verified";
   const copy = verifyCopy(d, records);
-  const via = d.provider ? `${d.sending ? "Sending" : "Receiving"} through ${d.provider.toUpperCase()}${d.region ? `, ${d.region}` : ""}` : `For ${role(d)}`;
+  const via = d.provider ? `${d.sending ? t("Sending") : t("Receiving")} ${t("through")} ${d.provider.toUpperCase()}${d.region ? `, ${d.region}` : ""}` : t("For {role}", { role: role(d) });
   return (
-    <section className="card verify" aria-label="Verification" data-testid="verify">
+    <section className="card verify" aria-label={t("Verification")} data-testid="verify">
       <Seal of={d.records_required} done={d.records_found} tincture={d.status === "failing" ? "gules" : "vert"}>
         <div className="figure">{d.records_found}<small>/{d.records_required}</small></div>
-        <div className="figure-l">records found</div>
+        <div className="figure-l">{t("records found")}</div>
       </Seal>
       <div className="min-w-0">
         <div className="eyebrow-st">
-          <span className={`pill t-${s.tincture}`}><Mark status={d.status} label="" />{done ? "Verified" : d.status === "failing" ? "Failing" : "Not verified yet"}</span>
-          {d.dns_drift && <span className="pill t-gules" data-testid="dns-drift">DNS drift</span>}
-          {!!d.blocklisted?.length && <span className="pill t-gules" data-testid="blocklisted">Blocklisted</span>}
+          <span className={`pill t-${s.tincture}`}><Mark status={d.status} label="" />{done ? t("Verified") : d.status === "failing" ? t("Failing") : t("Not verified yet")}</span>
+          {d.dns_drift && <span className="pill t-gules" data-testid="dns-drift">{t("DNS drift")}</span>}
+          {!!d.blocklisted?.length && <span className="pill t-gules" data-testid="blocklisted">{t("Blocklisted")}</span>}
           <span className="subtle text-sm">{via}</span>
         </div>
         <h2>{copy.title}</h2>
         <p>{copy.text}</p>
         {d.dns_drift && (
           <p data-testid="dns-drift-note">
-            Herald&apos;s daily DNS check found published records that no longer match what was verified
-            {d.dns_checked_at ? ` (last checked ${d.dns_checked_at.slice(0, 10)})` : ""}. Put the records back at your DNS host; project alerts fire while the drift lasts.
+            {t("Herald's daily DNS check found published records that no longer match what was verified")}{d.dns_checked_at ? t(" (last checked {date})", { date: d.dns_checked_at.slice(0, 10) }) : ""}{t(". Put the records back at your DNS host; project alerts fire while the drift lasts.")}
           </p>
         )}
         {!!d.blocklisted?.length && (
           <p data-testid="blocklisted-note">
-            Herald&apos;s daily blocklist check found {d.name} listed on {d.blocklisted.join(", ")}
-            {d.blocklist_checked_at ? ` (last checked ${d.blocklist_checked_at.slice(0, 10)})` : ""}. Receivers may reject mail from {d.name} until the listing clears; follow the zone&apos;s delisting process. Project alerts fire while the listing lasts.
+            {t("Herald's daily blocklist check found {name} listed on {list}", { name: d.name, list: d.blocklisted.join(", ") })}{d.blocklist_checked_at ? t(" (last checked {date})", { date: d.blocklist_checked_at.slice(0, 10) }) : ""}{t(". Receivers may reject mail from {name} until the listing clears; follow the zone's delisting process. Project alerts fire while the listing lasts.", { name: d.name })}
           </p>
         )}
         {d.dkim_public_key && d.dkim_selector ? (
@@ -138,42 +141,41 @@ export function tlsrptFailureTotal(reports: Schemas["TlsrptReport"][]): number {
 
 /** TLS-RPT reports the project ingested for this domain: who reported, the period, how much failed and why. */
 function TlsrptReports({ d }: { d: Domain }) {
+  useLocale();
   const q = useTlsrptReports(d.name);
   const rows = q.data?.data ?? [];
   const [expanded, setExpanded] = useState<string | null>(null);
   return (
-    <section className="section" aria-label="TLS-RPT reports" data-testid="tlsrpt-reports">
+    <section className="section" aria-label={t("TLS-RPT reports")} data-testid="tlsrpt-reports">
       <div className="section-head">
-        <h2>TLS-RPT reports</h2>
+        <h2>{t("TLS-RPT reports")}</h2>
         <span className="meta">
-          {q.data ? `${rows.length} report${rows.length === 1 ? "" : "s"} · ${tlsrptFailureTotal(rows)} failure${tlsrptFailureTotal(rows) === 1 ? "" : "s"}` : "receiving health"}
+          {q.data ? `${tn(rows.length, "{count} report")} · ${tn(tlsrptFailureTotal(rows), "{count} failure")}` : t("receiving health")}
         </span>
       </div>
       <p className="field-help">
-        When a sending MTA cannot negotiate TLS with {d.name}, it may send a TLS-RPT report to the mailbox your TLS
-        policy names. Herald parses those reports out of inbound mail; each row below is one report for this domain.
+        {t("When a sending MTA cannot negotiate TLS with {name}, it may send a TLS-RPT report to the mailbox your TLS policy names. Herald parses those reports out of inbound mail; each row below is one report for this domain.", { name: d.name })}
       </p>
       {q.isError ? (
         <p className="text-sm text-gules-text" role="alert">
-          Could not read TLS-RPT reports.{" "}
-          <Button variant="secondary" size="sm" onClick={() => void q.refetch()}>Retry</Button>
+          {t("Could not read TLS-RPT reports.")}{" "}
+          <Button variant="secondary" size="sm" onClick={() => void q.refetch()}>{t("Retry")}</Button>
         </p>
       ) : !q.data ? (
-        <p className="text-sm text-fg-muted" aria-busy="true">Loading TLS-RPT reports…</p>
+        <p className="text-sm text-fg-muted" aria-busy="true">{t("Loading TLS-RPT reports…")}</p>
       ) : rows.length === 0 ? (
         <p className="text-sm text-fg-muted" data-testid="tlsrpt-empty">
-          No TLS-RPT reports for {d.name} yet. If delivery to this domain starts failing TLS, the sending
-          MTA&rsquo;s report lands here once it reaches a herald inbound mailbox.
+          {t("No TLS-RPT reports for {name} yet. If delivery to this domain starts failing TLS, the sending MTA’s report lands here once it reaches a herald inbound mailbox.", { name: d.name })}
         </p>
       ) : (
-        <table className="table table-stack" aria-label={`TLS-RPT reports for ${d.name}`}>
+        <table className="table table-stack" aria-label={t("TLS-RPT reports for {name}", { name: d.name })}>
           <thead>
             <tr>
-              <th scope="col">Reporting organisation</th>
-              <th scope="col">Period</th>
-              <th scope="col" className="num">Failures</th>
-              <th scope="col">Failure types</th>
-              <th scope="col"><span className="sr-only">Failure rows</span></th>
+              <th scope="col">{t("Reporting organisation")}</th>
+              <th scope="col">{t("Period")}</th>
+              <th scope="col" className="num">{t("Failures")}</th>
+              <th scope="col">{t("Failure types")}</th>
+              <th scope="col"><span className="sr-only">{t("Failure rows")}</span></th>
             </tr>
           </thead>
           <tbody>
@@ -187,9 +189,9 @@ function TlsrptReports({ d }: { d: Domain }) {
                       {r.org_name}
                       <span className="subtle block text-xs">{r.report_id}</span>
                     </td>
-                    <td><span className="gl-l">Period</span>{tlsrptPeriodLabel(r)}</td>
-                    <td className="num"><span className="gl-l">Failures</span>{r.failure_count}</td>
-                    <td><span className="gl-l">Failure types</span>{breakdown.length === 0 ? "—" : breakdown.map((b) => `${b.resultType} ×${b.count}`).join(", ")}</td>
+                    <td><span className="gl-l">{t("Period")}</span>{tlsrptPeriodLabel(r)}</td>
+                    <td className="num"><span className="gl-l">{t("Failures")}</span>{formatNumber(r.failure_count)}</td>
+                    <td><span className="gl-l">{t("Failure types")}</span>{breakdown.length === 0 ? "—" : breakdown.map((b) => `${b.resultType} ×${formatNumber(b.count)}`).join(", ")}</td>
                     <td>
                       <Button
                         variant="secondary"
@@ -198,7 +200,7 @@ function TlsrptReports({ d }: { d: Domain }) {
                         data-testid="tlsrpt-toggle"
                         onClick={() => setExpanded(open ? null : r.id)}
                       >
-                        {open ? "Hide failures" : "Show failures"}
+                        {open ? t("Hide failures") : t("Show failures")}
                       </Button>
                     </td>
                   </tr>
@@ -206,17 +208,17 @@ function TlsrptReports({ d }: { d: Domain }) {
                     <tr>
                       <td colSpan={5}>
                         {r.failures.length === 0 ? (
-                          <p className="text-sm text-fg-muted">No failure rows in this report.</p>
+                          <p className="text-sm text-fg-muted">{t("No failure rows in this report.")}</p>
                         ) : (
                           <ul className="grid gap-1.5" data-testid="tlsrpt-failures">
                             {r.failures.map((f, i) => (
                               <li key={`${f.mx_host}-${f.sending_mta_ip}-${f.result_type}-${i}`} className="font-mono text-xs break-all">
                                 <span className="font-medium">{f.mx_host}{f.receiving_mx_port ? `:${f.receiving_mx_port}` : ""}</span>
-                                {" · sender "}{f.sending_mta_ip}{" → receiver "}{f.receiving_mta_ip}
+                                {" · "}{t("sender")} {f.sending_mta_ip}{" → "}{t("receiver")} {f.receiving_mta_ip}
                                 {" · "}<span className="text-gules-text">{f.result_type}</span>
                                 {f.additional_info_uri ? (
                                   f.additional_info_uri.startsWith("https://") ? (
-                                    <> · <a className="link" href={f.additional_info_uri} target="_blank" rel="noreferrer">more info</a></>
+                                    <> · <a className="link" href={f.additional_info_uri} target="_blank" rel="noreferrer">{t("more info")}</a></>
                                   ) : (
                                     <> · {f.additional_info_uri}</>
                                   )
@@ -240,27 +242,27 @@ function TlsrptReports({ d }: { d: Domain }) {
 
 /** The published MTA-STS policy for a receiving domain, shown only when the domain publishes one. */
 function MtaStsPolicy({ d }: { d: Domain }) {
+  useLocale();
   const enabled = d.receiving && !!d.mta_sts_mode && d.mta_sts_mode !== "off";
   const q = useMtaStsPolicy(d.id, enabled);
   if (!enabled) return null;
   return (
-    <section className="section" aria-label="MTA-STS policy" data-testid="mta-sts-policy">
+    <section className="section" aria-label={t("MTA-STS policy")} data-testid="mta-sts-policy">
       <div className="section-head">
-        <h2>MTA-STS policy</h2>
+        <h2>{t("MTA-STS policy")}</h2>
         <span className="meta">{d.mta_sts_mode}</span>
-        {q.data && <CopyButton value={q.data} label="Copy MTA-STS policy" />}
+        {q.data && <CopyButton value={q.data} label={t("Copy MTA-STS policy")} />}
       </div>
       <p className="field-help">
-        Publish this text at <code>https://mta-sts.{d.name}/.well-known/mta-sts.txt</code> by pointing that subdomain at
-        herald (reverse proxy) and forwarding the path to <code>GET /v1/domains/{d.id}/mta-sts.txt</code>.
+        {t("Publish this text at ")}<code>https://mta-sts.{d.name}/.well-known/mta-sts.txt</code>{t(" by pointing that subdomain at herald (reverse proxy) and forwarding the path to ")}<code>GET /v1/domains/{d.id}/mta-sts.txt</code>
       </p>
       {q.isError ? (
         <p className="text-sm text-gules-text" role="alert">
-          Could not read the MTA-STS policy.{" "}
-          <Button variant="secondary" size="sm" onClick={() => void q.refetch()}>Retry</Button>
+          {t("Could not read the MTA-STS policy.")}{" "}
+          <Button variant="secondary" size="sm" onClick={() => void q.refetch()}>{t("Retry")}</Button>
         </p>
       ) : !q.data ? (
-        <p className="text-sm text-fg-muted" aria-busy="true">Loading MTA-STS policy…</p>
+        <p className="text-sm text-fg-muted" aria-busy="true">{t("Loading MTA-STS policy…")}</p>
       ) : (
         <pre className="code whitespace-pre-wrap" data-testid="mta-sts-policy-text">{q.data}</pre>
       )}
@@ -273,6 +275,7 @@ function MtaStsPolicy({ d }: { d: Domain }) {
  * this dialog only carries the two switches, so a save that changes neither
  * field the operator toggled never resets DNS verification. */
 function SendingSettings({ d }: { d: Domain }) {
+  useLocale();
   const update = useUpdateDomain();
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(d.sending);
@@ -291,41 +294,41 @@ function SendingSettings({ d }: { d: Domain }) {
       {
         onSuccess: () => {
           setOpen(false);
-          toast.success("Domain updated", { description: d.name });
+          toast.success(t("Domain updated"), { description: d.name });
         },
-        onError: (err) => toast.error("Update failed", { description: err instanceof ApiError ? err.message : "The request failed." }),
+        onError: (err) => toast.error(t("Update failed"), { description: err instanceof ApiError ? err.message : t("The request failed.") }),
       },
     );
   return (
     <section className="section" data-testid="sending-settings">
       <div className="section-head">
-        <h2>Sending settings</h2>
+        <h2>{t("Sending settings")}</h2>
         <span className="meta">{role(d)}</span>
-        <Button variant="secondary" size="sm" onClick={openDialog} data-testid="edit-sending">Edit sending</Button>
+        <Button variant="secondary" size="sm" onClick={openDialog} data-testid="edit-sending">{t("Edit sending")}</Button>
       </div>
       <p className="field-help">
-        Sending {d.sending ? "on" : "off"}: {d.sending ? "live sends from this domain are accepted." : "live sends are refused at acceptance and queued mail fails at handoff; test-mode sends still record in the sandbox."}{" "}
-        Receiving {d.receiving ? "on" : "off"}: {d.receiving ? "pushed inbound is stored." : "pushes to this domain are refused before storage, so the pusher keeps the message."}
+        {t("Sending")} {d.sending ? t("on") : t("off")}: {d.sending ? t("live sends from this domain are accepted.") : t("live sends are refused at acceptance and queued mail fails at handoff; test-mode sends still record in the sandbox.")}{" "}
+        {t("Receiving")} {d.receiving ? t("on") : t("off")}: {d.receiving ? t("pushed inbound is stored.") : t("pushes to this domain are refused before storage, so the pusher keeps the message.")}
       </p>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="domain-edit-dialog">
           <DialogHeader>
-            <DialogTitle className="text-lg font-semibold">Edit sending for {d.name}</DialogTitle>
-            <DialogDescription>The domain name cannot change. Turning sending or receiving off takes effect on the next send or push.</DialogDescription>
+            <DialogTitle className="text-lg font-semibold">{t("Edit sending for {name}", { name: d.name })}</DialogTitle>
+            <DialogDescription>{t("The domain name cannot change. Turning sending or receiving off takes effect on the next send or push.")}</DialogDescription>
           </DialogHeader>
           <div className="field">
-            <span className="field-label">Sending</span>
-            <Seg label="Sending" value={sending ? "on" : "off"} onChange={(v) => setSending(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
-            <span className="field-help">Off refuses live-key sends from this domain. Test-mode sends still record in the sandbox.</span>
+            <span className="field-label">{t("Sending")}</span>
+            <Seg label={t("Sending")} value={sending ? "on" : "off"} onChange={(v) => setSending(v === "on")} options={[{ value: "on", label: t("On") }, { value: "off", label: t("Off") }]} />
+            <span className="field-help">{t("Off refuses live-key sends from this domain. Test-mode sends still record in the sandbox.")}</span>
           </div>
           <div className="field">
-            <span className="field-label">Receiving</span>
-            <Seg label="Receiving" value={receiving ? "on" : "off"} onChange={(v) => setReceiving(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
-            <span className="field-help">Off refuses pushed inbound for this domain before storage; the pusher keeps the message and can retry.</span>
+            <span className="field-label">{t("Receiving")}</span>
+            <Seg label={t("Receiving")} value={receiving ? "on" : "off"} onChange={(v) => setReceiving(v === "on")} options={[{ value: "on", label: t("On") }, { value: "off", label: t("Off") }]} />
+            <span className="field-help">{t("Off refuses pushed inbound for this domain before storage; the pusher keeps the message and can retry.")}</span>
           </div>
           <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-            <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={save} disabled={update.isPending || Object.keys(body).length === 0} data-testid="domain-edit-save">{update.isPending ? "Saving" : "Save changes"}</Button>
+            <Button variant="secondary" onClick={() => setOpen(false)}>{t("Cancel")}</Button>
+            <Button onClick={save} disabled={update.isPending || Object.keys(body).length === 0} data-testid="domain-edit-save">{update.isPending ? t("Saving") : t("Save changes")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -339,6 +342,7 @@ function SendingSettings({ d }: { d: Domain }) {
  * DNS is re-checked (PATCH /v1/domains/:id).
  */
 function DomainProvider({ d }: { d: Domain }) {
+  useLocale();
   const project = useProject();
   const providers = useProviders();
   const update = useUpdateDomainProvider();
@@ -350,24 +354,24 @@ function DomainProvider({ d }: { d: Domain }) {
     update.mutate(
       { id: d.id, providerId },
       {
-        onSuccess: () => toast.success("Provider selection updated", { description: d.name }),
+        onSuccess: () => toast.success(t("Provider selection updated"), { description: d.name }),
         onError: (err) => {
-          setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
-          toast.error("Selection not saved", { description: err instanceof ApiError ? err.message : "The request failed." });
+          setError(err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
+          toast.error(t("Selection not saved"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
         },
       },
     );
   };
   return (
-    <section className="section" aria-label="Outbound provider" data-testid="domain-provider">
+    <section className="section" aria-label={t("Outbound provider")} data-testid="domain-provider">
       <div className="section-head">
-        <h2>Outbound provider</h2>
+        <h2>{t("Outbound provider")}</h2>
         <span className="meta">
-          {selected ? `${selected.name} - ${routingSummary(selected)}` : `Instance provider${d.provider ? ` (${d.provider.toUpperCase()})` : ""}`}
+          {selected ? `${selected.name} - ${routingSummary(selected)}` : `${t("Instance provider")}${d.provider ? ` (${d.provider.toUpperCase()})` : ""}`}
         </span>
       </div>
       <div className="grid max-w-xl gap-2">
-        <label className="field-label" htmlFor="domain-provider-select">Deliver {d.name} through</label>
+        <label className="field-label" htmlFor="domain-provider-select">{t("Deliver {name} through", { name: d.name })}</label>
         <select
           id="domain-provider-select"
           className="h-10 w-full rounded-md border border-border-strong bg-bg px-3 text-md text-fg outline-none focus-visible:border-fg disabled:opacity-50"
@@ -376,11 +380,11 @@ function DomainProvider({ d }: { d: Domain }) {
           onChange={(e) => apply(e.target.value === "" ? null : e.target.value)}
           data-testid="domain-provider-select"
         >
-          <option value="">Instance provider</option>
+          <option value="">{t("Instance provider")}</option>
           {list.map((p) => <option key={p.id} value={p.id}>{p.name} ({p.type.toUpperCase()}, {routingSummary(p)})</option>)}
         </select>
         <p className="field-help">
-          Manage rows on the <Link className="link" to={`/p/${project}/providers`}>Providers</Link> screen. Changing the selection resets this domain to pending until DNS is re-checked.
+          {t("Manage rows on the ")}<Link className="link" to={`/p/${project}/providers`}>{t("Providers")}</Link>{t(" screen. Changing the selection resets this domain to pending until DNS is re-checked.")}
         </p>
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
       </div>
@@ -394,30 +398,31 @@ type HealthCheck = Schemas["DomainHealthCheck"];
  * the DNS lookup failed that run (records_found null) the snapshot carries
  * the previous drift state, so only the blocklist result is fresh news. */
 function healthSummary(c: HealthCheck) {
-  if (c.blocklisted.length > 0) return { label: "Blocklisted", tincture: "gules", detail: `Listed on ${c.blocklisted.join(", ")}` };
-  if (c.dns_drift) return { label: "DNS drift", tincture: "gules", detail: `${c.records_found ?? 0} of ${c.records_required} required records found` };
-  if (c.records_found === null) return { label: "Healthy", tincture: "vert", detail: "Blocklist check clean; DNS lookup failed that day" };
-  return { label: "Healthy", tincture: "vert", detail: `All ${c.records_required} required records found` };
+  if (c.blocklisted.length > 0) return { label: t("Blocklisted"), tincture: "gules", detail: t("Listed on {list}", { list: c.blocklisted.join(", ") }) };
+  if (c.dns_drift) return { label: t("DNS drift"), tincture: "gules", detail: t("{found} of {required} required records found", { found: formatNumber(c.records_found ?? 0), required: formatNumber(c.records_required) }) };
+  if (c.records_found === null) return { label: t("Healthy"), tincture: "vert", detail: t("Blocklist check clean; DNS lookup failed that day") };
+  return { label: t("Healthy"), tincture: "vert", detail: t("All {required} required records found", { required: formatNumber(c.records_required) }) };
 }
 
 /** The domain's daily health-check history, newest first: each run's date,
  * status and what changed, so drift and listing episodes (and their
  * recoveries) read as a timeline. History is pruned after 180 days. */
 function HealthHistory({ id }: { id: string }) {
+  useLocale();
   const history = useDomainHealthHistory(id);
   const rows = history.data?.data ?? [];
   return (
-    <section className="section" aria-label="Daily health checks" data-testid="health-history">
+    <section className="section" aria-label={t("Daily health checks")} data-testid="health-history">
       <div className="section-head">
-        <h2>Daily health checks</h2>
-        <span className="meta">kept for 180 days</span>
+        <h2>{t("Daily health checks")}</h2>
+        <span className="meta">{t("kept for 180 days")}</span>
       </div>
       {history.isPending ? (
-        <p className="subtle text-sm">Loading check history...</p>
+        <p className="subtle text-sm">{t("Loading check history...")}</p>
       ) : history.isError ? (
-        <p className="text-sm text-gules-text" role="alert">Could not load the check history. <button type="button" className="link" onClick={() => void history.refetch()}>Retry</button></p>
+        <p className="text-sm text-gules-text" role="alert">{t("Could not load the check history.")} <button type="button" className="link" onClick={() => void history.refetch()}>{t("Retry")}</button></p>
       ) : rows.length === 0 ? (
-        <p className="subtle text-sm">No daily checks yet. Herald checks verified domains once a day and records each run here.</p>
+        <p className="subtle text-sm">{t("No daily checks yet. Herald checks verified domains once a day and records each run here.")}</p>
       ) : (
         <ol className="grid gap-2">
           {rows.map((c) => {
@@ -438,6 +443,7 @@ function HealthHistory({ id }: { id: string }) {
 
 /** Delete domain behind a typed confirmation (ui.md 2.7 and 3.5). */
 function DeleteDomain({ d }: { d: Domain }) {
+  useLocale();
   const project = useProject();
   const navigate = useNavigate();
   const del = useDeleteDomain();
@@ -451,21 +457,20 @@ function DeleteDomain({ d }: { d: Domain }) {
     try {
       await del.mutateAsync(d.id);
       setOpen(false);
-      toast.success("Domain deleted", { description: d.name });
+      toast.success(t("Domain deleted"), { description: d.name });
       void navigate(`/p/${project}/domains`);
     } catch (err) {
-      setError(err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
     }
   };
 
   return (
     <section className="section">
       <div className="section-head">
-        <h2>Delete domain</h2>
+        <h2>{t("Delete domain")}</h2>
       </div>
       <p className="subtle text-sm">
-        Removing {d.name} deletes its DNS verification state and herald DKIM key. Mail already sent from it keeps its
-        history.
+        {t("Removing {name} deletes its DNS verification state and herald DKIM key. Mail already sent from it keeps its history.", { name: d.name })}
       </p>
       <div className="mt-4">
         <Button
@@ -477,20 +482,20 @@ function DeleteDomain({ d }: { d: Domain }) {
             setOpen(true);
           }}
         >
-          Delete domain
+          {t("Delete domain")}
         </Button>
       </div>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="delete-domain-dialog">
           <DialogHeader>
-            <DialogTitle className="text-lg font-semibold">Delete {d.name}?</DialogTitle>
+            <DialogTitle className="text-lg font-semibold">{t("Delete {name}?", { name: d.name })}</DialogTitle>
             <DialogDescription>
-              This cannot be undone. The name can be added again afterwards, with a fresh DKIM key.
+              {t("This cannot be undone. The name can be added again afterwards, with a fresh DKIM key.")}
             </DialogDescription>
           </DialogHeader>
           <form className="grid gap-4" id="delete-domain-form" onSubmit={(e) => void submit(e)}>
             <div className="field">
-              <Label htmlFor="dd-confirm">Type {d.name} to confirm</Label>
+              <Label htmlFor="dd-confirm">{t("Type {name} to confirm", { name: d.name })}</Label>
               <Input
                 id="dd-confirm"
                 autoComplete="off"
@@ -508,7 +513,7 @@ function DeleteDomain({ d }: { d: Domain }) {
           </form>
           <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
             <Button variant="secondary" onClick={() => setOpen(false)}>
-              Cancel
+              {t("Cancel")}
             </Button>
             <Button
               type="submit"
@@ -517,7 +522,7 @@ function DeleteDomain({ d }: { d: Domain }) {
               disabled={typed !== d.name || del.isPending}
               data-testid="delete-domain-submit"
             >
-              Delete domain
+              {t("Delete domain")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -528,6 +533,7 @@ function DeleteDomain({ d }: { d: Domain }) {
 
 
 export default function Domains() {
+  useLocale();
   const { id } = useParams();
   const project = useProject();
   const navigate = useNavigate();
@@ -543,8 +549,8 @@ export default function Domains() {
   if (!domains.data) return <Loading rows={4} />;
   if (q && shown.length === 0 && !id) {
     return (
-      <Empty title="No domains match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
-        Nothing matching “{params.get("q")}”. Widen the filter to see every domain in this project.
+      <Empty title={t("No domains match")} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>{t("Show all")}</Button>}>
+        {t("Nothing matching “{q}”. Widen the filter to see every domain in this project.", { q: params.get("q") ?? "" })}
       </Empty>
     );
   }
@@ -558,25 +564,25 @@ export default function Domains() {
 
   return (
     <>
-      <PageHead title="Domains" sub="Where herald sends from and receives at." actions={id && <CurlButton path={`/v1/domains/${id}/records`} />} />
+      <PageHead title={t("Domains")} sub={t("Where herald sends from and receives at.")} actions={id && <CurlButton path={`/v1/domains/${id}/records`} />} />
       {list.length === 0 ? (
-        <Empty title="No domains yet" action={<Button onClick={setup}><Plus />Add a domain</Button>}>
-          herald sends from domains you verify. Add one and herald lists the DNS records to publish.
+        <Empty title={t("No domains yet")} action={<Button onClick={setup}><Plus />{t("Add a domain")}</Button>}>
+          {t("herald sends from domains you verify. Add one and herald lists the DNS records to publish.")}
         </Empty>
       ) : (
         <>
-          <nav className="switcher" aria-label="Domains">
+          <nav className="switcher" aria-label={t("Domains")}>
             {shown.map((x) => (
               <button key={x.id} type="button" className="chip" aria-pressed={x.id === id} onClick={() => void navigate(`/p/${project}/domains/${x.id}`, { replace: true })} data-testid="domain-chip">
                 <Mark status={x.status} label="" />
                 {x.name}
-                {!x.sending && <span className="sub">receiving</span>}
+                {!x.sending && <span className="sub">{t("receiving")}</span>}
               </button>
             ))}
-            <button type="button" className="chip add" onClick={setup}><Plus size={16} />Add domain</button>
+            <button type="button" className="chip add" onClick={setup}><Plus size={16} />{t("Add domain")}</button>
           </nav>
           {!d ? (
-            <ErrorState error={new Error("This domain is not in this project.")} />
+            <ErrorState error={new Error(t("This domain is not in this project."))} />
           ) : records.isError ? (
             <ErrorState error={records.error} retry={() => void records.refetch()} />
           ) : !records.data ? (
@@ -591,10 +597,9 @@ export default function Domains() {
               <ProviderInstructions instructions={records.data.instructions} />
               <section className="section">
                 <div className="section-head">
-                  <h2>DNS records</h2>
+                  <h2>{t("DNS records")}</h2>
                   <span className="meta">
-                    {records.data.records.filter((r) => r.required).length} required
-                    {records.data.records.some((r) => !r.required) && `, ${records.data.records.filter((r) => !r.required).length} recommended`}
+                    {tn(records.data.records.filter((r) => r.required).length, "{count} required")}{records.data.records.some((r) => !r.required) && t(", {count} recommended", { count: formatNumber(records.data.records.filter((r) => !r.required).length) })}
                   </span>
                 </div>
                 <DnsRecords records={records.data.records} />

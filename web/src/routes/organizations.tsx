@@ -19,6 +19,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatRelative } from "@/lib/format";
+import { getLocale, t, tText, useLocale } from "@/lib/i18n";
 import { canManageOrg, canManageOrgMember, orgNameValid, ungroupedProjects, type OrgMember, type OrgRole } from "@/lib/organizations";
 import { useProject } from "@/lib/project";
 
@@ -29,11 +30,12 @@ const ORG_ROLES: { value: OrgRole; label: string }[] = [
 ];
 const roleSelectClass = "h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg";
 const created = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  new Date(iso).toLocaleDateString(getLocale() === "cs" ? "cs-CZ" : "en-GB", { day: "numeric", month: "short", year: "numeric" });
 const fail = (title: string) => (err: Error) =>
-  toast.error(title, { description: err instanceof ApiError ? err.message : "The request failed." });
+  toast.error(title, { description: err instanceof ApiError ? err.message : t("The request failed.") });
 
 function OrgList({ project }: { project: string }) {
+  useLocale();
   const orgs = useOrganizations();
   const create = useCreateOrganization();
   const [name, setName] = useState("");
@@ -44,9 +46,9 @@ function OrgList({ project }: { project: string }) {
     create.mutate(name.trim(), {
       onSuccess: (org) => {
         setName("");
-        toast.success("Organization created", { description: `${org.name} — you are its owner.` });
+        toast.success(t("Organization created"), { description: t("{name} — you are its owner.", { name: org.name }) });
       },
-      onError: fail("Could not create the organization"),
+      onError: fail(t("Could not create the organization")),
     });
   };
 
@@ -58,8 +60,8 @@ function OrgList({ project }: { project: string }) {
     <>
       <div data-testid="organizations-list" className="grid gap-3">
         {list.length === 0 ? (
-          <Empty title="No organizations yet">
-            <p>An organization groups projects for an agency or team. Create one below; its projects keep their own members, keys and mail.</p>
+          <Empty title={t("No organizations yet")}>
+            <p>{t("An organization groups projects for an agency or team. Create one below; its projects keep their own members, keys and mail.")}</p>
           </Empty>
         ) : (
           list.map((o) => (
@@ -67,31 +69,31 @@ function OrgList({ project }: { project: string }) {
               <div className="min-w-0">
                 <div className="eyebrow-st">
                   <Link className="link inline-flex min-h-6 items-center font-semibold" to={`/p/${project}/organizations/${o.id}`}>{o.name}</Link>
-                  <span className="pill capitalize">{o.role}</span>
-                  <span className="subtle text-sm">created {created(o.created_at)}</span>
+                  <span className="pill capitalize">{tText(o.role)}</span>
+                  <span className="subtle text-sm">{t("created {when}", { when: created(o.created_at) })}</span>
                 </div>
                 <p className="subtle mono mt-1 text-sm">{o.id}</p>
               </div>
               <div className="actions">
                 <Link to={`/p/${project}/organizations/${o.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
-                  Open <ExternalLink size={14} />
+                  {t("Open")} <ExternalLink size={14} />
                 </Link>
               </div>
             </div>
           ))
         )}
       </div>
-      <section className="section" aria-label="New organization">
-        <div className="section-head"><h2>New organization</h2></div>
+      <section className="section" aria-label={t("New organization")}>
+        <div className="section-head"><h2>{t("New organization")}</h2></div>
         <form onSubmit={submit} className="card grid gap-3" data-testid="create-organization-form">
           <div className="grid gap-1.5">
-            <Label htmlFor="org-name">Name</Label>
+            <Label htmlFor="org-name">{t("Name")}</Label>
             <Input id="org-name" data-testid="org-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Agency" maxLength={120} className="max-w-md" aria-invalid={name !== "" && !orgNameValid(name)} />
-            {name !== "" && !orgNameValid(name) && <p role="alert" className="text-sm text-fg-muted">Name must be 1 to 120 characters.</p>}
+            {name !== "" && !orgNameValid(name) && <p role="alert" className="text-sm text-fg-muted">{t("Name must be 1 to 120 characters.")}</p>}
           </div>
           <div>
             <Button type="submit" disabled={!orgNameValid(name) || create.isPending} data-testid="create-organization">
-              <Plus size={16} /> Create organization
+              <Plus size={16} /> {t("Create organization")}
             </Button>
           </div>
         </form>
@@ -101,6 +103,7 @@ function OrgList({ project }: { project: string }) {
 }
 
 function OrgProjectRow({ orgId, project: p, manage }: { orgId: string; project: Schemas["OrganizationDetail"]["projects"][number]; manage: boolean }) {
+  useLocale();
   const unassign = useUnassignOrganizationProject(orgId);
   const [confirm, setConfirm] = useState(false);
   return (
@@ -109,12 +112,12 @@ function OrgProjectRow({ orgId, project: p, manage }: { orgId: string; project: 
         <div className="eyebrow-st">
           <span className="font-mono text-sm">{p.slug}</span>
           <span className="subtle text-sm">{p.name}</span>
-          <span className="subtle text-sm">created {created(p.created_at)}</span>
+          <span className="subtle text-sm">{t("created {when}", { when: created(p.created_at) })}</span>
         </div>
       </div>
       <div className="actions">
         <Link to={`/p/${p.slug}/overview`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
-          Open <ExternalLink size={14} />
+          {t("Open")} <ExternalLink size={14} />
         </Link>
         {manage &&
           (confirm ? (
@@ -125,16 +128,16 @@ function OrgProjectRow({ orgId, project: p, manage }: { orgId: string; project: 
               data-testid={`confirm-unassign-${p.id}`}
               onClick={() =>
                 unassign.mutate(p.id, {
-                  onSuccess: () => toast.success("Project ungrouped", { description: `${p.name} is no longer in this organization.` }),
-                  onError: fail("Could not ungroup the project"),
+                  onSuccess: () => toast.success(t("Project ungrouped"), { description: t("{name} is no longer in this organization.", { name: p.name }) }),
+                  onError: fail(t("Could not ungroup the project")),
                 })
               }
             >
-              <Trash2 size={14} /> {unassign.isPending ? "Ungrouping" : "Confirm ungroup"}
+              <Trash2 size={14} /> {unassign.isPending ? t("Ungrouping") : t("Confirm ungroup")}
             </Button>
           ) : (
             <Button variant="secondary" size="sm" onClick={() => setConfirm(true)} data-testid={`unassign-project-${p.id}`}>
-              Ungroup
+              {t("Ungroup")}
             </Button>
           ))}
       </div>
@@ -143,17 +146,18 @@ function OrgProjectRow({ orgId, project: p, manage }: { orgId: string; project: 
 }
 
 function OrgMemberRow({ orgId, member, callerRole, selfId }: { orgId: string; member: OrgMember; callerRole: string; selfId: string }) {
+  useLocale();
   const remove = useRemoveOrganizationMember(orgId);
   const [confirm, setConfirm] = useState(false);
   const manage = canManageOrgMember(callerRole, selfId, member);
   return (
     <tr className="member-row">
-      <td data-label="Member">
-        <div>{member.name}{member.user_id === selfId && <> <span className="tag">You</span></>}</div>
+      <td data-label={t("Member")}>
+        <div>{member.name}{member.user_id === selfId && <> <span className="tag">{t("You")}</span></>}</div>
         <div className="subtle mono truncate">{member.email}</div>
       </td>
-      <td data-label="Role" className="capitalize">{member.role}</td>
-      <td data-label="Joined" data-sm="hide" className="whitespace-nowrap">
+      <td data-label={t("Role")} className="capitalize">{tText(member.role)}</td>
+      <td data-label={t("Joined")} data-sm="hide" className="whitespace-nowrap">
         {member.joined_at ? <time title={member.joined_at}>{formatRelative(member.joined_at)}</time> : "—"}
       </td>
       <td data-label="">
@@ -165,16 +169,16 @@ function OrgMemberRow({ orgId, member, callerRole, selfId }: { orgId: string; me
               data-testid={`confirm-remove-org-member-${member.user_id}`}
               onClick={() =>
                 remove.mutate(member.user_id, {
-                  onSuccess: () => toast.success("Member removed", { description: `${member.email} is no longer in this organization.` }),
-                  onError: fail("Could not remove the member"),
+                  onSuccess: () => toast.success(t("Member removed"), { description: t("{email} is no longer in this organization.", { email: member.email }) }),
+                  onError: fail(t("Could not remove the member")),
                 })
               }
             >
-              <Trash2 /> {remove.isPending ? "Removing" : "Confirm remove"}
+              <Trash2 /> {remove.isPending ? t("Removing") : t("Confirm remove")}
             </Button>
           ) : (
             <Button variant="secondary" onClick={() => setConfirm(true)} data-testid={`remove-org-member-${member.user_id}`}>
-              Remove
+              {t("Remove")}
             </Button>
           ))}
       </td>
@@ -183,6 +187,7 @@ function OrgMemberRow({ orgId, member, callerRole, selfId }: { orgId: string; me
 }
 
 function OrgDetail({ id }: { id: string }) {
+  useLocale();
   const project = useProject();
   const me = useMe();
   const detail = useOrganization(id);
@@ -196,9 +201,9 @@ function OrgDetail({ id }: { id: string }) {
   if (detail.isError) {
     if (detail.error instanceof ApiError && detail.error.status === 404) {
       return (
-        <Empty title="No such organization">
-          <p>This account is not a member of an organization with that id.</p>
-          <p className="mt-3"><Link className="link" to={`/p/${project}/organizations`}>All organizations</Link></p>
+        <Empty title={t("No such organization")}>
+          <p>{t("This account is not a member of an organization with that id.")}</p>
+          <p className="mt-3"><Link className="link" to={`/p/${project}/organizations`}>{t("All organizations")}</Link></p>
         </Empty>
       );
     }
@@ -221,9 +226,9 @@ function OrgDetail({ id }: { id: string }) {
       {
         onSuccess: (m) => {
           setEmail("");
-          toast.success("Member added", { description: `${m.email} is now ${m.role} in ${org.name}.` });
+          toast.success(t("Member added"), { description: t("{email} is now {role} in {org}.", { email: m.email, role: tText(m.role), org: org.name }) });
         },
-        onError: fail("Could not add the member"),
+        onError: fail(t("Could not add the member")),
       },
     );
   };
@@ -233,31 +238,31 @@ function OrgDetail({ id }: { id: string }) {
     assign.mutate(assignId, {
       onSuccess: () => {
         setChoice("");
-        toast.success("Project grouped", { description: "The project now sits in this organization." });
+        toast.success(t("Project grouped"), { description: t("The project now sits in this organization.") });
       },
-      onError: fail("Could not group the project"),
+      onError: fail(t("Could not group the project")),
     });
   };
 
   return (
     <>
       <p className="subtle text-sm">
-        <Link className="link" to={`/p/${project}/organizations`}>Organizations</Link>
+        <Link className="link" to={`/p/${project}/organizations`}>{t("Organizations")}</Link>
       </p>
-      <PageHead title={org.name} sub={`Grouped projects and members for ${org.name}. Organization membership grants no project access — project members decide that.`} />
+      <PageHead title={org.name} sub={t("Grouped projects and members for {org}. Organization membership grants no project access — project members decide that.", { org: org.name })} />
       <dl className="kv" data-testid="org-info">
-        <div><dt>Name</dt><dd>{org.name}</dd></div>
-        <div><dt>Organization ID</dt><dd className="mono">{org.id}</dd></div>
-        <div><dt>Your role</dt><dd className="capitalize">{org.role}</dd></div>
-        <div><dt>Created</dt><dd>{created(org.created_at)}</dd></div>
+        <div><dt>{t("Name")}</dt><dd>{org.name}</dd></div>
+        <div><dt>{t("Organization ID")}</dt><dd className="mono">{org.id}</dd></div>
+        <div><dt>{t("Your role")}</dt><dd className="capitalize">{tText(org.role)}</dd></div>
+        <div><dt>{t("Created")}</dt><dd>{created(org.created_at)}</dd></div>
       </dl>
 
-      <section className="section" aria-label="Projects">
-        <div className="section-head"><h2>Projects</h2></div>
+      <section className="section" aria-label={t("Projects")}>
+        <div className="section-head"><h2>{t("Projects")}</h2></div>
         <div className="grid gap-3" data-testid="org-projects">
           {org.projects.length === 0 ? (
-            <Empty title="No projects grouped yet">
-              <p>Group one of your projects below and it will be listed here. Grouping changes nothing about who can open it.</p>
+            <Empty title={t("No projects grouped yet")}>
+              <p>{t("Group one of your projects below and it will be listed here. Grouping changes nothing about who can open it.")}</p>
             </Empty>
           ) : (
             org.projects.map((p) => <OrgProjectRow key={p.id} orgId={org.id} project={p} manage={manage} />)
@@ -265,11 +270,11 @@ function OrgDetail({ id }: { id: string }) {
         </div>
         {manage ? (
           available.length === 0 ? (
-            <p className="subtle mt-3 text-sm" data-testid="org-projects-none-left">Every project you can see is already grouped here.</p>
+            <p className="subtle mt-3 text-sm" data-testid="org-projects-none-left">{t("Every project you can see is already grouped here.")}</p>
           ) : (
             <form onSubmit={onAssign} className="card mt-3 flex flex-wrap items-end gap-3" data-testid="assign-project-form">
               <div className="grid min-w-64 flex-1 gap-1.5">
-                <Label htmlFor="assign-project">Group a project</Label>
+                <Label htmlFor="assign-project">{t("Group a project")}</Label>
                 <select id="assign-project" className={roleSelectClass} data-testid="assign-project" value={assignId} onChange={(e) => setChoice(e.target.value)}>
                   {available.map((p) => (
                     <option key={p.id} value={p.id}>{p.name} ({p.slug})</option>
@@ -277,23 +282,23 @@ function OrgDetail({ id }: { id: string }) {
                 </select>
               </div>
               <Button type="submit" disabled={assign.isPending} data-testid="assign-project-submit">
-                <Plus size={16} /> {assign.isPending ? "Grouping…" : "Group project"}
+                <Plus size={16} /> {assign.isPending ? t("Grouping…") : t("Group project")}
               </Button>
             </form>
           )
         ) : (
-          <p className="sub" data-testid="org-projects-admin-only">Only organization owners and admins can group or ungroup projects.</p>
+          <p className="sub" data-testid="org-projects-admin-only">{t("Only organization owners and admins can group or ungroup projects.")}</p>
         )}
       </section>
 
-      <section className="section" aria-label="Members">
-        <div className="section-head"><h2>Members</h2></div>
+      <section className="section" aria-label={t("Members")}>
+        <div className="section-head"><h2>{t("Members")}</h2></div>
         {org.members.length === 0 ? (
-          <Empty title="No members yet"><p>A member of this organization would be listed here.</p></Empty>
+          <Empty title={t("No members yet")}><p>{t("A member of this organization would be listed here.")}</p></Empty>
         ) : (
-          <table className="table table-stack" aria-label="Organization members" data-testid="org-members-table">
+          <table className="table table-stack" aria-label={t("Organization members")} data-testid="org-members-table">
             <thead>
-              <tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Joined</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+              <tr><th scope="col">{t("Member")}</th><th scope="col">{t("Role")}</th><th scope="col">{t("Joined")}</th><th scope="col"><span className="sr-only">{t("Actions")}</span></th></tr>
             </thead>
             <tbody>
               {org.members.map((m) => (
@@ -305,12 +310,12 @@ function OrgDetail({ id }: { id: string }) {
         {manage ? (
           <form onSubmit={onAddMember} className="grid gap-3" data-testid="add-org-member-form">
             <div className="field">
-              <Label htmlFor="org-member-email">Add by email</Label>
+              <Label htmlFor="org-member-email">{t("Add by email")}</Label>
               <Input id="org-member-email" data-testid="org-member-email" type="email" autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-              <span className="field-help">The person needs a herald account with that email. Adding an existing member re-roles them.</span>
+              <span className="field-help">{t("The person needs a herald account with that email. Adding an existing member re-roles them.")}</span>
             </div>
             <div className="field">
-              <Label htmlFor="org-member-role">Role</Label>
+              <Label htmlFor="org-member-role">{t("Role")}</Label>
               <select
                 id="org-member-role"
                 className={roleSelectClass}
@@ -321,19 +326,19 @@ function OrgDetail({ id }: { id: string }) {
               >
                 {ORG_ROLES.map((r) => (
                   <option key={r.value} value={r.value} disabled={r.value === "owner" && org.role !== "owner"}>
-                    {r.label}
+                    {tText(r.label)}
                   </option>
                 ))}
               </select>
             </div>
             <div className="actions">
               <Button type="submit" data-testid="add-org-member" disabled={!emailValid || addMember.isPending}>
-                {addMember.isPending ? "Adding…" : "Add member"}
+                {addMember.isPending ? t("Adding…") : t("Add member")}
               </Button>
             </div>
           </form>
         ) : (
-          <p className="sub" data-testid="org-members-admin-only">Only organization owners and admins can add or remove members.</p>
+          <p className="sub" data-testid="org-members-admin-only">{t("Only organization owners and admins can add or remove members.")}</p>
         )}
       </section>
     </>
@@ -341,14 +346,15 @@ function OrgDetail({ id }: { id: string }) {
 }
 
 export default function Organizations() {
+  useLocale();
   const project = useProject();
   const { id } = useParams();
   if (id) return <OrgDetail id={id} />;
   return (
     <>
       <PageHead
-        title="Organizations"
-        sub="Grouping above projects, for agencies and teams. An organization changes no access on its own: project members still decide who opens a project."
+        title={t("Organizations")}
+        sub={t("Grouping above projects, for agencies and teams. An organization changes no access on its own: project members still decide who opens a project.")}
         actions={<CurlButton path="/v1/organizations" />}
       />
       <OrgList project={project} />

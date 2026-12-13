@@ -13,7 +13,8 @@ import { VolumeChart } from "@/components/brand/volume-chart";
 import { ErrorState, PageHead, Seg } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { formatCountdown, formatNumber, formatPercent } from "@/lib/format";
+import { formatCountdown, formatHour, formatNumber, formatPercent } from "@/lib/format";
+import { intlLocale, t, tn, tText, useLocale } from "@/lib/i18n";
 import { setupSteps } from "@/lib/setup-checklist";
 import { useFirstTime } from "@/lib/motion";
 import { useProject } from "@/lib/project";
@@ -24,27 +25,28 @@ const RANGE_WORDS: Record<Range, string> = { "24h": "24 hours", "7d": "7 days", 
 type GroupBy = "" | "domain" | "tag" | "provider";
 
 function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
+  useLocale();
   const glyph = useRef<SVGSVGElement>(null);
   const play = useFirstTime("proclamation");
-  const t = stats.totals;
-  const rate = (n: number) => (t.sent > 0 ? n / t.sent : 0);
+  const tot = stats.totals;
+  const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
   const facts = [
-    { status: "delivered", v: `${formatPercent(rate(t.delivered))}%`, l: "Delivered" },
-    { status: "bounced", v: `${formatPercent(rate(t.bounced))}%`, l: "Bounced" },
-    { status: "complained", v: `${formatPercent(rate(t.complained))}%`, l: "Complaints" },
+    { status: "delivered", v: `${formatPercent(rate(tot.delivered))}%`, l: "Delivered" },
+    { status: "bounced", v: `${formatPercent(rate(tot.bounced))}%`, l: "Bounced" },
+    { status: "complained", v: `${formatPercent(rate(tot.complained))}%`, l: "Complaints" },
     { status: "", v: formatNumber(stats.received), l: "Received" },
   ];
   return (
-    <section className="hero on-ink" aria-label={`Last ${RANGE_WORDS[range]}`} data-testid="hero">
+    <section className="hero on-ink" aria-label={t("Last {range}", { range: tText(RANGE_WORDS[range]) })} data-testid="hero">
       <Call bell={glyph} mode={play ? "proclaim" : "still"} wave={30} spread={0.5} />
       <Glyph ref={glyph} className="glyph" />
       <div className="hero-copy">
         <div className="row-3">
-          <span className="k">Sent in the last {RANGE_WORDS[range]}</span>
-          <span className="live">Live</span>
+          <span className="k">{t("Sent in the last {range}", { range: tText(RANGE_WORDS[range]) })}</span>
+          <span className="live">{t("Live")}</span>
         </div>
         <div className="big" data-testid="hero-figure">
-          <CountUp value={t.sent} play={play} />
+          <CountUp value={tot.sent} play={play} />
         </div>
         <div className="hero-facts">
           {facts.map((f, i) => (
@@ -59,7 +61,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
                 {f.status && <Mark status={f.status} label="" />}
                 {f.v}
               </div>
-              <div className="l">{f.l}</div>
+              <div className="l">{tText(f.l)}</div>
             </motion.div>
           ))}
         </div>
@@ -69,6 +71,7 @@ function Hero({ stats, range }: { stats: Schemas["Stats"]; range: Range }) {
 }
 
 function Attention() {
+  useLocale();
   const project = useProject();
   const hooks = useWebhookEndpoints();
   const failed = useInboundList({ status: "failed" });
@@ -89,9 +92,9 @@ function Attention() {
       key: e.id,
       tincture: "or",
       status: "failing",
-      title: `${e.description || e.url} webhook is failing`,
-      text: `${e.waiting ?? 0} deliveries waiting.${e.disable_at ? ` Disabled in ${formatCountdown(e.disable_at)} if it keeps failing.` : ""}`,
-      go: "Inspect deliveries",
+      title: t("{name} webhook is failing", { name: e.description || e.url }),
+      text: `${tn(e.waiting ?? 0, "{count} delivery waiting.")}${e.disable_at ? t(" Disabled in {when} if it keeps failing.", { when: formatCountdown(e.disable_at) }) : ""}`,
+      go: t("Inspect deliveries"),
       to: `/p/${project}/webhooks/${e.id}`,
     });
   }
@@ -101,9 +104,9 @@ function Attention() {
       key: "inbound",
       tincture: "gules",
       status: "failed",
-      title: `${nFailed} inbound ${nFailed === 1 ? "message" : "messages"} failed`,
-      text: "Raw MIME is stored. Nothing was lost.",
-      go: "Review and reprocess",
+      title: tn(nFailed, "{count} inbound message failed"),
+      text: t("Raw MIME is stored. Nothing was lost."),
+      go: t("Review and reprocess"),
       to: `/p/${project}/inbound?status=failed`,
     });
   }
@@ -114,9 +117,9 @@ function Attention() {
       key: d.id,
       tincture: "argent",
       status: "pending",
-      title: `${d.name} is not verified`,
-      text: missing === 1 ? "One DNS record is missing." : `${missing} DNS records are missing.`,
-      go: "Check DNS",
+      title: t("{name} is not verified", { name: d.name }),
+      text: tn(missing, "{count} DNS record is missing."),
+      go: t("Check DNS"),
       to: `/p/${project}/domains/${d.id}`,
     });
   }
@@ -124,7 +127,7 @@ function Attention() {
     return (
       <section className="section" aria-labelledby="attn-title">
         <div className="section-head">
-          <h2 id="attn-title">Set up herald</h2>
+          <h2 id="attn-title">{t("Set up herald")}</h2>
         </div>
         <Skeleton className="h-[120px] w-full rounded-[20px] bg-bg-hover" />
       </section>
@@ -135,8 +138,8 @@ function Attention() {
     return (
       <section className="section" aria-labelledby="attn-title">
         <div className="section-head">
-          <h2 id="attn-title">Set up herald</h2>
-          <span className="meta">{doneCount} of {steps.length} done</span>
+          <h2 id="attn-title">{t("Set up herald")}</h2>
+          <span className="meta">{t("{done} of {total} done", { done: formatNumber(doneCount), total: formatNumber(steps.length) })}</span>
         </div>
         <div className="attn setup" data-testid="setup-checklist">
           {steps.map((s) => {
@@ -160,11 +163,11 @@ function Attention() {
   return (
     <section className="section" aria-labelledby="attn-title">
       <div className="section-head">
-        <h2 id="attn-title">Needs attention</h2>
-        <span className="meta">{items.length === 0 ? "nothing open" : `${items.length} open`}</span>
+        <h2 id="attn-title">{t("Needs attention")}</h2>
+        <span className="meta">{items.length === 0 ? t("nothing open") : tn(items.length, "{count} open")}</span>
       </div>
       {items.length === 0 ? (
-        <p className="text-fg-muted">Every domain is verified, every endpoint answers and every inbound message was processed.</p>
+        <p className="text-fg-muted">{t("Every domain is verified, every endpoint answers and every inbound message was processed.")}</p>
       ) : (
         <div className="attn">
           {items.slice(0, 3).map((it) => (
@@ -181,11 +184,12 @@ function Attention() {
 }
 
 export function Health({ stats }: { stats: Schemas["Stats"] }) {
-  const t = stats.totals;
-  const stopped = t.failed + t.suppressed;
-  const rate = (n: number) => (t.sent > 0 ? n / t.sent : 0);
-  const bounce = rate(t.bounced) * 100;
-  const complaint = rate(t.complained) * 100;
+  useLocale();
+  const tot = stats.totals;
+  const stopped = tot.failed + tot.suppressed;
+  const rate = (n: number) => (tot.sent > 0 ? n / tot.sent : 0);
+  const bounce = rate(tot.bounced) * 100;
+  const complaint = rate(tot.complained) * 100;
   const bTh = stats.thresholds.bounce_rate * 100;
   const cTh = stats.thresholds.complaint_rate * 100;
   const peakBucket = stats.buckets
@@ -196,55 +200,55 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
     }, null);
   const peakWhen = peakBucket
     ? stats.range === "24h"
-      ? `at ${new Date(peakBucket.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`
-      : `on ${new Date(peakBucket.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`
+      ? t("at {when}", { when: formatHour(peakBucket.at) })
+      : t("on {when}", { when: new Date(peakBucket.at).toLocaleDateString(intlLocale(), { month: "short", day: "numeric" }) })
     : "";
   return (
-    <section className="section cols cols-3" aria-label="Delivery health">
+    <section className="section cols cols-3" aria-label={t("Delivery health")}>
       <div className="card">
-        <div className="card-head"><h2>Outcomes</h2><span className="meta">{formatNumber(t.sent)} with feedback</span></div>
-        <div className="figure">{formatPercent(rate(t.delivered))}<small>%</small></div>
-        <div className="figure-l">delivered</div>
+        <div className="card-head"><h2>{t("Outcomes")}</h2><span className="meta">{t("{count} with feedback", { count: formatNumber(tot.sent) })}</span></div>
+        <div className="figure">{formatPercent(rate(tot.delivered))}<small>%</small></div>
+        <div className="figure-l">{t("delivered")}</div>
         <div style={{ margin: "var(--space-6) 0 var(--space-5)" }}>
           <Meter
-            label={`${formatNumber(t.delivered)} delivered, ${formatNumber(t.bounced)} bounced, ${formatNumber(t.complained)} complained, ${formatNumber(stopped)} failed or suppressed`}
+            label={t("{delivered} delivered, {bounced} bounced, {complained} complained, {stopped} failed or suppressed", { delivered: formatNumber(tot.delivered), bounced: formatNumber(tot.bounced), complained: formatNumber(tot.complained), stopped: formatNumber(stopped) })}
             parts={[
-              { key: "d", label: "Delivered", value: t.delivered, tincture: "argent" },
-              { key: "c", label: "Complained", value: t.complained, tincture: "purpure" },
-              { key: "b", label: "Bounced", value: t.bounced, tincture: "gules" },
-              { key: "s", label: "Stopped", value: stopped, tincture: "sable" },
+              { key: "d", label: "Delivered", value: tot.delivered, tincture: "argent" },
+              { key: "c", label: "Complained", value: tot.complained, tincture: "purpure" },
+              { key: "b", label: "Bounced", value: tot.bounced, tincture: "gules" },
+              { key: "s", label: t("Stopped"), value: stopped, tincture: "sable" },
             ]}
           />
         </div>
         <div className="legend grid grid-cols-2 gap-x-4 gap-y-2">
-          <span><Swatch tincture="argent" />Delivered <b>{formatNumber(t.delivered)}</b></span>
-          <span><Swatch tincture="gules" />Bounced <b>{formatNumber(t.bounced)}</b></span>
-          <span><Swatch tincture="purpure" />Complained <b>{formatNumber(t.complained)}</b></span>
-          <span><Swatch tincture="sable" />Stopped <b>{formatNumber(stopped)}</b></span>
+          <span><Swatch tincture="argent" />{t("Delivered")} <b>{formatNumber(tot.delivered)}</b></span>
+          <span><Swatch tincture="gules" />{t("Bounced")} <b>{formatNumber(tot.bounced)}</b></span>
+          <span><Swatch tincture="purpure" />{t("Complained")} <b>{formatNumber(tot.complained)}</b></span>
+          <span><Swatch tincture="sable" />{t("Stopped")} <b>{formatNumber(stopped)}</b></span>
         </div>
       </div>
       <div className="card gauge-card">
-        <div className="card-head"><h2>Bounce rate</h2><span className="meta">alert at {formatPercent(stats.thresholds.bounce_rate)}%</span></div>
-        <Gauge value={bounce} max={bTh * 2} threshold={bTh} label={`Bounce rate ${formatPercent(rate(t.bounced))}%, alert at ${formatPercent(stats.thresholds.bounce_rate)}%`}>
-          <div className="figure">{formatPercent(rate(t.bounced))}<small>%</small></div>
+        <div className="card-head"><h2>{t("Bounce rate")}</h2><span className="meta">{t("alert at {value}%", { value: formatPercent(stats.thresholds.bounce_rate) })}</span></div>
+        <Gauge value={bounce} max={bTh * 2} threshold={bTh} label={t("Bounce rate {value}%, alert at {limit}%", { value: formatPercent(rate(tot.bounced)), limit: formatPercent(stats.thresholds.bounce_rate) })}>
+          <div className="figure">{formatPercent(rate(tot.bounced))}<small>%</small></div>
         </Gauge>
         {peakBucket && (
           <div className="foot">
             <Mark status={peakBucket.r > bTh ? "warn" : "ok"} label="" />
-            {peakBucket.r > bTh ? `Peaked at ${peakBucket.r.toFixed(1)}% ${peakWhen}` : `Peak ${peakBucket.r.toFixed(1)}% ${peakWhen}, under the limit`}
+            {peakBucket.r > bTh ? t("Peaked at {value}% {when}", { value: formatPercent(peakBucket.r / 100), when: peakWhen }) : t("Peak {value}% {when}, under the limit", { value: formatPercent(peakBucket.r / 100), when: peakWhen })}
           </div>
         )}
       </div>
       <div className="card gauge-card">
-        <div className="card-head"><h2>Complaint rate</h2><span className="meta">alert at {formatPercent(stats.thresholds.complaint_rate)}%</span></div>
-        <Gauge value={complaint} max={cTh * 2} threshold={cTh} label={`Complaint rate ${formatPercent(rate(t.complained))}%, alert at ${formatPercent(stats.thresholds.complaint_rate)}%`}>
-          <div className="figure">{formatPercent(rate(t.complained))}<small>%</small></div>
+        <div className="card-head"><h2>{t("Complaint rate")}</h2><span className="meta">{t("alert at {value}%", { value: formatPercent(stats.thresholds.complaint_rate) })}</span></div>
+        <Gauge value={complaint} max={cTh * 2} threshold={cTh} label={t("Complaint rate {value}%, alert at {limit}%", { value: formatPercent(rate(tot.complained)), limit: formatPercent(stats.thresholds.complaint_rate) })}>
+          <div className="figure">{formatPercent(rate(tot.complained))}<small>%</small></div>
         </Gauge>
         <div className="foot">
           <Mark status={complaint > cTh ? "warn" : "ok"} label="" />
           {complaint > cTh
-            ? `${formatNumber(t.complained)} complaints, over the limit`
-            : `${formatNumber(t.complained)} ${t.complained === 1 ? "complaint" : "complaints"}, under the limit`}
+            ? tn(tot.complained, "{count} complaint, over the limit")
+            : tn(tot.complained, "{count} complaint, under the limit")}
         </div>
       </div>
     </section>
@@ -252,6 +256,7 @@ export function Health({ stats }: { stats: Schemas["Stats"] }) {
 }
 
 function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; groupBy: Exclude<GroupBy, "">; onPick: (key: string) => void }) {
+  useLocale();
   const groups = stats.groups ?? [];
   const cols: { label: string; field: keyof Schemas["StatsCounts"] }[] = [
     { label: "Sent", field: "sent" },
@@ -263,15 +268,15 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
   ];
   const cell = (g: Schemas["StatsGroup"], field: keyof Schemas["StatsCounts"]) => formatNumber(g.totals[field]);
   return (
-    <section className="card" aria-label="Grouped stats">
+    <section className="card" aria-label={t("Grouped stats")}>
       <div className="card-head">
-        <h2>{groupBy === "domain" ? "By sender domain" : groupBy === "tag" ? "By tag" : "By provider"}</h2>
-        <span className="meta">{groups.length} {groups.length === 1 ? "group" : "groups"}</span>
+        <h2>{groupBy === "domain" ? t("By sender domain") : groupBy === "tag" ? t("By tag") : t("By provider")}</h2>
+        <span className="meta">{tn(groups.length, "{count} group")}</span>
       </div>
       {groups.length === 0 ? (
-        <p className="text-sm text-fg-muted">No groups match the current filters.</p>
+        <p className="text-sm text-fg-muted">{t("No groups match the current filters.")}</p>
       ) : (
-        <table className="table table-stack" aria-label="Stats groups" data-testid="stats-groups">
+        <table className="table table-stack" aria-label={t("Stats groups")} data-testid="stats-groups">
           <colgroup>
             <col style={{ width: "26%" }} />
             {cols.map((c) => <col key={c.field} />)}
@@ -279,9 +284,9 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
           </colgroup>
           <thead>
             <tr>
-              <th scope="col">{groupBy === "domain" ? "Domain" : groupBy === "tag" ? "Tag" : "Provider"}</th>
-              {cols.map((c) => <th scope="col" key={c.field} className="num">{c.label}</th>)}
-              <th scope="col" className="num">Received</th>
+              <th scope="col">{groupBy === "domain" ? t("Domain") : groupBy === "tag" ? t("Tag") : t("Provider")}</th>
+              {cols.map((c) => <th scope="col" key={c.field} className="num">{tText(c.label)}</th>)}
+              <th scope="col" className="num">{t("Received")}</th>
             </tr>
           </thead>
           <tbody>
@@ -291,18 +296,18 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
                   {groupBy === "provider" ? (
                     <span className="font-medium">{g.key}</span>
                   ) : (
-                    <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? "Filter by this domain" : "Filter by this tag"}>
+                    <button type="button" className="font-medium hover:underline" onClick={() => onPick(g.key)} title={groupBy === "domain" ? t("Filter by this domain") : t("Filter by this tag")}>
                       {g.key}
                     </button>
                   )}
                 </td>
                 {cols.map((c) => (
                   <td key={c.field} className="num" {...(c.field === "sent" ? { "data-sm": "end" } : { "data-sm": "hide" })}>
-                    {c.field === "sent" && <span className="gl-l">Sent</span>}
+                    {c.field === "sent" && <span className="gl-l">{t("Sent")}</span>}
                     {cell(g, c.field)}
                   </td>
                 ))}
-                <td className="num"><span className="gl-l">Received</span>{formatNumber(g.received)}</td>
+                <td className="num"><span className="gl-l">{t("Received")}</span>{formatNumber(g.received)}</td>
               </tr>
             ))}
           </tbody>
@@ -313,6 +318,7 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
 }
 
 export default function Overview() {
+  useLocale();
   const project = useProject();
   const { openSendTest } = useShell();
   const [range, setRange] = useState<Range>("24h");
@@ -327,12 +333,12 @@ export default function Overview() {
   return (
     <>
       <PageHead
-        title="Overview"
-        sub={domain ? `${projectName}, ${domain}` : `${projectName}, all domains`}
+        title={t("Overview")}
+        sub={domain ? t("{project}, {domain}", { project: projectName, domain }) : t("{project}, all domains", { project: projectName })}
         actions={
           <>
             <Seg
-              label="Range"
+              label={t("Range")}
               value={range}
               onChange={setRange}
               options={[
@@ -343,7 +349,7 @@ export default function Overview() {
             />
             <Button onClick={openSendTest} data-testid="send-test-open">
               <Send />
-              Send test email
+              {t("Send test email")}
             </Button>
           </>
         }
@@ -361,8 +367,8 @@ export default function Overview() {
             value={domainDraft}
             onChange={(e) => setDomainDraft(e.target.value)}
             onBlur={() => domainDraft.trim() !== domain && setDomain(domainDraft.trim())}
-            placeholder="Sender domain mail.acme.test"
-            aria-label="Sender domain"
+            placeholder={t("Sender domain mail.acme.test")}
+            aria-label={t("Sender domain")}
             className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="stats-domain"
           />
@@ -379,21 +385,21 @@ export default function Overview() {
             value={tagDraft}
             onChange={(e) => setTagDraft(e.target.value)}
             onBlur={() => tagDraft.trim() !== tag && setTag(tagDraft.trim())}
-            placeholder="Tag kind=receipt"
-            aria-label="Tag"
+            placeholder={t("Tag kind=receipt")}
+            aria-label={t("Tag")}
             className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="stats-tag"
           />
         </form>
         <Seg
-          label="Group by"
+          label={t("Group by")}
           value={groupBy}
           onChange={setGroupBy}
           options={[
-            { value: "", label: "No grouping" },
-            { value: "domain", label: "Domain" },
-            { value: "tag", label: "Tag" },
-            { value: "provider", label: "Provider" },
+            { value: "", label: t("No grouping") },
+            { value: "domain", label: t("Domain") },
+            { value: "tag", label: t("Tag") },
+            { value: "provider", label: t("Provider") },
           ]}
         />
       </div>

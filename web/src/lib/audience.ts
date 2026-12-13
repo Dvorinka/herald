@@ -1,5 +1,7 @@
 import type { Schemas } from "@/api/client";
 
+import { t, tn } from "./i18n";
+
 export type SegmentDefinition = Schemas["SegmentDefinition"];
 export type PropertyOp = "equals" | "exists" | "not-exists";
 
@@ -82,14 +84,14 @@ export function definitionToRows(def: SegmentDefinition): SegmentRows {
 /** A one-line account of a definition for lists: "plan equals pro · topic Product news is subscribed". */
 export function summarizeDefinition(def: SegmentDefinition, topicName: (id: string) => string): string {
   const parts: string[] = [];
-  if (def.email_contains) parts.push(`email contains "${def.email_contains}"`);
+  if (def.email_contains) parts.push(t('email contains "{value}"', { value: def.email_contains }));
   for (const [key, cond] of Object.entries(def.properties ?? {})) {
-    if ("equals" in cond && cond.equals !== undefined) parts.push(`${key} equals ${equalsText(cond.equals)}`);
-    else parts.push(cond.exists ? `${key} exists` : `${key} does not exist`);
+    if ("equals" in cond && cond.equals !== undefined) parts.push(t("{key} equals {value}", { key, value: equalsText(cond.equals) }));
+    else parts.push(cond.exists ? t("{key} exists", { key }) : t("{key} does not exist", { key }));
   }
-  if (def.topic) parts.push(`topic ${topicName(def.topic.topic_id)} is ${def.topic.status}`);
-  if (def.event) parts.push(def.event.within_days !== undefined ? `event ${def.event.type} in the last ${def.event.within_days} days` : `event ${def.event.type}`);
-  return parts.length > 0 ? parts.join(" · ") : "Every contact";
+  if (def.topic) parts.push(t("topic {name} is {status}", { name: topicName(def.topic.topic_id), status: def.topic.status }));
+  if (def.event) parts.push(def.event.within_days !== undefined ? tn(def.event.within_days, "event {type} in the last {count} day", { type: def.event.type }) : t("event {type}", { type: def.event.type }));
+  return parts.length > 0 ? parts.join(" · ") : t("Every contact");
 }
 
 export interface FilterRow {
@@ -116,7 +118,7 @@ const DAY = 86_400;
 
 /** 0 -> "immediately", 3600 -> "1 h", 90000 -> "1 d 1 h". */
 export function formatDelay(seconds: number): string {
-  if (seconds <= 0) return "immediately";
+  if (seconds <= 0) return t("immediately");
   const d = Math.floor(seconds / DAY);
   const h = Math.floor((seconds % DAY) / 3600);
   const m = Math.floor((seconds % 3600) / 60);

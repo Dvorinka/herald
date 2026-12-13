@@ -12,7 +12,8 @@ import { QueryInput } from "@/components/query-input";
 import { Button } from "@/components/ui/button";
 import { splitArrivals } from "@/lib/arrivals";
 import { useListKeys } from "@/lib/keyboard";
-import { formatFacetCount, formatHour, formatNumber, formatRelative } from "@/lib/format";
+import { formatDateTime, formatFacetCount, formatHour, formatNumber, formatRelative } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useMode } from "@/lib/mode";
 import { EMAIL_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import type { Tincture } from "@/lib/status";
@@ -39,6 +40,7 @@ const isStatus = (v: string | null): v is Exclude<FacetValue, ""> => FACETS.some
 const TICK: Partial<Record<Status, Tincture>> = { delivered: "argent", delayed: "or", bounced: "gules", complained: "purpure", failed: "sable", suppressed: "sable" };
 
 function Pulse() {
+  useLocale();
   const pulse = useEmailPulse();
   const stats = useStats("24h");
   const list = pulse.data?.data ?? [];
@@ -47,15 +49,15 @@ function Pulse() {
   const ticks = list.toReversed().map((e) => ({ key: e.id, tincture: TICK[e.status] ?? ("none" as const), title: `${e.status}: ${e.to[0] ?? ""}` }));
   const summary = Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ");
   return (
-    <section className="pulse" aria-label={`Last ${list.length} emails`}>
+    <section className="pulse" aria-label={t("Last {count} emails", { count: formatNumber(list.length) })}>
       <div className="k">
-        <b>{stats.data ? formatNumber(stats.data.totals.sent) : "-"}</b>last 24 hours
+        <b>{stats.data ? formatNumber(stats.data.totals.sent) : "-"}</b>{t("last 24 hours")}
       </div>
       <div className="min-w-0">
-        <TickStrip ticks={ticks} label={`Last ${list.length} emails, oldest on the left: ${summary}`} />
+        <TickStrip ticks={ticks} label={t("Last {count} emails, oldest on the left: {summary}", { count: formatNumber(list.length), summary })} />
         <div className="row subtle mt-2 justify-between text-sm">
-          <span>{list.length} emails ago</span>
-          <span className="live">Now</span>
+          <span>{tn(list.length, "{count} email ago")}</span>
+          <span className="live">{t("Now")}</span>
         </div>
       </div>
     </section>
@@ -63,6 +65,7 @@ function Pulse() {
 }
 
 export default function Emails() {
+  useLocale();
   const project = useProject();
   const navigate = useNavigate();
   const { openSendTest } = useShell();
@@ -172,16 +175,25 @@ export default function Emails() {
   });
   const activeTokens = paramsToTokens(params, EMAIL_QUERY_KEYS);
   const hasFilters = activeTokens.length > 0 || q !== "";
+  const filterBits = [t("Nothing")];
+  if (status) filterBits.push(t("with status {status}", { status }));
+  if (q) filterBits.push(t("matching “{q}”", { q }));
+  if (from) filterBits.push(t("from “{from}”", { from }));
+  if (domain) filterBits.push(t("at domain “{domain}”", { domain }));
+  for (const token of activeTokens.filter((x) => !["status", "from", "domain"].includes(x.key))) {
+    filterBits.push(`${token.key} “${token.value}”`);
+  }
+  const filterSentence = `${filterBits.join(" ")}. ${isTest ? t("herald keeps every test-mode send it recorded, so widen the filter to see more.") : t("herald keeps every email it sent, so widen the filter to see more.")}`;
 
   return (
     <>
       <PageHead
-        title="Emails"
-        sub={isTest ? "Test-mode sends herald recorded but never delivered. Nothing here reached a provider." : "Every message herald sent for you, and where it is now."}
+        title={t("Emails")}
+        sub={isTest ? t("Test-mode sends herald recorded but never delivered. Nothing here reached a provider.") : t("Every message herald sent for you, and where it is now.")}
         actions={
           <>
             <CurlButton path={`/v1/emails?${query.toString()}`} />
-            <Button onClick={openSendTest}><Send />Send test email</Button>
+            <Button onClick={openSendTest}><Send />{t("Send test email")}</Button>
           </>
         }
       />
@@ -190,17 +202,17 @@ export default function Emails() {
         <QueryInput
           key={q}
           keys={EMAIL_QUERY_KEYS}
-          placeholder="Search, or filter like status:bounced domain:mail.acme.test"
-          ariaLabel="Search emails"
+          placeholder={t("Search, or filter like status:bounced domain:mail.acme.test")}
+          ariaLabel={t("Search emails")}
           testId="email-search"
           shortcut
           inputRef={search}
         />
-        <div className="facets basis-full" role="group" aria-label="Status">
+        <div className="facets basis-full" role="group" aria-label={t("Status")}>
           {FACETS.map((f) => (
             <button key={f.label} type="button" className="chip" aria-pressed={(status ?? "") === f.value} onClick={() => setFilter("status", f.value)} data-testid={`facet-${f.value || "all"}`}>
               {f.value && <Mark status={f.value} label="" />}
-              {f.label}
+              {tText(f.label)}
               <span className="n">{facetCount(f.value)}</span>
             </button>
           ))}
@@ -212,7 +224,7 @@ export default function Emails() {
         <div className="newbar">
           <Button variant="secondary" size="sm" onClick={() => setSince(rows[0]?.created_at ?? null)} data-testid="show-new">
             <ArrowUp />
-            {fresh} new {fresh === 1 ? "email" : "emails"}
+            {tn(fresh, "{count} new email")}
           </Button>
         </div>
       )}
@@ -223,21 +235,21 @@ export default function Emails() {
         <Loading rows={6} />
       ) : shown.length === 0 ? (
         hasFilters ? (
-          <Empty title="No emails match" action={<Button variant="secondary" onClick={() => setParams(isTest ? { mode: "test" } : {}, { replace: true })}>Clear filters</Button>}>
-            Nothing {status ? `with status ${status}` : ""} {q ? `matching “${q}”` : ""} {from ? `from “${from}”` : ""} {domain ? `at domain “${domain}”` : ""} {activeTokens.filter((t) => !["status", "from", "domain"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. {isTest ? "herald keeps every test-mode send it recorded, so widen the filter to see more." : "herald keeps every email it sent, so widen the filter to see more."}
+          <Empty title={t("No emails match")} action={<Button variant="secondary" onClick={() => setParams(isTest ? { mode: "test" } : {}, { replace: true })}>{t("Clear filters")}</Button>}>
+            {filterSentence}
           </Empty>
         ) : isTest ? (
-          <Empty title="Nothing in the sandbox yet">
-            Sends made with a test-mode key (<span className="mono">hk_test_…</span>) show up here instead of reaching a provider. The Sandbox screen holds the same mail as an inbox.
+          <Empty title={t("Nothing in the sandbox yet")}>
+            {t("Sends made with a test-mode key (")}<span className="mono">hk_test_…</span>{t(") show up here instead of reaching a provider. The Sandbox screen holds the same mail as an inbox.")}
           </Empty>
         ) : (
-          <Empty title="No emails yet" action={<Button onClick={openSendTest}><Send />Send test email</Button>}>
-            Emails show up here the moment your code calls POST /v1/emails, with every step after.
+          <Empty title={t("No emails yet")} action={<Button onClick={openSendTest}><Send />{t("Send test email")}</Button>}>
+            {t("Emails show up here the moment your code calls POST /v1/emails, with every step after.")}
           </Empty>
         )
       ) : (
         <div className="list" style={{ opacity: emails.isPlaceholderData ? 0.6 : 1 }}>
-          <table className="table table-stack" aria-label="Emails" data-testid="emails-table">
+          <table className="table table-stack" aria-label={t("Emails")} data-testid="emails-table">
             <colgroup>
               <col style={{ width: 56 }} />
               <col />
@@ -246,10 +258,10 @@ export default function Emails() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Status</th>
-                <th scope="col">Recipient and subject</th>
-                <th scope="col">Tag</th>
-                <th scope="col" className="num">Sent</th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("Recipient and subject")}</th>
+                <th scope="col">{t("Tag")}</th>
+                <th scope="col" className="num">{t("Sent")}</th>
               </tr>
             </thead>
             <tbody>
@@ -277,7 +289,7 @@ export default function Emails() {
                         </a>
                       </td>
                       <td data-sm="hide">{tk && tv !== undefined && <Pennant k={tk} v={tv} />}</td>
-                      <td className="num subtle" data-sm="end" title={new Date(e.created_at).toLocaleString()}>
+                      <td className="num subtle" data-sm="end" title={formatDateTime(e.created_at)}>
                         {now - new Date(e.created_at).getTime() < 86_400_000 ? formatHour(e.created_at) : formatRelative(e.created_at, now)}
                       </td>
                     </motion.tr>
@@ -288,21 +300,21 @@ export default function Emails() {
           </table>
           <div className="list-foot">
             <span>
-              {shown.length} shown
+              {tn(shown.length, "{count} shown")}
               {emails.hasNextPage && (
                 <>
                   {" - "}
                   <button type="button" className="link inline-flex min-h-6 items-center underline decoration-border-strong underline-offset-3" onClick={() => void emails.fetchNextPage()} disabled={emails.isFetchingNextPage} data-testid="load-more">
-                    {emails.isFetchingNextPage ? "Loading" : "Load more"}
+                    {emails.isFetchingNextPage ? t("Loading") : t("Load more")}
                   </button>
                 </>
               )}
             </span>
             <span className="keys hide-sm">
-              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
-              <span><Kbd>Enter</Kbd> Open</span>
-              <span><Kbd>R</Kbd> Refresh</span>
-              <span><Kbd>?</Kbd> Shortcuts</span>
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> {t("Move")}</span>
+              <span><Kbd>Enter</Kbd> {t("Open")}</span>
+              <span><Kbd>R</Kbd> {t("Refresh")}</span>
+              <span><Kbd>?</Kbd> {t("Shortcuts")}</span>
             </span>
           </div>
         </div>

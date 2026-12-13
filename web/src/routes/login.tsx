@@ -8,10 +8,12 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { authGate, oidcErrorMessage, safeNext, ssoStartPath } from "@/lib/auth";
+import { t, useLocale } from "@/lib/i18n";
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export default function Login() {
+  useLocale();
   const me = useMe();
   const login = useLogin();
   const oidc = useOIDCConfig();
@@ -30,7 +32,7 @@ export default function Login() {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!EMAIL.test(email.trim()) || password === "") {
-      setError("Enter a valid email and your password.");
+      setError(t("Enter a valid email and your password."));
       return;
     }
     setError(null);
@@ -39,44 +41,44 @@ export default function Login() {
       await login.mutateAsync({ email: email.trim(), password, ...(code ? { totp_code: code } : {}) });
       void navigate(safeNext(next), { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Sign-in failed.");
+      setError(err instanceof ApiError ? err.message : t("Sign-in failed."));
     }
   };
 
   return (
-    <AuthShell title="Sign in to herald" sub="Your mail, your instance. Sign in to continue.">
-      <h1>Sign in</h1>
-      <p className="lead">Sessions are per person: whoever signs in sees only the projects their role lets them open.</p>
+    <AuthShell title={t("Sign in to herald")} sub={t("Your mail, your instance. Sign in to continue.")}>
+      <h1>{t("Sign in")}</h1>
+      <p className="lead">{t("Sessions are per person: whoever signs in sees only the projects their role lets them open.")}</p>
       <form className="mt-10 grid max-w-md gap-5" onSubmit={(e) => void submit(e)} noValidate>
         <div className="grid gap-2">
-          <Label htmlFor="login-email">Email</Label>
+          <Label htmlFor="login-email">{t("Email")}</Label>
           <Input id="login-email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" autoComplete="email" spellCheck={false} data-testid="login-email" />
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="login-password">Password</Label>
+          <Label htmlFor="login-password">{t("Password")}</Label>
           <Input id="login-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" data-testid="login-password" />
         </div>
         <div className="grid gap-2">
-          <Label htmlFor="login-totp">Authenticator or recovery code</Label>
-          <Input id="login-totp" type="text" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder="123456 or a recovery code" data-testid="login-totp" />
-          <p className="text-sm text-fg-muted">Only needed if you turned on authenticator sign-in.</p>
+          <Label htmlFor="login-totp">{t("Authenticator or recovery code")}</Label>
+          <Input id="login-totp" type="text" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} autoComplete="one-time-code" spellCheck={false} placeholder={t("123456 or a recovery code")} data-testid="login-totp" />
+          <p className="text-sm text-fg-muted">{t("Only needed if you turned on authenticator sign-in.")}</p>
         </div>
         {error && <p className="text-sm text-gules-text" role="alert" data-testid="login-error">{error}</p>}
         {!error && oidcErrorMessage(params.get("error")) && <p className="text-sm text-gules-text" role="alert" data-testid="login-error">{oidcErrorMessage(params.get("error"))}</p>}
         <Button type="submit" variant="primary" size="lg" disabled={login.isPending} data-testid="login-submit">
-          {login.isPending ? "Signing in" : "Sign in"}
+          {login.isPending ? t("Signing in") : t("Sign in")}
         </Button>
       </form>
       {oidc.data?.enabled && (
         <p className="mt-6 max-w-md">
           <a className={buttonVariants({ variant: "secondary", size: "lg" })} href={ssoStartPath(next)} data-testid="login-sso">
-            Sign in with SSO
+            {t("Sign in with SSO")}
           </a>
         </p>
       )}
       <p className="mt-8 text-sm text-fg-muted">
-        First time on this instance?{" "}
-        <Link className="link" to={next ? `/bootstrap?next=${encodeURIComponent(next)}` : "/bootstrap"}>Create the owner account</Link>
+        {t("First time on this instance?")}{" "}
+        <Link className="link" to={next ? `/bootstrap?next=${encodeURIComponent(next)}` : "/bootstrap"}>{t("Create the owner account")}</Link>
       </p>
     </AuthShell>
   );

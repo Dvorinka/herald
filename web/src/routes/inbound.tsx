@@ -12,7 +12,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { splitArrivals } from "@/lib/arrivals";
 import { useListKeys } from "@/lib/keyboard";
-import { formatBytes, formatHour, formatRelative } from "@/lib/format";
+import { formatBytes, formatDateTime, formatHour, formatRelative } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { formatFacetCount } from "@/lib/format";
 import { INBOUND_QUERY_KEYS, paramsToTokens } from "@/lib/query-syntax";
 import { useNow } from "@/lib/now";
@@ -33,6 +34,7 @@ const isStatus = (v: string | null): v is Status => FACETS.some((f) => f.value !
 const nameOf = (from: string) => /^\s*"?([^"<]+?)"?\s*</.exec(from)?.[1] ?? from;
 
 export default function Inbound() {
+  useLocale();
   const project = useProject();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
@@ -62,7 +64,7 @@ export default function Inbound() {
   const open = (id: string) => void navigate(`/p/${project}/inbound/${id}`);
   const [confirm, setConfirm] = useState(false);
   const bulk = useBulkReprocessInbound();
-  const facetLabel = FACETS.find((f) => f.value === status)?.label.toLowerCase() ?? "";
+  const facetLabel = tText(FACETS.find((f) => f.value === status)?.label ?? "").toLowerCase();
 
   const runBulk = async () => {
     if (!status) return;
@@ -70,14 +72,14 @@ export default function Inbound() {
       const res = await bulk.mutateAsync(status);
       const stillFailed = status === "failed" ? res.reprocessed.filter((r) => r.status === "failed").length : 0;
       const notes = [
-        stillFailed ? `${stillFailed} still fail on the same bytes.` : "",
-        res.skipped_raw_expired ? `${res.skipped_raw_expired} skipped (raw expired).` : "",
-        res.next_after ? "Oldest 100 first; run again for the rest." : "",
+        stillFailed > 0 ? tn(stillFailed, "{count} still fails on the same bytes.") : "",
+        res.skipped_raw_expired ? tn(res.skipped_raw_expired, "{count} skipped (raw expired).") : "",
+        res.next_after ? t("Oldest 100 first; run again for the rest.") : "",
       ].filter(Boolean);
-      toast.success(`Reprocessed ${res.reprocessed.length} ${status} messages`, notes.length ? { description: notes.join(" ") } : undefined);
+      toast.success(tn(res.reprocessed.length, "Reprocessed {count} {status} message", { status: facetLabel }), notes.length ? { description: notes.join(" ") } : undefined);
       setConfirm(false);
     } catch (err) {
-      toast.error("Not reprocessed", { description: err instanceof ApiError ? err.message : "The request failed." });
+      toast.error(t("Not reprocessed"), { description: err instanceof ApiError ? err.message : t("The request failed.") });
     }
   };
 
@@ -114,6 +116,15 @@ export default function Inbound() {
   });
   const activeTokens = paramsToTokens(params, INBOUND_QUERY_KEYS);
   const hasFilters = activeTokens.length > 0 || q !== "";
+  const filterBits = [t("Nothing")];
+  if (status) filterBits.push(t("with status {status}", { status }));
+  if (from) filterBits.push(t("from “{from}”", { from }));
+  if (to) filterBits.push(t("to “{to}”", { to }));
+  if (q) filterBits.push(t("matching “{q}”", { q }));
+  for (const token of activeTokens.filter((x) => !["status", "from", "to"].includes(x.key))) {
+    filterBits.push(`${token.key} “${token.value}”`);
+  }
+  const filterSentence = `${filterBits.join(" ")}. ${t("herald keeps every message it received, so widen the filter to see more.")}`;
   const onlyFailed = status === "failed" && !from && !to && !subject && !after && !before && !q;
 
   // Esc from a detail lands back here with its row selected (?sel=, ui.md 1.5).
@@ -146,19 +157,19 @@ export default function Inbound() {
   return (
     <>
       <PageHead
-        title="Inbound"
-        sub="Every message pushed to herald. Each is stored byte for byte before the sender gets its 202."
+        title={t("Inbound")}
+        sub={t("Every message pushed to herald. Each is stored byte for byte before the sender gets its 202.")}
         actions={<CurlButton path={`/v1/inbound?${query.toString()}`} />}
       />
       <div className="filterbar">
         <QueryInput
           key={q}
           keys={INBOUND_QUERY_KEYS}
-          placeholder="Search, or filter like from:morgan.diaz@example.net subject:invoice"
-          ariaLabel="Search inbound messages"
+          placeholder={t("Search, or filter like from:morgan.diaz@example.net subject:invoice")}
+          ariaLabel={t("Search inbound messages")}
           testId="inbound-search"
         />
-        <div className="facets basis-full" role="group" aria-label="Status">
+        <div className="facets basis-full" role="group" aria-label={t("Status")}>
           {FACETS.map((f) => (
             <button
               key={f.label}
@@ -169,7 +180,7 @@ export default function Inbound() {
               data-testid={`facet-${f.value || "all"}`}
             >
               {f.value && <Mark status={f.value} label="" />}
-              {f.label}
+              {tText(f.label)}
               <span className="n">{facetCount(f.value)}</span>
             </button>
           ))}
@@ -178,7 +189,7 @@ export default function Inbound() {
         {status && rows.length > 0 && (
           <Button variant="secondary" className="ms-auto" onClick={() => setConfirm(true)} data-testid="reprocess-all">
             <RotateCw />
-            Reprocess all
+            {t("Reprocess all")}
           </Button>
         )}
       </div>
@@ -187,7 +198,7 @@ export default function Inbound() {
         <div className="newbar">
           <Button variant="secondary" size="sm" onClick={() => setSince(rows[0]?.received_at ?? null)} data-testid="show-new-inbound">
             <ArrowUp />
-            {fresh.length} new {fresh.length === 1 ? "message" : "messages"}
+            {tn(fresh.length, "{count} new message")}
           </Button>
         </div>
       )}
@@ -195,14 +206,14 @@ export default function Inbound() {
       <Dialog open={confirm} onOpenChange={setConfirm}>
         <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg font-semibold">Reprocess all {facetLabel} messages?</DialogTitle>
+            <DialogTitle className="text-lg font-semibold">{t("Reprocess all {status} messages?", { status: facetLabel })}</DialogTitle>
             <DialogDescription>
-              Every {facetLabel} message in this project is reparsed from its stored bytes, oldest first, at most 100 per run. Run it again for the rest.
+              {t("Every {status} message in this project is reparsed from its stored bytes, oldest first, at most 100 per run. Run it again for the rest.", { status: facetLabel })}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-            <Button variant="secondary" onClick={() => setConfirm(false)}>Cancel</Button>
-            <Button onClick={() => void runBulk()} disabled={bulk.isPending} data-testid="bulk-reprocess-confirm">{bulk.isPending ? "Reprocessing" : "Reprocess"}</Button>
+            <Button variant="secondary" onClick={() => setConfirm(false)}>{t("Cancel")}</Button>
+            <Button onClick={() => void runBulk()} disabled={bulk.isPending} data-testid="bulk-reprocess-confirm">{bulk.isPending ? t("Reprocessing") : t("Reprocess")}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -213,19 +224,17 @@ export default function Inbound() {
         <Loading rows={6} />
       ) : rows.length === 0 ? (
         hasFilters ? (
-          <Empty title={onlyFailed ? "Nothing failed" : q && !status && !from && !to && !subject && !after && !before ? "No inbound matches" : `No ${status ?? "matching"} messages`} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Show all</Button>}>
-            {onlyFailed
-              ? "Every message herald received was parsed and routed."
-              : `Nothing ${status ? `with status ${status}` : ""} ${from ? `from “${from}”` : ""} ${to ? `to “${to}”` : ""} ${q ? `matching “${q}”` : ""} ${activeTokens.filter((t) => !["status", "from", "to"].includes(t.key)).map((t) => `${t.key} “${t.value}”`).join(" ")}. herald keeps every message it received, so widen the filter to see more.`}
+          <Empty title={onlyFailed ? t("Nothing failed") : q && !status && !from && !to && !subject && !after && !before ? t("No inbound matches") : t("No {status} messages", { status: status ?? t("matching") })} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>{t("Show all")}</Button>}>
+            {onlyFailed ? t("Every message herald received was parsed and routed.") : filterSentence}
           </Empty>
         ) : (
-          <Empty title="No inbound mail yet">
-            Point your MX record or mail worker at POST /v1/inbound. Messages show up here the moment they are stored.
+          <Empty title={t("No inbound mail yet")}>
+            {t("Point your MX record or mail worker at POST /v1/inbound. Messages show up here the moment they are stored.")}
           </Empty>
         )
       ) : (
         <div className="list" style={{ opacity: list.isPlaceholderData ? 0.6 : 1 }}>
-          <table className="table table-stack" aria-label="Inbound messages" data-testid="inbound-table">
+          <table className="table table-stack" aria-label={t("Inbound messages")} data-testid="inbound-table">
             <colgroup>
               <col style={{ width: 56 }} />
               <col />
@@ -235,11 +244,11 @@ export default function Inbound() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Status</th>
-                <th scope="col">Sender and subject</th>
-                <th scope="col">To</th>
-                <th scope="col" className="num">Size</th>
-                <th scope="col" className="num">Received</th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("Sender and subject")}</th>
+                <th scope="col">{t("To")}</th>
+                <th scope="col" className="num">{t("Size")}</th>
+                <th scope="col" className="num">{t("Received")}</th>
               </tr>
             </thead>
             <tbody>
@@ -254,7 +263,7 @@ export default function Inbound() {
                   </td>
                   <td data-sm="hide" className="subtle">{m.to.join(", ")}</td>
                   <td data-sm="hide" className="num subtle">{formatBytes(m.size_bytes)}</td>
-                  <td className="num subtle" data-sm="end" title={new Date(m.received_at).toLocaleString()}>
+                  <td className="num subtle" data-sm="end" title={formatDateTime(m.received_at)}>
                     {now - new Date(m.received_at).getTime() < 86_400_000 ? formatHour(m.received_at) : formatRelative(m.received_at, now)}
                   </td>
                 </tr>
@@ -263,21 +272,21 @@ export default function Inbound() {
           </table>
           <div className="list-foot">
             <span>
-              {shown.length} shown
+              {tn(shown.length, "{count} shown")}
               {list.hasNextPage && (
                 <>
                   {" - "}
                   <button type="button" className="link underline decoration-border-strong underline-offset-3" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
-                    {list.isFetchingNextPage ? "Loading" : "Load more"}
+                    {list.isFetchingNextPage ? t("Loading") : t("Load more")}
                   </button>
                 </>
               )}
             </span>
             <span className="keys hide-sm">
-              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
-              <span><Kbd>Enter</Kbd> Open</span>
-              <span><Kbd>R</Kbd> Refresh</span>
-              <span><Kbd>?</Kbd> Shortcuts</span>
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> {t("Move")}</span>
+              <span><Kbd>Enter</Kbd> {t("Open")}</span>
+              <span><Kbd>R</Kbd> {t("Refresh")}</span>
+              <span><Kbd>?</Kbd> {t("Shortcuts")}</span>
             </span>
           </div>
         </div>
