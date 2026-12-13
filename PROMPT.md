@@ -87,10 +87,13 @@ it in the PR description, and keep moving.
 - Dashboard/site: React, Vite, strict TypeScript, Tailwind, shadcn/ui on Base
   UI, Motion. Dashboard calls only the public API; `web/mock/` exists for dev.
 
-## Current release: v1.0 production-grade
+## Current release: v1.0 production-grade (shipped)
 
-v0.1–v0.5 are shipped on `main` (tagged `v0.2.0`, `v0.3.0`, `v0.4.0`,
-`v0.5.0`; the 14-day Invico dogfood is deferred past v0.1). Check `ROADMAP.md` for what the
+v0.1–v1.0 are shipped on `main` (tagged `v0.2.0` … `v1.0.0`; the 14-day
+Invico dogfood is deferred past v0.1). Remaining roadmap items are
+the external security review and the §7.4 load targets (see
+`docs/load-testing.md`); new work comes from the
+"Beyond 1.0" section or explicit direction. Check `ROADMAP.md` for what the
 current release already covers before starting new work.
 
 The v0.1 tracks, for reference, were implemented in this order, each as
