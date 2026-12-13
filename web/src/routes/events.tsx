@@ -10,6 +10,7 @@ import { actorLabel } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { formatRelative } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useListKeys } from "@/lib/keyboard";
 import { useProject } from "@/lib/project";
 import { statusOf } from "@/lib/status";
@@ -20,6 +21,7 @@ type Delivery = Schemas["WebhookDelivery"];
 
 /** ui.md 3.19: the deliveries this event caused, each linking to its inspector. */
 function EventDeliveries({ eventId, onOpen }: { eventId: string; onOpen: () => void }) {
+  useLocale();
   const project = useProject();
   const deliveries = useEventDeliveries(eventId);
   const endpoints = useWebhookEndpoints();
@@ -28,16 +30,16 @@ function EventDeliveries({ eventId, onOpen }: { eventId: string; onOpen: () => v
     return ep?.description || ep?.url || d.endpoint_id;
   };
   return (
-    <section aria-label="Webhook deliveries" data-testid="event-deliveries">
-      <h3 className="mb-2 text-sm font-semibold">Webhook deliveries</h3>
+    <section aria-label={t("Webhook deliveries")} data-testid="event-deliveries">
+      <h3 className="mb-2 text-sm font-semibold">{t("Webhook deliveries")}</h3>
       {deliveries.isError ? (
         <p className="subtle text-sm">
-          Could not load deliveries. <button type="button" className="link" onClick={() => void deliveries.refetch()}>Retry</button>
+          {t("Could not load deliveries.")} <button type="button" className="link" onClick={() => void deliveries.refetch()}>{t("Retry")}</button>
         </p>
       ) : !deliveries.data ? (
-        <p className="subtle text-sm">Loading deliveries…</p>
+        <p className="subtle text-sm">{t("Loading deliveries…")}</p>
       ) : deliveries.data.data.length === 0 ? (
-        <p className="subtle text-sm">No webhook deliveries. No endpoint matched this event.</p>
+        <p className="subtle text-sm">{t("No webhook deliveries. No endpoint matched this event.")}</p>
       ) : (
         <ul className="flex flex-col gap-2">
           {deliveries.data.data.map((d) => {
@@ -78,6 +80,7 @@ export function eventTypeParam(v: string | null): string {
 }
 
 export default function EventLog() {
+  useLocale();
   const project = useProject();
   const [params, setParams] = useSearchParams();
   const type = eventTypeParam(params.get("type"));
@@ -147,13 +150,13 @@ export default function EventLog() {
   return (
     <>
       <PageHead
-        title="Event log"
-        sub={subject ? `Events for ${subject}, oldest first.` : "Every event in this project, newest first. The stream behind timelines and webhooks."}
+        title={t("Event log")}
+        sub={subject ? t("Events for {subject}, oldest first.", { subject }) : t("Every event in this project, newest first. The stream behind timelines and webhooks.")}
         actions={
           <>
             <CurlButton path={`/v1/events?${query.toString()}`} />
             <Button variant={live ? "primary" : "secondary"} aria-pressed={live} data-testid="event-live" onClick={() => setLive((v) => !v)}>
-              <Radio />{live ? (streamState === "live" ? "Live tail on" : streamState === "reconnecting" ? "Reconnecting…" : "Connecting…") : "Live tail"}
+              <Radio />{live ? (streamState === "live" ? t("Live tail on") : streamState === "reconnecting" ? t("Reconnecting…") : t("Connecting…")) : t("Live tail")}
             </Button>
           </>
         }
@@ -166,16 +169,16 @@ export default function EventLog() {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => draft.trim() !== subject && setFilter("subject", draft.trim())}
-            placeholder="Subject id, e.g. em_…"
-            aria-label="Filter by subject id"
+            placeholder={t("Subject id, e.g. em_…")}
+            aria-label={t("Filter by subject id")}
             className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="event-subject"
           />
         </form>
-        <div className="facets basis-full" role="group" aria-label="Event type">
+        <div className="facets basis-full" role="group" aria-label={t("Event type")}>
           {TYPES.map((t) => (
             <button key={t.label} type="button" className="chip" aria-pressed={type === t.value} onClick={() => setFilter("type", t.value)}>
-              {t.label}
+              {tText(t.label)}
             </button>
           ))}
         </div>
@@ -187,31 +190,31 @@ export default function EventLog() {
         <Loading rows={5} />
       ) : events.length === 0 ? (
         <Empty
-          title="No events match"
-          action={type || subject ? <Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</Button> : undefined}
+          title={t("No events match")}
+          action={type || subject ? <Button variant="secondary" onClick={() => setParams({}, { replace: true })}>{t("Clear filters")}</Button> : undefined}
         >
-          <p>Nothing has happened{subject ? ` for ${subject}` : ""}{type ? ` matching ${type}` : ""} in this project.</p>
+          <p>{[t("Nothing has happened"), ...(subject ? [t("for {subject}", { subject })] : []), ...(type ? [t("matching {type}", { type })] : [])].join(" ")}{t(" in this project.")}</p>
         </Empty>
       ) : (
         <>
-          <table className="table table-stack event-log" aria-label="Event log" data-testid="event-table">
+          <table className="table table-stack event-log" aria-label={t("Event log")} data-testid="event-table">
             <thead>
-              <tr><th scope="col">When</th><th scope="col">Event</th><th scope="col">Subject</th><th scope="col">Summary</th><th scope="col">Actor</th><th scope="col"><span className="sr-only">Inspect</span></th></tr>
+              <tr><th scope="col">{t("When")}</th><th scope="col">{t("Event")}</th><th scope="col">{t("Subject")}</th><th scope="col">{t("Summary")}</th><th scope="col">{t("Actor")}</th><th scope="col"><span className="sr-only">{t("Inspect")}</span></th></tr>
             </thead>
             <tbody>
               {events.map((e, i) => {
                 const route = routeForId(e.subject_id);
                 return (
                   <tr key={e.id} aria-selected={i === rowSel} onMouseEnter={() => setRowSel(i)}>
-                    <td data-label="When" className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
-                    <td data-label="Event" className="mono break-all">{e.type}</td>
-                    <td data-label="Subject" className="mono break-all">
+                    <td data-label={t("When")} className="whitespace-nowrap"><time title={e.created_at}>{formatRelative(e.created_at)}</time></td>
+                    <td data-label={t("Event")} className="mono break-all">{e.type}</td>
+                    <td data-label={t("Subject")} className="mono break-all">
                       {route ? <Link className="link" to={`/p/${project}/${route}`}>{e.subject_id}</Link> : e.subject_id}
                     </td>
-                    <td data-label="Summary">{e.detail ?? ""}</td>
-                    <td data-label="Actor">{actorLabel(e) ?? "—"}</td>
-                    <td data-label="Inspect">
-                      <Button variant="ghost" size="sm" onClick={() => setSelected(e)}>Inspect</Button>
+                    <td data-label={t("Summary")}>{e.detail ?? ""}</td>
+                    <td data-label={t("Actor")}>{actorLabel(e) ?? "—"}</td>
+                    <td data-label={t("Inspect")}>
+                      <Button variant="ghost" size="sm" onClick={() => setSelected(e)}>{t("Inspect")}</Button>
                     </td>
                   </tr>
                 );
@@ -219,18 +222,18 @@ export default function EventLog() {
             </tbody>
           </table>
           <div className="list-foot">
-            <span>{events.length} shown</span>
+            <span>{tn(events.length, "{count} shown")}</span>
             <span className="keys hide-sm">
-              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
-              <span><Kbd>Enter</Kbd> Inspect</span>
-              <span><Kbd>R</Kbd> Refresh</span>
-              <span><Kbd>?</Kbd> Shortcuts</span>
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> {t("Move")}</span>
+              <span><Kbd>Enter</Kbd> {t("Inspect")}</span>
+              <span><Kbd>R</Kbd> {t("Refresh")}</span>
+              <span><Kbd>?</Kbd> {t("Shortcuts")}</span>
             </span>
           </div>
           {q.hasNextPage && (
             <div className="actions">
               <Button variant="secondary" data-testid="event-more" disabled={q.isFetchingNextPage} onClick={() => void q.fetchNextPage()}>
-                {q.isFetchingNextPage ? "Loading…" : "Load more events"}
+                {q.isFetchingNextPage ? t("Loading…") : t("Load more events")}
               </Button>
             </div>
           )}
@@ -248,7 +251,7 @@ export default function EventLog() {
                   <span className="mono">{picked.subject_id}</span> · <time title={picked.created_at}>{formatRelative(picked.created_at)}</time>
                   {actorLabel(picked) && <> · {actorLabel(picked)}</>}
                   {subjectRoute && (
-                    <> · <Link className="link" to={`/p/${project}/${subjectRoute}`} onClick={closeInspector}>Open subject</Link></>
+                    <> · <Link className="link" to={`/p/${project}/${subjectRoute}`} onClick={closeInspector}>{t("Open subject")}</Link></>
                   )}
                 </DialogDescription>
               </DialogHeader>
