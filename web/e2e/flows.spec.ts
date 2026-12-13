@@ -261,22 +261,44 @@ test("tlsrpt reports show on the domain detail, expand to failures and filter by
 });
 
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
-  await page.goto(`${P}/emails`);
   // Parallel tests share the mock's stored preferences, so start from
-  // whichever density is current and assert the flip + persistence.
+  // whichever density is current and assert the flip + persistence. Sync on
+  // the preferences requests: hydration (GET) applies the server density
+  // and can clobber a toggle made before it lands, and the toggle saves
+  // fire-and-forget (PUT), so reloading before the PUT lands restores the
+  // old density on the next load.
   const html = page.locator("html");
+  const hydrated = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().includes("/v1/me/preferences"),
+  );
+  await page.goto(`${P}/emails`);
+  await hydrated;
   await expect(html).toHaveAttribute("data-density", /^(comfortable|compact)$/);
   const before = (await html.getAttribute("data-density")) ?? "comfortable";
   const flipped = before === "compact" ? "comfortable" : "compact";
-  const beforeBox = await page.locator(".table tbody tr").first().boundingBox();
+  const row = page.locator(".table tbody tr").first();
+  await expect(row).toBeVisible();
+  const beforeBox = await row.boundingBox();
+  const savedFlip = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().includes("/v1/me/preferences"),
+  );
   await page.getByTestId("density-toggle").click();
   await expect(html).toHaveAttribute("data-density", flipped);
-  const afterBox = await page.locator(".table tbody tr").first().boundingBox();
+  await savedFlip;
+  const afterBox = await row.boundingBox();
   expect(afterBox?.height).not.toBe(beforeBox?.height);
+  const rehydrated = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().includes("/v1/me/preferences"),
+  );
   await page.reload();
+  await rehydrated;
   await expect(html).toHaveAttribute("data-density", flipped);
+  const restored = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().includes("/v1/me/preferences"),
+  );
   await page.getByTestId("density-toggle").click();
   await expect(html).toHaveAttribute("data-density", before);
+  await restored;
 });
 
 test("create an API key, store it once, then revoke it", async ({ page }) => {
