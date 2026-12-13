@@ -5359,6 +5359,11 @@ export interface components {
             last_error?: string;
             /** Format: date-time */
             sent_at?: string;
+            /**
+             * Format: date-time
+             * @description When the provider reported delivery (Twilio status callback)
+             */
+            delivered_at?: string;
             metadata?: {
                 [key: string]: unknown;
             };

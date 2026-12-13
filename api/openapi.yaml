@@ -8909,6 +8909,7 @@ components:
         provider_message_id: { type: string }
         last_error: { type: string }
         sent_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time, description: When the provider reported delivery (Twilio status callback), absent until then }
         metadata: { type: object, additionalProperties: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
