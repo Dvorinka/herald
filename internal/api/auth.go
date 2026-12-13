@@ -475,4 +475,11 @@ func (h *handlers) registerAuthRoutes(r *gin.Engine) {
 	r.DELETE("/v1/me/sessions/:sessionId", session, h.revokeMySession)
 	r.POST("/v1/me/sessions/revoke-others", session, h.revokeOtherSessions)
 	r.PUT("/v1/me/password", session, h.changePassword)
+	r.POST("/v1/organizations", session, h.createOrganization)
+	r.GET("/v1/organizations", session, h.listOrganizations)
+	r.GET("/v1/organizations/:orgId", session, h.getOrganization)
+	r.POST("/v1/organizations/:orgId/members", session, h.addOrganizationMember)
+	r.DELETE("/v1/organizations/:orgId/members/:userId", session, h.removeOrganizationMember)
+	r.POST("/v1/organizations/:orgId/projects", session, h.assignOrganizationProject)
+	r.DELETE("/v1/organizations/:orgId/projects/:projectId", session, h.unassignOrganizationProject)
 }

@@ -1359,6 +1359,8 @@ function triggerFilter(v: unknown) {
 }
 
 
+type MockOrg = { id: string; name: string; role: "owner" | "admin" | "member"; created_at: string; members: { user_id: string; name: string; email: string; role: "owner" | "admin" | "member"; joined_at: string }[]; projects: { id: string; slug: string; name: string; created_at: string }[] };
+const mockOrgs: MockOrg[] = [];
 const routes: Route[] = [
   // Dev-mock auth state rides in a cookie so parallel e2e workers stay isolated:
   // herald_mock_state=bootstrap|out gates /v1/me; absent means signed in (the
@@ -1852,6 +1854,64 @@ const routes: Route[] = [
     };
     s.rateLimits = { slug: s.project.slug, key_per_minute: override("key_per_minute"), project_per_minute: override("project_per_minute") };
     return [200, s.rateLimits];
+  }],
+
+  ["POST", /^\/v1\/organizations$/, async (_m, req) => {
+    const body = await readJson(req);
+    const name = isObj(body) && typeof field(body, "name") === "string" ? String(field(body, "name")).trim() : "";
+    if (!name || name.length > 120) throw new HttpError(400, "invalid_request", "Name must be 1 to 120 characters.");
+    const org = { id: `org_${Date.now()}`, name, role: "owner" as const, created_at: iso(Date.now()) };
+    mockOrgs.push({ ...org, members: [{ user_id: me.user.id, name: me.user.name, email: me.user.email, role: "owner" as const, joined_at: org.created_at }], projects: [] });
+    return [201, org];
+  }],
+  ["GET", /^\/v1\/organizations$/, () => [200, { organizations: mockOrgs.map(({ members: _m, projects: _p, ...o }) => o) }]],
+  ["GET", /^\/v1\/organizations\/([\w-]+)$/, ([, id = ""]) => {
+    const org = mockOrgs.find((o) => o.id === id);
+    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    return [200, org];
+  }],
+  ["POST", /^\/v1\/organizations\/([\w-]+)\/members$/, async ([, id = ""], req) => {
+    const org = mockOrgs.find((o) => o.id === id);
+    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    const body = await readJson(req);
+    const email = isObj(body) && typeof field(body, "email") === "string" ? String(field(body, "email")).trim().toLowerCase() : "";
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "invalid_request", "A valid email is required.");
+    const role = isObj(body) && typeof field(body, "role") === "string" ? String(field(body, "role")) : "member";
+    if (!["owner", "admin", "member"].includes(role)) throw new HttpError(400, "invalid_request", "Role must be owner, admin, or member.");
+    let m = org.members.find((x) => x.email.toLowerCase() === email);
+    if (!m) {
+      if (email !== me.user.email.toLowerCase()) throw new HttpError(404, "user_not_found", "No account with that email.");
+      m = { user_id: me.user.id, name: me.user.name, email: me.user.email, role: role as "member", joined_at: iso(Date.now()) };
+      org.members.push(m);
+    }
+    m.role = role as "owner" | "admin" | "member";
+    return [200, m];
+  }],
+  ["DELETE", /^\/v1\/organizations\/([\w-]+)\/members\/([\w-]+)$/, ([, id = "", uid = ""]) => {
+    const org = mockOrgs.find((o) => o.id === id);
+    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    const m = org.members.find((x) => x.user_id === uid);
+    if (!m) throw new HttpError(404, "member_not_found", "No such member in this organization.");
+    if (m.role === "owner" && org.members.filter((x) => x.role === "owner").length === 1) throw new HttpError(409, "last_owner", "The organization must keep an owner.");
+    org.members = org.members.filter((x) => x.user_id !== uid);
+    return [204, "", "text/plain"];
+  }],
+  ["POST", /^\/v1\/organizations\/([\w-]+)\/projects$/, async ([, id = ""], req) => {
+    const org = mockOrgs.find((o) => o.id === id);
+    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    const body = await readJson(req);
+    const pid = isObj(body) && typeof field(body, "project_id") === "string" ? String(field(body, "project_id")) : "";
+    const proj = me.projects.find((x) => x.id === pid);
+    if (!proj) throw new HttpError(404, "project_not_found", "No such project, or it is not yours to group.");
+    if (!org.projects.some((x) => x.id === pid)) org.projects.push({ id: proj.id, slug: proj.slug, name: proj.name, created_at: (proj as { created_at?: string }).created_at ?? iso(Date.now()) });
+    return [204, "", "text/plain"];
+  }],
+  ["DELETE", /^\/v1\/organizations\/([\w-]+)\/projects\/([\w-]+)$/, ([, id = "", pid = ""]) => {
+    const org = mockOrgs.find((o) => o.id === id);
+    if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    if (!org.projects.some((x) => x.id === pid)) throw new HttpError(404, "project_not_found", "That project is not grouped in this organization.");
+    org.projects = org.projects.filter((x) => x.id !== pid);
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/members$/, (_m, req) => [200, { data: storeFor(req).members }]],
   ["PATCH", /^\/v1\/members\/([\w-]+)$/, async ([, id = ""], req) => {
