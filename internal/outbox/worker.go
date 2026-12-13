@@ -32,6 +32,7 @@ type Worker struct {
 	secretKey    secret.Key
 	bounceDomain string
 	publicURL    string
+	directHELO   string
 	interval     time.Duration
 	health       *providerHealth
 	tracer       trace.Tracer
@@ -39,6 +40,12 @@ type Worker struct {
 
 // WorkerOption customizes a Worker at construction.
 type WorkerOption func(*Worker)
+
+// WithDirectHELO sets the fallback EHLO name for direct-delivery
+// provider rows that carry no HELO of their own (the row's helo wins).
+func WithDirectHELO(helo string) WorkerOption {
+	return func(w *Worker) { w.directHELO = helo }
+}
 
 // WithTracerProvider traces each claimed email's send (see ProcessOnce).
 // A nil provider leaves the no-op tracer in place, which is also the
@@ -343,6 +350,16 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 		p, err := provider.NewBrevo(provider.BrevoConfig{
 			APIKey: creds.APIKey, BaseURL: baseURL,
 		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	case "direct":
+		helo := w.directHELO
+		if row.HELO != nil && *row.HELO != "" {
+			helo = *row.HELO
+		}
+		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo})
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}

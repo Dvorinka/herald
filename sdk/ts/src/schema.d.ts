@@ -4076,7 +4076,7 @@ export interface components {
              * @enum {string}
              */
             security: "starttls" | "tls" | "none";
-            /** @description SMTP only. */
+            /** @description SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO. */
             helo?: string;
         };
         UpdateProviderRequest: {

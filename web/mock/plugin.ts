@@ -2016,7 +2016,7 @@ const routes: Route[] = [
       host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" || parsed.type === "brevo" ? parsed.host ?? null : null,
       port: parsed.type === "smtp" ? parsed.port ?? 587 : null,
       security: parsed.type === "smtp" ? parsed.security ?? "starttls" : null,
-      helo: parsed.type === "smtp" ? parsed.helo ?? null : null,
+      helo: parsed.type === "smtp" || parsed.type === "direct" ? parsed.helo ?? null : null,
       credentials_set: false,
       created_at: now,
       updated_at: now,

@@ -312,7 +312,9 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
       ? form.serverToken.trim() !== ""
       : form.type === "mailgun" || form.type === "brevo"
         ? form.apiKey.trim() !== ""
-        : form.host.trim() !== "" && portOf(form.port) !== undefined));
+        : form.type === "direct"
+          ? true
+          : form.host.trim() !== "" && portOf(form.port) !== undefined));
 
   const credHelp = editing ? "Leave blank to keep the stored credentials." : undefined;
 
