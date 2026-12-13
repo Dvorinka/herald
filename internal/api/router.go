@@ -213,11 +213,9 @@ func New(d Deps) *gin.Engine {
 	// Auth pair when set, are the credentials.
 	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
 
-	// Resend delivery events arrive Svix-signed (svix-id/svix-timestamp/
-	// svix-signature with the row's signing key when one is stored),
-	// not keyed: the provider row id in the path, plus the signature
-	// when configured, are the credentials.
-	r.POST("/v1/providers/resend/webhook/:id", h.resendWebhook)
+	// Scaleway TEM events arrive the same way: the provider row id in
+	// the path, plus the row's optional HTTP Basic Auth pair when set.
+	r.POST("/v1/providers/scaleway/webhook/:id", h.scalewayWebhook)
 
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —

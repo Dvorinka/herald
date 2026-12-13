@@ -354,6 +354,22 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
+	case "scaleway":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		region := ""
+		if row.Region != nil {
+			region = strings.TrimSpace(*row.Region)
+		}
+		p, err := provider.NewScaleway(provider.ScalewayConfig{
+			APIKey: creds.APIKey, ProjectID: creds.ProjectID, Region: region, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
 	case "direct":
 		helo := w.directHELO
 		if row.HELO != nil && *row.HELO != "" {
@@ -370,10 +386,10 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 }
 
 func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, resolved resolvedProvider) ([]byte, error) {
-	// SES signs with Easy DKIM itself and Postmark/Mailgun/Brevo/Resend
-	// sign with the sender domain's DKIM configured there; herald never
-	// adds a second signature for any of them.
-	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "resend") {
+	// SES signs with Easy DKIM itself and Postmark/Mailgun/Brevo sign with
+	// the sender domain's DKIM configured there; herald never adds a
+	// second signature for any of them.
+	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") {
 		return raw, nil
 	}
 	d := resolved.domain

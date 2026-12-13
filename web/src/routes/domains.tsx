@@ -44,7 +44,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   if (left.length === 0) {
     return {
       title: `${d.name} is verified`,
-      text: d.sending ? (d.provider === "ses" ? `All ${n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.` : d.provider === "postmark" ? `All ${n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.` : d.provider === "mailgun" ? `All ${n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.` : d.provider === "brevo" ? `All ${n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.` : d.provider === "resend" ? `All ${n} records herald can check resolve. Resend signs after its sender-domain setup is complete in Resend.` : `All ${n} required records resolve, so herald can sign and send from ${d.name}.`) : `The MX record resolves, so mail to ${d.name} reaches herald.`,
+      text: d.sending ? (d.provider === "ses" ? `All ${n} records herald can check resolve. SES signs after its identity and Easy DKIM setup are complete in AWS.` : d.provider === "postmark" ? `All ${n} records herald can check resolve. Postmark signs after its sender-domain setup is complete in Postmark.` : d.provider === "mailgun" ? `All ${n} records herald can check resolve. Mailgun signs after its sender-domain setup is complete in Mailgun.` : d.provider === "brevo" ? `All ${n} records herald can check resolve. Brevo signs after its sender-domain setup is complete in Brevo.` : d.provider === "scaleway" ? `All ${n} records herald can check resolve. Scaleway signs after its sender-domain setup is complete in Scaleway.` : `All ${n} required records resolve, so herald can sign and send from ${d.name}.`) : `The MX record resolves, so mail to ${d.name} reaches herald.`,
     };
   }
   if (d.status === "failing") {
@@ -55,8 +55,8 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
   }
   return {
     title: left.length === 1 ? `${left[0]?.purpose ?? "One record"} is missing` : left.length === n ? `Add ${n} records to verify ${d.name}` : `${left.length} records are missing`,
-    text: d.provider === "resend" && d.sending
-      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Resend sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
+    text: d.provider === "scaleway" && d.sending
+      ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Scaleway sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
       : d.provider === "brevo" && d.sending
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Brevo sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
       : d.provider === "mailgun" && d.sending

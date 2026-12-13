@@ -49,17 +49,19 @@ type ProviderCredentials struct {
 	MessageStream   string `json:"message_stream,omitempty"`
 	WebhookUsername string `json:"webhook_username,omitempty"`
 	WebhookPassword string `json:"webhook_password,omitempty"`
-	// Mailgun, Brevo and Resend fields. APIKey is the API credential
-	// (Mailgun HTTP Basic auth user "api"; Brevo's api-key header;
-	// Resend's Bearer token); Domain is the Mailgun sending domain used
-	// in the API path (empty derives it from the sender address);
-	// SigningKey is the optional webhook signing key (Mailgun's HMAC
-	// key, Resend's Svix whsec_ secret; empty leaves the provider row
-	// id in the webhook path as the only credential, like Postmark
-	// without Basic Auth). Brevo rows reuse the
-	// WebhookUsername/WebhookPassword Basic Auth pair above for their
-	// event webhook, the Postmark pattern.
-	APIKey     string `json:"api_key,omitempty"`
+	// Mailgun and Brevo fields. APIKey is the API credential (Mailgun
+	// HTTP Basic auth user "api"; Brevo's api-key header); Domain is the
+	// Mailgun sending domain used in the API path (empty derives it from
+	// the sender address); SigningKey is the optional Mailgun webhook
+	// signing key (empty leaves the provider row id in the webhook path
+	// as the only credential, like Postmark without Basic Auth). Brevo
+	// rows reuse the WebhookUsername/WebhookPassword Basic Auth pair
+	// above for their event webhook, the Postmark pattern.
+	APIKey string `json:"api_key,omitempty"`
+	// Scaleway TEM fields. APIKey is the IAM secret key sent as
+	// X-Auth-Token; ProjectID is the Scaleway project the send bills to
+	// (required); the row Region column carries the TEM region.
+	ProjectID  string `json:"project_id,omitempty"`
 	SigningKey string `json:"signing_key,omitempty"`
 	Domain     string `json:"domain,omitempty"`
 }
