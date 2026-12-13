@@ -1691,6 +1691,19 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   await expect(page.getByTestId("sms-senders-table")).toContainText("Twilio (US)");
   await expect(page.getByTestId("sms-senders-table")).toContainText("Online");
 
+  // An AWS SNS sender with an alphanumeric Sender ID can be created too.
+  await page.getByTestId("open-create-sms-sender").click();
+  await page.getByRole("button", { name: "AWS SNS" }).click();
+  await page.getByTestId("sms-sns-region").fill("eu-west-1");
+  await page.getByTestId("sms-sns-access-key").fill("AKIAEXAMPLE");
+  await page.getByTestId("sms-sns-secret-key").fill("secret");
+  await page.getByTestId("sms-sender-name").fill("INVICO SNS");
+  await page.getByTestId("sms-sns-from").fill("INVICO");
+  await page.getByTestId("create-sms-sender-submit").click();
+  const snsRow = page.getByTestId("sms-sender-row").filter({ hasText: "INVICO SNS" });
+  await expect(snsRow).toContainText("AWS SNS");
+  await expect(snsRow).toContainText("INVICO");
+
   await page.getByTestId("open-create-sms-sender").click();
   await page.getByRole("button", { name: "Android device" }).click();
   await page.getByTestId("sms-sender-name").fill(device);

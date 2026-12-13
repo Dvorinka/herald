@@ -682,6 +682,26 @@ never imply them; only legacy `admin` passes). A sender is one of:
   the sealed `account_sid`/`auth_token`; `from_number` is the sender.
   Twilio's invalid-number code (21211) is a permanent recipient rejection
   and auto-suppresses the number (a `type='sms'` suppression row).
+- **`sns`** — AWS SNS through its Query API (`POST
+  https://sns.{region}.amazonaws.com/`, `Action=Publish`, SigV4-signed
+  with the sealed `access_key_id`/`secret_access_key` plus an optional
+  `session_token` for temporary credentials; `config.region` names the
+  region). Every publish carries `AWS.SNS.SMS.SMSType` from
+  `config.sms_type` (`transactional`, the default, or `promotional`)
+  and an optional `AWS.SNS.SMS.MaxPrice` passthrough from
+  `config.max_price`. An alphanumeric `from_number` is sent as
+  `AWS.SNS.SMS.SenderID`; an E.164 `from_number` is sent as
+  `AWS.SNS.SMS.OriginationNumber` (a dedicated origination number
+  purchased in Pinpoint in that region/account). The response
+  `MessageId` is the provider message id. Throttling, timeouts and
+  5xx are transient; `InvalidParameterValue`/`InvalidParameter` are
+  permanent recipient rejections (auto-suppressed), while
+  `KMSOptedOut`, `InvalidSecurity` and authorization failures are
+  permanent without suppressing. The test-connection probe is a
+  `ListTopics` call and sends nothing. SNS has no delivery-receipt
+  callback on this path, so `sent` is terminal, like `http`. See
+  [AWS SNS SMS pricing](https://aws.amazon.com/sns/sms-pricing/) for
+  per-country rates (linked, not copied — they change).
 - **`http`** — a generic JSON webhook: `POST config.endpoint` with
   `{to, from, body, id}`, Bearer `api_key` by default or Basic Auth when
   `config.auth_style` is `basic`. The endpoint is operator-configured
@@ -700,6 +720,52 @@ never imply them; only legacy `admin` passes). A sender is one of:
   completed send, and reports the radio outcome to
   `POST /v1/sms-gateway/result`; `POST /v1/sms-gateway/heartbeat`
   carries battery/signal/app version.
+
+Sender-ID rules are enforced at sender create/patch time (per kind), not
+left for the provider to reject at send time:
+
+| Kind | E.164 `from_number` | Alphanumeric Sender ID |
+|---|---|---|
+| `twilio` | yes | 1–11 chars, letters/digits/spaces, at least one letter (e.g. `INVICO`) |
+| `sns` | yes — a dedicated origination number purchased in Pinpoint in the sender's region | 1–11 chars, starts with a letter, letters/digits/spaces only (e.g. `INVICO`) |
+| `http` | yes | generic short string, up to 32 chars; the far-end gateway decides what it accepts |
+| `android` | yes — the only option (the device SIM number) | rejected with 400: alphanumeric is meaningless on a device |
+
+Rules apply on create and on a `from_number` patch. Senders stored
+before a rule change are not migrated — their stored `from_number`
+keeps sending as-is; the new rules bite the next time it is written.
+
+**Alphanumeric Sender IDs are one-way.** There is no number to reply
+to, so recipients cannot answer, and inbound keyword opt-outs
+(`STOP` etc.) do not apply to messages sent from one — use a real
+number when two-way messaging or keyword opt-outs matter. Whether an
+alphanumeric Sender ID works at all, and whether it must be
+registered/pre-registered first, varies by destination country (some
+markets do not support alphanumeric senders, others rewrite them);
+the same applies to dedicated-number availability and pricing —
+see [Twilio CZ pricing](https://www.twilio.com/en-us/sms/pricing/cz)
+and [SNS SMS pricing](https://aws.amazon.com/sns/sms-pricing/)
+(linked, not copied). For SNS, a dedicated E.164 origination identity
+is bought in Pinpoint (same region as `config.region`); for Twilio it
+is a provisioned Twilio number (or a verified Sender ID where Twilio
+supports one). Herald validates the shape; the provider's country
+rules decide the rest.
+
+INVICO walkthrough (SNS, alphanumeric Sender ID):
+
+```bash
+# Create the sender once: the brand name recipients see is INVICO.
+curl -X POST https://herald.example/v1/sms/senders \
+  -H "Authorization: Bearer $HERALD_KEY" -H 'Content-Type: application/json' \
+  -d '{"name":"INVICO SNS","kind":"sns","from_number":"INVICO",
+       "credentials":{"access_key_id":"AKIA…","secret_access_key":"…"},
+       "config":{"region":"eu-west-1","sms_type":"transactional"}}'
+
+# Send: the recipient sees INVICO as the sender.
+curl -X POST https://herald.example/v1/sms/messages \
+  -H "Authorization: Bearer $HERALD_KEY" -H 'Content-Type: application/json' \
+  -d '{"to":"+420777123456","body":"Your invoice is ready."}'
+```
 
 Rules shared with mail: suppression is checked before queueing and again
 before every provider handoff (a suppressed send still returns 201 with

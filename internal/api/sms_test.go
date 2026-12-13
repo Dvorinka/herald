@@ -465,3 +465,175 @@ func TestSMSSenderValidationAndDeleteInUse(t *testing.T) {
 		t.Fatalf("rotate twilio: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestSMSSenderIDRulesPerKind covers the per-kind from_number matrix on
+// create: twilio/sns accept E.164 or a 1–11 char alphanumeric Sender ID
+// ("INVICO" ✓), sns must start with a letter, twilio must contain a
+// letter, android is E.164-only, http keeps the ≤32 generic allowance.
+func TestSMSSenderIDRulesPerKind(t *testing.T) {
+	d := deps(testdb.New(t))
+	key := projectAndKey(t, d)
+	r := New(d)
+
+	twilioBody := func(from string) map[string]any {
+		return map[string]any{
+			"name": "tw-" + from, "kind": "twilio", "from_number": from,
+			"credentials": map[string]any{"account_sid": "ACx", "auth_token": "tok-twilio-secret"},
+		}
+	}
+	snsBody := func(from string, cfg map[string]any) map[string]any {
+		if cfg == nil {
+			cfg = map[string]any{"region": "eu-west-1", "sms_type": "transactional"}
+		}
+		return map[string]any{
+			"name": "sns-" + from, "kind": "sns", "from_number": from,
+			"credentials": map[string]any{"access_key_id": "AKIAEXAMPLE", "secret_access_key": "sns-secret-value"},
+			"config":      cfg,
+		}
+	}
+	cases := []struct {
+		name string
+		body map[string]any
+		want int
+	}{
+		{"twilio INVICO", twilioBody("INVICO"), http.StatusCreated},
+		{"twilio E.164", twilioBody("+15550001111"), http.StatusCreated},
+		{"twilio 12-char sender-id", twilioBody("INVICOABCDEF"), http.StatusBadRequest},
+		{"twilio digits only sender-id", twilioBody("1234567"), http.StatusBadRequest},
+		{"sns INVICO", snsBody("INVICO", nil), http.StatusCreated},
+		{"sns E.164", snsBody("+420777123456", nil), http.StatusCreated},
+		{"sns space-leading", snsBody(" INVICO", nil), http.StatusBadRequest},
+		{"sns digit-leading", snsBody("1NVICO", nil), http.StatusBadRequest},
+		{"sns 12-char sender-id", snsBody("INVICOABCDEF", nil), http.StatusBadRequest},
+		{"sns missing region", snsBody("INVICO", map[string]any{"sms_type": "transactional"}), http.StatusBadRequest},
+		{"sns bad sms_type", snsBody("INVICO", map[string]any{"region": "eu-west-1", "sms_type": "bulk"}), http.StatusBadRequest},
+		{"sns bad max_price", snsBody("INVICO", map[string]any{"region": "eu-west-1", "max_price": "-1"}), http.StatusBadRequest},
+		{"android alphanumeric", map[string]any{"name": "and-alpha", "kind": "android", "from_number": "INVICO"}, http.StatusBadRequest},
+		{"android E.164", map[string]any{"name": "and-e164", "kind": "android", "from_number": "+420777123456"}, http.StatusCreated},
+		{"http short sender-id", map[string]any{
+			"name": "http-id", "kind": "http", "from_number": "INVICO-GW-1234567890",
+			"config":      map[string]any{"endpoint": "https://gw.example/sms"},
+			"credentials": map[string]any{"api_key": "gw-key"},
+		}, http.StatusCreated},
+		{"http 33-char sender-id", map[string]any{
+			"name": "http-long", "kind": "http", "from_number": strings.Repeat("A", 33),
+			"config":      map[string]any{"endpoint": "https://gw.example/sms"},
+			"credentials": map[string]any{"api_key": "gw-key"},
+		}, http.StatusBadRequest},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := jsonRequest(t, r, "POST", "/v1/sms/senders", key, tc.body, nil)
+			if rec.Code != tc.want {
+				t.Fatalf("create: %d %s (want %d)", rec.Code, rec.Body, tc.want)
+			}
+			// Credentials are write-only on every path.
+			if strings.Contains(rec.Body.String(), "tok-twilio-secret") || strings.Contains(rec.Body.String(), "sns-secret-value") {
+				t.Fatalf("credentials leaked in create response: %s", rec.Body)
+			}
+			if tc.want == http.StatusCreated && rec.Code == http.StatusCreated {
+				var out smsSenderResp
+				decodeSMS(t, rec, &out)
+				if !out.CredentialsSet && out.Kind != "android" {
+					t.Fatalf("created sender should report credentials_set: %+v", out)
+				}
+				get := jsonRequest(t, r, "GET", "/v1/sms/senders/"+out.ID, key, nil, nil)
+				if strings.Contains(get.Body.String(), "sns-secret-value") || strings.Contains(get.Body.String(), "AKIAEXAMPLE") {
+					t.Fatalf("credentials leaked in get response: %s", get.Body)
+				}
+			}
+		})
+	}
+
+	// SNS without the secret key is refused even with a valid Sender ID.
+	missingSecret := snsBody("INVICO", nil)
+	missingSecret["credentials"] = map[string]any{"access_key_id": "AKIAEXAMPLE"}
+	if rec := jsonRequest(t, r, "POST", "/v1/sms/senders", key, missingSecret, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("sns missing secret: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestSMSSenderIDPatchRules covers patch-time validation: a patched
+// from_number must satisfy the kind's rules, a bad sns sms_type patch
+// is refused, and a legacy (pre-rule) from_number keeps working when
+// only other fields are patched — no migration of stored rows.
+func TestSMSSenderIDPatchRules(t *testing.T) {
+	ctx := context.Background()
+	d := deps(testdb.New(t))
+	proj, _, key, err := d.Store.CreateProject(ctx, "acme", "Acme", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := New(d)
+
+	// Twilio Sender ID patching.
+	rec := jsonRequest(t, r, "POST", "/v1/sms/senders", key, map[string]any{
+		"name": "tw", "kind": "twilio", "from_number": "INVICO",
+		"credentials": map[string]any{"account_sid": "ACx", "auth_token": "t"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create twilio INVICO: %d %s", rec.Code, rec.Body)
+	}
+	var tw smsSenderResp
+	decodeSMS(t, rec, &tw)
+	if rec := jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+tw.ID, key, map[string]any{"from_number": "INVICOABCDEF"}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch twilio to 12-char sender-id: %d %s", rec.Code, rec.Body)
+	}
+	rec = jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+tw.ID, key, map[string]any{"from_number": "BRAND2"}, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("patch twilio to BRAND2: %d %s", rec.Code, rec.Body)
+	}
+	var patched smsSenderResp
+	decodeSMS(t, rec, &patched)
+	if patched.FromNumber == nil || *patched.FromNumber != "BRAND2" {
+		t.Fatalf("patched from_number = %v", patched.FromNumber)
+	}
+
+	// SNS space-leading patch is refused; a bad sms_type patch too.
+	rec = jsonRequest(t, r, "POST", "/v1/sms/senders", key, map[string]any{
+		"name": "sns", "kind": "sns", "from_number": "INVICO",
+		"credentials": map[string]any{"access_key_id": "AKIAEXAMPLE", "secret_access_key": "s"},
+		"config":      map[string]any{"region": "eu-west-1"},
+	}, nil)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create sns INVICO: %d %s", rec.Code, rec.Body)
+	}
+	var sns smsSenderResp
+	decodeSMS(t, rec, &sns)
+	if rec := jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+sns.ID, key, map[string]any{"from_number": " INVICO"}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch sns space-leading: %d %s", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+sns.ID, key, map[string]any{"config": map[string]any{"sms_type": "bulk"}}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch sns bad sms_type: %d %s", rec.Code, rec.Body)
+	}
+	// Credential patch merges (session token) without leaking on read.
+	rec = jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+sns.ID, key, map[string]any{
+		"credentials": map[string]any{"session_token": "sess-secret-value"},
+	}, nil)
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "sess-secret-value") {
+		t.Fatalf("patch sns session token: %d %s", rec.Code, rec.Body)
+	}
+
+	// Android alphanumeric patch is refused.
+	android := createAndroidSender(t, r, key, nil)
+	if rec := jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+android.ID, key, map[string]any{"from_number": "INVICO"}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch android to alphanumeric: %d %s", rec.Code, rec.Body)
+	}
+
+	// Legacy row stored before the 11-char rule (inserted directly):
+	// a name-only patch still works; writing the same from_number back
+	// through the API is refused by the new rule.
+	legacyFrom := "INVICOABCDEF" // 12 chars
+	legacy, err := d.Store.CreateSMSSender(ctx, store.SMSSender{
+		ProjectID: proj.ID, Kind: "twilio", Name: "legacy", Enabled: true, FromNumber: &legacyFrom,
+	}, store.EventActor{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec := jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+legacy.ID, key, map[string]any{"name": "legacy-renamed"}, nil); rec.Code != http.StatusOK {
+		t.Fatalf("name-only patch on legacy sender: %d %s", rec.Code, rec.Body)
+	}
+	if rec := jsonRequest(t, r, "PATCH", "/v1/sms/senders/"+legacy.ID, key, map[string]any{"from_number": legacyFrom}, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("patch legacy sender-id back: %d %s", rec.Code, rec.Body)
+	}
+}
