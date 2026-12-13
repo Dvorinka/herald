@@ -26,6 +26,8 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["settings members", `${P}/settings?tab=members`, "members-table"],
   ["event log", `${P}/events`, "event-table"],
   ["projects", `${P}/projects`, "projects-list"],
+  ["organizations", `${P}/organizations`, "organizations-list"],
+  ["organization", `${P}/organizations/org_SeedAcmeOrg1`, "org-info"],
   ["templates", `${P}/templates`, "template-editor"],
   ["setup", `${P}/setup`, "setup"],
   ["invite", "/invite", "invite-form"],

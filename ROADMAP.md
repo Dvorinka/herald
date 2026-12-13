@@ -496,7 +496,7 @@ Stable promises, not new surface.
 - [x] Audit log UI: every admin action, by whom, from where (`GET /v1/audit-log`, admin scope, events-backed with actor and peer IP per row; Settings → Audit log)
 - [x] SSO via OIDC (instance-level, env-configured issuer, authorization-code flow with PKCE; verified-email linking)
 - [ ] Fine-grained API key scopes per resource
-- [ ] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
+- [x] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model (threat model published; external review pending — see [docs/threat-model.md](docs/threat-model.md))
 - [x] Docs site with guides, API reference from OpenAPI, recipes — [docs/site/README.md](docs/site/README.md); build with `just docs-build`
 - [ ] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)

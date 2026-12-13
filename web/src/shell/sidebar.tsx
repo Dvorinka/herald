@@ -3,12 +3,12 @@ import { useState } from "react";
 import { LayoutGroup, motion } from "motion/react";
 import { NavLink, useNavigate } from "react-router";
 
-import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useWebhookEndpoints } from "@/api/queries";
+import { useApiKeys, useDomains, useHealth, useInboundList, useLogout, useMe, useOrganizationDetails, useWebhookEndpoints } from "@/api/queries";
 
 import { Blazon, Glyph, Kbd, Mark } from "@/components/brand/marks";
 import { SecurityDialog } from "@/components/security-dialog";
 import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { springLayout } from "@/lib/motion";
@@ -21,8 +21,24 @@ import { useShell } from "./shell-context";
 function ProjectSwitcher() {
   const slug = useProject();
   const me = useMe();
+  const orgDetails = useOrganizationDetails();
   const navigate = useNavigate();
   const projects = me.data?.projects ?? [];
+  // Orgs sit above projects: group the switcher by organization when the
+  // details name any grouping; ungrouped projects keep their own group.
+  const details = orgDetails.data ?? [];
+  const groupedIds = new Set(details.flatMap((d) => d.projects.map((p) => p.id)));
+  const orgGroups = details
+    .map((d) => ({ label: d.name, items: projects.filter((p) => d.projects.some((g) => g.id === p.id)) }))
+    .filter((g) => g.items.length > 0);
+  const ungrouped = projects.filter((p) => !groupedIds.has(p.id));
+  const item = (p: (typeof projects)[number]) => (
+    <DropdownMenuItem key={p.slug} onClick={() => void navigate(`/p/${p.slug}/overview`)} className="gap-3 py-2">
+      <Blazon name={p.name} />
+      <span className="flex-1">{p.name}</span>
+      <span className="text-xs text-fg-subtle capitalize">{p.role}</span><span className="text-xs text-fg-subtle">{p.created_at.slice(0, 10)}</span>
+    </DropdownMenuItem>
+  );
   const current = projects.find((p) => p.slug === slug);
   const name = current?.name ?? slug;
   const sub = current ? `${current.domains} ${current.domains === 1 ? "domain" : "domains"}` : "";
@@ -43,16 +59,33 @@ function ProjectSwitcher() {
         <ChevronsUpDown size={16} className="text-fg-subtle" />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="min-w-60">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Projects</DropdownMenuLabel>
-          {projects.map((p) => (
-            <DropdownMenuItem key={p.slug} onClick={() => void navigate(`/p/${p.slug}/overview`)} className="gap-3 py-2">
-              <Blazon name={p.name} />
-              <span className="flex-1">{p.name}</span>
-              <span className="text-xs text-fg-subtle capitalize">{p.role}</span><span className="text-xs text-fg-subtle">{p.created_at.slice(0, 10)}</span>
-            </DropdownMenuItem>
-          ))}
-        </DropdownMenuGroup>
+        {orgGroups.length === 0 ? (
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Projects</DropdownMenuLabel>
+            {projects.map(item)}
+          </DropdownMenuGroup>
+        ) : (
+          <>
+            {orgGroups.map((g, i) => (
+              <div key={g.label}>
+                {i > 0 && <DropdownMenuSeparator />}
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>{g.label}</DropdownMenuLabel>
+                  {g.items.map(item)}
+                </DropdownMenuGroup>
+              </div>
+            ))}
+            {ungrouped.length > 0 && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuGroup>
+                  <DropdownMenuLabel>No organization</DropdownMenuLabel>
+                  {ungrouped.map(item)}
+                </DropdownMenuGroup>
+              </>
+            )}
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   );

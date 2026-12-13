@@ -1,0 +1,357 @@
+import { ExternalLink, Plus, Trash2 } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Link, useParams } from "react-router";
+import { toast } from "sonner";
+
+import { ApiError, type Schemas } from "@/api/client";
+import {
+  useAddOrganizationMember,
+  useAssignOrganizationProject,
+  useCreateOrganization,
+  useMe,
+  useOrganization,
+  useOrganizations,
+  useRemoveOrganizationMember,
+  useUnassignOrganizationProject,
+} from "@/api/queries";
+import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { formatRelative } from "@/lib/format";
+import { canManageOrg, canManageOrgMember, orgNameValid, ungroupedProjects, type OrgMember, type OrgRole } from "@/lib/organizations";
+import { useProject } from "@/lib/project";
+
+const ORG_ROLES: { value: OrgRole; label: string }[] = [
+  { value: "owner", label: "Owner" },
+  { value: "admin", label: "Admin" },
+  { value: "member", label: "Member" },
+];
+const roleSelectClass = "h-10 w-full min-w-0 rounded-md border border-border-strong bg-bg px-3 text-md text-fg";
+const created = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+const fail = (title: string) => (err: Error) =>
+  toast.error(title, { description: err instanceof ApiError ? err.message : "The request failed." });
+
+function OrgList({ project }: { project: string }) {
+  const orgs = useOrganizations();
+  const create = useCreateOrganization();
+  const [name, setName] = useState("");
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!orgNameValid(name) || create.isPending) return;
+    create.mutate(name.trim(), {
+      onSuccess: (org) => {
+        setName("");
+        toast.success("Organization created", { description: `${org.name} — you are its owner.` });
+      },
+      onError: fail("Could not create the organization"),
+    });
+  };
+
+  if (orgs.isError) return <ErrorState error={orgs.error} retry={() => void orgs.refetch()} />;
+  if (!orgs.data) return <Loading rows={3} />;
+  const list = orgs.data.organizations;
+
+  return (
+    <>
+      <div data-testid="organizations-list" className="grid gap-3">
+        {list.length === 0 ? (
+          <Empty title="No organizations yet">
+            <p>An organization groups projects for an agency or team. Create one below; its projects keep their own members, keys and mail.</p>
+          </Empty>
+        ) : (
+          list.map((o) => (
+            <div className="card" data-testid="organization-row" key={o.id}>
+              <div className="min-w-0">
+                <div className="eyebrow-st">
+                  <Link className="link font-semibold" to={`/p/${project}/organizations/${o.id}`}>{o.name}</Link>
+                  <span className="pill capitalize">{o.role}</span>
+                  <span className="subtle text-sm">created {created(o.created_at)}</span>
+                </div>
+                <p className="subtle mono mt-1 text-sm">{o.id}</p>
+              </div>
+              <div className="actions">
+                <Link to={`/p/${project}/organizations/${o.id}`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
+                  Open <ExternalLink size={14} />
+                </Link>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+      <section className="section" aria-label="New organization">
+        <div className="section-head"><h2>New organization</h2></div>
+        <form onSubmit={submit} className="card grid gap-3" data-testid="create-organization-form">
+          <div className="grid gap-1.5">
+            <Label htmlFor="org-name">Name</Label>
+            <Input id="org-name" data-testid="org-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme Agency" maxLength={120} className="max-w-md" aria-invalid={name !== "" && !orgNameValid(name)} />
+            {name !== "" && !orgNameValid(name) && <p role="alert" className="text-sm text-fg-muted">Name must be 1 to 120 characters.</p>}
+          </div>
+          <div>
+            <Button type="submit" disabled={!orgNameValid(name) || create.isPending} data-testid="create-organization">
+              <Plus size={16} /> Create organization
+            </Button>
+          </div>
+        </form>
+      </section>
+    </>
+  );
+}
+
+function OrgProjectRow({ orgId, project: p, manage }: { orgId: string; project: Schemas["OrganizationDetail"]["projects"][number]; manage: boolean }) {
+  const unassign = useUnassignOrganizationProject(orgId);
+  const [confirm, setConfirm] = useState(false);
+  return (
+    <div className="card" data-testid="org-project-row">
+      <div className="min-w-0">
+        <div className="eyebrow-st">
+          <span className="font-mono text-sm">{p.slug}</span>
+          <span className="subtle text-sm">{p.name}</span>
+          <span className="subtle text-sm">created {created(p.created_at)}</span>
+        </div>
+      </div>
+      <div className="actions">
+        <Link to={`/p/${p.slug}/overview`} className={buttonVariants({ variant: "secondary", size: "sm" })}>
+          Open <ExternalLink size={14} />
+        </Link>
+        {manage &&
+          (confirm ? (
+            <Button
+              variant="danger"
+              size="sm"
+              disabled={unassign.isPending}
+              data-testid={`confirm-unassign-${p.id}`}
+              onClick={() =>
+                unassign.mutate(p.id, {
+                  onSuccess: () => toast.success("Project ungrouped", { description: `${p.name} is no longer in this organization.` }),
+                  onError: fail("Could not ungroup the project"),
+                })
+              }
+            >
+              <Trash2 size={14} /> {unassign.isPending ? "Ungrouping" : "Confirm ungroup"}
+            </Button>
+          ) : (
+            <Button variant="secondary" size="sm" onClick={() => setConfirm(true)} data-testid={`unassign-project-${p.id}`}>
+              Ungroup
+            </Button>
+          ))}
+      </div>
+    </div>
+  );
+}
+
+function OrgMemberRow({ orgId, member, callerRole, selfId }: { orgId: string; member: OrgMember; callerRole: string; selfId: string }) {
+  const remove = useRemoveOrganizationMember(orgId);
+  const [confirm, setConfirm] = useState(false);
+  const manage = canManageOrgMember(callerRole, selfId, member);
+  return (
+    <tr className="member-row">
+      <td data-label="Member">
+        <div>{member.name}{member.user_id === selfId && <> <span className="tag">You</span></>}</div>
+        <div className="subtle mono truncate">{member.email}</div>
+      </td>
+      <td data-label="Role" className="capitalize">{member.role}</td>
+      <td data-label="Joined" data-sm="hide" className="whitespace-nowrap">
+        {member.joined_at ? <time title={member.joined_at}>{formatRelative(member.joined_at)}</time> : "—"}
+      </td>
+      <td data-label="">
+        {manage &&
+          (confirm ? (
+            <Button
+              variant="danger"
+              disabled={remove.isPending}
+              data-testid={`confirm-remove-org-member-${member.user_id}`}
+              onClick={() =>
+                remove.mutate(member.user_id, {
+                  onSuccess: () => toast.success("Member removed", { description: `${member.email} is no longer in this organization.` }),
+                  onError: fail("Could not remove the member"),
+                })
+              }
+            >
+              <Trash2 /> {remove.isPending ? "Removing" : "Confirm remove"}
+            </Button>
+          ) : (
+            <Button variant="secondary" onClick={() => setConfirm(true)} data-testid={`remove-org-member-${member.user_id}`}>
+              Remove
+            </Button>
+          ))}
+      </td>
+    </tr>
+  );
+}
+
+function OrgDetail({ id }: { id: string }) {
+  const project = useProject();
+  const me = useMe();
+  const detail = useOrganization(id);
+  const addMember = useAddOrganizationMember(id);
+  const assign = useAssignOrganizationProject(id);
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<OrgRole>("member");
+  const [choice, setChoice] = useState("");
+
+  if (me.isError) return <ErrorState error={me.error} retry={() => void me.refetch()} />;
+  if (detail.isError) {
+    if (detail.error instanceof ApiError && detail.error.status === 404) {
+      return (
+        <Empty title="No such organization">
+          <p>This account is not a member of an organization with that id.</p>
+          <p className="mt-3"><Link className="link" to={`/p/${project}/organizations`}>All organizations</Link></p>
+        </Empty>
+      );
+    }
+    return <ErrorState error={detail.error} retry={() => void detail.refetch()} />;
+  }
+  if (!me.data || !detail.data) return <Loading rows={4} />;
+
+  const org = detail.data;
+  const manage = canManageOrg(org.role);
+  const selfId = me.data.user.id;
+  const emailValid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim());
+  const available = ungroupedProjects(me.data.projects, org.projects);
+  const assignId = choice !== "" && available.some((p) => p.id === choice) ? choice : (available[0]?.id ?? "");
+
+  const onAddMember = (e: FormEvent) => {
+    e.preventDefault();
+    if (!emailValid || addMember.isPending) return;
+    addMember.mutate(
+      { email: email.trim().toLowerCase(), role },
+      {
+        onSuccess: (m) => {
+          setEmail("");
+          toast.success("Member added", { description: `${m.email} is now ${m.role} in ${org.name}.` });
+        },
+        onError: fail("Could not add the member"),
+      },
+    );
+  };
+  const onAssign = (e: FormEvent) => {
+    e.preventDefault();
+    if (assignId === "" || assign.isPending) return;
+    assign.mutate(assignId, {
+      onSuccess: () => {
+        setChoice("");
+        toast.success("Project grouped", { description: "The project now sits in this organization." });
+      },
+      onError: fail("Could not group the project"),
+    });
+  };
+
+  return (
+    <>
+      <p className="subtle text-sm">
+        <Link className="link" to={`/p/${project}/organizations`}>Organizations</Link>
+      </p>
+      <PageHead title={org.name} sub={`Grouped projects and members for ${org.name}. Organization membership grants no project access — project members decide that.`} />
+      <dl className="kv" data-testid="org-info">
+        <div><dt>Name</dt><dd>{org.name}</dd></div>
+        <div><dt>Organization ID</dt><dd className="mono">{org.id}</dd></div>
+        <div><dt>Your role</dt><dd className="capitalize">{org.role}</dd></div>
+        <div><dt>Created</dt><dd>{created(org.created_at)}</dd></div>
+      </dl>
+
+      <section className="section" aria-label="Projects">
+        <div className="section-head"><h2>Projects</h2></div>
+        <div className="grid gap-3" data-testid="org-projects">
+          {org.projects.length === 0 ? (
+            <Empty title="No projects grouped yet">
+              <p>Group one of your projects below and it will be listed here. Grouping changes nothing about who can open it.</p>
+            </Empty>
+          ) : (
+            org.projects.map((p) => <OrgProjectRow key={p.id} orgId={org.id} project={p} manage={manage} />)
+          )}
+        </div>
+        {manage ? (
+          available.length === 0 ? (
+            <p className="subtle mt-3 text-sm" data-testid="org-projects-none-left">Every project you can see is already grouped here.</p>
+          ) : (
+            <form onSubmit={onAssign} className="card mt-3 flex flex-wrap items-end gap-3" data-testid="assign-project-form">
+              <div className="grid min-w-64 flex-1 gap-1.5">
+                <Label htmlFor="assign-project">Group a project</Label>
+                <select id="assign-project" className={roleSelectClass} data-testid="assign-project" value={assignId} onChange={(e) => setChoice(e.target.value)}>
+                  {available.map((p) => (
+                    <option key={p.id} value={p.id}>{p.name} ({p.slug})</option>
+                  ))}
+                </select>
+              </div>
+              <Button type="submit" disabled={assign.isPending} data-testid="assign-project-submit">
+                <Plus size={16} /> {assign.isPending ? "Grouping…" : "Group project"}
+              </Button>
+            </form>
+          )
+        ) : (
+          <p className="sub" data-testid="org-projects-admin-only">Only organization owners and admins can group or ungroup projects.</p>
+        )}
+      </section>
+
+      <section className="section" aria-label="Members">
+        <div className="section-head"><h2>Members</h2></div>
+        {org.members.length === 0 ? (
+          <Empty title="No members yet"><p>A member of this organization would be listed here.</p></Empty>
+        ) : (
+          <table className="table table-stack" aria-label="Organization members" data-testid="org-members-table">
+            <thead>
+              <tr><th scope="col">Member</th><th scope="col">Role</th><th scope="col">Joined</th><th scope="col"><span className="sr-only">Actions</span></th></tr>
+            </thead>
+            <tbody>
+              {org.members.map((m) => (
+                <OrgMemberRow key={m.user_id} orgId={org.id} member={m} callerRole={org.role} selfId={selfId} />
+              ))}
+            </tbody>
+          </table>
+        )}
+        {manage ? (
+          <form onSubmit={onAddMember} className="grid gap-3" data-testid="add-org-member-form">
+            <div className="field">
+              <Label htmlFor="org-member-email">Add by email</Label>
+              <Input id="org-member-email" data-testid="org-member-email" type="email" autoComplete="off" placeholder="name@example.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+              <span className="field-help">The person needs a herald account with that email. Adding an existing member re-roles them.</span>
+            </div>
+            <div className="field">
+              <Label htmlFor="org-member-role">Role</Label>
+              <select
+                id="org-member-role"
+                className={roleSelectClass}
+                data-testid="org-member-role"
+                value={role}
+                // SAFETY: the select only renders options whose values are OrgRoles.
+                onChange={(e) => setRole(e.target.value as OrgRole)}
+              >
+                {ORG_ROLES.map((r) => (
+                  <option key={r.value} value={r.value} disabled={r.value === "owner" && org.role !== "owner"}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="actions">
+              <Button type="submit" data-testid="add-org-member" disabled={!emailValid || addMember.isPending}>
+                {addMember.isPending ? "Adding…" : "Add member"}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <p className="sub" data-testid="org-members-admin-only">Only organization owners and admins can add or remove members.</p>
+        )}
+      </section>
+    </>
+  );
+}
+
+export default function Organizations() {
+  const project = useProject();
+  const { id } = useParams();
+  if (id) return <OrgDetail id={id} />;
+  return (
+    <>
+      <PageHead
+        title="Organizations"
+        sub="Grouping above projects, for agencies and teams. An organization changes no access on its own: project members still decide who opens a project."
+        actions={<CurlButton path="/v1/organizations" />}
+      />
+      <OrgList project={project} />
+    </>
+  );
+}

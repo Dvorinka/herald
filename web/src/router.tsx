@@ -19,6 +19,7 @@ const Suppressions = lazy(() => import("@/routes/suppressions"));
 const Contacts = lazy(() => import("@/routes/contacts"));
 const Providers = lazy(() => import("@/routes/providers"));
 const Projects = lazy(() => import("@/routes/projects"));
+const Organizations = lazy(() => import("@/routes/organizations"));
 const ApiKeys = lazy(() => import("@/routes/api-keys"));
 const Segments = lazy(() => import("@/routes/segments"));
 const SegmentContacts = lazy(() => import("@/routes/segment"));
@@ -112,6 +113,8 @@ export const router = createBrowserRouter([
           { path: "events", element: <EventLog /> },
           { path: "projects", element: <Projects /> },
           { path: "projects/:slug", element: <Projects /> },
+          { path: "organizations", element: <Organizations /> },
+          { path: "organizations/:id", element: <Organizations /> },
           { path: "templates", element: <Templates /> },
           { path: "templates/:id", element: <Templates /> },
           { path: "*", element: <NotFound /> },

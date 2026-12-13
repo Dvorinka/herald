@@ -1360,7 +1360,34 @@ function triggerFilter(v: unknown) {
 
 
 type MockOrg = { id: string; name: string; role: "owner" | "admin" | "member"; created_at: string; members: { user_id: string; name: string; email: string; role: "owner" | "admin" | "member"; joined_at: string }[]; projects: { id: string; slug: string; name: string; created_at: string }[] };
-const mockOrgs: MockOrg[] = [];
+
+/** A known account by email, across the seeded project stores — the mock's UserByEmail. */
+function knownUser(email: string): { user_id: string; name: string; email: string } | null {
+  if (email === me.user.email.toLowerCase()) return { user_id: me.user.id, name: me.user.name, email: me.user.email };
+  for (const s of stores.values()) {
+    const m = s.members.find((x) => x.email.toLowerCase() === email);
+    if (m) return { user_id: m.id, name: m.name, email: m.email };
+  }
+  return null;
+}
+
+const seedStamp = iso(Date.now() - 200 * 86_400_000);
+const orgMember = (email: string, role: MockOrg["role"]): MockOrg["members"][number] => {
+  const u = knownUser(email);
+  if (!u) throw new Error(`seeded org member ${email} is not a known mock user`);
+  return { ...u, role, joined_at: seedStamp };
+};
+// Seeded organization grouping both fixture projects (mirrors the real API's detail shape).
+const mockOrgs: MockOrg[] = [
+  {
+    id: "org_SeedAcmeOrg1",
+    name: "Acme Agency",
+    role: "owner",
+    created_at: seedStamp,
+    members: [orgMember("sam.ortiz@example.com", "owner"), orgMember("priya.nair@example.com", "admin"), orgMember("tom.becker@example.net", "member")],
+    projects: me.projects.map((p) => ({ id: p.id, slug: p.slug, name: p.name, created_at: p.created_at })),
+  },
+];
 const routes: Route[] = [
   // Dev-mock auth state rides in a cookie so parallel e2e workers stay isolated:
   // herald_mock_state=bootstrap|out gates /v1/me; absent means signed in (the
@@ -1900,7 +1927,7 @@ const routes: Route[] = [
     const body = await readJson(req);
     const name = isObj(body) && typeof field(body, "name") === "string" ? String(field(body, "name")).trim() : "";
     if (!name || name.length > 120) throw new HttpError(400, "invalid_request", "Name must be 1 to 120 characters.");
-    const org = { id: `org_${Date.now()}`, name, role: "owner" as const, created_at: iso(Date.now()) };
+    const org = { id: newId("org_"), name, role: "owner" as const, created_at: iso(Date.now()) };
     mockOrgs.push({ ...org, members: [{ user_id: me.user.id, name: me.user.name, email: me.user.email, role: "owner" as const, joined_at: org.created_at }], projects: [] });
     return [201, org];
   }],
@@ -1913,25 +1940,31 @@ const routes: Route[] = [
   ["POST", /^\/v1\/organizations\/([\w-]+)\/members$/, async ([, id = ""], req) => {
     const org = mockOrgs.find((o) => o.id === id);
     if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may add members.");
     const body = await readJson(req);
     const email = isObj(body) && typeof field(body, "email") === "string" ? String(field(body, "email")).trim().toLowerCase() : "";
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new HttpError(400, "invalid_request", "A valid email is required.");
-    const role = isObj(body) && typeof field(body, "role") === "string" ? String(field(body, "role")) : "member";
-    if (!["owner", "admin", "member"].includes(role)) throw new HttpError(400, "invalid_request", "Role must be owner, admin, or member.");
+    const role = isObj(body) && typeof field(body, "role") === "string" ? String(field(body, "role")).trim().toLowerCase() : "";
+    const effective = role === "" ? "member" : role;
+    if (!["owner", "admin", "member"].includes(effective)) throw new HttpError(400, "invalid_request", "Role must be owner, admin, or member.");
+    if (effective === "owner" && org.role !== "owner") throw new HttpError(403, "forbidden", "Only an owner may grant the owner role.");
+    const user = knownUser(email);
+    if (!user) throw new HttpError(404, "user_not_found", "No account with that email.");
     let m = org.members.find((x) => x.email.toLowerCase() === email);
     if (!m) {
-      if (email !== me.user.email.toLowerCase()) throw new HttpError(404, "user_not_found", "No account with that email.");
-      // SAFETY: the includes check above proves role is a valid OrganizationMember role.
-      m = { user_id: me.user.id, name: me.user.name, email: me.user.email, role: role as "member", joined_at: iso(Date.now()) };
+      // SAFETY: the includes check above proves effective is a valid OrganizationMember role.
+      m = { ...user, role: effective as MockOrg["role"], joined_at: iso(Date.now()) };
       org.members.push(m);
     }
-    // SAFETY: the includes check above proves role is a valid OrganizationMember role.
-    m.role = role as "owner" | "admin" | "member";
-    return [200, m];
+    // SAFETY: the includes check above proves effective is a valid OrganizationMember role.
+    m.role = effective as MockOrg["role"];
+    // The real handler answers without joined_at; the stored row keeps it for the detail list.
+    return [200, { user_id: m.user_id, email: m.email, name: m.name, role: m.role }];
   }],
   ["DELETE", /^\/v1\/organizations\/([\w-]+)\/members\/([\w-]+)$/, ([, id = "", uid = ""]) => {
     const org = mockOrgs.find((o) => o.id === id);
     if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may remove members.");
     const m = org.members.find((x) => x.user_id === uid);
     if (!m) throw new HttpError(404, "member_not_found", "No such member in this organization.");
     if (m.role === "owner" && org.members.filter((x) => x.role === "owner").length === 1) throw new HttpError(409, "last_owner", "The organization must keep an owner.");
@@ -1941,17 +1974,22 @@ const routes: Route[] = [
   ["POST", /^\/v1\/organizations\/([\w-]+)\/projects$/, async ([, id = ""], req) => {
     const org = mockOrgs.find((o) => o.id === id);
     if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may group projects.");
     const body = await readJson(req);
     const pid = isObj(body) && typeof field(body, "project_id") === "string" ? String(field(body, "project_id")) : "";
+    if (pid.trim() === "") throw new HttpError(400, "invalid_request", "project_id is required.");
     const proj = me.projects.find((x) => x.id === pid);
     if (!proj) throw new HttpError(404, "project_not_found", "No such project, or it is not yours to group.");
-    if (!org.projects.some((x) => x.id === pid)) org.projects.push({ id: proj.id, slug: proj.slug, name: proj.name, created_at: // SAFETY: Me projects may carry created_at; absent falls back to now.
+    // projects.organization_id is a single column on the real server: grouping moves the project.
+    for (const other of mockOrgs) other.projects = other.projects.filter((x) => x.id !== pid);
+    org.projects.push({ id: proj.id, slug: proj.slug, name: proj.name, created_at: // SAFETY: Me projects may carry created_at; absent falls back to now.
       (proj as { created_at?: string }).created_at ?? iso(Date.now()) });
     return [204, "", "text/plain"];
   }],
   ["DELETE", /^\/v1\/organizations\/([\w-]+)\/projects\/([\w-]+)$/, ([, id = "", pid = ""]) => {
     const org = mockOrgs.find((o) => o.id === id);
     if (!org) throw new HttpError(404, "organization_not_found", "No such organization.");
+    if (org.role === "member") throw new HttpError(403, "forbidden", "Only organization owners and admins may group projects.");
     if (!org.projects.some((x) => x.id === pid)) throw new HttpError(404, "project_not_found", "That project is not grouped in this organization.");
     org.projects = org.projects.filter((x) => x.id !== pid);
     return [204, "", "text/plain"];
