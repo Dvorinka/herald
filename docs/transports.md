@@ -180,11 +180,18 @@ Herald logs in to an existing mailbox and takes in what arrives there.
 - **Pick it when** you can't touch the domain's MX, such as a corporate
   mailbox or a shared support inbox, or you want a mailbox's history in
   herald.
-- **How (shipped):** polling. The worker connects over TLS (port 993 by
-  default), signs in, selects `INBOX`, and every 60 seconds searches
-  `UNSEEN` UIDs, taking at most 50 per source per pass, oldest first.
-  Herald fetches with `BODY.PEEK[]` so nothing is marked read early.
-  IDLE is a follow-up.
+- **How (shipped):** polling, with IDLE when the server advertises it.
+  The worker connects over TLS (port 993 by default), signs in, selects
+  `INBOX`, and every 60 seconds searches `UNSEEN` UIDs, taking at most
+  50 per source per pass, oldest first. Herald fetches with
+  `BODY.PEEK[]` so nothing is marked read early. A per-source IDLE
+  watcher additionally holds one connection open (`IDLE`/`DONE`): a
+  server change notification wakes it into an immediate ingest on that
+  same connection instead of waiting for the next poll. The 60-second
+  poll stays the backstop for servers without IDLE, for watchers that
+  ended, and as the IDLE wait's own timeout — so a source holds at most
+  two connections at once, and IDLE is never load-bearing for
+  correctness, only for latency.
 - **Acknowledges by** flagging only after the commit: once the raw bytes
   are stored (including a duplicate the store already had), herald sets
   `\Seen` with `UID STORE`. Mail stays in the mailbox; moving or
@@ -199,10 +206,24 @@ Herald logs in to an existing mailbox and takes in what arrives there.
   these is left unseen and logged, never flagged.
 - **Sign-in (shipped):** a mailbox or app password (`credentials.password`,
   sealed at rest, write-only, merged on PATCH so a host-only update keeps
-  it). OAuth2 (`XOAUTH2`) for Gmail and Microsoft 365 — Microsoft 365 no
-  longer allows passwords over IMAP — is a follow-up, not faked here.
-  Plaintext is never used off-loopback; the loopback-plaintext escape
-  hatch exists only for tests and local development servers.
+  it), or OAuth2 (`XOAUTH2`) for Gmail and Microsoft 365 — Microsoft 365
+  no longer allows passwords over IMAP. Store the trio
+  `credentials.oauth_client_id`, `credentials.oauth_client_secret` and
+  `credentials.oauth_refresh_token` (sealed like every other source
+  credential; the password is then not needed) plus an optional
+  `credentials.oauth_provider` (`google` or `microsoft`, inferred from
+  the host — Gmail/Google or Outlook/Microsoft 365 — when omitted).
+  Herald exchanges the refresh token at
+  `https://oauth2.googleapis.com/token` (Google) or
+  `https://login.microsoftonline.com/common/oauth2/v2.0/token`
+  (Microsoft, with the `IMAP.AccessAsUser.All` scope) through the same
+  netguard-guarded HTTP client as webhooks, signs in with the access
+  token, and persists a rotated refresh token back into the sealed
+  blob when the provider returns one (best-effort: a failed write is
+  logged and the old token is retried next sign-in). A failed exchange
+  skips the source and leaves its mail unseen. Plaintext is never used
+  off-loopback; the loopback-plaintext escape hatch exists only for
+  tests and local development servers.
 
 ## Outbound providers
 
@@ -398,8 +419,53 @@ accepted and ignored.
 
 Cloudflare's sending service (public beta since April 2026) through its REST
 API. It suits an operator who already runs on Cloudflare. It needs the
-Workers Paid plan and has a 5 MiB message limit. See
-[competitors/cloudflare.md](competitors/cloudflare.md).
+Workers Paid plan (sending to unverified destinations) and has a 25 MiB
+message limit. See [competitors/cloudflare.md](competitors/cloudflare.md).
+
+#### `cloudflare` outbound
+
+Cloudflare Email Sending through its REST API
+(`POST /accounts/{account_id}/email/sending/send` on
+`https://api.cloudflare.com/client/v4`, the provider's sealed
+`api_token` sent as a Bearer token and its sealed `account_id` in the
+path). The outbox's MIME is parsed into `from`/`to`/`cc`/`bcc`
+`{address, name}` objects, `reply_to`, `subject`, `html`/`text`,
+custom `headers`, and base64 `attachments`
+(`{content, filename, type, disposition}`). The herald email id rides
+in the `X-Herald-Email-Id` custom header; Cloudflare's `message_id`
+(returned in `result.message_id`) is the primary correlation key for
+events. An optional `host` value overrides the API base URL (for
+example a test fake). Cloudflare signs with the sending domain's DKIM
+managed in Cloudflare (the `cf-bounce._domainkey` record it creates
+when the domain is onboarded), so herald adds no signature for
+Cloudflare domains and stores no herald DKIM key for them. HTTP `429`,
+`409` (`sending_not_ready`: setup still in progress, nothing was sent)
+and `5xx` (and network failures) are transient; other `4xx` responses
+are permanent, and a permanent response naming an envelope recipient
+auto-suppresses it, as does a `2xx` whose result reports only
+permanent bounces or suppressed recipients. The `test-connection`
+probe calls `GET /user/tokens/verify` with the stored token (it
+validates the token, not the account's Email Sending entitlement) and
+sends no mail.
+
+Delivery events arrive at `POST /v1/providers/cloudflare/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group. Cloudflare
+publishes `cf.email.sending.message.*` lifecycle events to Queues via
+event subscriptions rather than signing an HTTP webhook, so a Worker
+forwarder configured with the subscription posts each event here; when
+the row stores `webhook_username`/`webhook_password`, requests must
+carry matching HTTP Basic Auth, and without them the unguessable
+provider row id is the only credential, so configuring Basic Auth is
+recommended. `delivered`, `deferred`, `bounced`, `failed`, `rejected`
+and `complained` (plus tolerant `opened`/`clicked` aliases) apply
+through the same feedback path as SES SNS (hard bounces and complaints
+suppress, soft bounces count toward the threshold), correlated by
+Cloudflare `messageId` or by the herald email id in the
+`X-Herald-Email-Id` header when a forwarder surfaces it, scoped to the
+provider row's project. A repeated Cloudflare event — same `eventId`
+when the payload carries one, else the same message id for the same
+event kind — does not apply twice. Unknown event types are accepted
+and ignored.
 
 ### `direct`: herald delivers itself (v0.5, shipped)
 
@@ -436,15 +502,30 @@ provider in between.
   follow-up: the MVP is opportunistic STARTTLS with certificate
   verification, while MTA-STS policy *hosting* for receiving domains
   already ships separately.
-- **Queues:** there is no separate per-destination queue table in the
-  MVP — the Postgres outbox is the queue, exactly as for every other
-  provider. The worker claims one email at a time; the adapter groups
-  that email's recipients by domain and shares one SMTP session per
-  domain. Claim ordering by destination domain (so one domain's mail
-  goes out together) and per-destination concurrency/rate limits are
-  follow-ups. One caveat to know: in a multi-domain email, groups
-  already delivered stay delivered if a later group fails and the
-  outbox retries the email.
+- **Queues:** there is no separate per-destination queue table — the
+  Postgres outbox is the queue, exactly as for every other provider.
+  The worker claims one email at a time; the adapter groups that
+  email's recipients by domain and shares one SMTP session per
+  domain. Claim ordering and limits are per destination domain, in
+  the claim query (`store.ClaimEmail`,
+  `DirectPerDestinationConcurrency`): at most **3** direct emails may
+  be in flight (`sending`, not yet past the two-minute stale reclaim)
+  to the same destination domain at once, across all workers claiming
+  from the outbox — a conservative cap, since many receiving MTAs
+  throttle senders that open many parallel sessions to one domain,
+  and one worker alone never has more than one in flight. A candidate
+  at the cap is skipped, not blocked on: other destination domains
+  (and every other provider) claim next, so one busy destination
+  cannot starve the rest. Direct candidates also order by their
+  destination domain's in-flight count before FIFO, which interleaves
+  domains round-robin-ish when several workers claim at once. The cap
+  is a named constant, not an env or API setting. It is checked when
+  a claim is selected, so workers claiming in the same instant can
+  overshoot briefly; the next claim sees the cap. The retry schedule
+  is unchanged — a capped email simply stays queued until its
+  destination frees a slot. One caveat to know: in a multi-domain
+  email, groups already delivered stay delivered if a later group
+  fails and the outbox retries the email.
 - **Retries and failures** follow RFC 5321 through the existing outbox
   backoff: `4xx` replies and connection/DNS failures are transient; a
   `5xx` recipient or mailbox rejection is permanent at once and names
@@ -554,8 +635,9 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   ROADMAP §4.3 step 3) for domains that select none; only domains with no
   selection and no project default fall back to the env instance provider.
   Inbound sources beyond push arrived with the v0.4 adapters; the SES S3+SNS
-  adapter is the first, and the polling `imap` source (worker loop, `\Seen`
-  acknowledgement, password sign-in) followed it.
+  adapter is the first, and the `imap` source (worker loop, `\Seen`
+  acknowledgement, password or OAuth2 XOAUTH2 sign-in, IDLE watchers with
+  the poll interval as backstop) followed it.
 
 ## Building a transport
 

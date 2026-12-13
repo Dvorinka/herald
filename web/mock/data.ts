@@ -42,11 +42,13 @@ export interface ProjectStore {
   records: Map<string, S["DnsRecord"][]>;
   /** For domains added at runtime: when their records "appear" in DNS. */
   dnsClock: Map<string, number>;
+  /** Daily health-check snapshots per domain id, newest first. */
+  healthChecks: Map<string, S["DomainHealthCheck"][]>;
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
   providers: S["Provider"][];
   /** Mock-only credential store: the API never returns these, only credentials_set. */
-  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string }>;
+  providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string; api_token?: string; account_id?: string }>;
   inboundSources: S["InboundSource"][];
   inboundRoutes: S["InboundRoute"][];
   dmarc: S["DmarcReport"][];
@@ -1295,6 +1297,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     domains: [],
     records: new Map(),
     dnsClock: new Map(),
+    healthChecks: new Map(),
     endpoints: [],
     deliveries: [],
     providers: [],
@@ -1780,7 +1783,21 @@ function seedAcme(): ProjectStore {
   const seededInvite: S["Invite"] = { id: newId("inv_"), email: "jordan.lee@example.com", role: "developer", expires_at: iso(T0 + 5 * DAY), created_at: iso(T0 - 2 * DAY) };
   s.invites = [seededInvite];
   s.inviteTokens.set("mock-invite-token-acme-developer", seededInvite.id);
-  makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
+  const mailDomain = makeDomain(s, "mail.acme.test", T0 - 120 * DAY, { providerId: SES_PROVIDER_ID });
+  // Daily health history, newest first: listed, then drifted for two days,
+  // then recovered. The oldest row's DNS lookup failed (records_found null)
+  // while the blocklist pass succeeded.
+  const dhc = (daysAgo: number, dns_drift: boolean, records_found: number | null, blocklisted: string[]): S["DomainHealthCheck"] => ({
+    id: newId("dhc_"), domain_id: mailDomain.id, checked_at: iso(T0 - daysAgo * DAY),
+    dns_drift, records_found, records_required: 1, blocklisted,
+  });
+  s.healthChecks.set(mailDomain.id, [
+    dhc(1, false, 1, []),
+    dhc(2, true, 0, []),
+    dhc(3, true, 0, []),
+    dhc(4, false, 1, []),
+    dhc(5, false, null, ["zen.spamhaus.org"]),
+  ]);
   makeDomain(s, "news.acme.test", T0 - 2 * DAY, { missing: [0], dmarcFound: "v=DMARC1; p=none" });
   makeDomain(s, "acme.test", T0 - 200 * DAY, {});
   makeDomain(s, "in.acme.test", T0 - 120 * DAY, { receiving: true });

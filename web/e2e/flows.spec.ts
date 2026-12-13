@@ -235,23 +235,70 @@ test("a domain selects and clears its provider row", async ({ page }) => {
   await expect(page.getByTestId("domain-provider")).toContainText("Instance provider");
 });
 
+test("tlsrpt reports show on the domain detail, expand to failures and filter by domain", async ({ page }) => {
+  await page.goto(`${P}/domains`);
+  await page.getByTestId("domain-chip").getByText("acme.test", { exact: true }).click();
+  const section = page.getByTestId("tlsrpt-reports");
+  await expect(section).toBeVisible();
+  await expect(section).toContainText("Google LLC");
+  await expect(section).toContainText("Microsoft Corporation");
+  await expect(section).toContainText("tlsa-invalid");
+  await expect(page.getByTestId("tlsrpt-row")).toHaveCount(2);
+
+  const google = page.getByTestId("tlsrpt-row").filter({ hasText: "Google LLC" });
+  await google.getByTestId("tlsrpt-toggle").click();
+  await expect(google.getByTestId("tlsrpt-toggle")).toHaveAttribute("aria-expanded", "true");
+  const failures = page.getByTestId("tlsrpt-failures");
+  await expect(failures).toContainText("mx1.acme.test:25");
+  await expect(failures).toContainText("sender 203.0.113.10");
+  await expect(failures).toContainText("receiver 198.51.100.20");
+  await expect(failures).toContainText("cert-expired");
+
+  // Switching domain re-filters the section; in.acme.test has no reports.
+  await page.getByTestId("domain-chip").filter({ hasText: "in.acme.test" }).click();
+  await expect(page.getByTestId("tlsrpt-empty")).toContainText("No TLS-RPT reports for in.acme.test yet");
+  await expect(page.getByTestId("tlsrpt-row")).toHaveCount(0);
+});
+
 test("density toggle swaps the row height and persists across a reload", async ({ page }) => {
-  await page.goto(`${P}/emails`);
   // Parallel tests share the mock's stored preferences, so start from
-  // whichever density is current and assert the flip + persistence.
+  // whichever density is current and assert the flip + persistence. Sync on
+  // the preferences requests: hydration (GET) applies the server density
+  // and can clobber a toggle made before it lands, and the toggle saves
+  // fire-and-forget (PUT), so reloading before the PUT lands restores the
+  // old density on the next load.
   const html = page.locator("html");
+  const hydrated = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().includes("/v1/me/preferences"),
+  );
+  await page.goto(`${P}/emails`);
+  await hydrated;
   await expect(html).toHaveAttribute("data-density", /^(comfortable|compact)$/);
   const before = (await html.getAttribute("data-density")) ?? "comfortable";
   const flipped = before === "compact" ? "comfortable" : "compact";
-  const beforeBox = await page.locator(".table tbody tr").first().boundingBox();
+  const row = page.locator(".table tbody tr").first();
+  await expect(row).toBeVisible();
+  const beforeBox = await row.boundingBox();
+  const savedFlip = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().includes("/v1/me/preferences"),
+  );
   await page.getByTestId("density-toggle").click();
   await expect(html).toHaveAttribute("data-density", flipped);
-  const afterBox = await page.locator(".table tbody tr").first().boundingBox();
+  await savedFlip;
+  const afterBox = await row.boundingBox();
   expect(afterBox?.height).not.toBe(beforeBox?.height);
+  const rehydrated = page.waitForResponse(
+    (r) => r.request().method() === "GET" && r.url().includes("/v1/me/preferences"),
+  );
   await page.reload();
+  await rehydrated;
   await expect(html).toHaveAttribute("data-density", flipped);
+  const restored = page.waitForResponse(
+    (r) => r.request().method() === "PUT" && r.url().includes("/v1/me/preferences"),
+  );
   await page.getByTestId("density-toggle").click();
   await expect(html).toHaveAttribute("data-density", before);
+  await restored;
 });
 
 test("create an API key, store it once, then revoke it", async ({ page }) => {

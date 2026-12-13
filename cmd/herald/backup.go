@@ -51,6 +51,7 @@ var coreTables = []string{
 	"alert_states",
 	"inbound_routes",
 	"tlsrpt_reports",
+	"domain_health_checks",
 	"event_daily_rollups",
 }
 
