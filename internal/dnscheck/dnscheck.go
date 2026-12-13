@@ -74,6 +74,12 @@ func LookupTXT(ctx context.Context, host string) ([]string, error) {
 	return net.DefaultResolver.LookupTXT(ctx, host)
 }
 
+// LookupCNAME is the default resolver CNAME lookup behind custom tracking
+// domain verification; an injected replacement serves tests.
+func LookupCNAME(ctx context.Context, host string) (string, error) {
+	return net.DefaultResolver.LookupCNAME(ctx, host)
+}
+
 // LookupIP is the default A/AAAA lookup behind the blocklist checker's IP
 // expansion; both accept an injected replacement for tests.
 func LookupIP(ctx context.Context, host string) ([]net.IP, error) {

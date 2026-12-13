@@ -995,10 +995,20 @@ is set, plus an `unsubscribe_url` template variable; without it, no headers are 
 
 ## Tracking (v0.3, off by default)
 
-- `GET /v1/settings/tracking` / `PATCH /v1/settings/tracking` — `{ "tracking_enabled": bool }`
-  for the project (admin). Nothing is tracked until this is on and `HERALD_PUBLIC_URL`
-  is set; the public URL doubles as the custom tracking domain when it points at this
-  instance (CNAME it to the host and terminate TLS at your proxy — no extra config)
+- `GET /v1/settings/tracking` — `{ tracking_enabled, tracking_domain, tracking_domain_status,
+  tracking_domain_checked_at, tracking_target_host }` for the project (admin).
+  `PATCH /v1/settings/tracking` is a partial update of `tracking_enabled` and
+  `tracking_domain` (null clears the domain). Nothing is tracked until the switch is on
+  and links have a host to use: a verified custom domain, else `HERALD_PUBLIC_URL`
+- Custom tracking domain (v0.4): set `tracking_domain` on the project, point a CNAME at
+  `tracking_target_host` (the host of `HERALD_PUBLIC_URL`), terminate TLS for the custom
+  host at your proxy and forward it to herald — the same `/t/o/` and `/t/c/` endpoints
+  answer there, because tokens carry the project, not the Host header. There is no
+  per-host routing and herald manages no certificates. `POST /v1/settings/tracking/verify`
+  re-checks the CNAME live (persisted `verified`/`failed`, like domain verification; a
+  resolver outage changes nothing). When the domain is verified, outgoing pixel/click
+  links use `https://<tracking_domain>/...`; pending, failed or absent silently falls
+  back to the instance host
 - When enabled, the outbound worker rewrites `http(s)` links in HTML mail through
   `/t/c/:token` (302 to the original URL) and appends a 1px open pixel (`/t/o/:token.gif`)
   at handoff time; the stored email keeps the sender's original HTML. A message opts out

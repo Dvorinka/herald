@@ -3088,7 +3088,7 @@ paths:
       tags: [session]
       operationId: getTrackingSettings
       summary: Tracking settings for this project
-      description: Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. The public URL doubles as the custom tracking domain when it points at this instance behind a proxy.
+      description: Open/click tracking is off by default (privacy by default). When enabled (and `HERALD_PUBLIC_URL` is set), sends carry a 1px open pixel and rewritten click links. A verified custom tracking domain (CNAME to the host of `HERALD_PUBLIC_URL`, TLS terminated by the operator's proxy) replaces the instance host in those links; tokens carry the project, so the same endpoints answer on either host.
       x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -3102,7 +3102,8 @@ paths:
     patch:
       tags: [session]
       operationId: patchTrackingSettings
-      summary: Enable or disable tracking for this project
+      summary: Update tracking for this project
+      description: Partial update — omitted fields keep their values. A null `tracking_domain` clears the custom domain and its verification; a new domain starts `pending` until `POST /v1/settings/tracking/verify` finds its CNAME pointing at `tracking_target_host`.
       x-herald-since: v0.3
       parameters:
         - $ref: "#/components/parameters/Project"
@@ -3110,7 +3111,24 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: "#/components/schemas/TrackingSettings" }
+            schema: { $ref: "#/components/schemas/TrackingSettingsUpdate" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TrackingSettings" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/settings/tracking/verify:
+    post:
+      tags: [session]
+      operationId: verifyTrackingDomain
+      summary: Re-check the custom tracking domain's CNAME
+      description: Live DNS check, persisted like domain verification — `verified` when the domain's CNAME resolves to `tracking_target_host` (the host of `HERALD_PUBLIC_URL`), otherwise `failed`. A resolver failure changes nothing. Requires a configured `HERALD_PUBLIC_URL` (`422 public_url_not_configured`) and a set domain (`422 tracking_domain_not_set`). Unverified or absent domains fall back to the instance host in outgoing links, silently.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
       responses:
         "200":
           description: OK
@@ -6397,6 +6415,32 @@ components:
       required: [tracking_enabled]
       properties:
         tracking_enabled: { type: boolean }
+        tracking_domain:
+          type: string
+          nullable: true
+          description: Custom tracking hostname (CNAME to `tracking_target_host`), or null when unset.
+        tracking_domain_status:
+          type: string
+          enum: [unset, pending, verified, failed]
+          description: "`unset` when no domain is set; `pending` after a domain is saved but before a check finds its CNAME; `verified` when the last check matched; `failed` when it did not."
+        tracking_domain_checked_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When the domain was last checked, or null.
+        tracking_target_host:
+          type: string
+          nullable: true
+          description: Hostname of `HERALD_PUBLIC_URL` — the CNAME target operators point `tracking_domain` at. Null when no public URL is configured.
+
+    TrackingSettingsUpdate:
+      type: object
+      properties:
+        tracking_enabled: { type: boolean }
+        tracking_domain:
+          type: string
+          nullable: true
+          description: Custom tracking hostname, or null to clear it. Omitted leaves the domain unchanged.
 
     IngestEventRequest:
       type: object

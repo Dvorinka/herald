@@ -157,24 +157,78 @@ func (s *Store) CountProjects(ctx context.Context) (int, error) {
 	return n, nil
 }
 
+// TrackingSettings is the project's tracking switch plus its custom
+// tracking domain and verification state.
+type TrackingSettings struct {
+	Enabled   bool
+	Domain    *string
+	Status    string
+	CheckedAt *time.Time
+}
+
 // TrackingEnabled reports the project's open/click tracking opt-in. It
 // defaults to false (privacy by default) until an operator enables it.
 func (s *Store) TrackingEnabled(ctx context.Context, projectID string) (bool, error) {
-	var enabled bool
-	err := s.db.QueryRow(ctx, `SELECT tracking_enabled FROM projects WHERE id = $1`, projectID).Scan(&enabled)
+	ts, err := s.TrackingSettings(ctx, projectID)
+	if err != nil {
+		return false, err
+	}
+	return ts.Enabled, nil
+}
+
+func (s *Store) TrackingSettings(ctx context.Context, projectID string) (TrackingSettings, error) {
+	var ts TrackingSettings
+	err := s.db.QueryRow(ctx, `SELECT tracking_enabled, tracking_domain, tracking_domain_status, tracking_domain_checked_at FROM projects WHERE id = $1`, projectID).Scan(&ts.Enabled, &ts.Domain, &ts.Status, &ts.CheckedAt)
 	if err == pgx.ErrNoRows {
-		return false, ErrNotFound
+		return TrackingSettings{}, ErrNotFound
 	}
 	if err != nil {
-		return false, fmt.Errorf("read tracking setting: %w", err)
+		return TrackingSettings{}, fmt.Errorf("read tracking setting: %w", err)
 	}
-	return enabled, nil
+	return ts, nil
 }
 
 func (s *Store) SetTrackingEnabled(ctx context.Context, projectID string, enabled bool) error {
 	tag, err := s.db.Exec(ctx, `UPDATE projects SET tracking_enabled = $2 WHERE id = $1`, projectID, enabled)
 	if err != nil {
 		return fmt.Errorf("set tracking setting: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// SetTrackingDomain saves the project's custom tracking domain. A nil
+// domain clears it (status unset); a new domain starts pending with no
+// check time, while re-saving the same domain keeps its verification.
+func (s *Store) SetTrackingDomain(ctx context.Context, projectID string, domain *string) error {
+	tag, err := s.db.Exec(ctx, `
+		UPDATE projects SET
+			tracking_domain = $2::text,
+			tracking_domain_status = CASE
+				WHEN $2::text IS NULL THEN 'unset'
+				WHEN tracking_domain IS NOT DISTINCT FROM $2::text THEN tracking_domain_status
+				ELSE 'pending' END,
+			tracking_domain_checked_at = CASE
+				WHEN $2::text IS NULL OR tracking_domain IS DISTINCT FROM $2::text THEN NULL
+				ELSE tracking_domain_checked_at END
+		WHERE id = $1`, projectID, domain)
+	if err != nil {
+		return fmt.Errorf("set tracking domain: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// MarkTrackingDomainChecked persists a verification outcome (verified or
+// failed) with its check time, like MarkDomainChecked for sending domains.
+func (s *Store) MarkTrackingDomainChecked(ctx context.Context, projectID, status string) error {
+	tag, err := s.db.Exec(ctx, `UPDATE projects SET tracking_domain_status = $2, tracking_domain_checked_at = now() WHERE id = $1`, projectID, status)
+	if err != nil {
+		return fmt.Errorf("mark tracking domain checked: %w", err)
 	}
 	if tag.RowsAffected() == 0 {
 		return ErrNotFound
