@@ -42,6 +42,8 @@ export interface ProviderForm {
   domain: string;
   webhookUsername: string;
   webhookPassword: string;
+  apiToken: string;
+  accountId: string;
   host: string;
   port: string;
   security: ProviderSecurity;
@@ -52,7 +54,7 @@ export interface ProviderForm {
 
 export const emptyProviderForm: ProviderForm = {
   name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
-  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", webhookUsername: "", webhookPassword: "",
+  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", webhookUsername: "", webhookPassword: "", apiToken: "", accountId: "",
   host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
 };
 
@@ -62,6 +64,7 @@ export function routingSummary(p: Provider): string {
   if (p.type === "postmark") return p.host ? `Postmark API (${p.host})` : "Postmark API";
   if (p.type === "mailgun") return p.host ? `Mailgun API (${p.host})` : "Mailgun API";
   if (p.type === "brevo") return p.host ? `Brevo API (${p.host})` : "Brevo API";
+  if (p.type === "cloudflare") return p.host ? `Cloudflare API (${p.host})` : "Cloudflare API";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -103,6 +106,14 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
   }
+  if (f.type === "cloudflare") {
+    // SAFETY: port/security are required by the generated type but ignored for cloudflare by the API.
+    return {
+      name, type: "cloudflare", api_token: f.apiToken, account_id: f.accountId.trim(), port: 587, security: "starttls",
+      ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
+  }
   return {
     name, type: "smtp", host: f.host.trim(), port: portOf(f.port) ?? 587, security: f.security,
     ...(f.username !== "" ? { username: f.username } : {}),
@@ -132,6 +143,12 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
   } else if (p.type === "brevo") {
     if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
+    if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
+  } else if (p.type === "cloudflare") {
+    if (f.apiToken !== "") out.api_token = f.apiToken;
+    if (f.accountId.trim() !== "") out.account_id = f.accountId.trim();
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
@@ -297,7 +314,9 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
     ? form.region.trim() !== "" && form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""
     : form.type === "postmark"
       ? form.serverToken.trim() !== ""
-      : form.type === "mailgun" || form.type === "brevo"
+      : form.type === "cloudflare"
+        ? form.apiToken.trim() !== "" && form.accountId.trim() !== ""
+        : form.type === "mailgun" || form.type === "brevo"
         ? form.apiKey.trim() !== ""
         : form.type === "direct"
           ? true
@@ -323,7 +342,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "cloudflare", label: "Cloudflare" }]} />
             </div>
           )}
           {form.type === "ses" ? (
@@ -380,6 +399,24 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
                 <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.brevo.com/v3" data-testid="provider-host" />
               </Field>
               <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Brevo event webhook."}>
+                <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
+              </Field>
+              <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
+                <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
+              </Field>
+            </>
+          ) : form.type === "cloudflare" ? (
+            <>
+              <Field id="provider-api-token" label="API token" help={credHelp}>
+                <Input id="provider-api-token" type="password" required={!editing} autoComplete="new-password" value={form.apiToken} onChange={(e) => set({ apiToken: e.target.value })} data-testid="provider-api-token" />
+              </Field>
+              <Field id="provider-account-id" label="Account ID" help={editing ? credHelp : "The Cloudflare account the API token is scoped to."}>
+                <Input id="provider-account-id" required={!editing} maxLength={128} value={form.accountId} onChange={(e) => set({ accountId: e.target.value })} data-testid="provider-account-id" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.cloudflare.com/client/v4.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.cloudflare.com/client/v4" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Cloudflare event webhook."}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
               <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>

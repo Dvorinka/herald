@@ -30,6 +30,8 @@ type createProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	APIToken        *string `json:"api_token"`
+	AccountID       *string `json:"account_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -51,6 +53,8 @@ type updateProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	APIToken        *string `json:"api_token"`
+	AccountID       *string `json:"account_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -101,7 +105,7 @@ func (h *handlers) providerJSON(p store.Provider) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, p.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalProviderCredentials(plain); err == nil {
-			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != ""
+			set = creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Username != "" || creds.Password != "" || creds.ServerToken != "" || creds.WebhookPassword != "" || creds.APIKey != "" || creds.SigningKey != "" || creds.APIToken != ""
 		}
 	}
 	return gin.H{"id": p.ID, "name": p.Name, "type": p.Type, "region": p.Region, "host": p.Host,
@@ -133,8 +137,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo or direct are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "cloudflare") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct or cloudflare are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -197,6 +201,24 @@ func (h *handlers) createProvider(c *gin.Context) {
 		}
 		creds = store.ProviderCredentials{
 			APIKey:          *key,
+			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
+		}
+	} else if typ == "cloudflare" {
+		token, okToken := rawPtr(req.APIToken, 512)
+		account, okAccount := trimmedPtr(req.AccountID, 128)
+		whUser, okUser := rawPtr(req.WebhookUsername, 512)
+		whPass, okPass := rawPtr(req.WebhookPassword, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
+		if !okToken || !okAccount || !okUser || !okPass || !okHost || token == nil || strings.TrimSpace(*token) == "" || account == nil || *account == "" || strings.ContainsAny(*account, " \t\r\n/") || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A cloudflare provider needs api_token and account_id; webhook_username and webhook_password must be sent together.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIToken: *token, AccountID: *account,
 			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
 		}
 	} else if typ == "direct" {
@@ -490,6 +512,59 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
+	} else if p.Type == "cloudflare" {
+		if req.APIToken != nil {
+			v, ok := rawPtr(req.APIToken, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A cloudflare provider needs a non-empty api_token.")
+				return
+			}
+			creds.APIToken = *v
+		}
+		if req.AccountID != nil {
+			v, ok := trimmedPtr(req.AccountID, 128)
+			if !ok || *v == "" || strings.ContainsAny(*v, " \t\r\n/") {
+				invalid("A cloudflare provider needs a non-empty account_id without spaces or slashes.")
+				return
+			}
+			creds.AccountID = *v
+		}
+		if req.WebhookUsername != nil {
+			v, ok := rawPtr(req.WebhookUsername, 512)
+			if !ok {
+				invalid("webhook_username must be at most 512 characters.")
+				return
+			}
+			creds.WebhookUsername = *v
+		}
+		if req.WebhookPassword != nil {
+			v, ok := rawPtr(req.WebhookPassword, 512)
+			if !ok {
+				invalid("webhook_password must be at most 512 characters.")
+				return
+			}
+			creds.WebhookPassword = *v
+		}
+		if (creds.WebhookUsername == "") != (creds.WebhookPassword == "") {
+			invalid("webhook_username and webhook_password must be set together or both cleared.")
+			return
+		}
+		if creds.APIToken == "" || creds.AccountID == "" {
+			invalid("A cloudflare provider needs api_token and account_id.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Cloudflare API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else if p.Type == "direct" {
 		if req.HELO != nil {
 			helo, ok := trimmedPtr(req.HELO, 255)
@@ -645,6 +720,10 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 	case "brevo":
 		return provider.NewBrevo(provider.BrevoConfig{
 			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+		})
+	case "cloudflare":
+		return provider.NewCloudflare(provider.CloudflareConfig{
+			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: postmarkBaseURL(p),
 		})
 	case "direct":
 		helo := "localhost"

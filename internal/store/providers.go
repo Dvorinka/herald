@@ -60,6 +60,13 @@ type ProviderCredentials struct {
 	APIKey     string `json:"api_key,omitempty"`
 	SigningKey string `json:"signing_key,omitempty"`
 	Domain     string `json:"domain,omitempty"`
+	// Cloudflare fields. APIToken is the Bearer credential; AccountID is
+	// the Cloudflare account the token is scoped to (kept in the sealed
+	// blob to avoid a new column). Cloudflare rows reuse the
+	// WebhookUsername/WebhookPassword Basic Auth pair above for their
+	// event webhook, the Brevo pattern.
+	APIToken  string `json:"api_token,omitempty"`
+	AccountID string `json:"account_id,omitempty"`
 }
 
 func (c ProviderCredentials) Marshal() ([]byte, error) {
