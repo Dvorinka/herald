@@ -10,6 +10,7 @@ import { SecurityDialog } from "@/components/security-dialog";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { t, useLanguage } from "@/lib/i18n";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { springLayout } from "@/lib/motion";
 import { setupSteps } from "@/lib/setup-checklist";
@@ -41,7 +42,7 @@ function ProjectSwitcher() {
   );
   const current = projects.find((p) => p.slug === slug);
   const name = current?.name ?? slug;
-  const sub = current ? `${current.domains} ${current.domains === 1 ? "domain" : "domains"}` : "";
+  const sub = current ? `${current.domains} ${current.domains === 1 ? t("common.domain") : t("common.domains")}` : "";
   const head = (
     <>
       <Blazon name={name} />
@@ -61,7 +62,7 @@ function ProjectSwitcher() {
       <DropdownMenuContent align="start" className="min-w-60">
         {orgGroups.length === 0 ? (
           <DropdownMenuGroup>
-            <DropdownMenuLabel>Projects</DropdownMenuLabel>
+            <DropdownMenuLabel>{t("common.projects")}</DropdownMenuLabel>
             {projects.map(item)}
           </DropdownMenuGroup>
         ) : (
@@ -79,7 +80,7 @@ function ProjectSwitcher() {
               <>
                 <DropdownMenuSeparator />
                 <DropdownMenuGroup>
-                  <DropdownMenuLabel>No organization</DropdownMenuLabel>
+                  <DropdownMenuLabel>{t("common.noOrganization")}</DropdownMenuLabel>
                   {ungrouped.map(item)}
                 </DropdownMenuGroup>
               </>
@@ -97,11 +98,11 @@ function Counts({ k }: { k: string }) {
   const domains = useDomains();
   if (k === "inbound") {
     const n = failedInbound.data?.pages[0]?.data.length ?? 0;
-    return n > 0 ? <span className="count"><Mark status="failed" label={`${n} failed`} />{n}</span> : null;
+    return n > 0 ? <span className="count"><Mark status="failed" label={`${n} ${t("common.failed")}`} />{n}</span> : null;
   }
   if (k === "webhooks") {
     const n = hooks.data?.data.filter((e) => e.status === "failing").length ?? 0;
-    return n > 0 ? <span className="count"><Mark status="failing" label={`${n} failing`} />{n}</span> : null;
+    return n > 0 ? <span className="count"><Mark status="failing" label={`${n} ${t("common.failing")}`} />{n}</span> : null;
   }
   if (k === "domains") {
     // ui.md 1.1: domains not verified (pending or failing), as the Overview
@@ -109,7 +110,7 @@ function Counts({ k }: { k: string }) {
     const n = domains.data?.data.filter((d) => d.status !== "verified").length ?? 0;
     return n > 0 ? (
       <span className="count" data-testid="domains-counter">
-        <Mark status="pending" label={`${n} not verified`} />
+        <Mark status="pending" label={`${n} ${t("common.notVerified")}`} />
         {n}
       </span>
     ) : null;
@@ -137,7 +138,7 @@ function SetupCounter() {
   if (left === 0) return null;
   return (
     <span className="count" data-testid="setup-counter">
-      <Mark status="pending" label={`${left} setup ${left === 1 ? "step" : "steps"} left`} />
+      <Mark status="pending" label={`${left} ${t("common.setupStep")} ${t("common.left")}`} />
       {left}
     </span>
   );
@@ -145,9 +146,9 @@ function SetupCounter() {
 
 function Health() {
   const h = useHealth();
-  if (!h.data) return <div className="health"><span className="subtle">Checking workers</span></div>;
+  if (!h.data) return <div className="health"><span className="subtle">{t("common.checkingWorkers")}</span></div>;
   const { status, version, workers, queue_depth, oldest_job_seconds } = h.data;
-  const word = status === "healthy" ? "Workers healthy" : status === "degraded" ? "Workers degraded" : "Workers down";
+  const word = status === "healthy" ? t("common.workersHealthy") : status === "degraded" ? t("common.workersDegraded") : t("common.workersDown");
   return (
     <Tooltip>
       <TooltipTrigger render={<button type="button" className="health" data-testid="health" />}>
@@ -172,26 +173,27 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const role = me.data?.projects.find((p) => p.slug === project)?.role;
   const [securityOpen, setSecurityOpen] = useState(false);
   const mode = useMode();
+  const { lang, setLang } = useLanguage();
   return (
     <LayoutGroup id={onNavigate ? "sheet" : "rail"}>
-    <nav className="sidebar h-full" aria-label="Main">
+    <nav className="sidebar h-full" aria-label={t("common.projects")}>
       <ProjectSwitcher />
       <button type="button" className="jump" onClick={openPalette} data-testid="jump">
         <Search size={16} />
-        <span className="lbl">Search or jump to</span>
+        <span className="lbl">{t("common.searchOrJump")}</span>
         <Kbd>Ctrl K</Kbd>
       </button>
       <div className="nav">
         {NAV.map((g, gi) => (
           <div className="nav-group" key={g.label ?? gi}>
-            {g.label && <div className="nav-label">{g.label}</div>}
+            {(g.labelKey ?? g.label) && <div className="nav-label">{g.labelKey ? t(g.labelKey) : g.label}</div>}
             {g.items.filter((it) => it.key !== "sandbox" || mode === "test").map((it) => (
               <NavLink key={it.key} to={`/p/${project}/${it.path}${modeSuffix(mode)}`} className="nav-item" onClick={onNavigate} data-testid={`nav-${it.key}`}>
                 {({ isActive }) => (
                   <>
                     {isActive && <motion.span layoutId="nav-pennant" className="pennant" transition={springLayout} />}
                     <it.icon size={17} strokeWidth={1.5} />
-                    <span>{it.label}</span>
+                    <span>{t(`nav.${it.key}`)}</span>
                     {it.key === "overview" ? <SetupCounter /> : <Counts k={it.key} />}
                   </>
                 )}
@@ -210,8 +212,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Security settings"
-              title="Security settings"
+              aria-label={t("common.securitySettings")}
+              title={t("common.securitySettings")}
               data-testid="security-open"
               onClick={() => setSecurityOpen(true)}
             >
@@ -220,8 +222,8 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
             <Button
               variant="ghost"
               size="icon"
-              aria-label="Sign out"
-              title="Sign out"
+              aria-label={t("common.signOut")}
+              title={t("common.signOut")}
               data-testid="sign-out"
               disabled={logout.isPending}
               onClick={() => logout.mutate(undefined, { onSuccess: () => void navigate("/login", { replace: true }) })}
@@ -231,6 +233,10 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         )}
       </div>
+      <div className="lang-switch" role="group" aria-label={t("common.language")} data-testid="language-switch">
+          <Button variant="ghost" size="sm" aria-pressed={lang === "en"} onClick={() => setLang("en")} data-testid="lang-en">EN</Button>
+          <Button variant="ghost" size="sm" aria-pressed={lang === "cs"} onClick={() => setLang("cs")} data-testid="lang-cs">ČS</Button>
+        </div>
       <SecurityDialog open={securityOpen} onOpenChange={setSecurityOpen} />
     </nav>
     </LayoutGroup>

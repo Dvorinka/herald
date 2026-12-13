@@ -11,10 +11,10 @@ export interface NavItem {
 
 // Only screens that exist. ui.md lists the rest of the IA; each appears here
 // when its API and screen land.
-export const NAV: { label?: string; items: NavItem[] }[] = [
+export const NAV: { label?: string; labelKey?: string; items: NavItem[] }[] = [
   { items: [{ key: "overview", label: "Overview", path: "overview", icon: LayoutDashboard, hotkey: "o" }] },
   {
-    label: "Mail",
+    label: "Mail", labelKey: "group.mail",
     items: [
       { key: "emails", label: "Emails", path: "emails", icon: Send, hotkey: "e" },
       { key: "inbound", label: "Inbound", path: "inbound", icon: Inbox, hotkey: "i" },
@@ -25,7 +25,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Audience",
+    label: "Audience", labelKey: "group.audience",
     items: [
       { key: "contacts", label: "Contacts", path: "contacts", icon: Users, hotkey: "c" },
       { key: "segments", label: "Segments & topics", path: "segments", icon: Filter, hotkey: "a" },
@@ -34,7 +34,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Deliverability",
+    label: "Deliverability", labelKey: "group.deliverability",
     items: [
       { key: "analytics", label: "Analytics", path: "analytics", icon: ChartColumn, hotkey: "n" },
       { key: "domains", label: "Domains", path: "domains", icon: Globe, hotkey: "d" },
@@ -44,7 +44,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Developers",
+    label: "Developers", labelKey: "group.developers",
     items: [
       { key: "api-keys", label: "API keys", path: "api-keys", icon: KeyRound, hotkey: "k" },
       { key: "webhooks", label: "Webhooks", path: "webhooks", icon: Webhook, hotkey: "w" },
@@ -53,7 +53,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     ],
   },
   {
-    label: "Instance",
+    label: "Instance", labelKey: "group.instance",
     items: [
       { key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" },
       { key: "organizations", label: "Organizations", path: "organizations", icon: Building2, hotkey: "" },

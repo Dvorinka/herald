@@ -10,6 +10,7 @@ import { formatRelative } from "@/lib/format";
 import { modeSuffix, useMode } from "@/lib/mode";
 import { useProject } from "@/lib/project";
 import { EMAIL_QUERY_KEYS, parseQuery, tokensToParams } from "@/lib/query-syntax";
+import { t } from "@/lib/i18n";
 import { useTheme } from "@/lib/theme";
 
 import { ALL_NAV, routeForId } from "./nav";
@@ -58,12 +59,12 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
   const anyHits = emails.length + inbound.length + suppressions.length + domainHits.length > 0;
   const fetching = emailHits.isFetching || inboundHits.isFetching || suppressionHits.isFetching;
 
-  const navHits = ALL_NAV.filter((n) => (n.key !== "sandbox" || mode === "test") && (!term || n.label.toLowerCase().includes(lower)));
+  const navHits = ALL_NAV.filter((n) => (n.key !== "sandbox" || mode === "test") && (!term || t(`nav.${n.key}`).toLowerCase().includes(lower) || n.label.toLowerCase().includes(lower)));
   const dark = resolved === "dark";
   const actionHits = [
     {
       value: "send test email",
-      label: "Send test email",
+      label: t("palette.sendTestEmail"),
       hint: "POST /v1/emails",
       icon: Send,
       run: () => {
@@ -73,28 +74,28 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
     },
     {
       value: "add domain set up",
-      label: "Add a sending domain",
+      label: t("palette.addDomain"),
       hint: "POST /v1/domains",
       icon: Globe,
       run: () => go(`/p/${project}/setup`),
     },
     {
       value: "add webhook endpoint",
-      label: "Add a webhook endpoint",
+      label: t("palette.addWebhook"),
       hint: "POST /v1/webhook-endpoints",
       icon: Webhook,
       run: () => go(`/p/${project}/webhooks?new=1`),
     },
     {
       value: "toggle live test mode sandbox",
-      label: `Switch to ${mode === "test" ? "Live" : "Test"} mode`,
+      label: `${t("palette.switchToPrefix")} ${mode === "test" ? "Live" : "Test"}`,
       hint: mode === "test" ? "Live traffic" : "Sandbox traffic",
       icon: FlaskConical,
       run: toggleMode,
     },
     {
       value: "toggle theme dark light",
-      label: `Switch to ${dark ? "light" : "dark"} theme`,
+      label: `${t("palette.switchToPrefix")} ${dark ? "light" : "dark"}`,
       hint: "",
       icon: dark ? Sun : Moon,
       run: () => {
@@ -108,8 +109,8 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent showCloseButton={false} className="palette top-[12vh] max-w-[min(680px,calc(100vw-32px))] translate-y-0 gap-0 rounded-[20px] p-0 sm:max-w-[680px]" data-testid="palette">
-        <DialogTitle className="sr-only">Search or jump to</DialogTitle>
-        <Command label="Search or jump to" loop shouldFilter={false}>
+        <DialogTitle className="sr-only">{t("common.searchOrJump")}</DialogTitle>
+        <Command label={t("common.searchOrJump")} loop shouldFilter={false}>
           <div className="palette-input">
             <Search size={20} className="text-fg-subtle" />
             <Command.Input value={q} onValueChange={setQ} placeholder="Search emails, open an id, or type a command" className="h-full flex-1 bg-transparent text-[18px] outline-none placeholder:text-fg-subtle" />
@@ -192,8 +193,8 @@ export function Palette({ open, onOpenChange, onSendTest }: { open: boolean; onO
             {navHits.length > 0 && (
               <Command.Group heading="Go to" className="palette-group-wrap">
                 {navHits.map((n) => (
-                  <Command.Item key={n.key} value={`go ${n.label}`} onSelect={() => go(`/p/${project}/${n.path}${modeSuffix(mode)}`)} className="palette-item">
-                    <n.icon size={18} strokeWidth={1.5} /> <span>{n.label}</span>
+                  <Command.Item key={n.key} value={`go ${t(`nav.${n.key}`)}`} onSelect={() => go(`/p/${project}/${n.path}${modeSuffix(mode)}`)} className="palette-item">
+                    <n.icon size={18} strokeWidth={1.5} /> <span>{t(`nav.${n.key}`)}</span>
                     {n.hotkey && <span className="s"><Kbd>G</Kbd> <Kbd>{n.hotkey.toUpperCase()}</Kbd></span>}
                   </Command.Item>
                 ))}

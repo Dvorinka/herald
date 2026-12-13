@@ -2,6 +2,8 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { api } from "../api/client";
 
+import { hydrateLanguage } from "./i18n";
+
 export type ThemePref = "light" | "dark" | "system";
 export type Theme = "light" | "dark";
 export type Density = "comfortable" | "compact";
@@ -103,7 +105,7 @@ function storeDensityLocal(density: Density) {
 // Persist one preference field server-side, best-effort. The client
 // middleware also echoes the CSRF cookie; the generated type wants the
 // header here. A signed-out tab simply has nowhere to save.
-function savePreference(body: { theme: ThemePref } | { density: Density }) {
+function savePreference(body: { theme: ThemePref } | { density: Density } | { language: "en" | "cs" }) {
   const csrf = /(?:^|;\s*)herald_csrf=([^;]*)/.exec(document.cookie)?.[1] ?? "";
   void api
     .PUT("/v1/me/preferences", {
@@ -133,6 +135,7 @@ export async function hydratePreferences(): Promise<string> {
       storeLocal(data.theme);
       emit();
     }
+    if (data.language === "en" || data.language === "cs") hydrateLanguage(data.language);
     if (data.density === "comfortable" || data.density === "compact") {
       serverDensity = data.density;
       storeDensityLocal(data.density);

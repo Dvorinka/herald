@@ -23,10 +23,11 @@ type preferencesRequest struct {
 	Theme    *string `json:"theme"`
 	Density  *string `json:"density"`
 	Timezone *string `json:"timezone"`
+	Language *string `json:"language"`
 }
 
 func preferencesJSON(p store.UserPreferences) gin.H {
-	return gin.H{"theme": p.Theme, "density": p.Density, "timezone": p.Timezone}
+	return gin.H{"theme": p.Theme, "density": p.Density, "timezone": p.Timezone, "language": p.Language}
 }
 
 func (h *handlers) getPreferences(c *gin.Context) {
@@ -64,6 +65,15 @@ func (h *handlers) updatePreferences(c *gin.Context) {
 			current.Density = *req.Density
 		default:
 			fail(c, http.StatusBadRequest, "invalid_request", "density must be comfortable or compact.")
+			return
+		}
+	}
+	if req.Language != nil {
+		switch *req.Language {
+		case "en", "cs":
+			current.Language = *req.Language
+		default:
+			fail(c, http.StatusBadRequest, "invalid_request", "language must be en or cs.")
 			return
 		}
 	}

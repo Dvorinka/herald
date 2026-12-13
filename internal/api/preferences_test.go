@@ -113,6 +113,15 @@ func TestUserPreferences(t *testing.T) {
 		t.Fatalf("stored: got %q %q %q", theme, density, tz)
 	}
 
+	// Language merges like the other fields and rejects unknown codes (above).
+	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"language":"cs"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put language: %d %s", rec.Code, rec.Body)
+	}
+	if lang, _ := got["language"].(string); lang != "cs" {
+		t.Fatalf("language not stored: %q", lang)
+	}
+
 	// Empty timezone clears back to the browser zone.
 	rec, got, _ = doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", `{"timezone":""}`)
 	if rec.Code != http.StatusOK {
@@ -123,7 +132,7 @@ func TestUserPreferences(t *testing.T) {
 	}
 
 	// Closed key set: bad values are 400 invalid_request and change nothing.
-	for _, body := range []string{`{"theme":"purple"}`, `{"density":"cozy"}`, `{"timezone":"Mars/Olympus_Mons"}`} {
+	for _, body := range []string{`{"theme":"purple"}`, `{"density":"cozy"}`, `{"language":"de"}`, `{"timezone":"Mars/Olympus_Mons"}`} {
 		if rec, _, eb := doPreferencesJSON(t, r, "PUT", "/v1/me/preferences", cookie, csrf, "csrf", body); rec.Code != http.StatusBadRequest || eb.Error.Code != "invalid_request" {
 			t.Fatalf("put %s: %d %s", body, rec.Code, rec.Body)
 		}

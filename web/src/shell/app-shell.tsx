@@ -13,6 +13,7 @@ import { authGate } from "@/lib/auth";
 import { setDisplayTimeZone } from "@/lib/format";
 import { modeSuffix, useMode, type Mode } from "@/lib/mode";
 import { ProjectContext } from "@/lib/project";
+import { useLanguage } from "@/lib/i18n";
 import { hydratePreferences, useDensity, useTheme } from "@/lib/theme";
 
 import { ALL_NAV } from "./nav";
@@ -102,6 +103,7 @@ export function AppShell() {
   const [sendTest, setSendTest] = useState(false);
   const [menu, setMenu] = useState(false);
   const { toggle, resolved } = useTheme();
+  useLanguage(); // re-render chrome (status marks, relative times) on language change
   const { density, toggle: toggleDensity } = useDensity();
 
   // Apply the signed-in user's server preferences (theme, density, time zone) once.

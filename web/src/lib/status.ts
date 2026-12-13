@@ -1,3 +1,5 @@
+import { translate } from "./i18n";
+
 // Status marks: shape carries the class of outcome, the tincture reinforces it,
 // the word says it (system.md section 4). Never colour alone.
 export type Shape =
@@ -59,5 +61,5 @@ export interface StatusInfo {
 
 export function statusOf(key: string): StatusInfo {
   const s = isStatusKey(key) ? S[key] : S.neutral;
-  return { shape: s[0], tincture: s[1], label: s[2] };
+  return { shape: s[0], tincture: s[1], label: isStatusKey(key) ? translate(`status.${key}`) : s[2] };
 }

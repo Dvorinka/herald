@@ -574,7 +574,7 @@ paths:
       operationId: getMyPreferences
       summary: The signed-in user's personal preferences
       description: >-
-        Returns the session user's theme, density and time zone preferences,
+        Returns the session user's theme, density, time zone and language preferences,
         with defaults (`system`, `comfortable`, browser zone) for fields the
         user has never set. Session cookie only; API keys are not accepted.
       x-herald-since: v0.2
@@ -615,7 +615,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Preferences" }
         "400":
-          description: Unknown theme or density, or timezone is not an IANA name
+          description: Unknown theme, density or language, or timezone is not an IANA name
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -5715,7 +5715,7 @@ components:
 
     Preferences:
       type: object
-      required: [theme, density, timezone]
+      required: [theme, density, timezone, language]
       properties:
         theme: { type: string, enum: [system, light, dark] }
         density: { type: string, enum: [comfortable, compact] }
@@ -5723,6 +5723,11 @@ components:
           type: string
           maxLength: 64
           description: IANA time zone name, or empty for the browser's zone
+        language:
+          type: string
+          enum: [en, cs]
+          description: Dashboard UI language (English + Czech first)
+          x-herald-since: v1.0
 
     PreferencesUpdate:
       type: object
@@ -5733,6 +5738,11 @@ components:
           type: string
           maxLength: 64
           description: IANA time zone name, or empty for the browser's zone
+        language:
+          type: string
+          enum: [en, cs]
+          description: Dashboard UI language (English + Czech first)
+          x-herald-since: v1.0
 
     TotpEnrollResponse:
       type: object

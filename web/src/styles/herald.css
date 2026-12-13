@@ -54,6 +54,8 @@ svg.i-lg { width: 22px; height: 22px; }
 .nav-item .count + .hint { display: none; }
 
 .side-foot { border-top: 1px solid var(--border); padding: var(--space-2) var(--space-3); display: grid; gap: 0; }
+.lang-switch { display: flex; gap: var(--space-1); padding-top: var(--space-1); }
+.lang-switch [aria-pressed="true"] { color: var(--foreground); font-weight: 600; }
 .health { display: flex; align-items: center; gap: var(--space-2-5); padding: 6px var(--space-3); border-radius: var(--radius-md); color: var(--fg-muted); font-size: var(--text-sm); }
 .health:hover { background: var(--bg-hover); }
 .health .v { margin-left: auto; color: var(--fg-subtle); }
