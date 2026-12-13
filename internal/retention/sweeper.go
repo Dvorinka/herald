@@ -37,6 +37,9 @@ func (s *Sweeper) Run(ctx context.Context) {
 func (s *Sweeper) once(ctx context.Context) {
 	// Refresh the materialized daily event rollups alongside the sweep
 	// (same nightly cadence; the window recompute includes today).
+	if err := s.store.EnsureEventPartitions(ctx, time.Now()); err != nil {
+		s.log.ErrorContext(ctx, "ensure events partitions", "error", err)
+	}
 	if err := s.store.RefreshEventRollups(ctx, time.Now()); err != nil {
 		s.log.ErrorContext(ctx, "refresh event rollups", "error", err)
 	}
