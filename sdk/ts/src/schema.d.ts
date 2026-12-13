@@ -2242,13 +2242,13 @@ export interface paths {
         };
         /**
          * Push subscriptions in this project (keys never returned)
-         * @description Requires the `push:read` scope (legacy read does NOT imply it; only admin or the exact scope passes). Subscription keys are secrets and are never returned.
+         * @description Requires the `push:read` scope (legacy read does NOT imply it; only admin or the exact scope passes). Subscription keys are secrets and are never returned. Filter by `sender_id` to list one FCM/APNs sender's device subscriptions.
          */
         get: operations["listPushSubscriptions"];
         put?: never;
         /**
-         * Register or refresh a browser push subscription
-         * @description Requires the `push:write` scope. Upserts on (project, endpoint): a new endpoint answers 201; a re-subscribe of the same endpoint refreshes the sealed keys and user_agent, revives a gone subscription, and answers 200 with the existing row. `keys` are stored sealed (endpoint+keys grant send capability) and are never returned. Events: push_subscription.created on create, push_subscription.updated on refresh (both audit-catalogued). Registering does not require VAPID config; sending does.
+         * Register or refresh a push subscription
+         * @description Requires the `push:write` scope. Upserts on (project, endpoint): a new endpoint answers 201; a re-subscribe of the same endpoint refreshes the sealed keys, sender binding and user_agent, revives a gone subscription, and answers 200 with the existing row. `keys` are stored sealed (endpoint+keys grant send capability) and are never returned. Events: push_subscription.created on create, push_subscription.updated on refresh (both audit-catalogued). Registering does not require VAPID config; sending to a WebPush subscription does. Two shapes: (1) WebPush — `endpoint` is an https push-service URL, `keys` are required, `sender_id` must be absent/null; (2) FCM/APNs device — `endpoint` is the opaque device token (FCM registration token or APNs device token, no whitespace), `sender_id` is required and must name an enabled push sender in this project (its kind decides delivery), `keys` are ignored. A sender_id/endpoint-kind mismatch answers 400 invalid_request; an unknown sender answers 404 push_sender_not_found.
          */
         post: operations["createPushSubscription"];
         delete?: never;
@@ -2310,13 +2310,13 @@ export interface paths {
         };
         /**
          * Push messages in this project, newest first
-         * @description Requires the `push:read` scope. Filters: status, subscription_id. Cursor/limit like the other lists.
+         * @description Requires the `push:read` scope. Filters: status, subscription_id, sender_id. Cursor/limit like the other lists.
          */
         get: operations["listPushMessages"];
         put?: never;
         /**
          * Queue a push notification to one subscription
-         * @description Requires the `push:send` scope (legacy send does NOT imply it). Unconfigured VAPID (no usable HERALD_VAPID_PUBLIC_KEY/HERALD_VAPID_PRIVATE_KEY) answers 400 push_not_configured before anything queues. `title` is 1–200 characters, `body` 1–2000; `url` is an optional http(s) URL or absolute path opened when the notification is clicked. Unknown subscription answers 404 push_subscription_not_found; a gone subscription (push service answered 404/410) answers 409 push_subscription_gone. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Delivery is WebPush (RFC 8292/8291): 2xx sent, 404/410 marks the subscription gone, 429/5xx retries with backoff (30s doubling to 15m, 3 attempts). Events: push.queued, push.sent, push.failed, push.subscription_gone.
+         * @description Requires the `push:send` scope (legacy send does NOT imply it). Unconfigured VAPID (no usable HERALD_VAPID_PUBLIC_KEY/HERALD_VAPID_PRIVATE_KEY) answers 400 push_not_configured before anything queues — only for WebPush subscriptions; FCM/APNs subscriptions route through their bound sender instead and never need VAPID. `title` is 1–200 characters, `body` 1–2000; `url` is an optional http(s) URL or absolute path opened when the notification is clicked. Unknown subscription answers 404 push_subscription_not_found; a gone subscription answers 409 push_subscription_gone. The optional `sender_id` must, when sent, equal the subscription's bound sender (a mismatch answers 400 invalid_request); the stored message's sender_id is always derived from the subscription. Idempotency: the Idempotency-Key header takes precedence over the body's idempotency_key; a replay with the same payload returns 200 with the original message, a different payload under the same key returns 409 idempotency_conflict. Delivery: WebPush (RFC 8292/8291) for sender-less subscriptions, FCM HTTP v1 or APNs HTTP/2 for device subscriptions; gone tokens mark the subscription gone, 429/5xx retries with backoff (30s doubling to 15m, 3 attempts). Events: push.queued, push.sent, push.failed, push.subscription_gone.
          */
         post: operations["sendPushMessage"];
         delete?: never;
@@ -2359,6 +2359,78 @@ export interface paths {
          * @description Requires the `push:send` scope. Only a queued message can be canceled; anything else answers 409 push_not_cancellable.
          */
         post: operations["cancelPushMessage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/senders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Push senders in this project, without credentials
+         * @description Requires the `push:read` scope. Credentials are write-only and never returned; `credentials_set` says whether any are stored.
+         */
+        get: operations["listPushSenders"];
+        put?: never;
+        /**
+         * Create an FCM or APNs push sender
+         * @description Requires the `push:write` scope. An `fcm` sender needs `config.project_id` and credentials `service_account_email` (alias `client_email`) plus `private_key` (PEM RSA service- account key; optional `token_uri`, default https://oauth2.googleapis.com/token). An `apns` sender needs `config.team_id`, `config.key_id`, `config.bundle_id` (optional boolean `config.production`, default false = sandbox) and credentials `private_key` (PEM EC (.p8) key). Credentials are sealed and never returned. Events: push_sender.created (audit-catalogued).
+         */
+        post: operations["createPushSender"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/push/senders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One push sender, without credentials
+         * @description Requires the `push:read` scope.
+         */
+        get: operations["getPushSender"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete a push sender
+         * @description Requires the `push:write` scope. Refused with 409 push_sender_in_use while queued or sending messages reference the sender, or while subscriptions are still bound to it; terminal history keeps no FK (sender_id is set null).
+         */
+        delete: operations["deletePushSender"];
+        options?: never;
+        head?: never;
+        /**
+         * Update a push sender (partial)
+         * @description Requires the `push:write` scope. Fields sent replace stored values; `config` merges key-wise (a null value deletes the key); `credentials` fields merge likewise, so an empty-string field clears it. The kind never changes. The merged config and credentials are re-validated for the sender's kind. Events: push_sender.updated (audit-catalogued).
+         */
+        patch: operations["updatePushSender"];
+        trace?: never;
+    };
+    "/v1/push/senders/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Probe a push sender without sending
+         * @description Requires the `push:write` scope. For `fcm` this exchanges the service-account JWT for an OAuth2 access token (no message is sent); for `apns` this only parses the .p8 key and signs an ES256 JWT locally (Apple is not contacted, so a passing probe proves the key and ids, not reachability). Answers 200 {id, kind, ok} on success.
+         */
+        post: operations["testPushSender"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4855,12 +4927,12 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.delivered" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated" | "push.queued" | "push.sent" | "push.failed" | "push.canceled" | "push.subscription_gone" | "push_subscription.created" | "push_subscription.updated" | "push_subscription.deleted" | "push_sender.created" | "push_sender.updated" | "push_sender.deleted";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
             /** @enum {string} */
-            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender" | "sms_inbound" | "push_message" | "push_subscription";
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender" | "sms_inbound" | "push_message" | "push_subscription" | "push_sender";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -5472,8 +5544,10 @@ export interface components {
         PushSubscription: {
             /** @example pushsub_01J */
             id: string;
-            /** @description Push service URL; the subscription keys are sealed and never returned */
+            /** @description Push service URL for WebPush subscriptions; the opaque FCM registration token or APNs device token for device subscriptions. Keys are sealed and never returned */
             endpoint: string;
+            /** @description Bound push sender (pushsnd_...) for FCM/APNs device subscriptions; null for WebPush */
+            sender_id?: string | null;
             user_agent?: string;
             /**
              * @description gone once the push service answers 404/410
@@ -5506,10 +5580,69 @@ export interface components {
             auth: string;
         };
         CreatePushSubscriptionRequest: {
-            /** @description https push service URL (http only for loopback) */
+            /** @description WebPush: https push service URL (http only for loopback). FCM/APNs (sender_id set): the opaque device token, no whitespace */
             endpoint: string;
-            keys: components["schemas"]["PushSubscriptionKeys"];
+            /** @description Required for WebPush subscriptions; ignored for FCM/APNs device subscriptions */
+            keys?: components["schemas"]["PushSubscriptionKeys"];
+            /** @description Bound push sender for FCM/APNs device subscriptions; must be absent/null for WebPush subscriptions */
+            sender_id?: string;
             user_agent?: string;
+        };
+        PushSender: {
+            /** @example pushsnd_01J */
+            id: string;
+            /** @enum {string} */
+            kind: "fcm" | "apns";
+            name: string;
+            enabled: boolean;
+            /** @description fcm: {project_id}; apns: {team_id, key_id, bundle_id, production} */
+            config: {
+                [key: string]: unknown;
+            };
+            /** @description Whether any sealed credentials are stored; values are never returned */
+            credentials_set: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PushSenderList: {
+            data: components["schemas"]["PushSender"][];
+        };
+        PushSenderCredentials: {
+            /** @description FCM: service-account client email (alias client_email accepted on write) */
+            service_account_email?: string;
+            /** @description FCM: alias for service_account_email on write */
+            client_email?: string;
+            /** @description Write-only PEM private key (FCM RSA service-account key, or APNs EC .p8 key); sealed, never returned */
+            private_key?: string;
+            /** @description FCM only: OAuth2 token endpoint override (default https://oauth2.googleapis.com/token) */
+            token_uri?: string;
+        };
+        CreatePushSenderRequest: {
+            name: string;
+            /** @enum {string} */
+            kind: "fcm" | "apns";
+            enabled?: boolean;
+            credentials?: components["schemas"]["PushSenderCredentials"];
+            /** @description fcm: {project_id} (required); apns: {team_id, key_id, bundle_id, production?} (all but production required) */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        UpdatePushSenderRequest: {
+            name?: string;
+            enabled?: boolean;
+            credentials?: components["schemas"]["PushSenderCredentials"];
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        PushSenderTestResult: {
+            id: string;
+            /** @enum {string} */
+            kind: "fcm" | "apns";
+            ok: boolean;
         };
         PushVapidPublicKey: {
             /** @description Base64url uncompressed P-256 public key for PushManager.subscribe */
@@ -5519,6 +5652,8 @@ export interface components {
             /** @example push_01J */
             id: string;
             subscription_id?: string | null;
+            /** @description Sender that delivered (or will deliver) this message; null for instance WebPush */
+            sender_id?: string | null;
             title: string;
             body: string;
             /** @description Deep link opened on click */
@@ -5547,6 +5682,8 @@ export interface components {
         };
         SendPushRequest: {
             subscription_id: string;
+            /** @description Optional; must equal the subscription's bound sender when sent (400 on mismatch). The stored sender is always derived from the subscription */
+            sender_id?: string;
             title: string;
             body: string;
             /** @description http(s) URL or absolute path like /inbox */
@@ -10747,6 +10884,8 @@ export interface operations {
     listPushSubscriptions: {
         parameters: {
             query?: {
+                /** @description Only subscriptions bound to this push sender */
+                sender_id?: string;
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -10864,6 +11003,7 @@ export interface operations {
             query?: {
                 status?: "queued" | "sending" | "sent" | "failed" | "canceled";
                 subscription_id?: string;
+                sender_id?: string;
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 limit?: components["parameters"]["Limit"];
@@ -10955,6 +11095,146 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PushMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listPushSenders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSenderList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    createPushSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePushSenderRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getPushSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    deletePushSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    updatePushSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePushSenderRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSender"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    testPushSender: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PushSenderTestResult"];
                 };
             };
             default: components["responses"]["Error"];
