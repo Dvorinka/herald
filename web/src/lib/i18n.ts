@@ -90,13 +90,17 @@ function storeLocal(locale: Locale): void {
 // signed-in user's /v1/me/preferences row wins over localStorage once
 // hydrated, and a signed-out tab simply has nowhere to save.
 function savePreference(locale: Locale): void {
-  const csrf = csrfToken() ?? "";
-  void api
-    .PUT("/v1/me/preferences", {
-      params: { header: { "X-Herald-CSRF": csrf } },
-      body: { locale },
-    })
-    .catch(() => undefined);
+  try {
+    const csrf = csrfToken() ?? "";
+    void api
+      .PUT("/v1/me/preferences", {
+        params: { header: { "X-Herald-CSRF": csrf } },
+        body: { locale },
+      })
+      .catch(() => undefined);
+  } catch {
+    // no fetch/document (unit tests): localStorage is the record there
+  }
 }
 
 /**
