@@ -57,7 +57,11 @@ type ProviderCredentials struct {
 	// as the only credential, like Postmark without Basic Auth). Brevo
 	// rows reuse the WebhookUsername/WebhookPassword Basic Auth pair
 	// above for their event webhook, the Postmark pattern.
-	APIKey     string `json:"api_key,omitempty"`
+	APIKey string `json:"api_key,omitempty"`
+	// Scaleway TEM fields. APIKey is the IAM secret key sent as
+	// X-Auth-Token; ProjectID is the Scaleway project the send bills to
+	// (required); the row Region column carries the TEM region.
+	ProjectID  string `json:"project_id,omitempty"`
 	SigningKey string `json:"signing_key,omitempty"`
 	Domain     string `json:"domain,omitempty"`
 }

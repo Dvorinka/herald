@@ -30,6 +30,7 @@ type createProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	ProjectID       *string `json:"project_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -51,6 +52,7 @@ type updateProviderRequest struct {
 	APIKey          *string `json:"api_key"`
 	SigningKey      *string `json:"signing_key"`
 	Domain          *string `json:"domain"`
+	ProjectID       *string `json:"project_id"`
 	Host            *string `json:"host"`
 	Port            *int    `json:"port"`
 	Username        *string `json:"username"`
@@ -133,8 +135,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "sesv2" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, sesv2, smtp, postmark, mailgun, sendgrid, brevo or direct are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct or scaleway are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -201,6 +203,28 @@ func (h *handlers) createProvider(c *gin.Context) {
 		}
 		creds = store.ProviderCredentials{
 			APIKey:          *key,
+			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
+		}
+	} else if typ == "scaleway" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		proj, okProj := trimmedPtr(req.ProjectID, 128)
+		region, okRegion := trimmedPtr(req.Region, 64)
+		whUser, okUser := rawPtr(req.WebhookUsername, 512)
+		whPass, okPass := rawPtr(req.WebhookPassword, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		whUserVal, whPassVal := strPtrValue(whUser), strPtrValue(whPass)
+		if !okKey || !okProj || !okRegion || !okUser || !okPass || !okHost || key == nil || strings.TrimSpace(*key) == "" || proj == nil || *proj == "" || strings.ContainsAny(*proj, " \t\r\n/") || (region != nil && strings.ContainsAny(*region, " \t\r\n/")) || (whUserVal == "") != (whPassVal == "") || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A scaleway provider needs api_key (the IAM secret key) and project_id; webhook_username and webhook_password must be sent together.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		if region != nil && *region != "" {
+			p.Region = region
+		}
+		creds = store.ProviderCredentials{
+			APIKey: *key, ProjectID: *proj,
 			WebhookUsername: whUserVal, WebhookPassword: whPassVal,
 		}
 	} else if typ == "direct" {
@@ -506,6 +530,71 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
+	} else if p.Type == "scaleway" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A scaleway provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if req.ProjectID != nil {
+			v, ok := trimmedPtr(req.ProjectID, 128)
+			if !ok || *v == "" || strings.ContainsAny(*v, " \t\r\n/") {
+				invalid("A scaleway provider needs a non-empty project_id.")
+				return
+			}
+			creds.ProjectID = *v
+		}
+		if req.Region != nil {
+			v, ok := trimmedPtr(req.Region, 64)
+			if !ok || strings.ContainsAny(*v, " \t\r\n/") {
+				invalid("region must be a Scaleway region such as fr-par.")
+				return
+			}
+			if *v == "" {
+				p.Region = nil
+			} else {
+				p.Region = v
+			}
+		}
+		if req.WebhookUsername != nil {
+			v, ok := rawPtr(req.WebhookUsername, 512)
+			if !ok {
+				invalid("webhook_username must be at most 512 characters.")
+				return
+			}
+			creds.WebhookUsername = *v
+		}
+		if req.WebhookPassword != nil {
+			v, ok := rawPtr(req.WebhookPassword, 512)
+			if !ok {
+				invalid("webhook_password must be at most 512 characters.")
+				return
+			}
+			creds.WebhookPassword = *v
+		}
+		if (creds.WebhookUsername == "") != (creds.WebhookPassword == "") {
+			invalid("webhook_username and webhook_password must be set together or both cleared.")
+			return
+		}
+		if creds.APIKey == "" || creds.ProjectID == "" {
+			invalid("A scaleway provider needs api_key and project_id.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Scaleway TEM API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else if p.Type == "direct" {
 		if req.HELO != nil {
 			helo, ok := trimmedPtr(req.HELO, 255)
@@ -669,6 +758,10 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 	case "brevo":
 		return provider.NewBrevo(provider.BrevoConfig{
 			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+		})
+	case "scaleway":
+		return provider.NewScaleway(provider.ScalewayConfig{
+			APIKey: creds.APIKey, ProjectID: creds.ProjectID, Region: strPtrValue(p.Region), BaseURL: postmarkBaseURL(p),
 		})
 	case "direct":
 		helo := "localhost"
