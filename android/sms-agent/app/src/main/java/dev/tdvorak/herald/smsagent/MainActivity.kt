@@ -107,8 +107,12 @@ class MainActivity : Activity() {
             appendLine("Last poll: ${prefs.lastPollAt.asTime(time)}")
             appendLine("Last job: ${prefs.lastJobAt.asTime(time)}")
             appendLine("Last heartbeat: ${prefs.lastHeartbeatAt.asTime(time)}")
+            appendLine("Last inbound SMS: ${prefs.lastInboundAt.asTime(time)}")
             appendLine(
                 "SMS permission: " + if (hasSmsPermission()) "granted" else "not granted",
+            )
+            appendLine(
+                "Receive SMS permission: " + if (hasReceivePermission()) "granted" else "not granted",
             )
         }
     }
@@ -144,9 +148,12 @@ class MainActivity : Activity() {
     private fun hasSmsPermission(): Boolean =
         checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
+    private fun hasReceivePermission(): Boolean =
+        checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+
     /** Explain first, then ask: the system dialog alone does not say why. */
     private fun requestPermissionsWithRationale() {
-        val permissions = mutableListOf(Manifest.permission.SEND_SMS)
+        val permissions = mutableListOf(Manifest.permission.SEND_SMS, Manifest.permission.RECEIVE_SMS)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -154,9 +161,11 @@ class MainActivity : Activity() {
             .setTitle("Permissions")
             .setMessage(
                 "herald needs SEND_SMS to send the text messages herald queues for this " +
-                    "device — it never reads incoming SMS. It also shows a notification " +
-                    "while polling runs, so Android does not silently kill the background " +
-                    "service.",
+                    "device, and RECEIVE_SMS to report texts that arrive on this phone " +
+                    "back to herald (so a STOP reply opts the sender out). It never " +
+                    "requests READ_SMS and keeps no copy of your messages. It also shows " +
+                    "a notification while polling runs, so Android does not silently " +
+                    "kill the background service.",
             )
             .setPositiveButton("Continue") { _, _ ->
                 requestPermissions(permissions.toTypedArray(), REQUEST_PERMISSIONS)
@@ -168,10 +177,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQUEST_PERMISSIONS) return
-        if (hasSmsPermission()) {
+        if (hasSmsPermission() && hasReceivePermission()) {
             startPolling()
         } else {
-            Toast.makeText(this, "SEND_SMS is required to send SMS jobs", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "SEND_SMS and RECEIVE_SMS are required (sending and reporting replies)", Toast.LENGTH_LONG).show()
             refresh()
         }
     }
@@ -181,10 +190,13 @@ class MainActivity : Activity() {
             .setTitle("Why the SMS permission")
             .setMessage(
                 "Android guards sending SMS behind SEND_SMS so apps cannot spend your " +
-                    "credit silently. This agent only sends the exact messages herald " +
-                    "hands it over a long-poll, and reports sent/failed back. It requests " +
-                    "no read-SMS permission and cannot see incoming texts. Without the " +
-                    "permission every job is reported failed with that reason.\n\n" +
+                    "credit silently, and receiving behind RECEIVE_SMS. This agent only " +
+                    "sends the exact messages herald hands it over a long-poll, reports " +
+                    "sent/failed back, and forwards each newly arriving text to herald " +
+                    "while polling runs (so keyword replies like STOP take effect). It " +
+                    "requests no READ_SMS permission: it cannot browse your message " +
+                    "history. Without SEND_SMS every job is reported failed with that " +
+                    "reason.\n\n" +
                     "Google's guidance: https://developer.android.com/about/versions/14/changes/sms-user-consent\n" +
                     "Battery: exempt this app from battery optimization in Android " +
                     "Settings, or some makers kill the polling service.",

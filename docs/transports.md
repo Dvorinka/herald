@@ -707,8 +707,37 @@ with attempts unchanged, so a device that died after the radio sent can
 double-send (documented, preferred over loss); provider/device failures
 retry with backoff (30s doubling to 15m) up to 3 attempts, then `failed`.
 Events are `sms.queued`, `sms.sent`, `sms.failed`, `sms.suppressed`,
-`sms.canceled`. Inbound SMS and STOP/opt-out keyword handling are not
-implemented yet (follow-up).
+`sms.canceled`.
+
+Inbound SMS lands in `sms_inbound_messages`, read at `GET /v1/sms/inbound`
+(`sms:read`; filters `sender_id`, `from_number`, `action`). Two ways in:
+
+- **Android**: the agent reports arriving texts to
+  `POST /v1/sms-gateway/inbound` with its device token while polling.
+- **Twilio**: point the number's message webhook at
+  `POST /v1/sms-gateway/twilio/{sender_id}`. The `X-Twilio-Signature`
+  (HMAC-SHA1 over the full URL plus sorted form params, keyed with the
+  sender's sealed auth token) is required; unknown sender 404, bad
+  signature 401, storage failure 503 (Twilio retries). The URL is
+  reconstructed from the request Host/scheme, so a proxy must preserve
+  the public host (and `X-Forwarded-Proto: https` when TLS terminates
+  upstream) for signatures to verify.
+
+Keyword processing is server-side in one place
+(`store.RecordSMSInbound`, same transaction as the insert, before any
+2xx): trim, casefold, take the **first** whitespace token, strip its
+surrounding punctuation, exact-match. Opt-outs (`STOP`, `STOPALL`,
+`UNSUBSCRIBE`, `CANCEL`, `END`, `QUIT`) create/reactivate a `type='sms'`
+suppression for the sender number (reason `sms opt-out keyword <KW>`,
+notes name keyword + sender) and emit `sms.opted_out` (system actor, no
+separate suppression audit event — the inbound row is the record).
+Opt-ins (`START`, `UNSTOP`, `YES`, `SUBSCRIBE`) delete that suppression
+and emit `sms.opted_in`. Anything else is stored with action `ignored`
+(so "please STOP calling" does not opt out). The stored `from_number`
+is E.164-normalized when possible; non-E.164 originators are kept raw
+(an opt-out suppression for a raw national-format address cannot match
+an E.164 send). Deleting a sender nulls `sender_id` on inbound rows
+(history survives).
 
 ## Submission: apps that only speak SMTP (v0.2)
 

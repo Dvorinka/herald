@@ -32,6 +32,7 @@ const SCREENS: [name: string, path: string, ready: string][] = [
   ["sms messages", `${P}/sms`, "sms-messages-table"],
   ["sms senders", `${P}/sms/senders`, "sms-senders-table"],
   ["sms message", `${P}/sms/sms_2xK9fQ7mRw4k`, "sms-timeline"],
+  ["sms inbound", `${P}/sms/inbound`, "sms-inbound-table"],
   ["setup", `${P}/setup`, "setup"],
   ["invite", "/invite", "invite-form"],
   ["empty project", "/p/northwind/overview", "setup-checklist"],

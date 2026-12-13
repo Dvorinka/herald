@@ -2113,6 +2113,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/sms/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound SMS messages in this project, newest first
+         * @description Requires the `sms:read` scope. Filters: sender_id (the receiving sender), from_number, action (opt_out, opt_in, ignored). Cursor/limit like the other lists.
+         */
+        get: operations["listSMSInbound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms/inbound/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One inbound SMS message
+         * @description Requires the `sms:read` scope.
+         */
+        get: operations["getSMSInbound"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/inbound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Android device reports a received SMS
+         * @description Device-token auth as poll (an enabled android sender; unknown, revoked or disabled tokens answer 404). The message is stored and its keyword processed before the 201: a first-token opt-out keyword (STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT — trimmed, casefolded, trailing punctuation stripped) creates/reactivates an sms suppression for from_number and emits sms.opted_out; an opt-in keyword (START, UNSTOP, YES, SUBSCRIBE) removes that suppression and emits sms.opted_in; anything else is stored only with action ignored. "please STOP calling" does not opt out — only the first token counts.
+         */
+        post: operations["reportSMSInbound"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/sms-gateway/twilio/{sender_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Twilio inbound-SMS webhook for one twilio sender
+         * @description Public webhook: point the sender number's "A message comes in" webhook at this URL. The sender_id names the twilio SMS sender whose sealed auth_token verifies the request: X-Twilio-Signature must be base64(HMAC-SHA1(auth_token, url + sorted form params)) over the full request URL with every POSTed param appended as key+value in sorted key order (missing/wrong signature 401; unknown or non-twilio sender 404). Form fields From/To/Body/MessageSid are accepted as application/x-www-form-urlencoded. Stored (and keyword-processed as on the gateway route) before the 200; a storage failure answers 503 so Twilio retries. The reply body is empty (Twilio plays no TwiML reply).
+         */
+        post: operations["twilioSMSInboundWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers": {
         parameters: {
             query?: never;
@@ -4603,12 +4683,12 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled" | "sms.queued" | "sms.sent" | "sms.failed" | "sms.suppressed" | "sms.canceled" | "sms.opted_out" | "sms.opted_in" | "sms_sender.created" | "sms_sender.updated" | "sms_sender.deleted" | "sms_sender.token_rotated";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
             /** @enum {string} */
-            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender";
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider" | "sms_message" | "sms_sender" | "sms_inbound";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -5154,6 +5234,48 @@ export interface components {
         };
         SMSHeartbeatResult: {
             min_interval_seconds: number;
+        };
+        /** @enum {string} */
+        SMSInboundAction: "opt_out" | "opt_in" | "ignored";
+        SMSInboundMessage: {
+            /** @example smsin_01J */
+            id: string;
+            /** @description The receiving sender; null after the sender was deleted */
+            sender_id?: string | null;
+            /** @description Originator; E.164 when it could be normalized */
+            from_number: string;
+            /** @description The number/SIM that received it */
+            to_number?: string | null;
+            body: string;
+            /** @description Normalized matched keyword (upper case) */
+            keyword?: string | null;
+            action: components["schemas"]["SMSInboundAction"];
+            /** @description Suppression an opt-out created/reactivated (history reference; survives its deletion) */
+            suppression_id?: string | null;
+            /** @description Provider MO id (Twilio MessageSid) or device report id */
+            provider_message_id?: string | null;
+            /** Format: date-time */
+            received_at: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        SMSInboundList: {
+            data: components["schemas"]["SMSInboundMessage"][];
+            next_cursor?: string | null;
+        };
+        SMSInboundRequest: {
+            /** @description Originator number (E.164 when available) */
+            from_number: string;
+            /** @description The receiving number/SIM */
+            to_number?: string;
+            body: string;
+            /** @description Device report id */
+            provider_message_id?: string;
+            /**
+             * Format: date-time
+             * @description When the device received it; defaults to now
+             */
+            received_at?: string;
         };
         /** @enum {string} */
         ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost";
@@ -10173,6 +10295,113 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SMSHeartbeatResult"];
                 };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listSMSInbound: {
+        parameters: {
+            query?: {
+                sender_id?: string;
+                from_number?: string;
+                action?: "opt_out" | "opt_in" | "ignored";
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                limit?: components["parameters"]["Limit"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSInboundList"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    getSMSInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSInboundMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    reportSMSInbound: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SMSInboundRequest"];
+            };
+        };
+        responses: {
+            /** @description Stored (and keyword-processed) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SMSInboundMessage"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    twilioSMSInboundWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The twilio SMS sender id */
+                sender_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": {
+                    From?: string;
+                    To?: string;
+                    Body?: string;
+                    MessageSid?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Stored */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             default: components["responses"]["Error"];
         };

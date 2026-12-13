@@ -23,6 +23,7 @@ var eventTypes = map[string]bool{
 	"inbound.failed": true, "inbound.routed": true, "inbound.route_failed": true,
 	"domain.verified": true, "domain.failed": true, "domain.degraded": true,
 	"webhook.test": true, "webhook.endpoint_disabled": true,
+	"sms.opted_out": true, "sms.opted_in": true,
 	"contact.created": true, "contact.updated": true, "contact.deleted": true,
 	"broadcast.started": true, "broadcast.completed": true,
 	"member.invited": true, "member.invite_revoked": true, "member.joined": true,

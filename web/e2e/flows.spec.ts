@@ -1718,4 +1718,16 @@ test("create an android SMS sender, see its token once, and send an SMS through 
   const row = page.getByTestId("sms-row").filter({ hasText: body });
   await expect(row).toContainText("Queued");
   await expect(row).toContainText(device);
+
+  // Inbound replies: the seeded STOP shows as opted out, and its row expands.
+  await page.goto(`${P}/sms/inbound`);
+  await expect(page.getByTestId("sms-inbound-table")).toBeVisible();
+  const stopRow = page.getByTestId("sms-inbound-row").filter({ hasText: "STOP" });
+  await expect(stopRow).toContainText("Opted out");
+  await expect(stopRow).toContainText("STOP");
+  await stopRow.click();
+  await expect(page.getByTestId("sms-inbound-detail")).toContainText("sup_2StopMock12345");
+
+  await page.getByTestId("sms-inbound-facet-opt_in").click();
+  await expect(page.getByTestId("sms-inbound-row").filter({ hasText: "START" })).toContainText("Opted in");
 });

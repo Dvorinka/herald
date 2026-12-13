@@ -29,6 +29,7 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
     items: [
       { key: "sms", label: "Messages", path: "sms", icon: MessageSquareText, hotkey: "m" },
       { key: "sms-senders", label: "Senders", path: "sms/senders", icon: Smartphone, hotkey: "" },
+      { key: "sms-inbound", label: "Inbound SMS", path: "sms/inbound", icon: Inbox, hotkey: "" },
     ],
   },
   {
@@ -88,6 +89,7 @@ export function routeForId(id: string): string | null {
   if (/^ev_[A-Za-z0-9]{4,}$/.test(id)) return `events?sel=${id}`;
   if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
   if (/^smss_[A-Za-z0-9]{4,}$/.test(id)) return `sms/senders`;
+  if (/^smsin_[A-Za-z0-9]{4,}$/.test(id)) return `sms/inbound`;
   if (/^sms_[A-Za-z0-9]{4,}$/.test(id)) return `sms/${id}`;
   if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
   if (/^org_[A-Za-z0-9]{4,}$/.test(id)) return `organizations/${id}`;

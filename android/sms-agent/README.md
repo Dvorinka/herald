@@ -3,9 +3,15 @@
 The device-side half of herald's SMS channel. It long-polls herald's
 `/v1/sms-gateway/*` endpoints with a per-device Bearer token, sends each job
 with the phone's default SMS subscription (`SmsManager`, long bodies split
-with `divideMessage`), and reports `sent`/`failed` back. A foreground
-service keeps the poll alive; a boot receiver restarts it after a reboot if
-polling was started.
+with `divideMessage`), and reports `sent`/`failed` back. While the service
+runs it also listens for incoming SMS (`SMS_RECEIVED_ACTION`, registered by
+the service at runtime) and reports each arriving text to
+`POST /v1/sms-gateway/inbound` — multipart bodies are joined, the receiving
+subscription identifier rides along as `to_number` when available, and the
+PDU timestamp is the provider message id. herald applies the keyword rules
+server-side (a STOP reply suppresses the sender). A foreground service
+keeps the poll alive; a boot receiver restarts it after a reboot if polling
+was started.
 
 Plain Android framework + Kotlin standard library only — HTTP is
 `HttpURLConnection`, the UI is framework views. No third-party dependencies.
@@ -68,8 +74,11 @@ Polling needs the app to survive doze and OEM battery killers:
 
 - **No delivery reports**: the agent reports when the radio accepted the
   message, not when the recipient's handset confirmed it.
-- **No inbound SMS**: the agent never reads incoming texts; there is no
-  receive path in v1.
+- **Inbound only while polling**: incoming texts are reported only while
+  the foreground service runs (press Start). The agent needs
+  `RECEIVE_SMS` for this; it never requests `READ_SMS`, so it cannot browse
+  your message history — it only sees texts as they arrive. If an inbound
+  report POST fails, the status line says so and the text is not retried.
 - **Default SIM only**: on dual-SIM phones jobs go through the default SMS
   subscription. Per-SIM selection is not implemented.
 - **OEM battery killers** can still stop the foreground service on aggressive

@@ -55,6 +55,30 @@ export interface SmsList<T> {
   next_cursor?: string | null;
 }
 
+export type SmsInboundAction = "opt_out" | "opt_in" | "ignored";
+
+export interface SmsInboundMessage {
+  id: string;
+  sender_id: string | null;
+  from_number: string;
+  to_number: string | null;
+  body: string;
+  keyword: string | null;
+  action: SmsInboundAction;
+  suppression_id: string | null;
+  provider_message_id: string | null;
+  received_at: string;
+  created_at: string;
+}
+
+export interface SmsInboundFilters {
+  sender_id?: string;
+  from_number?: string;
+  action?: string;
+  cursor?: string;
+  limit?: number;
+}
+
 export interface SmsMessageFilters {
   status?: string;
   sender_id?: string;
@@ -258,6 +282,20 @@ export async function getSmsMessage(project: string, id: string): Promise<SmsMes
 
 export async function createSmsMessage(project: string, form: CreateSmsMessageForm): Promise<SmsMessage> {
   return request<SmsMessage>(project, "POST", "/v1/sms/messages", createSmsMessageBody(form));
+}
+
+export async function listSmsInbound(project: string, filters: SmsInboundFilters): Promise<SmsList<SmsInboundMessage>> {
+  const qs = new URLSearchParams();
+  if (filters.sender_id) qs.set("sender_id", filters.sender_id);
+  if (filters.from_number) qs.set("from_number", filters.from_number);
+  if (filters.action) qs.set("action", filters.action);
+  if (filters.cursor) qs.set("cursor", filters.cursor);
+  qs.set("limit", String(filters.limit ?? 50));
+  return listOf(await request<SmsList<SmsInboundMessage> | SmsInboundMessage[]>(project, "GET", `/v1/sms/inbound?${qs.toString()}`));
+}
+
+export async function getSmsInbound(project: string, id: string): Promise<SmsInboundMessage> {
+  return request<SmsInboundMessage>(project, "GET", `/v1/sms/inbound/${id}`);
 }
 
 export async function cancelSmsMessage(project: string, id: string): Promise<SmsMessage> {

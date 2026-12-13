@@ -3889,6 +3889,111 @@ paths:
               schema: { $ref: "#/components/schemas/SMSHeartbeatResult" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/sms/inbound:
+    get:
+      tags: [sms]
+      operationId: listSMSInbound
+      summary: Inbound SMS messages in this project, newest first
+      description: >-
+        Requires the `sms:read` scope. Filters: sender_id (the receiving
+        sender), from_number, action (opt_out, opt_in, ignored).
+        Cursor/limit like the other lists.
+      x-herald-since: v1.0
+      parameters:
+        - { name: sender_id, in: query, schema: { type: string } }
+        - { name: from_number, in: query, schema: { type: string } }
+        - { name: action, in: query, schema: { type: string, enum: [opt_out, opt_in, ignored] } }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSInboundList" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms/inbound/{id}:
+    get:
+      tags: [sms]
+      operationId: getSMSInbound
+      summary: One inbound SMS message
+      description: Requires the `sms:read` scope.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSInboundMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms-gateway/inbound:
+    post:
+      tags: [sms-gateway]
+      operationId: reportSMSInbound
+      summary: Android device reports a received SMS
+      description: >-
+        Device-token auth as poll (an enabled android sender; unknown,
+        revoked or disabled tokens answer 404). The message is stored and
+        its keyword processed before the 201: a first-token opt-out keyword
+        (STOP, STOPALL, UNSUBSCRIBE, CANCEL, END, QUIT — trimmed, casefolded,
+        trailing punctuation stripped) creates/reactivates an sms suppression
+        for from_number and emits sms.opted_out; an opt-in keyword (START,
+        UNSTOP, YES, SUBSCRIBE) removes that suppression and emits
+        sms.opted_in; anything else is stored only with action ignored.
+        "please STOP calling" does not opt out — only the first token counts.
+      x-herald-since: v1.0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SMSInboundRequest" }
+      responses:
+        "201":
+          description: Stored (and keyword-processed)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSInboundMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms-gateway/twilio/{sender_id}:
+    post:
+      tags: [sms-gateway]
+      operationId: twilioSMSInboundWebhook
+      summary: Twilio inbound-SMS webhook for one twilio sender
+      description: >-
+        Public webhook: point the sender number's "A message comes in"
+        webhook at this URL. The sender_id names the twilio SMS sender whose
+        sealed auth_token verifies the request: X-Twilio-Signature must be
+        base64(HMAC-SHA1(auth_token, url + sorted form params)) over the
+        full request URL with every POSTed param appended as key+value in
+        sorted key order (missing/wrong signature 401; unknown or non-twilio
+        sender 404). Form fields From/To/Body/MessageSid are accepted as
+        application/x-www-form-urlencoded. Stored (and keyword-processed as
+        on the gateway route) before the 200; a storage failure answers 503
+        so Twilio retries. The reply body is empty (Twilio plays no TwiML
+        reply).
+      x-herald-since: v1.0
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string }, description: The twilio SMS sender id }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                From: { type: string }
+                To: { type: string }
+                Body: { type: string }
+                MessageSid: { type: string }
+      responses:
+        "200": { description: Stored }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/providers:
     get:
       tags: [providers]
@@ -7647,6 +7752,8 @@ components:
         - sms.failed
         - sms.suppressed
         - sms.canceled
+        - sms.opted_out
+        - sms.opted_in
         - sms_sender.created
         - sms_sender.updated
         - sms_sender.deleted
@@ -7660,7 +7767,7 @@ components:
         type: { $ref: "#/components/schemas/EventType" }
         subject_type:
           type: string
-          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender]
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender, sms_inbound]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
@@ -8575,6 +8682,43 @@ components:
       required: [min_interval_seconds]
       properties:
         min_interval_seconds: { type: integer, minimum: 0 }
+
+    SMSInboundAction:
+      type: string
+      enum: [opt_out, opt_in, ignored]
+
+    SMSInboundMessage:
+      type: object
+      required: [id, from_number, body, action, received_at, created_at]
+      properties:
+        id: { type: string, examples: [smsin_01J] }
+        sender_id: { type: [string, "null"], description: The receiving sender; null after the sender was deleted }
+        from_number: { type: string, description: Originator; E.164 when it could be normalized, else the raw originator string }
+        to_number: { type: [string, "null"], description: The number/SIM that received it, when known }
+        body: { type: string }
+        keyword: { type: [string, "null"], description: Normalized matched keyword (upper case), or null }
+        action: { $ref: "#/components/schemas/SMSInboundAction" }
+        suppression_id: { type: [string, "null"], description: Suppression an opt-out created/reactivated (history reference; survives its deletion) }
+        provider_message_id: { type: [string, "null"], description: Provider MO id (Twilio MessageSid) or device report id }
+        received_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    SMSInboundList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/SMSInboundMessage" } }
+        next_cursor: { type: [string, "null"] }
+
+    SMSInboundRequest:
+      type: object
+      required: [from_number, body]
+      properties:
+        from_number: { type: string, maxLength: 64, description: Originator number (E.164 when available) }
+        to_number: { type: string, maxLength: 64, description: The receiving number/SIM, or a subscription identifier when the number is unknown }
+        body: { type: string, minLength: 1, maxLength: 1600 }
+        provider_message_id: { type: string, maxLength: 255, description: Device report id, when the device has one }
+        received_at: { type: string, format: date-time, description: When the device received it; defaults to now }
 
     ProviderType:
       type: string
