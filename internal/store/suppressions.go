@@ -95,19 +95,23 @@ func (s *Store) listSuppressions(ctx context.Context, projectID, typ, q, cursor 
 		where += fmt.Sprintf(" AND (address ILIKE $%d OR domain ILIKE $%d OR reason ILIKE $%d)", n, n, n)
 	}
 	if paginated && cursor != "" {
-		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM suppressions WHERE project_id = $1 AND id = $2)`, projectID, cursor).Scan(&exists); err != nil {
-			return nil, "", err
-		}
-		if !exists {
+		var cursorAt time.Time
+		err := s.db.QueryRow(ctx, `SELECT created_at FROM suppressions WHERE project_id = $1 AND id = $2`, projectID, cursor).Scan(&cursorAt)
+		if errors.Is(err, pgx.ErrNoRows) {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
-		where += fmt.Sprintf(" AND id < $%d", len(args))
+		if err != nil {
+			return nil, "", err
+		}
+		args = append(args, cursorAt, cursor)
+		where += fmt.Sprintf(" AND (created_at, id) < ($%d, $%d)", len(args)-1, len(args))
 	}
+	// Newest first by created_at (id breaks ties): ids are minted at
+	// insert time, so same-millisecond inserts would otherwise order
+	// by random suffix instead of insertion order (see #267).
 	query := `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at
-		FROM suppressions WHERE ` + where + ` ORDER BY id DESC`
+		FROM suppressions WHERE ` + where + ` ORDER BY created_at DESC, id DESC`
 	if paginated {
 		args = append(args, limit+1)
 		query += fmt.Sprintf(" LIMIT $%d", len(args))
