@@ -374,12 +374,16 @@ test("dialog: focus enters, Tab stays inside, Esc returns focus to the trigger",
   await page.keyboard.press("Enter");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
+  const focusInsideDialog = () =>
+    page.evaluate(() => {
+      const a = document.activeElement;
+      return a ? a.closest('[role="dialog"]') !== null : false;
+    });
+  // Focus moves into the dialog asynchronously (open transition); wait
+  // for it rather than racing the first Tab.
+  await expect.poll(focusInsideDialog).toBe(true);
   for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
-  const inside = await page.evaluate(() => {
-    const a = document.activeElement;
-    return a ? a.closest('[role="dialog"]') !== null : false;
-  });
-  expect(inside).toBe(true);
+  await expect.poll(focusInsideDialog).toBe(true);
   await page.keyboard.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
