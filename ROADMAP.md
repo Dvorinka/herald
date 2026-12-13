@@ -599,7 +599,15 @@ outbound throughput and 10M list views miss. A same-day re-run under a
 0–1, combined 4 GiB ceilings): send-accept p99 ~84 ms and outbound at
 1 worker 71.8/s (best rep) still miss, inbound/webhook/1M lists pass —
 see the constrained section in docs/load-testing.md. The §7.4 item
-above stays unticked on those two numbers.
+above stays unticked on those two numbers. A later same-day re-run
+under the same constraint, after #299 (send trim), #301 (SMTP
+connection pooling), #302 (batched outcome commits) and #308
+(materialized batch claim), still missed send-accept (p99 median
+96.5 ms over 3 reps) and outbound at 1 worker (steady ~13/s over
+3 reps; #298's best mode was 71.8/s); inbound/webhook also missed
+that evening under heavier host load and await a calm re-run, while
+lists still pass at 1M — see the post-perf re-run section in
+docs/load-testing.md. The item stays unticked.
 
 ### 7.5 Developer experience
 

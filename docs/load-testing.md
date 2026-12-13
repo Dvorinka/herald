@@ -9,7 +9,10 @@
 > [Follow-up measurement](#follow-up-measurement-list-perf-fix-2026-12-13-same-machine).
 > A later same-day re-run under a 2 vCPU / 4 GB approximation (below)
 > is the §7.4 verdict evidence: send-accept and outbound miss there,
-> so the ROADMAP §7.4 item stays unticked.
+> so the ROADMAP §7.4 item stays unticked. A still-later re-run after
+> the #299/#301/#302/#308 perf slices (below) measured the same two
+> misses under heavier host load, with inbound/webhook also missing
+> that evening; the item stays unticked.
 
 ## Run it
 
@@ -573,6 +576,120 @@ covered by the existing store claim tests (concurrent claimers disjoint,
 direct cap/fairness, broadcast ordering). The §7.4 item stays unticked
 until a constrained re-run measures send-accept p99 and outbound against
 their targets.
+
+## Constrained re-run after the perf slices (2026-12-13, later the same day)
+
+> **Supersession:** this section is the current §7.4 verdict evidence
+> under constraint and supersedes the verdicts of the
+> [constrained re-run above](#constrained-re-run-2-vcpu--4-gb-approximation-2026-12-13)
+> (earlier the same day). The earlier sections are kept intact as
+> history; only their verdicts are superseded, by date.
+
+Since that verdict, three perf slices landed: #299 (send-accept trim:
+9 statements + commit → 7 + commit, −9% p50 unconstrained), #301 (SMTP
+connection pooling), #302 (batched outcome commits: 2–3 commits per
+send → 1 per batch; sequential probe 78→98/s unconstrained), and #308
+(materialized due-set batch claim, removing the per-pick due-set scan).
+This re-run repeats the #298 method unchanged to see whether the
+constrained verdicts move: dedicated Postgres 16.15 container
+`--cpus=2 --cpuset-cpus=0,1 --memory=3g --memory-swap=3g` (port 55433
+because 55432 was already held by an unrelated container that day; the
+port is not part of the method), harness binary built from current
+`main` and run per measured invocation as
+`systemd-run --user --scope -p MemoryMax=1G --setenv=GOMAXPROCS=2
+taskset -c 0,1 /tmp/loadtest …` (the harness prints `numcpu=2
+gomaxprocs=2`, confirming the affinity). Phase params match #298:
+send 3000 @ concurrency 16, inbound 200 × 1 MiB @ 8, outbound 3000
+queued at the production-shaped 1 outbox worker, webhook 200 events
+(harness-pinned 1 dispatcher, as #298), lists at 1M seed / 20 reps.
+Send and outbound ran as 3 interleaved reps (S₁O₁S₂O₂S₃O₃, no
+before/after binaries exist any more — every rep is "now"); inbound +
+webhook 2 reps; lists 1 run. No harness changes were needed.
+
+**Machine spec and weather, stated plainly.** Same host/SMT
+approximation as #298 (logical CPUs 0,1 = SMT siblings of one physical
+core on the Ryzen 7 5800H, Postgres and harness sharing the budget,
+same shared NVMe, Postgres image defaults). Host load was worse than
+#298's counted runs: 1-minute load at rep starts ranged 3.3–10.3
+(5-minute 5–12) versus 2–5 for #298, swap was 8.1/10 GiB used, and
+other agents were active on the host throughout. One first attempt
+(~18:37, send p99 407.0 ms, outbound steady 6.9/s) was discarded
+wholesale: a parallel agent was running the identical constrained
+loadtest (its PG likewise pinned to CPUs 0,1), so the two competed for
+one physical core — the same discard discipline #298 applied to its
+collapsed attempt. Counted reps ran with no competitor loadtest on
+CPUs 0,1 (checked before and after each pair).
+
+| §7.4 path | Target | #298 measured (constrained) | Now measured (constrained) | Verdict now |
+|---|---|---|---|---|
+| `POST /v1/emails` accept | p99 < 50 ms | p99 84.6 / 83.7 ms | p99 **70.4 / 101.6 / 96.5 ms** (median 96.5; p50 28.9 / 29.9 / 29.4, median 29.4) | **MISS** (every rep; median ~46 ms over) |
+| Sustained outbound (1 worker) | 100 msg/s | steady 71.8/s (best mode), 3.1/s (stalled) | steady **12.8 / 14.3 / 12.8/s** (median 12.8) | **MISS** |
+| `POST /v1/inbound` 1 MB | p99 < 200 ms to 202 | p99 181.1 / 196.6 ms | p99 **266.9 / 253.7 ms** (p50 111 ms both reps) | **MISS** (flipped; see caveat) |
+| Webhook fan-out lag | p95 < 5 s | p95 2.31 / 1.34 s | p95 **6.20 / 8.18 s** (p50 3.37 / 4.00 s) | **MISS** (flipped; see caveat) |
+| Dashboard list views | < 300 ms on 10M emails | at 1M: all PASS, `q` p95 172.9 ms | at 1M: all PASS (first page 13.5, deep cursor 13.2, status 13.0, `q` **116.1 ms**) | **PASS at 1M** (10M `q` caveat carried) |
+
+Raw lines (counted reps; loads at starts in the text above):
+
+```
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=28.9ms p95=51.0ms p99=70.4ms max=260.6ms verdict=MISS
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=29.4ms p95=62.4ms p99=96.5ms max=305.4ms verdict=MISS
+RESULT phase=send-accept target="p99<50ms" n=3000 errors=0 p50=29.9ms p95=70.4ms p99=101.6ms max=497.5ms verdict=MISS
+RESULT phase=outbound target=">=100/s" queued=3000 sink=3000 workers=1 sustained=10.3/s steady=12.8/s drain=4m53.729s verdict=MISS
+RESULT phase=outbound target=">=100/s" queued=3000 sink=3000 workers=1 sustained=12.3/s steady=14.3/s drain=4m5.283s verdict=MISS
+RESULT phase=outbound target=">=100/s" queued=3000 sink=3000 workers=1 sustained=11.5/s steady=12.8/s drain=4m20.706s verdict=MISS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=111.2ms p95=181.4ms p99=266.9ms max=285.7ms verdict=MISS
+RESULT phase=inbound target="1MB p99<200ms to 202" n=200 errors=0 p50=111.1ms p95=169.5ms p99=253.7ms max=300.1ms verdict=MISS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=3370.9ms p95=6201.6ms p99=6515.1ms max=6600.2ms verdict=MISS
+RESULT phase=webhook target="event->first-attempt p95<5s" n=200 errors=0 p50=3998.2ms p95=8183.8ms p99=8494.6ms max=8538.4ms verdict=MISS
+DETAIL phase=list seeded=1000000 in 9m10.719s
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=12.1ms p95=13.5ms … verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=11.9ms p95=13.2ms … verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=11.9ms p95=13.0ms … verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=112.6ms p95=116.1ms … verdict=PASS
+PLAN name=search-q … Bitmap Index Scan on emails_subject_trgm … Execution Time: 27.266 ms
+```
+
+**Reading the result, honestly.**
+
+- **Send-accept: still MISS, essentially unmoved.** Medians today
+  (p50 29.4 ms, p99 96.5 ms) sit inside #298's weather band
+  (p50 26–28 ms, p99 84 ms). The #299 trim's −9% p50 was measured
+  unconstrained; under constraint the per-send write commit on one
+  shared core still dominates, exactly as the #299 follow-up
+  concluded. Every counted rep misses by 20–52 ms at p99.
+- **Outbound: still MISS; no improvement demonstrated under
+  constraint.** Today clocks a consistent ~13/s steady across all
+  three reps — between #298's two modes rather than in either. The
+  host was busier than during #298's counted runs (loads above), so
+  this run cannot separate "the code didn't help at 1 worker under
+  constraint" from "today's weather cost the difference"; the #302
+  section's commit-count/probe evidence (78→98/s sequential,
+  unconstrained) stands as the mechanism, but the harness does not
+  show a reliable constrained pass either way, and even #298's best
+  mode (71.8/s) missed 100/s by 28/s. The remaining walls are the
+  ones already named: the serial claim path and per-send commit
+  chains on one Postgres core.
+- **Inbound and webhook flipped to MISS today — treat as weather
+  until a calm re-run separates them.** Both reps agree (inbound
+  p50 identical at 111 ms; webhook p95 6.2 s then 8.2 s), so these
+  are not single spikes. But no inbound- or webhook-path code changed
+  in #299/#301/#302/#308, #298 passed both at 1-minute loads of 2–5,
+  and today's 5-minute load sat at ~7–9 with heavy swap pressure.
+  This run proves the paths miss *under today's weather*; it does
+  not prove a regression. They need one calm-weather re-run before
+  anyone acts on the flip either way.
+- **Lists: PASS at 1M, unchanged in substance** (every subpath
+  ≤13.5 ms except `q` at 116.1 ms, better than #298's 172.9 ms; seed
+  took 9m11s under constraint vs 7m2s in #298). The 10M `q` caveat
+  below is carried over verbatim.
+
+**§7.4 verdict under constraint: still not met, item stays
+unticked.** The exact remaining gaps at the production shape
+(1 worker): send-accept p99 median 96.5 ms vs 50 ms (−46 ms needed),
+outbound ~13/s today (71.8/s in #298's best mode) vs 100/s (+87/s
+today, +28/s best-mode) — plus inbound/webhook now measured missing
+under heavy weather and awaiting a calm re-run. Because not every
+target passes under constraint, ROADMAP §7.4 is **not** ticked.
 
 ## Limitations
 
