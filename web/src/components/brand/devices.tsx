@@ -1,6 +1,8 @@
 import { animate, motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useState, type CSSProperties, type ReactNode } from "react";
 
+import { formatNumber } from "@/lib/format";
+import { t, useLocale } from "@/lib/i18n";
 import type { Tincture } from "@/lib/status";
 
 import { Mark } from "./marks";
@@ -36,6 +38,7 @@ export function Gauge({ value, max, threshold, label, children }: { value: numbe
 
 /** Seal: one segment per required item; done ones hatched, missing ones dashed. */
 export function Seal({ of, done, tincture = "vert", size = 200, children }: { of: number; done: number; tincture?: Tincture; size?: number; children?: ReactNode }) {
+  useLocale();
   const id = useId().replace(/:/g, "");
   const c = 110, R = 104, r = 78, gap = 4;
   const pt = (rad: number, deg: number) => {
@@ -43,7 +46,7 @@ export function Seal({ of, done, tincture = "vert", size = 200, children }: { of
     return `${(c + rad * Math.cos(a)).toFixed(2)} ${(c + rad * Math.sin(a)).toFixed(2)}`;
   };
   return (
-    <div className={`seal t-${tincture}`} style={{ width: size }} role="img" aria-label={`${done} of ${of} required records found`} data-testid="seal">
+    <div className={`seal t-${tincture}`} style={{ width: size }} role="img" aria-label={t("{done} of {of} required records found", { done: formatNumber(done), of: formatNumber(of) })} data-testid="seal">
       <svg viewBox="0 0 220 220" aria-hidden="true">
         <defs>
           <pattern id={id} width="5" height="5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -127,6 +130,7 @@ export interface JourneyStep {
 
 /** The pipeline as milestones on one line; the line draws in and nodes stamp, once. */
 export function Journey({ steps, play }: { steps: JourneyStep[]; play: boolean }) {
+  useLocale();
   const reduce = useReducedMotion();
   const animateIn = play && !reduce;
   const firstPending = steps.findIndex((s) => s.state === "pending");
@@ -145,7 +149,7 @@ export function Journey({ steps, play }: { steps: JourneyStep[]; play: boolean }
               animate={{ scale: 1, opacity: 1 }}
               transition={{ type: "spring", duration: 0.35, bounce: 0, delay: i * 0.12 + (s.state === "terminal" ? 0.08 : 0) }}
             >
-              <Mark status={s.state === "pending" ? "pending" : s.status} label={s.state === "pending" ? "Not reached" : s.label} />
+              <Mark status={s.state === "pending" ? "pending" : s.status} label={s.state === "pending" ? t("Not reached") : s.label} />
             </motion.span>
             <div className="k">{s.label}</div>
             {s.meta && <div className="t">{s.meta}</div>}

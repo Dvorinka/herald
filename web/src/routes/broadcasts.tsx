@@ -10,6 +10,7 @@ import { CurlButton, Empty, ErrorState, Loading, PageHead, useListKeys } from "@
 import { templateName, topicName } from "@/components/pickers";
 import { Button } from "@/components/ui/button";
 import { formatNumber, formatRelative } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import type { Tincture } from "@/lib/status";
 
@@ -30,9 +31,10 @@ export function broadcastMeterParts(b: Broadcast): MeterPart[] {
 }
 
 export function BroadcastStats({ broadcast, testId }: { broadcast: Broadcast; testId?: string }) {
+  useLocale();
   const parts = broadcastMeterParts(broadcast);
   const reached = broadcast.recipient_count;
-  const label = `${broadcast.name}: ${reached} reached, ${broadcast.delivered_count} delivered, ${broadcast.sent_count} sent, ${broadcast.pending_count} pending, ${broadcast.bounced_count} bounced, ${broadcast.complained_count} complained, ${broadcast.suppressed_count} suppressed, ${broadcast.failed_count} failed`;
+  const label = t("{name}: {reached} reached, {delivered} delivered, {sent} sent, {pending} pending, {bounced} bounced, {complained} complained, {suppressed} suppressed, {failed} failed", { name: broadcast.name, reached: formatNumber(reached), delivered: formatNumber(broadcast.delivered_count), sent: formatNumber(broadcast.sent_count), pending: formatNumber(broadcast.pending_count), bounced: formatNumber(broadcast.bounced_count), complained: formatNumber(broadcast.complained_count), suppressed: formatNumber(broadcast.suppressed_count), failed: formatNumber(broadcast.failed_count) });
   return (
     <div data-testid={testId}>
       {reached > 0 ? (
@@ -42,16 +44,16 @@ export function BroadcastStats({ broadcast, testId }: { broadcast: Broadcast; te
             {parts.map((p) => (
               <span key={p.key}>
                 <Swatch tincture={p.tincture} />
-                {p.label} <b>{formatNumber(p.value)}</b>
+                {tText(p.label)} <b>{formatNumber(p.value)}</b>
               </span>
             ))}
           </div>
           <p className="mt-2 text-sm text-fg-muted" data-testid="broadcast-engagement">
-            Opened <b>{formatNumber(broadcast.opened_count)}</b> · Clicked <b>{formatNumber(broadcast.clicked_count)}</b> · Unsubscribed <b>{formatNumber(broadcast.unsubscribed_count)}</b>
+            {t("Opened")} <b>{formatNumber(broadcast.opened_count)}</b> · {t("Clicked")} <b>{formatNumber(broadcast.clicked_count)}</b> · {t("Unsubscribed")} <b>{formatNumber(broadcast.unsubscribed_count)}</b>
           </p>
         </>
       ) : (
-        <p className="text-sm text-fg-muted" data-testid="broadcast-no-recipients">No fan-out yet; nobody has been reached.</p>
+        <p className="text-sm text-fg-muted" data-testid="broadcast-no-recipients">{t("No fan-out yet; nobody has been reached.")}</p>
       )}
     </div>
   );
@@ -70,6 +72,7 @@ export function broadcastAudienceLine(
 }
 
 export default function Broadcasts() {
+  useLocale();
   const project = useProject();
   const navigate = useNavigate();
   const broadcastsQ = useBroadcasts();
@@ -96,13 +99,13 @@ export default function Broadcasts() {
   return (
     <>
       <PageHead
-        title="Broadcasts"
-        sub="One template to a segment and topic, fanned out in the background. Stats update as sends land."
+        title={t("Broadcasts")}
+        sub={t("One template to a segment and topic, fanned out in the background. Stats update as sends land.")}
         actions={
           <>
             <CurlButton path="/v1/broadcasts" />
             <Button onClick={() => void navigate(`/p/${project}/broadcasts/new`)} data-testid="open-create-broadcast">
-              <Plus />New broadcast
+              <Plus />{t("New broadcast")}
             </Button>
           </>
         }
@@ -114,26 +117,26 @@ export default function Broadcasts() {
             ref={search}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Filter broadcasts by name"
-            aria-label="Filter broadcasts"
+            placeholder={t("Filter broadcasts by name")}
+            aria-label={t("Filter broadcasts")}
             className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="broadcast-search"
           />
         </form>
       </div>
       {shown.length === 0 ? (
-        <Empty title={rows.length === 0 ? "No broadcasts yet" : "No broadcasts match"} action={rows.length === 0 ? <Button onClick={() => void navigate(`/p/${project}/broadcasts/new`)}><Plus />New broadcast</Button> : undefined}>
+        <Empty title={rows.length === 0 ? t("No broadcasts yet") : t("No broadcasts match")} action={rows.length === 0 ? <Button onClick={() => void navigate(`/p/${project}/broadcasts/new`)}><Plus />{t("New broadcast")}</Button> : undefined}>
           {rows.length === 0
-            ? "Pick a template, a segment and a topic, and herald sends to everyone who matches and consented to that topic."
-            : `Nothing matches "${draft}".`}
+            ? t("Pick a template, a segment and a topic, and herald sends to everyone who matches and consented to that topic.")
+            : t('Nothing matches "{draft}".', { draft })}
         </Empty>
       ) : (
         <section className="section" aria-labelledby="broadcasts-heading">
           <div className="section-head">
-            <h2 id="broadcasts-heading">Broadcasts</h2>
-            <span className="meta">{shown.length} shown</span>
+            <h2 id="broadcasts-heading">{t("Broadcasts")}</h2>
+            <span className="meta">{tn(shown.length, "{count} shown")}</span>
           </div>
-          <table className="table table-stack" aria-label="Broadcasts" data-testid="broadcasts-table">
+          <table className="table table-stack" aria-label={t("Broadcasts")} data-testid="broadcasts-table">
             <colgroup>
               <col style={{ width: 130 }} />
               <col />
@@ -142,10 +145,10 @@ export default function Broadcasts() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Status</th>
-                <th scope="col">Broadcast</th>
-                <th scope="col" data-sm="hide">Outcomes so far</th>
-                <th scope="col" className="num">Created</th>
+                <th scope="col">{t("Status")}</th>
+                <th scope="col">{t("Broadcast")}</th>
+                <th scope="col" data-sm="hide">{t("Outcomes so far")}</th>
+                <th scope="col" className="num">{t("Created")}</th>
               </tr>
             </thead>
             <tbody>
@@ -162,7 +165,7 @@ export default function Broadcasts() {
                   </td>
                   <td data-sm="hide">
                     <span className="text-sm tabular-nums" data-testid="broadcast-row-stats">
-                      {b.recipient_count} reached · {b.delivered_count} delivered · {b.bounced_count} bounced · {b.complained_count} complained
+                      {t("{reached} reached · {delivered} delivered · {bounced} bounced · {complained} complained", { reached: formatNumber(b.recipient_count), delivered: formatNumber(b.delivered_count), bounced: formatNumber(b.bounced_count), complained: formatNumber(b.complained_count) })}
                     </span>
                   </td>
                   <td className="num subtle" data-sm="end" title={b.created_at}>{formatRelative(b.created_at)}</td>
