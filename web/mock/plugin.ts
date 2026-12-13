@@ -1023,6 +1023,8 @@ function parseInboundSource(s: ProjectStore, v: unknown, existing: S["InboundSou
           ? raw
           : `-----BEGIN PUBLIC KEY-----\n${(raw.match(/.{1,64}/g) ?? []).join("\n")}\n-----END PUBLIC KEY-----`;
         const key = createPublicKey(pem);
+        // SAFETY: asymmetricKeyDetails is curve info only for EC keys; the
+        // asymmetricKeyType check short-circuits non-EC keys first.
         return key.asymmetricKeyType === "ec" && (key.asymmetricKeyDetails as { namedCurve?: string } | undefined)?.namedCurve === "prime256v1";
       } catch {
         return false;
