@@ -165,57 +165,41 @@ func (w *Worker) processOne(ctx context.Context) (bool, error) {
 	return true, nil
 }
 
-// ProcessOnce claims due emails and delivers them concurrently,
-// reporting whether any email was claimed. At most the worker's
-// delivery concurrency are ever in flight: this goroutine claims the
-// next email only when a delivery slot is free, handing each claim to
-// a goroutine immediately, so claims (sequential, one committed
-// ClaimEmail at a time) overlap in-flight deliveries. Sequential
-// claims keep the store's ordering (transactional before broadcast,
-// FIFO within a class) and the direct per-destination cap evaluated
-// against every earlier claim exactly as under sequential delivery; a
-// claimed email's own failover chain is still walked in order inside
-// its goroutine, and the suppression check still precedes every
-// handoff. The pass ends when a claim finds nothing due, as the
-// sequential loop's did. Cancelling ctx stops further claims
-// (including a claim waiting for a free slot); emails claimed but not
-// yet handed off stay in 'sending' and become claimable again through
-// the existing two-minute lease reclaim in ClaimEmail, unchanged. With
-// concurrency 1 this is processOne.
+// ProcessOnce claims one batch of due emails — up to the worker's
+// delivery concurrency (defaultDeliveryConcurrency unless overridden),
+// the batch size K — in a single store transaction, delivers the
+// batch concurrently through the pool, and reports whether any email
+// was claimed. The store's batch claim applies the single-claim
+// ordering (transactional before broadcast, FIFO within a class) and
+// the direct per-destination cap against committed in-flight sends and
+// the batch's own earlier picks, exactly as repeated sequential claims
+// would; a claimed email's own failover chain is still walked in order
+// inside its goroutine, and the suppression check still precedes every
+// handoff. The pass is exactly one batch: Run loops ProcessOnce while
+// it reports claimed work, as it did with the claiming loop. Cancelling
+// ctx aborts the batch claim and the in-flight handoffs; emails claimed
+// but not yet handed off stay in 'sending' and become claimable again
+// through the existing two-minute lease reclaim in the claim,
+// unchanged. With concurrency 1 this is processOne.
 func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
 	if w.concurrency <= 1 {
 		return w.processOne(ctx)
 	}
 	label := w.claimLabel()
-	slots := make(chan struct{}, w.concurrency)
+	batch, err := w.store.ClaimEmails(ctx, label, w.concurrency)
+	if err != nil {
+		return false, err
+	}
+	if len(batch) == 0 {
+		return false, nil
+	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var errs []error
-	claimedAny := false
-claimLoop:
-	for {
-		select {
-		case slots <- struct{}{}:
-		case <-ctx.Done():
-			break claimLoop
-		}
-		e, claimed, err := w.store.ClaimEmail(ctx, label)
-		if err != nil {
-			<-slots
-			mu.Lock()
-			errs = append(errs, err)
-			mu.Unlock()
-			break
-		}
-		if !claimed {
-			<-slots
-			break
-		}
-		claimedAny = true
+	for _, e := range batch {
 		wg.Add(1)
 		go func(e store.Email) {
 			defer wg.Done()
-			defer func() { <-slots }()
 			if err := w.deliverClaimed(ctx, e, label); err != nil {
 				mu.Lock()
 				errs = append(errs, err)
@@ -224,7 +208,7 @@ claimLoop:
 		}(e)
 	}
 	wg.Wait()
-	return claimedAny, errors.Join(errs...)
+	return true, errors.Join(errs...)
 }
 
 func recipientAddrs(recs []store.Recipient, kinds ...string) []string {

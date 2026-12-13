@@ -98,7 +98,7 @@ not less). Commands: the longhand run above for the main table;
 | §7.4 path | Target | Measured (this machine) | Verdict |
 |---|---|---|---|
 | `POST /v1/emails` accept | p99 < 50 ms | n=3000, concurrency 16: p50 8.0 ms, **p99 28.1 ms**, max 49.7 ms, 0 errors (1773/s accepted with workers stopped) | **PASS** |
-| Sustained outbound | 100 msg/s | 1 worker: 46/s · 4 workers: 77/s steady (`-only outbound`, 3000 queued) · 8 workers: 227/s steady on this 16-core host. Full-sequence run with 4 workers after the inbound phase: 52/s. Follow-up after bounded-concurrency delivery landed (same host, interleaved before/after reps, 1525 queued): one sequential worker loop steady 50–65/s across 8 reps (mean ~57/s); one worker now delivering 8 at a time: 65–114/s across 4 reps (median ~76/s), 2 workers × 8: 140/s, 4 × 8: 191/s | **MISS** at one worker on this shared host (clears at 2 workers × pool 8); see the follow-up under [Bottlenecks](#bottlenecks-behind-the-misses) |
+| Sustained outbound | 100 msg/s | 1 worker: 46/s · 4 workers: 77/s steady (`-only outbound`, 3000 queued) · 8 workers: 227/s steady on this 16-core host. Full-sequence run with 4 workers after the inbound phase: 52/s. Follow-up after bounded-concurrency delivery landed (same host, interleaved before/after reps, 1525 queued): one sequential worker loop steady 50–65/s across 8 reps (mean ~57/s); one worker now delivering 8 at a time: 65–114/s across 4 reps (median ~76/s), 2 workers × 8: 140/s, 4 × 8: 191/s. Batch-claim follow-up (same host, interleaved before/after reps, 3000 queued): 1 worker before steady 36.7 / 42.4 / 75.7/s (median 42.4/s) vs after 75.4 / 103.6 / 104.4/s (median 103.6/s); 2 workers single reps 119.3/s → 180.5/s | **MISS** (reference host unproven; clears 100/s at one worker in only 2 of 3 reps here — see the follow-ups under [Bottlenecks](#bottlenecks-behind-the-misses)) |
 | `POST /v1/inbound` 1 MB | p99 < 200 ms to 202 | n=200, 1 MiB each, concurrency 8: p50 32.4 ms, **p99 49.2 ms**, 0 errors | **PASS** |
 | Webhook fan-out lag | p95 < 5 s event → first attempt | n=200 burst, 1 dispatcher: p50 3.35 s, **p95 4.45 s**, max 4.61 s | **PASS, thin margin** |
 | Dashboard list views | < 300 ms on 10M emails | At **1M** seed: first page p95 128 ms, deep cursor 132 ms, status filter 137 ms — but `q` search p95 8.7 s. **Follow-up fix measured:** first page p95 12.0 ms, deep cursor 11.6 ms, status filter 11.7 ms, `q` search p95 169.6 ms (see follow-up below) | **MISS originally; PASS at 1M after the follow-up fix** (10M: counts are O(cap) now; `q` caveat below) |
@@ -198,6 +198,36 @@ bounds break:
   Postgres commit throughput cap one worker below a reliable
   100/s here; cutting either means faster claims or fewer
   transactions per send, not more delivery goroutines.
+
+  *Follow-up — batch claim.* The worker now claims up to its delivery
+  pool size (8) in one store transaction (`ClaimEmails`) instead of
+  one committed claim per email, through the same concurrent delivery
+  pool. Selection is one recursive statement: each pick reapplies the
+  single-claim rules (`FOR UPDATE SKIP LOCKED`, broadcast priority,
+  direct fairness, FIFO) with the direct in-flight count augmented by
+  the batch's own earlier picks, so the per-destination cap still
+  counts committed in-flight sends plus earlier picks in the batch;
+  the sending update, per-row attempted/scheduled events (webhook
+  fan-out included) and `last_event_at` updates commit once per batch,
+  and the claimed rows are read back with one query each instead of
+  four per email. Claim-only probe on this host (600 queued, interleaved
+  reps in one process): sequential single claims ~5–6 ms/op
+  (~160–195/s) vs batch-of-8 ~16–17 ms/batch (~2.0 ms/email,
+  ~475–500/s) — about 3×, not 8×. The batch breakdown (instrumented
+  probe, means): recursive selection ~8.8 ms (each of the 8 picks
+  re-scans/sorts the due set, the same scan a single claim pays),
+  in-transaction updates + event inserts ~4.0 ms, the one commit
+  ~2.1 ms, batched reads ~1.5 ms. Interleaved `-only outbound` reps at
+  3000 queued / 1 worker moved steady throughput from 36.7 / 42.4 /
+  75.7/s (median 42.4/s) to 75.4 / 103.6 / 104.4/s (median 103.6/s);
+  single 2-worker reps measured 119.3/s before and 180.5/s after. The
+  host is shared (other load was running during these reps and the
+  before-reps themselves swung 2×), so read the medians and the pairs,
+  not any single rep. What remains the wall now: the recursive
+  selection's repeated due-set scans inside the claim, and the
+  delivery chain's own per-send commits (suppression-checked event,
+  mark-sent) — cutting either means a cheaper selection shape or fewer
+  transactions per send, not more claim batching.
 - **Every dashboard list call pays a full status count.** `GET
   /v1/emails` runs `CountEmailsByStatus` beside the page fetch. At
   1M rows its plan is a parallel seq scan + hash aggregate at

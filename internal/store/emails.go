@@ -1129,11 +1129,12 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 // there is no env or API override yet.
 const DirectPerDestinationConcurrency = 3
 
-// ClaimEmail atomically moves one due outbound row to sending. A crashed
-// sending row becomes claimable again after two minutes; the provider handoff
-// is idempotent because SMTP either accepts the message or the retry is a new
-// attempt the operator can inspect. providerName is the instance provider's
-// name, used in the attempted event unless the sending domain selects a
+// ClaimEmail atomically moves one due outbound row to sending. It is
+// ClaimEmails with limit 1. A crashed sending row becomes claimable
+// again after two minutes; the provider handoff is idempotent because
+// SMTP either accepts the message or the retry is a new attempt the
+// operator can inspect. providerName is the instance provider's name,
+// used in the attempted event unless the sending domain selects a
 // provider row, whose type and id are recorded instead.
 //
 // Ordering: rows without the fan-out "broadcast" tag claim before
@@ -1164,12 +1165,56 @@ const DirectPerDestinationConcurrency = 3
 // The retry schedule is untouched: a capped row simply stays queued and is
 // reconsidered on the next claim, like any not-yet-due row.
 func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
-	tx, err := s.db.Begin(ctx)
+	batch, err := s.ClaimEmails(ctx, providerName, 1)
 	if err != nil {
 		return Email{}, false, err
 	}
+	if len(batch) == 0 {
+		return Email{}, false, nil
+	}
+	return batch[0], true, nil
+}
+
+// ClaimEmails atomically moves up to limit due outbound rows to sending
+// in one transaction and returns them in claim order (the order repeated
+// ClaimEmail calls would have taken them). limit below 1 is treated as 1.
+//
+// Selection is one recursive statement: each step picks the next row by
+// exactly the single-claim rules above — broadcast priority, direct
+// fairness, direct per-destination cap, FIFO — with the in-flight count
+// for a candidate augmented by the direct rows already picked earlier in
+// this batch, so a batch can neither exceed the cap counting other
+// workers' committed in-flight sends or its own earlier picks, nor
+// reorder around them. Every step uses FOR UPDATE SKIP LOCKED, so
+// concurrent claimers never take the same row. Rows picked here are
+// still queued/scheduled/stale in the database until the batch update
+// below, so the pre-existing in-flight subquery never double-counts a
+// pick; the picked-so-far term supplies that half. The sending update,
+// the per-row scheduled/attempted events (with their webhook fan-out,
+// via the same insertEventTx the single claim used) and the
+// last_event_at updates then commit together: one commit per batch
+// instead of one per email. The claimed emails (recipients,
+// attachments, raw MIME) are read back with one query each, after the
+// commit, as the single claim has always read them. A read failure after
+// the commit returns the error without the batch; the rows stay in
+// 'sending' and become claimable again through the two-minute lease,
+// exactly as a crashed claim did.
+func (s *Store) ClaimEmails(ctx context.Context, providerName string, limit int) ([]Email, error) {
+	if limit < 1 {
+		limit = 1
+	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
 	defer tx.Rollback(ctx)
-	var emailID, priorStatus, projectID, providerID, providerType string
+	type pickedRow struct {
+		id           string
+		priorStatus  string
+		projectID    string
+		providerID   string
+		providerType string
+	}
 	// The attempted event names the provider that will be resolved for
 	// this row: the sending domain's selected provider when it has one,
 	// else the project's default provider, otherwise the instance provider
@@ -1181,7 +1226,7 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 	// the failover chain's first entry wins when the domain has a chain,
 	// else the selected/default row, else the instance provider ($1) —
 	// the same precedence the worker resolves at handoff. The event
-	// columns below keep naming p as before. destDomain is a recipient's
+	// columns below keep naming pv as before. destDomain is a recipient's
 	// destination domain; directInflight counts fresh 'sending' direct
 	// emails sharing any destination domain with the candidate email e.
 	destDomain := func(recipientAlias string) string {
@@ -1203,82 +1248,274 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 			JOIN email_recipients r1 ON r1.email_id = e.id
 			WHERE r2.email_id = e2.id AND %s = %s))`,
 		effectiveType("d2", "p2", "pc2"), destDomain("r2"), destDomain("r1"))
-	claimQuery := fmt.Sprintf(`
-		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, '')
+	// pickedInflight counts direct rows picked earlier in this batch
+	// (pk.picked, the recursive row's carry) sharing any destination
+	// domain with candidate e — the batch-local half of the in-flight
+	// count. Picked rows still carry their prior status in the database
+	// until the batch update, so directInflight above cannot see them.
+	pickedInflight := fmt.Sprintf(`(SELECT count(DISTINCT pe.id)
+		FROM emails pe
+		LEFT JOIN domains pd ON pd.project_id = pe.project_id
+			AND lower(pd.name) = lower(split_part(regexp_replace(pe.sender, '^.*@', ''), '>', 1))
+		LEFT JOIN projects ppr ON ppr.id = pe.project_id
+		LEFT JOIN providers pp ON pp.id = coalesce(pd.provider_id, ppr.default_provider_id)
+		LEFT JOIN providers ppc ON ppc.id = pd.provider_chain[1]
+		WHERE pe.id = ANY(pk.picked)
+		  AND %s = 'direct'
+		  AND EXISTS (SELECT 1 FROM email_recipients pr2
+			JOIN email_recipients pr1 ON pr1.email_id = e.id
+			WHERE pr2.email_id = pe.id AND %s = %s))`,
+		effectiveType("pd", "pp", "ppc"), destDomain("pr2"), destDomain("pr1"))
+	candidateFrom := `
 		FROM emails e
 		LEFT JOIN domains d ON d.project_id = e.project_id
 			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
 		LEFT JOIN projects pr ON pr.id = e.project_id
-		LEFT JOIN providers p ON p.id = coalesce(d.provider_id, pr.default_provider_id)
-		LEFT JOIN providers pc ON pc.id = d.provider_chain[1]
-		WHERE e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
+		LEFT JOIN providers pv ON pv.id = coalesce(d.provider_id, pr.default_provider_id)
+		LEFT JOIN providers pc ON pc.id = d.provider_chain[1]`
+	candidateWhere := `e.mode = 'live' AND e.status IN ('queued', 'scheduled', 'sending')
 		  AND ((e.status = 'queued' AND e.next_attempt_at <= now())
 		   OR (e.status = 'scheduled' AND e.scheduled_at <= now())
-		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))
-		  AND (%s <> 'direct' OR %s < $2)
-		ORDER BY (e.tags ? 'broadcast'),
-			CASE WHEN %s = 'direct' THEN %s ELSE 0 END,
-			e.next_attempt_at, e.created_at
-		LIMIT 1
-		FOR UPDATE OF e SKIP LOCKED`,
-		effectiveType("d", "p", "pc"), directInflight, effectiveType("d", "p", "pc"), directInflight)
-	err = tx.QueryRow(ctx, claimQuery, providerName, DirectPerDestinationConcurrency).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Email{}, false, nil
+		   OR (e.status = 'sending' AND e.updated_at < now() - interval '2 minutes'))`
+	candidateCols := `e.id AS id, e.status AS prior_status, e.project_id AS project_id, coalesce(pv.id, '') AS provider_id, coalesce(pv.type, '') AS provider_type`
+	orderBy := func(adjustedInflight string) string {
+		return fmt.Sprintf("(e.tags ? 'broadcast'), CASE WHEN %s = 'direct' THEN %s ELSE 0 END, e.next_attempt_at, e.created_at", effectiveType("d", "pv", "pc"), adjustedInflight)
 	}
+	batchInflight := fmt.Sprintf("(%s + %s)", directInflight, pickedInflight)
+	effCandidate := effectiveType("d", "pv", "pc")
+	claimQuery := fmt.Sprintf(`
+		WITH RECURSIVE picks(id, prior_status, project_id, provider_id, provider_type, rn, picked) AS (
+			SELECT id, prior_status, project_id, provider_id, provider_type, 1, ARRAY[id]
+			FROM (
+				SELECT %s
+				%s
+				WHERE %s
+				  AND (%s <> 'direct' OR %s < $2)
+				ORDER BY %s
+				LIMIT 1
+				FOR UPDATE OF e SKIP LOCKED
+			) a
+			UNION ALL
+			SELECT s.id, s.prior_status, s.project_id, s.provider_id, s.provider_type, pk.rn + 1, pk.picked || s.id
+			FROM picks pk,
+			LATERAL (
+				SELECT %s
+				%s
+				WHERE %s
+				  AND NOT (e.id = ANY(pk.picked))
+				  AND (%s <> 'direct' OR %s < $2)
+				ORDER BY %s
+				LIMIT 1
+				FOR UPDATE OF e SKIP LOCKED
+			) s
+			WHERE pk.rn < $3
+		)
+		SELECT id, prior_status, project_id, provider_id, provider_type FROM picks ORDER BY rn`,
+		candidateCols, candidateFrom, candidateWhere, effCandidate, directInflight, orderBy(directInflight),
+		candidateCols, candidateFrom, candidateWhere, effCandidate, batchInflight, orderBy(batchInflight))
+	rows, err := tx.Query(ctx, claimQuery, providerName, DirectPerDestinationConcurrency, limit)
 	if err != nil {
-		return Email{}, false, fmt.Errorf("claim email: %w", err)
+		return nil, fmt.Errorf("claim emails: %w", err)
 	}
-	if priorStatus == "scheduled" {
-		if _, err := insertEventTx(ctx, tx, projectID, "email.queued", "email", emailID, map[string]any{
-			"detail": "The scheduled time arrived and the email entered the outbox",
-		}); err != nil {
-			return Email{}, false, err
+	var picks []pickedRow
+	for rows.Next() {
+		var p pickedRow
+		if err := rows.Scan(&p.id, &p.priorStatus, &p.projectID, &p.providerID, &p.providerType); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan claim pick: %w", err)
+		}
+		picks = append(picks, p)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("claim emails: %w", err)
+	}
+	rows.Close()
+	if len(picks) == 0 {
+		return nil, nil
+	}
+	for _, p := range picks {
+		if p.priorStatus == "scheduled" {
+			if _, err := insertEventTx(ctx, tx, p.projectID, "email.queued", "email", p.id, map[string]any{
+				"detail": "The scheduled time arrived and the email entered the outbox",
+			}); err != nil {
+				return nil, err
+			}
 		}
 	}
-	var attempt int
-	if err := tx.QueryRow(ctx, `
+	ids := make([]string, len(picks))
+	for i, p := range picks {
+		ids[i] = p.id
+	}
+	attemptsByID := make(map[string]int, len(picks))
+	updateRows, err := tx.Query(ctx, `
 		UPDATE emails SET status = 'sending', attempts = attempts + 1, updated_at = now()
-		WHERE id = $1 RETURNING project_id, attempts`, emailID).Scan(&projectID, &attempt); err != nil {
-		return Email{}, false, fmt.Errorf("mark sending: %w", err)
-	}
-	attemptData := map[string]any{
-		"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
-		"attempt":  attempt,
-		"provider": providerName,
-	}
-	if providerType != "" {
-		attemptData["provider"] = providerType
-		attemptData["provider_id"] = providerID
-	}
-	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, attemptData)
+		WHERE id = ANY($1) RETURNING id, attempts`, ids)
 	if err != nil {
-		return Email{}, false, err
+		return nil, fmt.Errorf("mark sending: %w", err)
 	}
-	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, emailID, ev.CreatedAt); err != nil {
-		return Email{}, false, err
+	for updateRows.Next() {
+		var id string
+		var attempt int
+		if err := updateRows.Scan(&id, &attempt); err != nil {
+			updateRows.Close()
+			return nil, fmt.Errorf("scan sending update: %w", err)
+		}
+		attemptsByID[id] = attempt
+	}
+	if err := updateRows.Err(); err != nil {
+		updateRows.Close()
+		return nil, fmt.Errorf("mark sending: %w", err)
+	}
+	updateRows.Close()
+	if len(attemptsByID) != len(picks) {
+		return nil, fmt.Errorf("mark sending: updated %d of %d claimed emails", len(attemptsByID), len(picks))
+	}
+	eventIDs := make([]string, 0, len(picks))
+	eventAts := make([]time.Time, 0, len(picks))
+	for _, p := range picks {
+		attempt := attemptsByID[p.id]
+		attemptData := map[string]any{
+			"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
+			"attempt":  attempt,
+			"provider": providerName,
+		}
+		if p.providerType != "" {
+			attemptData["provider"] = p.providerType
+			attemptData["provider_id"] = p.providerID
+		}
+		ev, err := insertEventTx(ctx, tx, p.projectID, "email.attempted", "email", p.id, attemptData)
+		if err != nil {
+			return nil, err
+		}
+		eventIDs = append(eventIDs, p.id)
+		eventAts = append(eventAts, ev.CreatedAt)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE emails e SET last_event_at = v.ts
+		FROM unnest($1::text[], $2::timestamptz[]) AS v(id, ts)
+		WHERE e.id = v.id`, eventIDs, eventAts); err != nil {
+		return nil, fmt.Errorf("set last_event_at: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return Email{}, false, err
+		return nil, fmt.Errorf("commit claim: %w", err)
 	}
-	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE id = $1`, emailID))
+	// Read the batch back in pick order: one query for the rows, one
+	// for recipients, one for attachments, one for raw MIME, instead
+	// of all four per email as the single claim read them.
+	out := make([]Email, len(picks))
+	indexByID := make(map[string]int, len(picks))
+	for i, p := range picks {
+		indexByID[p.id] = i
+	}
+	emailRows, err := s.db.Query(ctx, `SELECT `+emailColumns+` FROM emails WHERE id = ANY($1)`, ids)
 	if err != nil {
-		return Email{}, false, fmt.Errorf("read claimed email: %w", err)
+		return nil, fmt.Errorf("read claimed emails: %w", err)
 	}
-	e.Recipients, err = s.emailRecipients(ctx, emailID)
+	for emailRows.Next() {
+		e, err := scanEmail(emailRows)
+		if err != nil {
+			emailRows.Close()
+			return nil, fmt.Errorf("read claimed emails: %w", err)
+		}
+		i, ok := indexByID[e.ID]
+		if !ok {
+			emailRows.Close()
+			return nil, fmt.Errorf("read claimed emails: unexpected email %s", e.ID)
+		}
+		out[i] = e
+	}
+	if err := emailRows.Err(); err != nil {
+		emailRows.Close()
+		return nil, fmt.Errorf("read claimed emails: %w", err)
+	}
+	emailRows.Close()
+	recipientRows, err := s.db.Query(ctx, `
+		SELECT email_id, kind, address, status FROM email_recipients
+		WHERE email_id = ANY($1)
+		ORDER BY email_id, CASE kind WHEN 'to' THEN 0 WHEN 'cc' THEN 1 ELSE 2 END, address`, ids)
 	if err != nil {
-		return e, true, err
+		return nil, fmt.Errorf("email recipients: %w", err)
 	}
-	e.Attachments, err = s.emailAttachments(ctx, emailID)
+	for recipientRows.Next() {
+		var emailID string
+		var r Recipient
+		if err := recipientRows.Scan(&emailID, &r.Kind, &r.Address, &r.Status); err != nil {
+			recipientRows.Close()
+			return nil, fmt.Errorf("scan recipient: %w", err)
+		}
+		out[indexByID[emailID]].Recipients = append(out[indexByID[emailID]].Recipients, r)
+	}
+	if err := recipientRows.Err(); err != nil {
+		recipientRows.Close()
+		return nil, err
+	}
+	recipientRows.Close()
+	attachmentRows, err := s.db.Query(ctx, `
+		SELECT email_id, filename, content_type, size_bytes, content, content_key
+		FROM email_attachments WHERE email_id = ANY($1) ORDER BY email_id, position`, ids)
 	if err != nil {
-		return e, true, err
+		return nil, fmt.Errorf("email attachments: %w", err)
 	}
-	// RawMIME rides only on the claim path: list/detail reads would
-	// otherwise haul up to a full message per row into every page.
-	if err := s.db.QueryRow(ctx, `SELECT raw_mime FROM emails WHERE id = $1`, emailID).Scan(&e.RawMIME); err != nil {
-		return e, true, fmt.Errorf("read claimed raw mime: %w", err)
+	type attachmentRef struct {
+		emailIndex      int
+		attachmentIndex int
+		key             *string
 	}
-	return e, true, nil
+	var refs []attachmentRef
+	for attachmentRows.Next() {
+		var emailID string
+		var a Attachment
+		var key *string
+		if err := attachmentRows.Scan(&emailID, &a.Filename, &a.ContentType, &a.SizeBytes, &a.Content, &key); err != nil {
+			attachmentRows.Close()
+			return nil, fmt.Errorf("scan attachment: %w", err)
+		}
+		i := indexByID[emailID]
+		refs = append(refs, attachmentRef{emailIndex: i, attachmentIndex: len(out[i].Attachments), key: key})
+		out[i].Attachments = append(out[i].Attachments, a)
+	}
+	if err := attachmentRows.Err(); err != nil {
+		attachmentRows.Close()
+		return nil, err
+	}
+	attachmentRows.Close()
+	for _, ref := range refs {
+		if ref.key == nil {
+			continue
+		}
+		if s.blobs == nil {
+			return nil, ErrBlobUnavailable
+		}
+		data, err := s.blobs.Get(ctx, *ref.key)
+		if err != nil {
+			return nil, fmt.Errorf("read attachment object: %w", err)
+		}
+		a := &out[ref.emailIndex].Attachments[ref.attachmentIndex]
+		if int64(len(data)) != a.SizeBytes {
+			return nil, fmt.Errorf("read attachment object: size mismatch for %s", *ref.key)
+		}
+		a.Content = data
+	}
+	rawRows, err := s.db.Query(ctx, `SELECT id, raw_mime FROM emails WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read claimed raw mime: %w", err)
+	}
+	for rawRows.Next() {
+		var emailID string
+		var raw []byte
+		if err := rawRows.Scan(&emailID, &raw); err != nil {
+			rawRows.Close()
+			return nil, fmt.Errorf("read claimed raw mime: %w", err)
+		}
+		out[indexByID[emailID]].RawMIME = raw
+	}
+	if err := rawRows.Err(); err != nil {
+		rawRows.Close()
+		return nil, fmt.Errorf("read claimed raw mime: %w", err)
+	}
+	rawRows.Close()
+	return out, nil
 }
 
 func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, response string, provider, providerMessageID *string, nextAttempt *time.Time) error {
