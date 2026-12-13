@@ -200,6 +200,25 @@ func insertEventRoutedTx(ctx context.Context, tx pgx.Tx, projectID, typ, subject
 	return e, nil
 }
 
+// EnsureEventPartitions creates the monthly events partitions for the
+// current and next month (UTC) if missing, so inserts land in a dated
+// partition rather than events_default. Partition names and bounds are
+// derived only from `now` formatted here, never from user input.
+func (s *Store) EnsureEventPartitions(ctx context.Context, now time.Time) error {
+	month := time.Date(now.UTC().Year(), now.UTC().Month(), 1, 0, 0, 0, 0, time.UTC)
+	for i := 0; i < 2; i++ {
+		from := month.AddDate(0, i, 0)
+		to := from.AddDate(0, 1, 0)
+		name := fmt.Sprintf("events_%04d_%02d", from.Year(), from.Month())
+		if _, err := s.db.Exec(ctx, fmt.Sprintf(
+			`CREATE TABLE IF NOT EXISTS %s PARTITION OF events FOR VALUES FROM ('%s') TO ('%s')`,
+			name, from.Format("2006-01-02"), to.Format("2006-01-02"))); err != nil {
+			return fmt.Errorf("create events partition %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 // RecordEvent appends one immutable event and queues matching webhook deliveries atomically.
 func (s *Store) RecordEvent(ctx context.Context, projectID, typ, subjectType, subjectID string, data map[string]any) (Event, error) {
 	tx, err := s.db.Begin(ctx)
