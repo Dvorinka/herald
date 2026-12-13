@@ -68,12 +68,12 @@ export function VolumeChart({ buckets, hourly }: { buckets: Bucket[]; hourly: bo
           <table className="table table-plain table-compact">
             <thead>
               <tr>
-                <th>{hourly ? "Hour" : "Day"}</th>
-                <th className="num">Sent</th>
-                <th className="num">Delivered</th>
-                <th className="num">Bounced</th>
-                <th className="num">Complained</th>
-                <th className="num">Failed or suppressed</th>
+                <th scope="col">{hourly ? "Hour" : "Day"}</th>
+                <th scope="col" className="num">Sent</th>
+                <th scope="col" className="num">Delivered</th>
+                <th scope="col" className="num">Bounced</th>
+                <th scope="col" className="num">Complained</th>
+                <th scope="col" className="num">Failed or suppressed</th>
               </tr>
             </thead>
             <tbody>

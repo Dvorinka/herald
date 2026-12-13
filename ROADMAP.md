@@ -499,7 +499,7 @@ Stable promises, not new surface.
 - [x] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model (threat model published; external review pending — see [docs/threat-model.md](docs/threat-model.md))
 - [x] Docs site with guides, API reference from OpenAPI, recipes — [docs/site/README.md](docs/site/README.md); build with `just docs-build`
-- [ ] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)
+- [ ] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first) — accessibility half landed (audit + fixes + `web/e2e/a11y.spec.ts` guardrail); i18n remains, so the box stays unticked
 - [ ] Load-tested targets met (see §7.4)
 
 ### Beyond 1.0 — considered, not committed

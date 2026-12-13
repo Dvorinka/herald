@@ -246,10 +246,10 @@ export default function Emails() {
             </colgroup>
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Recipient and subject</th>
-                <th>Tag</th>
-                <th className="num">Sent</th>
+                <th scope="col">Status</th>
+                <th scope="col">Recipient and subject</th>
+                <th scope="col">Tag</th>
+                <th scope="col" className="num">Sent</th>
               </tr>
             </thead>
             <tbody>
@@ -292,7 +292,7 @@ export default function Emails() {
               {emails.hasNextPage && (
                 <>
                   {" - "}
-                  <button type="button" className="link underline decoration-border-strong underline-offset-3" onClick={() => void emails.fetchNextPage()} disabled={emails.isFetchingNextPage} data-testid="load-more">
+                  <button type="button" className="link inline-flex min-h-6 items-center underline decoration-border-strong underline-offset-3" onClick={() => void emails.fetchNextPage()} disabled={emails.isFetchingNextPage} data-testid="load-more">
                     {emails.isFetchingNextPage ? "Loading" : "Load more"}
                   </button>
                 </>

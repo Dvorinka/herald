@@ -66,7 +66,7 @@ function OrgList({ project }: { project: string }) {
             <div className="card" data-testid="organization-row" key={o.id}>
               <div className="min-w-0">
                 <div className="eyebrow-st">
-                  <Link className="link font-semibold" to={`/p/${project}/organizations/${o.id}`}>{o.name}</Link>
+                  <Link className="link inline-flex min-h-6 items-center font-semibold" to={`/p/${project}/organizations/${o.id}`}>{o.name}</Link>
                   <span className="pill capitalize">{o.role}</span>
                   <span className="subtle text-sm">created {created(o.created_at)}</span>
                 </div>

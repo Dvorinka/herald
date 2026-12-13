@@ -756,6 +756,7 @@ export default function Settings() {
       />
       <Tabs
         label="Settings sections"
+        idPrefix="settings-sections"
         value={tab}
         onChange={(t) => setSearchParams(t === "project" ? {} : { tab: t })}
         tabs={[
@@ -767,12 +768,14 @@ export default function Settings() {
           { value: "audit", label: "Audit log" },
         ]}
       />
-      {tab === "project" && <ProjectTab />}
-      {tab === "members" && <MembersTab />}
-      {tab === "retention" && <RetentionTab />}
-      {tab === "tracking" && <TrackingTab />}
-      {tab === "rate-limits" && <RateLimitsTab />}
-      {tab === "audit" && <AuditTab />}
+      <div role="tabpanel" id={`settings-sections-panel-${tab}`} aria-labelledby={`settings-sections-${tab}`}>
+        {tab === "project" && <ProjectTab />}
+        {tab === "members" && <MembersTab />}
+        {tab === "retention" && <RetentionTab />}
+        {tab === "tracking" && <TrackingTab />}
+        {tab === "rate-limits" && <RateLimitsTab />}
+        {tab === "audit" && <AuditTab />}
+      </div>
     </div>
   );
 }

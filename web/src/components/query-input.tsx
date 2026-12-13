@@ -65,7 +65,7 @@ export function QueryInput({
           onBlur={apply}
           placeholder={placeholder}
           aria-label={ariaLabel}
-          className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+          className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
           data-testid={testId}
         />
         {shortcut && <Kbd>/</Kbd>}

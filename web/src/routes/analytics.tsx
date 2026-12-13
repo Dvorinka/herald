@@ -70,6 +70,7 @@ const RATE_PANELS: { field: RateField; label: string; tincture: "vert" | "gules"
 ];
 
 function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean }) {
+  const [asTable, setAsTable] = useState(false);
   const series = rateSeries(stats.buckets);
   const n = series.length;
   const maxFor = (field: RateField, threshold: number): number => {
@@ -89,8 +90,38 @@ function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean
       <div className="card-head">
         <h2 id="rates-title">Rates per {hourly ? "hour" : "day"}</h2>
         <span className="meta hidden sm:inline">each panel its own scale; the dashed line is the alert threshold</span>
+        <div className="actions">
+          <Button variant="ghost" size="sm" onClick={() => setAsTable((v) => !v)} aria-pressed={asTable}>
+            {asTable ? "Show as chart" : "Show as table"}
+          </Button>
+        </div>
       </div>
-      {panels.map((p, pi) => (
+      {asTable ? (
+        <div className="overflow-x-auto">
+          <table className="table table-plain table-compact" aria-label="Rates per bucket">
+            <thead>
+              <tr>
+                <th scope="col">{hourly ? "Hour" : "Day"}</th>
+                {RATE_PANELS.map((p) => (
+                  <th key={p.field} scope="col" className="num">{p.label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {series.map((s) => (
+                <tr key={s.start}>
+                  <td>{bucketLabel(s.start, hourly)}</td>
+                  {RATE_PANELS.map((p) => (
+                    <td key={p.field} className="num">{formatPercent(s[p.field])}%</td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <>
+          {panels.map((p, pi) => (
         <div key={p.field}>
           <div className="plot-label" style={{ margin: "var(--space-5) 0 var(--space-3) 20px" }}>
             <span className="row-3"><Swatch tincture={p.tincture} /><b>{p.label}</b></span>
@@ -123,7 +154,9 @@ function RateChart({ stats, hourly }: { stats: Schemas["Stats"]; hourly: boolean
             </div>
           )}
         </div>
-      ))}
+          ))}
+        </>
+      )}
     </section>
   );
 }
@@ -196,12 +229,12 @@ function GroupsTable({ stats, groupBy, onPick }: { stats: Schemas["Stats"]; grou
         <table className="table table-stack" aria-label="Stats groups" data-testid="analytics-groups">
           <thead>
             <tr>
-              <th>{groupBy === "domain" ? "Domain" : "Tag"}</th>
-              {cols.map((c) => <th key={c.field} className="num">{c.label}</th>)}
-              <th className="num">Delivered %</th>
-              <th className="num">Bounce %</th>
-              <th className="num">Complaint %</th>
-              <th className="num">Received</th>
+              <th scope="col">{groupBy === "domain" ? "Domain" : "Tag"}</th>
+              {cols.map((c) => <th scope="col" key={c.field} className="num">{c.label}</th>)}
+              <th scope="col" className="num">Delivered %</th>
+              <th scope="col" className="num">Bounce %</th>
+              <th scope="col" className="num">Complaint %</th>
+              <th scope="col" className="num">Received</th>
             </tr>
           </thead>
           <tbody>
@@ -271,15 +304,15 @@ function DmarcSection({ range, domain }: { range: Range; domain: string }) {
         <table className="table table-stack" aria-label="DMARC summary by domain">
           <thead>
             <tr>
-              <th>Domain</th>
-              <th className="num">Reports</th>
-              <th className="num">Messages</th>
-              <th className="num">Aligned %</th>
-              <th className="num" data-sm="hide">SPF pass</th>
-              <th className="num" data-sm="hide">DKIM pass</th>
-              <th className="num" data-sm="hide">Quarantine</th>
-              <th className="num" data-sm="hide">Reject</th>
-              <th data-sm="hide">Top failing sources</th>
+              <th scope="col">Domain</th>
+              <th scope="col" className="num">Reports</th>
+              <th scope="col" className="num">Messages</th>
+              <th scope="col" className="num">Aligned %</th>
+              <th scope="col" className="num" data-sm="hide">SPF pass</th>
+              <th scope="col" className="num" data-sm="hide">DKIM pass</th>
+              <th scope="col" className="num" data-sm="hide">Quarantine</th>
+              <th scope="col" className="num" data-sm="hide">Reject</th>
+              <th scope="col" data-sm="hide">Top failing sources</th>
             </tr>
           </thead>
           <tbody>
@@ -372,7 +405,7 @@ export default function Analytics() {
             onBlur={() => tagDraft.trim() !== tag && setTag(tagDraft.trim())}
             placeholder="Tag kind=receipt"
             aria-label="Tag"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="analytics-tag"
           />
         </form>

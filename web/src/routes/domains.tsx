@@ -169,11 +169,11 @@ function TlsrptReports({ d }: { d: Domain }) {
         <table className="table table-stack" aria-label={`TLS-RPT reports for ${d.name}`}>
           <thead>
             <tr>
-              <th>Reporting organisation</th>
-              <th>Period</th>
-              <th className="num">Failures</th>
-              <th>Failure types</th>
-              <th><span className="sr-only">Failure rows</span></th>
+              <th scope="col">Reporting organisation</th>
+              <th scope="col">Period</th>
+              <th scope="col" className="num">Failures</th>
+              <th scope="col">Failure types</th>
+              <th scope="col"><span className="sr-only">Failure rows</span></th>
             </tr>
           </thead>
           <tbody>

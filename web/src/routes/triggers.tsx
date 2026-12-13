@@ -276,7 +276,7 @@ export default function Triggers() {
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Filter by name or event"
             aria-label="Filter triggers"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="trigger-search"
           />
         </form>
@@ -303,11 +303,11 @@ export default function Triggers() {
             </colgroup>
             <thead>
               <tr>
-                <th>State</th>
-                <th>Rule</th>
-                <th data-sm="hide">Delay</th>
-                <th data-sm="hide">Topic</th>
-                <th className="num" data-sm="end">
+                <th scope="col">State</th>
+                <th scope="col">Rule</th>
+                <th scope="col" data-sm="hide">Delay</th>
+                <th scope="col" data-sm="hide">Topic</th>
+                <th scope="col" className="num" data-sm="end">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>

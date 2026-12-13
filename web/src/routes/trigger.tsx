@@ -98,9 +98,9 @@ export default function TriggerDetail() {
               </colgroup>
               <thead>
                 <tr>
-                  <th>Status</th>
-                  <th>To and subject</th>
-                  <th className="num">When</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">To and subject</th>
+                  <th scope="col" className="num">When</th>
                 </tr>
               </thead>
               <tbody>

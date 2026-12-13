@@ -330,6 +330,7 @@ export default function InboundMessage() {
         <div className="min-w-0">
           <Tabs
             label="Message views"
+            idPrefix="inbound-sections"
             value={tab}
             onChange={setTab}
             tabs={[
@@ -339,7 +340,7 @@ export default function InboundMessage() {
               { value: "events", label: "Events", count: evs.length },
             ]}
           />
-          <div role="tabpanel">
+          <div role="tabpanel" id={`inbound-sections-panel-${tab}`} aria-labelledby={`inbound-sections-${tab}`}>
             {tab === "parsed" && (
               <div className="grid gap-10">
                 <section>
@@ -366,7 +367,7 @@ export default function InboundMessage() {
               ) : (
                 <>
                   <table className="table table-plain table-stack" aria-label="Attachments">
-                    <thead><tr><th>File</th><th>Type</th><th className="num">Size</th><th><span className="sr-only">Download</span></th></tr></thead>
+                    <thead><tr><th scope="col">File</th><th scope="col">Type</th><th scope="col" className="num">Size</th><th scope="col"><span className="sr-only">Download</span></th></tr></thead>
                     <tbody>
                       {files.map((f) => (
                         <tr key={f.path}>

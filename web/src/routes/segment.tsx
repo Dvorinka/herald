@@ -54,9 +54,9 @@ export default function SegmentContacts() {
             </colgroup>
             <thead>
               <tr>
-                <th>Email</th>
-                <th data-sm="hide">Properties</th>
-                <th className="num" data-sm="end">Added</th>
+                <th scope="col">Email</th>
+                <th scope="col" data-sm="hide">Properties</th>
+                <th scope="col" className="num" data-sm="end">Added</th>
               </tr>
             </thead>
             <tbody>

@@ -458,7 +458,7 @@ export default function Suppressions() {
             onBlur={() => draft.trim() !== q && setParam("q", draft.trim())}
             placeholder="Search by address or domain"
             aria-label="Search suppressions"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="suppression-search"
           />
         </form>
@@ -512,11 +512,11 @@ export default function Suppressions() {
             </colgroup>
             <thead>
               <tr>
-                <th>Type</th>
-                <th>Address or domain</th>
-                <th data-sm="hide">Reason</th>
-                <th className="num" data-sm="hide">Added</th>
-                <th className="num" data-sm="end">
+                <th scope="col">Type</th>
+                <th scope="col">Address or domain</th>
+                <th scope="col" data-sm="hide">Reason</th>
+                <th scope="col" className="num" data-sm="hide">Added</th>
+                <th scope="col" className="num" data-sm="end">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>

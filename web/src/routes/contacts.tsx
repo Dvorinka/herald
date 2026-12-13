@@ -576,7 +576,7 @@ export default function Contacts() {
             onBlur={() => draft.trim() !== q && setParam("q", draft.trim())}
             placeholder="Search by email address"
             aria-label="Search contacts"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="contact-search"
           />
         </form>
@@ -619,12 +619,12 @@ export default function Contacts() {
               </colgroup>
               <thead>
                 <tr>
-                  <th>Email</th>
+                  <th scope="col">Email</th>
                   {columns.map((key) => (
-                    <th key={key} data-sm="hide">{key}</th>
+                    <th scope="col" key={key} data-sm="hide">{key}</th>
                   ))}
-                  <th className="num" data-sm="hide">Added</th>
-                  <th className="num" data-sm="end">
+                  <th scope="col" className="num" data-sm="hide">Added</th>
+                  <th scope="col" className="num" data-sm="end">
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>

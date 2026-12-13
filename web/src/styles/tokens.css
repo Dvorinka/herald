@@ -76,7 +76,7 @@
   --fg-faint: #a3a3a3;   /* disabled + decorative only, never for information */
   --fg-inverse: #ffffff;
   --border: #ebebeb;
-  --border-strong: #d4d4d4;
+  --border-strong: #949494; /* input/secondary-button boundaries: 3.03:1 on bg (WCAG 1.4.11, system.md section 12) */
   --ring: #111111;
   --overlay: rgb(17 17 17 / 0.32);
   --shadow-pop: 0 0 0 1px rgb(0 0 0 / 0.06), 0 2px 4px rgb(0 0 0 / 0.04), 0 16px 40px -12px rgb(0 0 0 / 0.18);
@@ -115,7 +115,7 @@
   color-scheme: dark;
   --bg: #111111; --bg-sunken: #0c0c0c; --bg-raised: #181818; --bg-hover: #1c1c1c; --bg-selected: #262626; --bg-inverse: #ededed;
   --fg: #ededed; --fg-muted: #a6a6a6; --fg-subtle: #8c8c8c; --fg-faint: #5e5e5e; --fg-inverse: #111111;
-  --border: #232323; --border-strong: #363636; --ring: #ededed; --overlay: rgb(0 0 0 / 0.6);
+  --border: #232323; --border-strong: #6e6e6e; --ring: #ededed; --overlay: rgb(0 0 0 / 0.6);
   --shadow-pop: 0 0 0 1px rgb(255 255 255 / 0.08), 0 16px 40px -12px rgb(0 0 0 / 0.7);
   --shadow-dialog: 0 0 0 1px rgb(255 255 255 / 0.1), 0 32px 80px -16px rgb(0 0 0 / 0.8);
   --hero-bg: #181818; --hero-fg: #ededed; --hero-muted: #a6a6a6;

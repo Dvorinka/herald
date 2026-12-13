@@ -116,7 +116,7 @@ export default function Broadcasts() {
             onChange={(e) => setDraft(e.target.value)}
             placeholder="Filter broadcasts by name"
             aria-label="Filter broadcasts"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="broadcast-search"
           />
         </form>
@@ -142,10 +142,10 @@ export default function Broadcasts() {
             </colgroup>
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Broadcast</th>
-                <th data-sm="hide">Outcomes so far</th>
-                <th className="num">Created</th>
+                <th scope="col">Status</th>
+                <th scope="col">Broadcast</th>
+                <th scope="col" data-sm="hide">Outcomes so far</th>
+                <th scope="col" className="num">Created</th>
               </tr>
             </thead>
             <tbody>

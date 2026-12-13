@@ -543,17 +543,17 @@ function Detail({ summaryId }: { summaryId: string }) {
             <table className="table table-plain" aria-label="Template versions">
               <thead>
                 <tr>
-                  <th style={{ width: 130 }}>Version</th>
-                  <th>Subject</th>
-                  <th style={{ width: 220 }}>Variables</th>
-                  <th className="num" style={{ width: 170 }}>
+                  <th scope="col" style={{ width: 130 }}>Version</th>
+                  <th scope="col">Subject</th>
+                  <th scope="col" style={{ width: 220 }}>Variables</th>
+                  <th scope="col" className="num" style={{ width: 170 }}>
                     Created
                   </th>
                 </tr>
               </thead>
               <tbody>
                 {versions.map((v) => (
-                  <tr key={v.version} aria-selected={v.version === effectiveVersion} onClick={() => pickVersion(v.version)} data-testid="version-row">
+                  <tr key={v.version} aria-selected={v.version === effectiveVersion} tabIndex={0} onClick={() => pickVersion(v.version)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickVersion(v.version); } }} data-testid="version-row">
                     <td>
                       <span className="font-medium">v{v.version}</span>
                       {v.version === template.version && <span className="subtle"> current</span>}

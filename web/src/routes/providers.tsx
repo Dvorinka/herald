@@ -908,12 +908,12 @@ function InboundSourcesTab({
             </colgroup>
             <thead>
               <tr>
-                <th>Source</th>
-                <th>Type</th>
-                <th data-sm="hide">Domain</th>
-                <th data-sm="hide">Routing</th>
-                <th data-sm="hide">Credentials</th>
-                <th className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">Source</th>
+                <th scope="col">Type</th>
+                <th scope="col" data-sm="hide">Domain</th>
+                <th scope="col" data-sm="hide">Routing</th>
+                <th scope="col" data-sm="hide">Credentials</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -1011,11 +1011,11 @@ function ProviderHealthSection() {
         </colgroup>
         <thead>
           <tr>
-            <th>Provider</th>
-            <th>Status</th>
-            <th data-sm="hide">24 h sends · ok · failed</th>
-            <th data-sm="hide">Last success</th>
-            <th data-sm="hide">Last failure</th>
+            <th scope="col">Provider</th>
+            <th scope="col">Status</th>
+            <th scope="col" data-sm="hide">24 h sends · ok · failed</th>
+            <th scope="col" data-sm="hide">Last success</th>
+            <th scope="col" data-sm="hide">Last failure</th>
           </tr>
         </thead>
         <tbody>
@@ -1109,6 +1109,7 @@ export default function Providers() {
       />
       <Tabs
         label="Provider direction"
+        idPrefix="provider-direction"
         value={tab}
         onChange={(t) => setSearchParams(t === "inbound" ? { tab: "inbound" } : {})}
         tabs={[
@@ -1116,6 +1117,7 @@ export default function Providers() {
           { value: "inbound", label: "Inbound" },
         ]}
       />
+      <div role="tabpanel" id={`provider-direction-panel-${tab}`} aria-labelledby={`provider-direction-${tab}`}>
       {tab === "inbound" ? (
         <InboundSourcesTab domains={domainList} creating={creatingInbound} onCloseCreating={() => setCreatingInbound(false)} />
       ) : list.length === 0 ? (
@@ -1140,13 +1142,13 @@ export default function Providers() {
             </colgroup>
             <thead>
               <tr>
-                <th>Provider</th>
-                <th>Type</th>
-                <th data-sm="hide">Routing</th>
-                <th data-sm="hide">Credentials</th>
-                <th data-sm="hide">Used by</th>
-                <th data-sm="hide">Updated</th>
-                <th className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">Provider</th>
+                <th scope="col">Type</th>
+                <th scope="col" data-sm="hide">Routing</th>
+                <th scope="col" data-sm="hide">Credentials</th>
+                <th scope="col" data-sm="hide">Used by</th>
+                <th scope="col" data-sm="hide">Updated</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
@@ -1183,6 +1185,7 @@ export default function Providers() {
         </section>
       )}
       {tab === "outbound" && list.length > 0 && <ProviderHealthSection />}
+      </div>
       {creating && <ProviderDialog key="new" provider={null} open={creating} onClose={() => setCreating(false)} />}
       {activeEditing && <ProviderDialog key={activeEditing.id} provider={activeEditing} open onClose={closeEditing} />}
       <DeleteProviderDialog provider={deleting} usedBy={deleting ? usedBy(deleting.id) : []} onClose={() => setDeleting(null)} />

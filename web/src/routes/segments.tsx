@@ -383,6 +383,7 @@ export default function Segments() {
       />
       <Tabs
         label="Audience"
+        idPrefix="audience"
         value={tab}
         onChange={setTab}
         tabs={[
@@ -399,12 +400,13 @@ export default function Segments() {
             onChange={(e) => setDraft(e.target.value)}
             placeholder={tab === "topics" ? "Filter topics by name" : "Filter segments by name"}
             aria-label={tab === "topics" ? "Filter topics" : "Filter segments"}
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="audience-search"
           />
         </form>
       </div>
 
+      <div role="tabpanel" id={`audience-panel-${tab}`} aria-labelledby={`audience-${tab}`}>
       {tab === "segments" ? (
         shownSegments.length === 0 ? (
           <Empty title={segments.length === 0 ? "No segments yet" : "No segments match"} action={segments.length === 0 ? <Button onClick={() => setSegmentDialog("new")}><Plus />New segment</Button> : undefined}>
@@ -427,10 +429,10 @@ export default function Segments() {
               </colgroup>
               <thead>
                 <tr>
-                  <th>Name</th>
-                  <th className="num">Contacts</th>
-                  <th data-sm="hide">Updated</th>
-                  <th className="num" data-sm="end">
+                  <th scope="col">Name</th>
+                  <th scope="col" className="num">Contacts</th>
+                  <th scope="col" data-sm="hide">Updated</th>
+                  <th scope="col" className="num" data-sm="end">
                     <span className="sr-only">Actions</span>
                   </th>
                 </tr>
@@ -483,9 +485,9 @@ export default function Segments() {
             </colgroup>
             <thead>
               <tr>
-                <th>Name</th>
-                <th data-sm="hide">Created</th>
-                <th className="num" data-sm="end">
+                <th scope="col">Name</th>
+                <th scope="col" data-sm="hide">Created</th>
+                <th scope="col" className="num" data-sm="end">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
@@ -519,6 +521,7 @@ export default function Segments() {
           </div>
         </section>
       )}
+      </div>
 
       <TopicDialog topic={topicDialog} onClose={() => setTopicDialog(null)} />
       <DeleteTopicDialog topic={deletingTopic} onClose={() => setDeletingTopic(null)} />

@@ -494,12 +494,12 @@ export default function Routes() {
             </colgroup>
             <thead>
               <tr>
-                <th>Order</th>
-                <th>Rule</th>
-                <th data-sm="hide">Matches</th>
-                <th data-sm="hide">Action</th>
-                <th data-sm="hide">State</th>
-                <th className="num" data-sm="end"><span className="sr-only">Actions</span></th>
+                <th scope="col">Order</th>
+                <th scope="col">Rule</th>
+                <th scope="col" data-sm="hide">Matches</th>
+                <th scope="col" data-sm="hide">Action</th>
+                <th scope="col" data-sm="hide">State</th>
+                <th scope="col" className="num" data-sm="end"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>

@@ -191,8 +191,8 @@ function Inspector({ d }: { d: Delivery }) {
           {replay.isPending ? "Replaying" : d.status === "delivered" ? "Replay" : "Replay now"}
         </Button>
       </div>
-      <Tabs label={`Attempt ${d.attempts.length}`} value={tab} onChange={setTab} tabs={[{ value: "response", label: "Response" }, { value: "request", label: "Request" }]} />
-      <div role="tabpanel">
+      <Tabs label={`Attempt ${d.attempts.length}`} idPrefix="delivery-attempt" value={tab} onChange={setTab} tabs={[{ value: "response", label: "Response" }, { value: "request", label: "Request" }]} />
+      <div role="tabpanel" id={`delivery-attempt-panel-${tab}`} aria-labelledby={`delivery-attempt-${tab}`}>
         {tab === "response" ? (
           <>
             <dl className="kv">
@@ -519,7 +519,7 @@ function EndpointView({ ep }: { ep: Endpoint }) {
               ) : (
                 <table className="table table-stack" aria-label="Deliveries" data-testid="deliveries">
                   <colgroup><col style={{ width: 44 }} /><col /><col style={{ width: 100 }} /><col style={{ width: 64 }} /></colgroup>
-                  <thead><tr><th><span className="sr-only">Status</span></th><th>Event</th><th className="num">Time</th><th className="num">Code</th></tr></thead>
+                  <thead><tr><th scope="col"><span className="sr-only">Status</span></th><th scope="col">Event</th><th scope="col" className="num">Time</th><th scope="col" className="num">Code</th></tr></thead>
                   <tbody>
                     {rows.slice(0, 50).map((d) => {
                       const last = d.attempts.at(-1);
