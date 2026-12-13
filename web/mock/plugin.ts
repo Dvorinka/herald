@@ -610,7 +610,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const typeRaw = strField(v, "type");
   const name = nameRaw === undefined ? undefined : nameRaw.trim();
   const type = typeRaw === undefined ? undefined : typeRaw.trim().toLowerCase();
-  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "brevo" && type !== "scaleway" && type !== "mailjet") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, brevo, scaleway or mailjet are required.");
+  if (type !== undefined && type !== "ses" && type !== "smtp" && type !== "postmark" && type !== "mailgun" && type !== "brevo" && type !== "scaleway" && type !== "mailjet" && type !== "sparkpost") throw new HttpError(400, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, brevo, scaleway, mailjet or sparkpost are required.");
   if (!partial && (name === undefined || name === "" || [...(name ?? "")].length > 120 || type === undefined)) {
     throw new HttpError(400, "invalid_request", "name and a type of ses or smtp are required.");
   }
@@ -620,7 +620,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
   const kind = existing?.type ?? type;
   const out: ParsedProvider = { creds: {} };
   if (name !== undefined) out.name = name;
-  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "brevo" || type === "scaleway" || type === "mailjet") out.type = type;
+  if (type === "ses" || type === "smtp" || type === "postmark" || type === "mailgun" || type === "brevo" || type === "scaleway" || type === "mailjet" || type === "sparkpost") out.type = type;
   const opt = (k: string, max: number, msg: string): string | undefined => {
     const raw = strField(v, k);
     if (raw === undefined) return undefined;
@@ -718,6 +718,22 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
     }
     if (!partial && ((apiKey ?? "").trim() === "" || (secretKey ?? "").trim() === "" || Boolean(whUser) !== Boolean(whPass))) {
       throw new HttpError(400, "invalid_request", "A mailjet provider needs api_key and signing_key (secret key); webhook_username and webhook_password must be sent together.");
+    }
+  } else if (kind === "sparkpost") {
+    const apiKey = opt("api_key", 512, "api_key must be at most 512 characters.");
+    const whUser = opt("webhook_username", 512, "webhook_username must be at most 512 characters.");
+    const whPass = opt("webhook_password", 512, "webhook_password must be at most 512 characters.");
+    if (apiKey !== undefined) out.creds.api_key = apiKey;
+    if (whUser !== undefined) out.creds.webhook_username = whUser;
+    if (whPass !== undefined) out.creds.webhook_password = whPass;
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a SparkPost API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && ((apiKey ?? "").trim() === "" || Boolean(whUser) !== Boolean(whPass))) {
+      throw new HttpError(400, "invalid_request", "A sparkpost provider needs api_key; webhook_username and webhook_password must be sent together.");
     }
 
   } else if (kind === "cloudflare") {
@@ -1712,6 +1728,46 @@ const routes: Route[] = [
     s.retention = next;
     return [200, s.retention];
   }],
+  ["GET", /^\/v1\/settings\/tracking$/, (_m, req) => [200, storeFor(req).tracking]],
+  ["PATCH", /^\/v1\/settings\/tracking$/, async (_m, req) => {
+    const s = storeFor(req);
+    const body = await readJson(req);
+    if (!isObj(body)) throw new HttpError(400, "invalid_json", "The request body is not valid JSON.");
+    const next = { ...s.tracking };
+    const hasEnabled = "tracking_enabled" in body;
+    const hasDomain = "tracking_domain" in body;
+    if (!hasEnabled && !hasDomain) throw new HttpError(400, "invalid_request", "Send tracking_enabled and/or tracking_domain.");
+    if (hasEnabled) {
+      const v = field(body, "tracking_enabled");
+      if (typeof v !== "boolean") throw new HttpError(400, "invalid_request", "tracking_enabled must be a boolean.");
+      next.tracking_enabled = v;
+    }
+    if (hasDomain) {
+      const v = field(body, "tracking_domain");
+      if (v === null) {
+        next.tracking_domain = null;
+        next.tracking_domain_status = "unset";
+        next.tracking_domain_checked_at = null;
+      } else if (typeof v === "string" && /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(v.trim().toLowerCase().replace(/\.$/, ""))) {
+        const domain = v.trim().toLowerCase().replace(/\.$/, "");
+        if (domain !== next.tracking_domain) {
+          next.tracking_domain_status = "pending";
+          next.tracking_domain_checked_at = null;
+        }
+        next.tracking_domain = domain;
+      } else {
+        throw new HttpError(400, "invalid_tracking_domain", "tracking_domain must be a lowercase DNS domain such as track.example.com.");
+      }
+    }
+    s.tracking = next;
+    return [200, s.tracking];
+  }],
+  ["POST", /^\/v1\/settings\/tracking\/verify$/, (_m, req) => {
+    const s = storeFor(req);
+    if (!s.tracking.tracking_domain) throw new HttpError(422, "tracking_domain_not_set", "Set tracking_domain before verifying it.");
+    s.tracking = { ...s.tracking, tracking_domain_status: "verified", tracking_domain_checked_at: new Date().toISOString() };
+    return [200, s.tracking];
+  }],
   ["GET", /^\/v1\/projects\/([\w-]+)$/, ([, slug = ""], _req) => {
     const s = stores.get(slug);
     if (!s) throw new HttpError(404, "not_found", "There is no project with that slug.");
@@ -2038,7 +2094,7 @@ const routes: Route[] = [
     const rawProvider = isObj(body) ? field(body, "provider") : undefined;
     const requestedProvider = typeof rawProvider === "string" ? rawProvider.trim().toLowerCase() : rawProvider;
     if (requestedProvider !== undefined) {
-      if (requestedProvider !== "ses" && requestedProvider !== "smtp" && requestedProvider !== "postmark" && requestedProvider !== "mailgun" && requestedProvider !== "brevo" && requestedProvider !== "scaleway" && requestedProvider !== "mailjet") throw new HttpError(400, "invalid_provider", "provider must be ses, smtp, postmark, mailgun, brevo, scaleway or mailjet.");
+      if (requestedProvider !== "ses" && requestedProvider !== "smtp" && requestedProvider !== "postmark" && requestedProvider !== "mailgun" && requestedProvider !== "brevo" && requestedProvider !== "scaleway" && requestedProvider !== "mailjet" && requestedProvider !== "sparkpost") throw new HttpError(400, "invalid_provider", "provider must be ses, smtp, postmark, mailgun, brevo, scaleway, mailjet or sparkpost.");
       if (requestedProvider !== "ses") throw new HttpError(422, "provider_mismatch", "This mock instance sends through ses; per-domain providers arrive in v0.2.");
     }
     const rawRegion = isObj(body) ? field(body, "region") : undefined;
@@ -2186,7 +2242,7 @@ const routes: Route[] = [
       name: parsed.name ?? "",
       type: parsed.type ?? "smtp",
       region: parsed.type === "ses" ? parsed.region ?? null : null,
-      host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" || parsed.type === "brevo" || parsed.type === "scaleway" || parsed.type === "mailjet" ? parsed.host ?? null : null,
+      host: parsed.type === "smtp" || parsed.type === "postmark" || parsed.type === "mailgun" || parsed.type === "brevo" || parsed.type === "scaleway" || parsed.type === "mailjet" || parsed.type === "sparkpost" ? parsed.host ?? null : null,
       port: parsed.type === "smtp" ? parsed.port ?? 587 : null,
       security: parsed.type === "smtp" ? parsed.security ?? "starttls" : null,
       helo: parsed.type === "smtp" || parsed.type === "direct" ? parsed.helo ?? null : null,
@@ -2241,6 +2297,8 @@ const routes: Route[] = [
       if (!creds.api_key || creds.api_key.trim() === "") throw new HttpError(400, "invalid_request", "A mailgun provider needs api_key.");
     } else if (p.type === "brevo") {
       if (!creds.api_key || creds.api_key.trim() === "") throw new HttpError(400, "invalid_request", "A brevo provider needs api_key.");
+      if (Boolean(creds.webhook_username) !== Boolean(creds.webhook_password)) throw new HttpError(400, "invalid_request", "webhook_username and webhook_password must be set together or both cleared.");    } else if (p.type === "sparkpost") {
+      if (!creds.api_key || creds.api_key.trim() === "") throw new HttpError(400, "invalid_request", "A sparkpost provider needs api_key.");
       if (Boolean(creds.webhook_username) !== Boolean(creds.webhook_password)) throw new HttpError(400, "invalid_request", "webhook_username and webhook_password must be set together or both cleared.");
     } else if (p.type === "cloudflare") {
       if (!creds.api_token || creds.api_token.trim() === "") throw new HttpError(400, "invalid_request", "A cloudflare provider needs api_token.");

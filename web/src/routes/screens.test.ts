@@ -5,7 +5,7 @@ import { malformedTemplate, MissingVariables, renderTemplateParts, stores } from
 import type { Schemas } from "../api/client";
 import { propertiesOf, propertyColumns } from "../lib/contacts";
 import { tlsrptBreakdown, tlsrptFailureTotal, tlsrptPeriodLabel, verifyCopy } from "./domains";
-import { canManageMember, rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid } from "./settings";
+import { canManageMember, rateLimitBody, rateLimitInvalid, rateLimitsChanged, retentionBody, retentionInvalid, trackingBody, trackingDomainValid } from "./settings";
 import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
@@ -30,6 +30,28 @@ import { dmarcAlignedRate, rateOf, rateSeries, ratesOf, thresholdState } from ".
 
 const acme = stores.get("acme-billing");
 if (!acme) throw new Error("mock store missing");
+
+describe("tracking settings", () => {
+  const cur: Schemas["TrackingSettings"] = {
+    tracking_enabled: false,
+    tracking_domain: "track.example.com",
+    tracking_domain_status: "pending",
+    tracking_domain_checked_at: null,
+    tracking_target_host: "mail.example.com",
+  };
+  it("builds partial updates: changed fields only, blank domain clears", () => {
+    expect(trackingBody(cur, false, "track.example.com")).toBeNull();
+    expect(trackingBody(cur, true, "track.example.com")).toEqual({ tracking_enabled: true });
+    expect(trackingBody(cur, false, "  ")).toEqual({ tracking_domain: null });
+    expect(trackingBody(cur, false, "New.Example.NET.")).toEqual({ tracking_domain: "new.example.net" });
+  });
+  it("validates hostnames: blank clears, junk is invalid", () => {
+    expect(trackingDomainValid("")).toBe(true);
+    expect(trackingDomainValid("track.example.com")).toBe(true);
+    expect(trackingDomainValid("not a host!")).toBe(false);
+    expect(trackingDomainValid("localhost")).toBe(false);
+  });
+});
 
 describe("emailJourney", () => {
   it("ends a hard bounce on a red terminal step with the SMTP code", () => {

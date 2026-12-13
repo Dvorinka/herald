@@ -125,6 +125,7 @@ Full contract: [docs/api.md](docs/api.md).
 - [Inbound pusher examples](examples/) - Cloudflare Email Worker (R2-first) and SES → Lambda (S3-first)
 - [Competitors](docs/competitors/README.md) - Resend, Plunk, useSend, Nightmail, Reloop and Cloudflare, and where herald differs
 - [API surface](docs/api.md) — v0.1 endpoints and payload shapes
+- [API stability](docs/api-stability.md) — the v1 guarantee: `/v1` additive-only, deprecation policy, versioning
 - [Development setup](docs/development.md) — stack, layout, testing philosophy, the dashboard
 - [Backup and restore](docs/backup.md) — what to back up (database, env/secrets, bucket), restore order, and `herald backup verify`
 - [Design system](docs/design/system.md) and [screens](docs/design/ui.md) — what the dashboard in `web/` is built from

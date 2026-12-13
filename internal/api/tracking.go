@@ -1,14 +1,23 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/dnscheck"
 	"github.com/Dvorinka/herald/internal/optintoken"
+	"github.com/Dvorinka/herald/internal/store"
 )
 
 // trackingPixel is a 1x1 transparent GIF.
@@ -42,34 +51,179 @@ func isBotUA(ua string) bool {
 func (h *handlers) registerTrackingRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/settings/tracking", need(apikey.Admin), h.getTracking)
 	v1.PATCH("/settings/tracking", need(apikey.Admin), h.patchTracking)
+	v1.POST("/settings/tracking/verify", need(apikey.Admin), h.verifyTrackingDomain)
 }
 
 type trackingSettings struct {
-	TrackingEnabled bool `json:"tracking_enabled"`
+	TrackingEnabled         bool       `json:"tracking_enabled"`
+	TrackingDomain          *string    `json:"tracking_domain"`
+	TrackingDomainStatus    string     `json:"tracking_domain_status"`
+	TrackingDomainCheckedAt *time.Time `json:"tracking_domain_checked_at"`
+	TrackingTargetHost      *string    `json:"tracking_target_host"`
+}
+
+func lookupCNAMEs(ctx context.Context, host string) (string, error) {
+	return dnscheck.LookupCNAME(ctx, host)
+}
+
+// trackingTargetHost is the hostname custom tracking domains CNAME to:
+// the host of the instance public URL, lowercased without a trailing dot.
+func trackingTargetHost(publicURL string) string {
+	if strings.TrimSpace(publicURL) == "" {
+		return ""
+	}
+	u, err := url.Parse(publicURL)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
+}
+
+func (h *handlers) trackingJSON(ts store.TrackingSettings) trackingSettings {
+	var domain, target *string
+	if ts.Domain != nil {
+		domain = ts.Domain
+	}
+	if host := trackingTargetHost(h.publicURL); host != "" {
+		target = &host
+	}
+	status := ts.Status
+	if status == "" {
+		status = "unset"
+	}
+	return trackingSettings{
+		TrackingEnabled:         ts.Enabled,
+		TrackingDomain:          domain,
+		TrackingDomainStatus:    status,
+		TrackingDomainCheckedAt: ts.CheckedAt,
+		TrackingTargetHost:      target,
+	}
 }
 
 func (h *handlers) getTracking(c *gin.Context) {
-	enabled, err := h.store.TrackingEnabled(c.Request.Context(), keyOf(c).ProjectID)
+	ts, err := h.store.TrackingSettings(c.Request.Context(), keyOf(c).ProjectID)
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "get tracking", "error", err)
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read tracking settings. Try again shortly.")
 		return
 	}
-	c.JSON(http.StatusOK, trackingSettings{TrackingEnabled: enabled})
+	c.JSON(http.StatusOK, h.trackingJSON(ts))
 }
 
+// patchTracking applies a partial update: tracking_enabled and
+// tracking_domain are independent, omitted fields keep their values, and
+// an explicit null tracking_domain clears the custom domain.
 func (h *handlers) patchTracking(c *gin.Context) {
-	var req trackingSettings
-	if err := c.ShouldBindJSON(&req); err != nil {
-		fail(c, http.StatusBadRequest, "invalid_request", "tracking_enabled (boolean) is required.")
+	data, err := io.ReadAll(c.Request.Body)
+	if err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid tracking JSON.")
 		return
 	}
-	if err := h.store.SetTrackingEnabled(c.Request.Context(), keyOf(c).ProjectID, req.TrackingEnabled, actorOf(c)); err != nil {
-		h.log.ErrorContext(c.Request.Context(), "set tracking", "error", err)
-		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update tracking settings. Try again shortly.")
+	var probe map[string]json.RawMessage
+	if err := json.Unmarshal(data, &probe); err != nil {
+		fail(c, http.StatusBadRequest, "invalid_json", "The request body is not valid tracking JSON.")
 		return
 	}
-	c.JSON(http.StatusOK, req)
+	var enabled *bool
+	if field, present := probe["tracking_enabled"]; present {
+		var v bool
+		if err := json.Unmarshal(field, &v); err != nil {
+			fail(c, http.StatusBadRequest, "invalid_request", "tracking_enabled must be a boolean.")
+			return
+		}
+		enabled = &v
+	}
+	hasDomain := false
+	var domain *string
+	if field, present := probe["tracking_domain"]; present {
+		hasDomain = true
+		if string(field) != "null" {
+			var s string
+			if err := json.Unmarshal(field, &s); err != nil {
+				fail(c, http.StatusBadRequest, "invalid_tracking_domain", "tracking_domain must be a hostname or null.")
+				return
+			}
+			s = strings.ToLower(strings.TrimSpace(strings.TrimSuffix(s, ".")))
+			if !domainName.MatchString(s) {
+				fail(c, http.StatusBadRequest, "invalid_tracking_domain", "tracking_domain must be a lowercase DNS domain such as track.example.com.")
+				return
+			}
+			domain = &s
+		}
+	}
+	if enabled == nil && !hasDomain {
+		fail(c, http.StatusBadRequest, "invalid_request", "Send tracking_enabled and/or tracking_domain.")
+		return
+	}
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	if enabled != nil {
+		if err := h.store.SetTrackingEnabled(ctx, projectID, *enabled, actorOf(c)); err != nil {
+			h.log.ErrorContext(ctx, "set tracking", "error", err)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update tracking settings. Try again shortly.")
+			return
+		}
+	}
+	if hasDomain {
+		if err := h.store.SetTrackingDomain(ctx, projectID, domain, actorOf(c)); err != nil {
+			h.log.ErrorContext(ctx, "set tracking domain", "error", err)
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update tracking settings. Try again shortly.")
+			return
+		}
+	}
+	ts, err := h.store.TrackingSettings(ctx, projectID)
+	if err != nil {
+		h.log.ErrorContext(ctx, "get tracking", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read tracking settings. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, h.trackingJSON(ts))
+}
+
+// verifyTrackingDomain runs the live CNAME check and persists the outcome
+// like domain verification: a match verifies, a definite mismatch fails,
+// and a resolver failure (anything but not-found) changes nothing.
+func (h *handlers) verifyTrackingDomain(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	ts, err := h.store.TrackingSettings(ctx, projectID)
+	if err != nil {
+		h.log.ErrorContext(ctx, "get tracking", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read tracking settings. Try again shortly.")
+		return
+	}
+	if ts.Domain == nil || *ts.Domain == "" {
+		fail(c, http.StatusUnprocessableEntity, "tracking_domain_not_set", "Set tracking_domain before verifying it.")
+		return
+	}
+	target := trackingTargetHost(h.publicURL)
+	if target == "" {
+		fail(c, http.StatusUnprocessableEntity, "public_url_not_configured", "HERALD_PUBLIC_URL is not set, so there is no tracking host to point a CNAME at.")
+		return
+	}
+	cname, err := h.lookupCNAME(ctx, *ts.Domain)
+	status := "failed"
+	if err != nil {
+		var dnsErr *net.DNSError
+		if !errors.As(err, &dnsErr) || !dnsErr.IsNotFound {
+			c.JSON(http.StatusOK, h.trackingJSON(ts))
+			return
+		}
+	} else if strings.TrimSuffix(strings.ToLower(strings.TrimSpace(cname)), ".") == target {
+		status = "verified"
+	}
+	if err := h.store.MarkTrackingDomainChecked(ctx, projectID, status); err != nil {
+		h.log.ErrorContext(ctx, "mark tracking domain checked", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save the DNS check. Try again shortly.")
+		return
+	}
+	ts, err = h.store.TrackingSettings(ctx, projectID)
+	if err != nil {
+		h.log.ErrorContext(ctx, "get tracking", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read tracking settings. Try again shortly.")
+		return
+	}
+	c.JSON(http.StatusOK, h.trackingJSON(ts))
 }
 
 // trackOpen serves the 1px pixel and records email.opened.

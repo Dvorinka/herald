@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { KeyRound, Trash2 } from "lucide-react";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useAuditEvents, useCreateInvite, useInvites, useMe, useMembers, useProjectRateLimits, useProjectRecord, useProviders, useRemoveMember, useRetentionSettings, useRevokeInvite, useSetProjectDefaultProvider, useSetProjectRateLimits, useUpdateMemberRole, useUpdateRetentionSettings } from "@/api/queries";
+import { useAuditEvents, useCreateInvite, useInvites, useMe, useMembers, useProjectRateLimits, useProjectRecord, useProviders, useRemoveMember, useRetentionSettings, useRevokeInvite, useSetProjectDefaultProvider, useSetProjectRateLimits, useTrackingSettings, useUpdateMemberRole, useUpdateRetentionSettings, useUpdateTrackingSettings, useVerifyTrackingDomain } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg, Tabs } from "@/components/common";
 import { actorLabel } from "@/components/timeline";
 import { Button } from "@/components/ui/button";
@@ -15,7 +15,7 @@ import { formatRelative } from "@/lib/format";
 import { useProject } from "@/lib/project";
 import { routeForId } from "@/shell/nav";
 
-type Tab = "project" | "members" | "retention" | "rate-limits" | "audit";
+type Tab = "project" | "members" | "retention" | "tracking" | "rate-limits" | "audit";
 type Retention = Schemas["RetentionSettings"];
 type Member = Schemas["Member"];
 type Role = Member["role"];
@@ -294,6 +294,120 @@ function RateLimitsForm({ slug, cur }: { slug: string; cur: RateLimits }) {
         <Button type="submit" data-testid="rate-limits-save" disabled={!changed || save.isPending}>
           {save.isPending ? "Saving…" : "Save rate limits"}
         </Button>
+      </div>
+    </form>
+  );
+}
+
+type Tracking = Schemas["TrackingSettings"];
+
+const trackingHostRe = /^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/** A blank domain clears the custom domain; anything else must be a hostname. */
+export function trackingDomainValid(domain: string): boolean {
+  const d = domain.trim().toLowerCase().replace(/\.$/, "");
+  return d === "" || trackingHostRe.test(d);
+}
+
+/** Only the fields that changed, or null when nothing changed. A blank domain field clears the stored one. */
+export function trackingBody(cur: Tracking, enabled: boolean, domain: string): Schemas["TrackingSettingsUpdate"] | null {
+  const body: Schemas["TrackingSettingsUpdate"] = {};
+  if (enabled !== cur.tracking_enabled) body.tracking_enabled = enabled;
+  const cleaned = domain.trim().toLowerCase().replace(/\.$/, "");
+  const next = cleaned === "" ? null : cleaned;
+  if (next !== (cur.tracking_domain ?? null)) body.tracking_domain = next;
+  return body.tracking_enabled === undefined && body.tracking_domain === undefined ? null : body;
+}
+
+function TrackingTab() {
+  const q = useTrackingSettings();
+  if (q.isError) {
+    if (q.error instanceof ApiError && q.error.status === 403) {
+      return (
+        <p className="sub" data-testid="tracking-admin-only">
+          Only project admins can see or change tracking settings.
+        </p>
+      );
+    }
+    return <ErrorState error={q.error} retry={() => void q.refetch()} />;
+  }
+  if (!q.data) return <Loading rows={3} />;
+  return <TrackingForm key={`${q.data.tracking_enabled}/${q.data.tracking_domain ?? ""}/${q.data.tracking_domain_status}`} cur={q.data} />;
+}
+
+function TrackingForm({ cur }: { cur: Tracking }) {
+  const save = useUpdateTrackingSettings();
+  const verify = useVerifyTrackingDomain();
+  const [enabled, setEnabled] = useState(cur.tracking_enabled);
+  const [domain, setDomain] = useState(cur.tracking_domain ?? "");
+
+  const body = trackingBody(cur, enabled, domain);
+  const invalid = !trackingDomainValid(domain);
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!body || invalid || save.isPending) return;
+    save.mutate(body, {
+      onSuccess: () => toast.success("Tracking settings updated"),
+      onError: (err) => toast.error("Not saved", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
+  };
+  const onVerify = () => {
+    if (verify.isPending) return;
+    verify.mutate(undefined, {
+      onSuccess: (d) => toast.success(d.tracking_domain_status === "verified" ? "Tracking domain verified" : "CNAME not pointing at herald yet", { description: d.tracking_domain_status === "verified" ? undefined : "Check the record below and try again." }),
+      onError: (err) => toast.error("Not checked", { description: err instanceof ApiError ? err.message : "The request failed." }),
+    });
+  };
+
+  return (
+    <form onSubmit={onSubmit} data-testid="tracking-form">
+      <p className="sub">
+        Open and click tracking is off until enabled. When on, sends carry a 1px open pixel and rewritten click
+        links. A verified custom domain replaces the instance host in those links; until it verifies, links keep
+        using the instance host.
+      </p>
+      <div className="field">
+        <label className="field-label" htmlFor="tracking-enabled">
+          <input id="tracking-enabled" type="checkbox" className="mr-2 size-4 accent-current align-[-2px]" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} data-testid="tracking-enabled" />
+          Track opens and clicks
+        </label>
+        <span className="field-help">Per project. A message opts out with the X-Herald-No-Track header.</span>
+      </div>
+      <div className="field">
+        <Label htmlFor="tracking-domain">Custom tracking domain</Label>
+        <Input id="tracking-domain" data-testid="tracking-domain" type="text" autoComplete="off" placeholder="track.example.com" value={domain} onChange={(e) => setDomain(e.target.value)} />
+        <span className="field-help">
+          Status: <span data-testid="tracking-domain-status">{cur.tracking_domain_status}</span>
+          {cur.tracking_domain_checked_at ? <> · checked <time title={cur.tracking_domain_checked_at}>{formatRelative(cur.tracking_domain_checked_at)}</time></> : null}
+          {". "}Leave empty to use the instance host.
+        </span>
+      </div>
+      {invalid && (
+        <p className="notice t-gules" role="alert">
+          <span className="text">The tracking domain must be a hostname such as track.example.com.</span>
+        </p>
+      )}
+      {cur.tracking_target_host && domain.trim() !== "" && (
+        <div className="field" data-testid="tracking-cname-help">
+          <p className="sub">
+            Point a CNAME at herald, then verify: <span className="mono">{domain.trim().toLowerCase().replace(/\.$/, "")} CNAME {cur.tracking_target_host}</span>.
+            Terminate TLS for the custom host at your proxy and forward it to herald; the same tracking endpoints answer there.
+          </p>
+        </div>
+      )}
+      {!cur.tracking_target_host && (
+        <p className="sub" data-testid="tracking-no-public-url">
+          The instance has no public URL configured, so there is no tracking host for a CNAME to point at yet.
+        </p>
+      )}
+      <div className="actions">
+        <Button type="submit" data-testid="tracking-save" disabled={body === null || invalid || save.isPending}>
+          {save.isPending ? "Saving…" : "Save tracking"}
+        </Button>
+        <Button type="button" variant="secondary" data-testid="tracking-verify" disabled={verify.isPending || (cur.tracking_domain ?? "") === ""} onClick={onVerify}>
+          {verify.isPending ? "Checking…" : "Verify CNAME"}
+        </Button>
+        {body !== null && <CurlButton method="PATCH" path="/v1/settings/tracking" body={body} />}
       </div>
     </form>
   );
@@ -624,18 +738,20 @@ function AuditTab() {
 export default function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const raw = searchParams.get("tab");
-  const tab: Tab = raw === "members" || raw === "retention" || raw === "rate-limits" || raw === "audit" ? raw : "project";
+  const tab: Tab = raw === "members" || raw === "retention" || raw === "tracking" || raw === "rate-limits" || raw === "audit" ? raw : "project";
   return (
     <div>
       <PageHead
         title="Settings"
         sub={tab === "retention"
           ? "How long herald keeps message bodies for this project."
-          : tab === "rate-limits"
-            ? "Per-project overrides over the instance rate-limit sizes."
-            : tab === "audit"
-              ? "Every admin action in this project, by whom and from where."
-              : "This project, as the API sees it."}
+          : tab === "tracking"
+            ? "Open/click tracking and its custom domain for this project."
+            : tab === "rate-limits"
+              ? "Per-project overrides over the instance rate-limit sizes."
+              : tab === "audit"
+                ? "Every admin action in this project, by whom and from where."
+                : "This project, as the API sees it."}
         actions={tab === "retention" ? <CurlButton path="/v1/settings/retention" /> : undefined}
       />
       <Tabs
@@ -646,6 +762,7 @@ export default function Settings() {
           { value: "project", label: "Project" },
           { value: "members", label: "Members" },
           { value: "retention", label: "Retention" },
+          { value: "tracking", label: "Tracking" },
           { value: "rate-limits", label: "Rate limits" },
           { value: "audit", label: "Audit log" },
         ]}
@@ -653,6 +770,7 @@ export default function Settings() {
       {tab === "project" && <ProjectTab />}
       {tab === "members" && <MembersTab />}
       {tab === "retention" && <RetentionTab />}
+      {tab === "tracking" && <TrackingTab />}
       {tab === "rate-limits" && <RateLimitsTab />}
       {tab === "audit" && <AuditTab />}
     </div>

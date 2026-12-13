@@ -1076,6 +1076,36 @@ export function useUpdateRetentionSettings() {
   });
 }
 
+/** The project's tracking switch and custom tracking domain (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
+export function useTrackingSettings() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "tracking"],
+    queryFn: () => unwrap(api.GET("/v1/settings/tracking", { params: { header: scoped(p) } })),
+    retry: false,
+  });
+}
+
+export function useUpdateTrackingSettings() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: Schemas["TrackingSettingsUpdate"]) =>
+      unwrap(api.PATCH("/v1/settings/tracking", { params: { header: scoped(p) }, body })),
+    onSuccess: (data) => qc.setQueryData([p, "tracking"], data),
+  });
+}
+
+export function useVerifyTrackingDomain() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      unwrap(api.POST("/v1/settings/tracking/verify", { params: { header: scoped(p) } })),
+    onSuccess: (data) => qc.setQueryData([p, "tracking"], data),
+  });
+}
+
 /** The project's stored rate-limit overrides (admin scope); Settings edits them. No retries: a 403 for non-admins should show at once. */
 export function useProjectRateLimits(slug: string) {
   return useQuery({

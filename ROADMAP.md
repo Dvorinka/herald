@@ -460,7 +460,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [x]] Threading: link replies to the outbound email they answer; conversation view in UI
 - [x]] Reply detection event `email.replied` on the original outbound message
 - [x] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself
-- [ ] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
+- [x]] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
 - [x] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete
 - [x] Packaged pushers and guides: Cloudflare Worker template, SES Lambda
 - [x] Inbound authentication results: parse `Authentication-Results` (SPF/DKIM/DMARC pass/fail) into metadata
@@ -476,7 +476,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [x] TLS-RPT ingestion; MTA-STS policy hosting helper for receiving domains
 - [x] Blocklist checks for sending domains and (if dedicated) IPs
 - [x] Provider failover chains per §4.3, provider health dashboard
-- [x] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2
+- [x] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2, SparkPost
 - [x] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first
 - [x] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
       delivered by email (via herald), webhook, or Slack-compatible URL
@@ -489,8 +489,8 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 
 Stable promises, not new surface.
 
-- [ ] API stability guarantee: `/v1` frozen, additive changes only, deprecation policy (6 months)
-- [ ] Semantic versioning, upgrade notes per release, migrations always forward-safe
+- [x] API stability guarantee: `/v1` frozen, additive changes only, deprecation policy (6 months) — [docs/api-stability.md](docs/api-stability.md)
+- [x] Semantic versioning, upgrade notes per release, migrations always forward-safe
 - [ ] High availability: N stateless replicas behind a load balancer, leader-free workers
 - [x] Backup / restore guide and `herald backup verify`
 - [x] Audit log UI: every admin action, by whom, from where (`GET /v1/audit-log`, admin scope, events-backed with actor and peer IP per row; Settings → Audit log)

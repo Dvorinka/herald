@@ -24,8 +24,11 @@ var hrefDouble = regexp.MustCompile(`(?i)(href\s*=\s*")([^"]*)(")`)
 var hrefSingle = regexp.MustCompile(`(?i)(href\s*=\s*')([^']*)(')`)
 
 // applyTracking strips the internal opt-out header and, when the project
-// opted in and a public URL is configured, rewrites links through the
-// click redirect and appends the open pixel.
+// opted in, rewrites links through the click redirect and appends the
+// open pixel. Links use the project's verified custom tracking domain
+// (https://<domain>/t/...) when one is verified, else the instance public
+// URL; an unverified or absent domain silently falls back to the instance
+// host. With neither, mail goes out untracked.
 func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 	optOut := false
 	for k := range e.Headers {
@@ -42,11 +45,20 @@ func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 		}
 		e.Headers = headers
 	}
-	if w.publicURL == "" || optOut || e.HTML == nil || *e.HTML == "" {
+	if optOut || e.HTML == nil || *e.HTML == "" {
 		return e
 	}
-	enabled, err := w.store.TrackingEnabled(ctx, e.ProjectID)
-	if err != nil || !enabled {
+	ts, err := w.store.TrackingSettings(ctx, e.ProjectID)
+	if err != nil || !ts.Enabled {
+		return e
+	}
+	base := strings.TrimRight(w.publicURL, "/")
+	customBase := ""
+	if ts.Domain != nil && *ts.Domain != "" && ts.Status == "verified" {
+		customBase = "https://" + *ts.Domain
+		base = customBase
+	}
+	if base == "" {
 		return e
 	}
 	key := w.secretKey
@@ -57,13 +69,16 @@ func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			return mHref
 		}
-		if strings.HasPrefix(mHref, w.publicURL+"/t/") {
+		if strings.TrimRight(w.publicURL, "/") != "" && strings.HasPrefix(mHref, strings.TrimRight(w.publicURL, "/")+"/t/") {
+			return mHref
+		}
+		if customBase != "" && strings.HasPrefix(mHref, customBase+"/t/") {
 			return mHref
 		}
 		tok := optintoken.Mint(keyBytes, 180*24*time.Hour, optintoken.Claims{
 			Purpose: optintoken.PurposeClick, ProjectID: e.ProjectID, EmailID: e.ID, URL: mHref,
 		})
-		return w.publicURL + "/t/c/" + tok
+		return base + "/t/c/" + tok
 	}
 	htmlStr = hrefDouble.ReplaceAllStringFunc(htmlStr, func(m string) string {
 		parts := hrefDouble.FindStringSubmatch(m)
@@ -76,7 +91,7 @@ func (w *Worker) applyTracking(ctx context.Context, e store.Email) store.Email {
 	openTok := optintoken.Mint(keyBytes, 180*24*time.Hour, optintoken.Claims{
 		Purpose: optintoken.PurposeOpen, ProjectID: e.ProjectID, EmailID: e.ID,
 	})
-	pixel := `<img src="` + w.publicURL + "/t/o/" + openTok + `.gif" width="1" height="1" alt="" style="display:none">`
+	pixel := `<img src="` + base + "/t/o/" + openTok + `.gif" width="1" height="1" alt="" style="display:none">`
 	if i := strings.Index(strings.ToLower(htmlStr), "</body>"); i >= 0 {
 		htmlStr = htmlStr[:i] + pixel + htmlStr[i:]
 	} else {
