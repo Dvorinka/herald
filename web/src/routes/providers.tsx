@@ -46,6 +46,8 @@ export interface ProviderForm {
   projectId: string;
   webhookUsername: string;
   webhookPassword: string;
+  apiToken: string;
+  accountId: string;
   host: string;
   port: string;
   security: ProviderSecurity;
@@ -56,7 +58,7 @@ export interface ProviderForm {
 
 export const emptyProviderForm: ProviderForm = {
   name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
-  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", projectId: "", webhookUsername: "", webhookPassword: "",
+  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", projectId: "", webhookUsername: "", webhookPassword: "", apiToken: "", accountId: "",
   host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
 };
 

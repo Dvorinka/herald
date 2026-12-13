@@ -1611,7 +1611,7 @@ export interface paths {
         put?: never;
         /**
          * Configure an outbound provider with encrypted credentials
-         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. For `brevo`, `api_key` is required; for `scaleway`, `api_key` (IAM secret key) and `project_id` are required and `region` defaults to `fr-par`; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Brevo event webhook) and `host` (optional Brevo API base-URL override, for example a test fake) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
+         * @description Requires the `admin` scope. For `ses`, `region`, `access_key_id` and `secret_access_key` are required. For `smtp`, `host` is required and `port` (default 587), `username`, `password`, `security` (default `starttls`) and `helo` are optional. For `postmark`, `server_token` is required; `message_stream` (default Postmark outbound stream), `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Postmark event webhook) and `host` (optional Postmark API base-URL override, for example an EU endpoint) are optional. For `mailgun`, `api_key` is required; `domain` (the Mailgun sending domain, empty derives it from the sender address), `signing_key` (optional Mailgun webhook signing key) and `host` (optional Mailgun API base-URL override, for example an EU endpoint) are optional. For `brevo`, `api_key` is required; for `scaleway`, `api_key` (IAM secret key) and `project_id` are required and `region` defaults to `fr-par`; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Brevo event webhook) and `host` (optional Brevo API base-URL override, for example a test fake) are optional. For `cloudflare`, `api_token` and `account_id` are required; `webhook_username`/`webhook_password` (optional HTTP Basic Auth pair for the Cloudflare event webhook) and `host` (optional Cloudflare API base-URL override, for example a test fake) are optional. Secret fields are encrypted at rest with the instance key and are never returned afterwards.
          */
         post: operations["createProvider"];
         delete?: never;
@@ -1758,6 +1758,49 @@ export interface paths {
          *     ignored.
          */
         post: operations["postMailgunWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/providers/cloudflare/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cloudflare Email Sending event webhook for one provider row
+         * @description The endpoint a forwarder posts Cloudflare Email Sending events
+         *     to for one `cloudflare` provider row; `{id}` is the herald
+         *     provider row id. Cloudflare publishes lifecycle events to
+         *     Queues via event subscriptions rather than signing an HTTP
+         *     webhook, so there is no Cloudflare signature to verify: a
+         *     Worker forwarder configured with the event subscription posts
+         *     each event here. It is not called with an API key or session.
+         *     When the provider row stores `webhook_username`/`webhook_password`,
+         *     requests must carry matching HTTP Basic Auth; without them the
+         *     unguessable provider row id in the path is the only credential,
+         *     so configuring Basic Auth is recommended. `cf.email.sending.message.*`
+         *     types `delivered`, `deferred`, `bounced`, `failed`, `rejected`
+         *     and `complained` (and tolerant `opened`/`clicked` aliases) map
+         *     onto `email.delivered`, `email.delayed`, `email.bounced`
+         *     (hard/soft class from the bounce detail), `email.complained`,
+         *     `email.opened` and `email.clicked`, correlated by Cloudflare
+         *     `messageId` (the id the send returned) or by the herald email id
+         *     in the `X-Herald-Email-Id` header when a forwarder surfaces it;
+         *     hard bounces and complained recipients are suppressed through
+         *     the same feedback path as SES. A repeated Cloudflare event
+         *     (same `eventId` when present, else the same message id) does
+         *     not apply twice. Events for unknown emails or other projects
+         *     are accepted and ignored, and unknown event types are ignored
+         *     safely.
+         */
+        post: operations["postCloudflareWebhook"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4044,7 +4087,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "sesv2";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -4069,7 +4112,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "sesv2";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -4158,6 +4201,10 @@ export interface components {
             webhook_password?: string;
             /** @description Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header) and for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`). Write-only; stored encrypted, never returned. */
             api_key?: string;
+            /** @description Required for `cloudflare` (the Cloudflare API token, sent as a Bearer token). Write-only; stored encrypted, never returned. */
+            api_token?: string;
+            /** @description Required for `cloudflare` (the Cloudflare account id the token is scoped to, used in the Email Sending API path). Stored encrypted with the other credentials, never returned. */
+            account_id?: string;
             /** @description Mailgun only. Optional webhook signing key; when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned. */
             signing_key?: string;
             /** @description Required for `scaleway` (the Scaleway project ID billed for TEM sends). Write-only; stored encrypted, never returned. */
@@ -4199,6 +4246,10 @@ export interface components {
             webhook_password?: string;
             /** @description Mailgun */
             api_key?: string;
+            /** @description Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an API token) */
+            api_token?: string;
+            /** @description Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an account id) */
+            account_id?: string;
             /** @description Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) */
             signing_key?: string;
             /** @description Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) */
@@ -8434,6 +8485,40 @@ export interface operations {
             header?: never;
             path: {
                 /** @description The herald `mailgun` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postCloudflareWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `cloudflare` provider row id. */
                 id: string;
             };
             cookie?: never;

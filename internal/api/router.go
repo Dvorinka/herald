@@ -213,6 +213,12 @@ func New(d Deps) *gin.Engine {
 	// Auth pair when set, are the credentials.
 	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
 
+	// Cloudflare Email Sending events arrive the same way Brevo's do
+	// (Cloudflare publishes them to Queues; a forwarder posts them
+	// here): the provider row id in the path, plus the row's optional
+	// HTTP Basic Auth pair when set, are the credentials.
+	r.POST("/v1/providers/cloudflare/webhook/:id", h.cloudflareWebhook)
+
 	// Scaleway TEM events arrive the same way: the provider row id in
 	// the path, plus the row's optional HTTP Basic Auth pair when set.
 	r.POST("/v1/providers/scaleway/webhook/:id", h.scalewayWebhook)

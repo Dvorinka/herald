@@ -419,8 +419,53 @@ accepted and ignored.
 
 Cloudflare's sending service (public beta since April 2026) through its REST
 API. It suits an operator who already runs on Cloudflare. It needs the
-Workers Paid plan and has a 5 MiB message limit. See
-[competitors/cloudflare.md](competitors/cloudflare.md).
+Workers Paid plan (sending to unverified destinations) and has a 25 MiB
+message limit. See [competitors/cloudflare.md](competitors/cloudflare.md).
+
+#### `cloudflare` outbound
+
+Cloudflare Email Sending through its REST API
+(`POST /accounts/{account_id}/email/sending/send` on
+`https://api.cloudflare.com/client/v4`, the provider's sealed
+`api_token` sent as a Bearer token and its sealed `account_id` in the
+path). The outbox's MIME is parsed into `from`/`to`/`cc`/`bcc`
+`{address, name}` objects, `reply_to`, `subject`, `html`/`text`,
+custom `headers`, and base64 `attachments`
+(`{content, filename, type, disposition}`). The herald email id rides
+in the `X-Herald-Email-Id` custom header; Cloudflare's `message_id`
+(returned in `result.message_id`) is the primary correlation key for
+events. An optional `host` value overrides the API base URL (for
+example a test fake). Cloudflare signs with the sending domain's DKIM
+managed in Cloudflare (the `cf-bounce._domainkey` record it creates
+when the domain is onboarded), so herald adds no signature for
+Cloudflare domains and stores no herald DKIM key for them. HTTP `429`,
+`409` (`sending_not_ready`: setup still in progress, nothing was sent)
+and `5xx` (and network failures) are transient; other `4xx` responses
+are permanent, and a permanent response naming an envelope recipient
+auto-suppresses it, as does a `2xx` whose result reports only
+permanent bounces or suppressed recipients. The `test-connection`
+probe calls `GET /user/tokens/verify` with the stored token (it
+validates the token, not the account's Email Sending entitlement) and
+sends no mail.
+
+Delivery events arrive at `POST /v1/providers/cloudflare/webhook/{id}`
+(`{id}` is the provider row id), outside the API-key group. Cloudflare
+publishes `cf.email.sending.message.*` lifecycle events to Queues via
+event subscriptions rather than signing an HTTP webhook, so a Worker
+forwarder configured with the subscription posts each event here; when
+the row stores `webhook_username`/`webhook_password`, requests must
+carry matching HTTP Basic Auth, and without them the unguessable
+provider row id is the only credential, so configuring Basic Auth is
+recommended. `delivered`, `deferred`, `bounced`, `failed`, `rejected`
+and `complained` (plus tolerant `opened`/`clicked` aliases) apply
+through the same feedback path as SES SNS (hard bounces and complaints
+suppress, soft bounces count toward the threshold), correlated by
+Cloudflare `messageId` or by the herald email id in the
+`X-Herald-Email-Id` header when a forwarder surfaces it, scoped to the
+provider row's project. A repeated Cloudflare event — same `eventId`
+when the payload carries one, else the same message id for the same
+event kind — does not apply twice. Unknown event types are accepted
+and ignored.
 
 ### `direct`: herald delivers itself (v0.5, shipped)
 
