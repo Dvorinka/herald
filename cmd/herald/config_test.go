@@ -80,6 +80,69 @@ func TestLoadConfig(t *testing.T) {
 	}
 }
 
+func TestLoadConfigOIDC(t *testing.T) {
+	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+	const url = "postgres://herald@localhost/herald"
+	base := map[string]string{"HERALD_DATABASE_URL": url}
+
+	oidcEnv := func(extra map[string]string) map[string]string {
+		m := map[string]string{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range extra {
+			m[k] = v
+		}
+		return m
+	}
+
+	// Disabled by default: nothing set.
+	c, err := loadConfig(env(base))
+	if err != nil || c.oidcIssuer != "" {
+		t.Fatalf("oidc defaults: %+v, %v", c, err)
+	}
+	if got := oidcConfigFrom(c); got.Enabled() {
+		t.Fatalf("oidc should be disabled by default, got %+v", got)
+	}
+
+	// All three set: enabled, redirect URI derived from the public URL,
+	// trailing slash on the issuer normalized away.
+	c, err = loadConfig(env(oidcEnv(map[string]string{
+		"HERALD_OIDC_ISSUER": "https://issuer.example.com/", "HERALD_OIDC_CLIENT_ID": "herald", "HERALD_OIDC_CLIENT_SECRET": "s3cret",
+		"HERALD_PUBLIC_URL": "https://mail.example.com",
+	})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := oidcConfigFrom(c)
+	if !got.Enabled() || got.IssuerURL() != "https://issuer.example.com" || got.RedirectURI != "https://mail.example.com/v1/auth/oidc/callback" {
+		t.Fatalf("oidc enabled config: %+v", got)
+	}
+
+	// Partial configuration refuses to start.
+	for _, kv := range []map[string]string{
+		{"HERALD_OIDC_ISSUER": "https://issuer.example.com"},
+		{"HERALD_OIDC_CLIENT_ID": "herald", "HERALD_OIDC_CLIENT_SECRET": "s3cret"},
+		{"HERALD_OIDC_ISSUER": "https://issuer.example.com", "HERALD_OIDC_CLIENT_SECRET": "s3cret"},
+	} {
+		if _, err := loadConfig(env(oidcEnv(kv))); err == nil {
+			t.Fatalf("partial oidc config %v accepted", kv)
+		}
+	}
+
+	// Plain-http issuers are loopback-only.
+	if _, err := loadConfig(env(oidcEnv(map[string]string{
+		"HERALD_OIDC_ISSUER": "http://issuer.example.com", "HERALD_OIDC_CLIENT_ID": "herald", "HERALD_OIDC_CLIENT_SECRET": "s3cret",
+	}))); err == nil {
+		t.Fatal("plain-http remote issuer accepted")
+	}
+	if _, err := loadConfig(env(oidcEnv(map[string]string{
+		"HERALD_OIDC_ISSUER": "http://127.0.0.1:8081", "HERALD_OIDC_CLIENT_ID": "herald", "HERALD_OIDC_CLIENT_SECRET": "s3cret",
+	}))); err != nil {
+		t.Fatalf("loopback http issuer refused: %v", err)
+	}
+}
+
 func TestLoadConfigOtelTraces(t *testing.T) {
 	env := func(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
 	const url = "postgres://herald@localhost/herald"

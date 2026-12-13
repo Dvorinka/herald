@@ -91,6 +91,36 @@ mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
 token bound to that session. Passwords are stored only as Argon2id hashes.
 
+### SSO via OIDC (v1.0)
+
+An operator may additionally configure instance-level SSO with
+`HERALD_OIDC_ISSUER`, `HERALD_OIDC_CLIENT_ID` and
+`HERALD_OIDC_CLIENT_SECRET` — all three together, or SSO stays disabled;
+the secret is environment-only and never returned by any route. The issuer
+must be HTTPS (plain HTTP only for a loopback issuer in dev). Register the
+redirect URI `{HERALD_PUBLIC_URL}/v1/auth/oidc/callback` at the issuer
+(with no public URL it is derived per request).
+
+- `GET /v1/auth/oidc/config` — public, answers only `{enabled}` so the
+  login page can show its "Sign in with SSO" button just when configured.
+- `GET /v1/auth/oidc/login` — starts the authorization-code flow with
+  PKCE (S256): redirects to the issuer with fresh `state`/`nonce` kept in
+  short-lived HttpOnly cookies. `404 not_found` when SSO is disabled.
+- `GET /v1/auth/oidc/callback` — exchanges the code, verifies the ID
+  token against the issuer's JWKS (RS256 signature, issuer, audience,
+  expiry, nonce), then starts the ordinary dashboard session and
+  redirects to the validated `next` (or `/`). Linking matches on the
+  token's **verified** email only (`email_verified` must be true): an
+  existing user with that email signs in as themselves, otherwise a new
+  user is created from the profile claims (name when present, no usable
+  local password). Every failure — bad state, signature, issuer,
+  audience, or unverified email — fails closed to
+  `/login?error=oidc_failed` with no session, and the reason stays in the
+  server log. SSO sign-in is not gated by local TOTP: the issuer is the
+  factor. Sign-ins are logged as one structured `oidc sign-in` line
+  (user id and peer IP): the audit catalog is project-scoped and a
+  sign-in has no project yet, so there is no audit event row.
+
 ### Members and invites (v0.2)
 
 Project membership is managed from a signed-in dashboard session only —

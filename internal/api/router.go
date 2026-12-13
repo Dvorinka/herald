@@ -20,6 +20,7 @@ import (
 
 	openapi "github.com/Dvorinka/herald/api"
 	"github.com/Dvorinka/herald/internal/netguard"
+	"github.com/Dvorinka/herald/internal/oidc"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/migrations"
@@ -81,6 +82,12 @@ type Deps struct {
 	// (see trace.go). Nil — the default and the disabled-tracing case —
 	// registers no tracing middleware at all.
 	TracerProvider trace.TracerProvider
+	// OIDC is the instance SSO configuration (issuer, client id/secret,
+	// redirect URI) from the environment via cmd/herald. The zero value
+	// disables SSO: the config route answers enabled:false and the login
+	// and callback routes answer 404. The secret is never returned by
+	// any route.
+	OIDC oidc.Config
 }
 
 type handlers struct {
@@ -103,6 +110,8 @@ type handlers struct {
 	workersRunning      int
 	workersTotal        int
 	publicURL           string
+	oidcCfg             oidc.Config
+	oidcClient          *oidc.Client
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -167,7 +176,10 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC}
+	if d.OIDC.Enabled() {
+		h.oidcClient = oidc.New(d.OIDC)
+	}
 	h.registerPublicRoutes(r)
 	h.registerEmailRoutes(v1)
 	h.registerInstanceRoutes(v1)
@@ -201,6 +213,7 @@ func New(d Deps) *gin.Engine {
 	h.registerSearchRoutes(v1)
 	h.registerProjectRateLimitRoutes(v1)
 	h.registerAuthRoutes(r)
+	h.registerOIDCRoutes(r)
 	h.registerMemberRoutes(r, v1)
 
 	// Provider feedback arrives signed, not keyed: the SNS signature and the

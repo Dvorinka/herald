@@ -494,7 +494,8 @@ Stable promises, not new surface.
 - [ ] High availability: N stateless replicas behind a load balancer, leader-free workers
 - [x] Backup / restore guide and `herald backup verify`
 - [x] Audit log UI: every admin action, by whom, from where (`GET /v1/audit-log`, admin scope, events-backed with actor and peer IP per row; Settings → Audit log)
-- [ ] SSO via OIDC; fine-grained API key scopes per resource
+- [x] SSO via OIDC (instance-level, env-configured issuer, authorization-code flow with PKCE; verified-email linking)
+- [ ] Fine-grained API key scopes per resource
 - [ ] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model
 - [ ] Docs site with guides, API reference from OpenAPI, recipes

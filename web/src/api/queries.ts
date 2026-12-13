@@ -41,6 +41,11 @@ export function useBootstrap() {
   });
 }
 
+/** Public SSO availability for the login page; no retries, the button simply stays hidden until this answers enabled. */
+export function useOIDCConfig() {
+  return useQuery({ queryKey: ["oidc-config"], queryFn: () => unwrap(api.GET("/v1/auth/oidc/config")), staleTime: 300_000, retry: false });
+}
+
 export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
