@@ -4,7 +4,7 @@ import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-r
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useDeleteDomain, useDomainRecords, useDomains, useProviders, useUpdateDomain, useUpdateDomainProvider } from "@/api/queries";
+import { useDeleteDomain, useDomainHealthHistory, useDomainRecords, useDomains, useProviders, useUpdateDomain, useUpdateDomainProvider } from "@/api/queries";
 import { Seal } from "@/components/brand/devices";
 import { Mark } from "@/components/brand/marks";
 import { CurlButton, Empty, ErrorState, Loading, PageHead, Seg } from "@/components/common";
@@ -232,6 +232,54 @@ function DomainProvider({ d }: { d: Domain }) {
   );
 }
 
+type HealthCheck = Schemas["DomainHealthCheck"];
+
+/** One daily-check snapshot as a pill plus a plain-words detail line. When
+ * the DNS lookup failed that run (records_found null) the snapshot carries
+ * the previous drift state, so only the blocklist result is fresh news. */
+function healthSummary(c: HealthCheck) {
+  if (c.blocklisted.length > 0) return { label: "Blocklisted", tincture: "gules", detail: `Listed on ${c.blocklisted.join(", ")}` };
+  if (c.dns_drift) return { label: "DNS drift", tincture: "gules", detail: `${c.records_found ?? 0} of ${c.records_required} required records found` };
+  if (c.records_found === null) return { label: "Healthy", tincture: "vert", detail: "Blocklist check clean; DNS lookup failed that day" };
+  return { label: "Healthy", tincture: "vert", detail: `All ${c.records_required} required records found` };
+}
+
+/** The domain's daily health-check history, newest first: each run's date,
+ * status and what changed, so drift and listing episodes (and their
+ * recoveries) read as a timeline. History is pruned after 180 days. */
+function HealthHistory({ id }: { id: string }) {
+  const history = useDomainHealthHistory(id);
+  const rows = history.data?.data ?? [];
+  return (
+    <section className="section" aria-label="Daily health checks" data-testid="health-history">
+      <div className="section-head">
+        <h2>Daily health checks</h2>
+        <span className="meta">kept for 180 days</span>
+      </div>
+      {history.isPending ? (
+        <p className="subtle text-sm">Loading check history...</p>
+      ) : history.isError ? (
+        <p className="text-sm text-gules-text" role="alert">Could not load the check history. <button type="button" className="link" onClick={() => void history.refetch()}>Retry</button></p>
+      ) : rows.length === 0 ? (
+        <p className="subtle text-sm">No daily checks yet. Herald checks verified domains once a day and records each run here.</p>
+      ) : (
+        <ol className="grid gap-2">
+          {rows.map((c) => {
+            const s = healthSummary(c);
+            return (
+              <li key={c.id} className="flex flex-wrap items-baseline gap-x-4 gap-y-1" data-testid="health-check-row">
+                <span className="tabular-nums text-sm">{c.checked_at.slice(0, 10)}</span>
+                <span className={`pill t-${s.tincture}`}>{s.label}</span>
+                <span className="subtle text-sm">{s.detail}</span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}
+
 /** Delete domain behind a typed confirmation (ui.md 2.7 and 3.5). */
 function DeleteDomain({ d }: { d: Domain }) {
   const project = useProject();
@@ -393,6 +441,7 @@ export default function Domains() {
                 </div>
                 <DnsRecords records={records.data.records} />
               </section>
+              <HealthHistory id={d.id} />
               <DeleteDomain d={d} />
             </>
           )}

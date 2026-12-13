@@ -1940,6 +1940,11 @@ const routes: Route[] = [
     const d = find(s.domains, id, "domain");
     return [200, s.dnsClock.has(d.id) ? checkDns(s, d) : { domain: d, records: s.records.get(d.id) ?? [], instructions: domainInstructions(d) }];
   }],
+  ["GET", /^\/v1\/domains\/([\w-]+)\/health-history$/, ([, id = ""], req, url) => {
+    const s = storeFor(req);
+    find(s.domains, id, "domain");
+    return [200, page(s.healthChecks.get(id) ?? [], url)];
+  }],
   ["POST", /^\/v1\/domains\/([\w-]+)\/verify$/, ([, id = ""], req) => {
     const s = storeFor(req);
     return [200, checkDns(s, find(s.domains, id, "domain"))];

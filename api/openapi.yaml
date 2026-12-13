@@ -3501,6 +3501,35 @@ paths:
               schema: { type: string }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/domains/{id}/health-history:
+    get:
+      tags: [domains]
+      operationId: listDomainHealthHistory
+      summary: Daily DNS and blocklist check history for one domain
+      description: >-
+        Requires the `read` scope. Returns one snapshot per daily health-check
+        run for this domain, newest first, cursor-paginated (`limit`/`cursor`,
+        `next_cursor`): when the run happened, whether the required DNS
+        records had drifted from their verified values, how many required
+        records the DNS lookup found (`records_found` is null when that lookup
+        failed and the previous drift state carried forward), and the DNS
+        blocklist zones the domain was listed on. Snapshots are appended only
+        when at least one check succeeded, and are pruned after 180 days by
+        the retention sweeper. A domain outside this project is `404`.
+      x-herald-since: v0.5
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DomainHealthCheckList" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/webhook-endpoints:
     get:
       tags: [webhooks]
@@ -6812,6 +6841,39 @@ components:
       required: [data]
       properties:
         data: { type: array, items: { $ref: "#/components/schemas/Domain" } }
+
+    DomainHealthCheck:
+      type: object
+      required: [id, domain_id, checked_at, dns_drift, records_required, blocklisted]
+      properties:
+        id: { type: string, examples: [dhc_01JE6Z] }
+        domain_id: { type: string }
+        checked_at: { type: string, format: date-time }
+        dns_drift:
+          type: boolean
+          description: >-
+            Whether the domain's required DNS records had drifted from their
+            verified values at this run (the previous state carried forward
+            when the DNS lookup failed).
+        records_found:
+          type: [integer, "null"]
+          description: >-
+            Required records the DNS lookup found this run; null when the
+            lookup failed.
+        records_required: { type: integer }
+        blocklisted:
+          type: array
+          items: { type: string }
+          description: >-
+            DNS blocklist zones the domain was listed on at this run; empty
+            when clean or when the domain does not send.
+
+    DomainHealthCheckList:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/DomainHealthCheck" } }
+        next_cursor: { type: ["string", "null"], description: Pass as `cursor` for the next page; null when no more checks match. }
 
     CreateDomainRequest:
       type: object

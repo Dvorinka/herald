@@ -184,3 +184,132 @@ func TestCheckOnceDetectsAndClearsDrift(t *testing.T) {
 		t.Fatalf("dns_checked_at %v after outage, want unchanged %v", got.DNSCheckedAt, restored)
 	}
 }
+
+func TestCheckOnceWritesHealthHistorySnapshots(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "acme", "Acme Inc", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := "test-public-key"
+	d, err := st.CreateDomain(ctx, p.ID, "mail.acme.test", nil, nil, nil, []byte("sealed"), &publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkDomainChecked(ctx, d.ID, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	receivingOnly, err := st.CreateDomain(ctx, p.ID, "in.acme.test", nil, nil, nil, []byte("sealed"), &publicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.MarkDomainChecked(ctx, receivingOnly.ID, "verified"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateDomainFlags(ctx, p.ID, receivingOnly.ID, false, true); err != nil {
+		t.Fatal(err)
+	}
+
+	resolver := &fakeResolver{
+		values: map[string][]string{
+			"mail.acme.test":                   {"v=spf1 mx ~all"},
+			"herald._domainkey.mail.acme.test": {"v=DKIM1; k=rsa; p=test-public-key"},
+			"in.acme.test":                     {"v=spf1 mx ~all"},
+			"herald._domainkey.in.acme.test":   {"v=DKIM1; k=rsa; p=test-public-key"},
+		},
+		a: map[string][]net.IP{},
+	}
+	c := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), "", resolver.lookup, resolver.blocklistResolver())
+
+	history := func(id string) []store.DomainHealthCheck {
+		t.Helper()
+		got, _, err := st.ListDomainHealthChecks(ctx, p.ID, id, "", 50)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	at := time.Date(2026, 12, 12, 8, 0, 0, 0, time.UTC)
+
+	// Healthy pass: one snapshot per verified domain.
+	if err := c.CheckOnce(ctx, at); err != nil {
+		t.Fatal(err)
+	}
+	got := history(d.ID)
+	if len(got) != 1 {
+		t.Fatalf("history after healthy pass = %d rows, want 1", len(got))
+	}
+	if got[0].DNSDrift || got[0].RecordsFound == nil || *got[0].RecordsFound != 2 || got[0].RecordsRequired != 2 || len(got[0].Blocklisted) != 0 || !got[0].CheckedAt.Equal(at) {
+		t.Fatalf("healthy snapshot = %+v", got[0])
+	}
+	if ro := history(receivingOnly.ID); len(ro) != 1 || len(ro[0].Blocklisted) != 0 {
+		t.Fatalf("receiving-only history = %+v, want one DNS snapshot, no blocklist", ro)
+	}
+
+	// SPF disappears: the new snapshot shows the drift.
+	delete(resolver.values, "mail.acme.test")
+	later := at.Add(24 * time.Hour)
+	if err := c.CheckOnce(ctx, later); err != nil {
+		t.Fatal(err)
+	}
+	got = history(d.ID)
+	if len(got) != 2 || !got[0].DNSDrift || got[0].RecordsFound == nil || *got[0].RecordsFound != 1 {
+		t.Fatalf("history after drift = %+v, want newest drift snapshot 1/2", got)
+	}
+
+	// Resolver outage on both checks: no snapshot, previous state stands.
+	resolver.failAll = true
+	resolver.failBlocklist = true
+	if err := c.CheckOnce(ctx, later.Add(24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if got := history(d.ID); len(got) != 2 {
+		t.Fatalf("history after outage = %d rows, want still 2", len(got))
+	}
+
+	// DNS recovers and the domain is now listed: the snapshot shows both.
+	resolver.failAll = false
+	resolver.failBlocklist = false
+	resolver.values["mail.acme.test"] = []string{"v=spf1 mx ~all"}
+	resolver.a["mail.acme.test.bl.spamhaus.org"] = []net.IP{net.ParseIP("127.0.0.2")}
+	listedAt := later.Add(48 * time.Hour)
+	if err := c.CheckOnce(ctx, listedAt); err != nil {
+		t.Fatal(err)
+	}
+	got = history(d.ID)
+	if len(got) != 3 || got[0].DNSDrift || len(got[0].Blocklisted) != 1 || got[0].Blocklisted[0] != "bl.spamhaus.org" {
+		t.Fatalf("history after listing+recovery = %+v, want newest recovered-but-listed", got)
+	}
+	resolver.failBlocklist = true
+	partialAt := listedAt.Add(24 * time.Hour)
+	if err := c.CheckOnce(ctx, partialAt); err != nil {
+		t.Fatal(err)
+	}
+	got = history(d.ID)
+	if len(got) != 4 {
+		t.Fatalf("history after blocklist outage = %d rows, want 4 (DNS succeeded)", len(got))
+	}
+	if got[0].RecordsFound == nil || len(got[0].Blocklisted) != 1 || got[0].Blocklisted[0] != "bl.spamhaus.org" {
+		t.Fatalf("partial snapshot = %+v, want previous listing carried forward", got[0])
+	}
+	resolver.failBlocklist = false
+
+	// A failed history write never fails the check itself: drop the
+	// table and the domain state still updates.
+	if _, err := pool.Exec(ctx, `DROP TABLE domain_health_checks`); err != nil {
+		t.Fatal(err)
+	}
+	delete(resolver.values, "mail.acme.test")
+	if err := c.CheckOnce(ctx, partialAt.Add(24*time.Hour)); err != nil {
+		t.Fatalf("CheckOnce with missing history table: %v", err)
+	}
+	gotDomain, err := st.GetDomain(ctx, p.ID, d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !gotDomain.DNSDrift {
+		t.Fatal("drift state not updated when history write failed")
+	}
+}
