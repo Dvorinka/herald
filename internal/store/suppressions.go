@@ -188,9 +188,28 @@ func addressDomain(address string) string {
 // SuppressedAddresses returns the matching suppression for each address.
 // Exact address entries and domain entries both block; an exact entry wins.
 func (s *Store) SuppressedAddresses(ctx context.Context, projectID string, addresses []string) (map[string]Suppression, error) {
+	if len(addresses) == 0 {
+		return map[string]Suppression{}, nil
+	}
+	// Fetch only rows that can match one of these addresses: an exact
+	// (case-insensitive) address entry or a domain entry for a recipient
+	// domain. The partial unique indexes on (project_id, lower(address))
+	// and (project_id, lower(domain)) serve both halves. The Go match
+	// below is unchanged, so precedence (exact beats domain) is preserved.
+	lowers := make([]string, 0, len(addresses))
+	domains := make([]string, 0, len(addresses))
+	for _, addr := range addresses {
+		lower := strings.ToLower(addr)
+		lowers = append(lowers, lower)
+		if d := addressDomain(lower); d != "" {
+			domains = append(domains, d)
+		}
+	}
 	rows, err := s.db.Query(ctx, `
 		SELECT id, project_id, type, address, domain, reason, notes, created_at
-		FROM suppressions WHERE project_id = $1`, projectID)
+		FROM suppressions WHERE project_id = $1
+			AND ((address IS NOT NULL AND lower(address) = ANY($2))
+				OR (domain IS NOT NULL AND lower(domain) = ANY($3)))`, projectID, lowers, domains)
 	if err != nil {
 		return nil, fmt.Errorf("read suppressions: %w", err)
 	}

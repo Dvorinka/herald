@@ -152,14 +152,16 @@ func authenticateWith(log *slog.Logger, st *store.Store, lim store.RateLimit, fa
 				return
 			}
 			c.Set(ctxKey, key)
-			// shortcut: one projects PK lookup per key request resolves
-			// per-project overrides over the env sizes; upgrade to a cache
-			// only if authenticate profiling shows it.
-			eff, err := st.EffectiveRateLimit(c.Request.Context(), key.ProjectID, lim)
-			if err != nil {
-				log.ErrorContext(c.Request.Context(), "rate limit", "error", err, "request_id", c.GetString(ctxRequestID))
-				failFn(c, http.StatusServiceUnavailable, "unavailable", "Could not check the rate limit. Try again shortly.")
-				return
+			// The project's stored overrides ride along on Authenticate's
+			// projects join, so resolving the effective limit costs no
+			// extra query per key request (a stored override wins per
+			// bucket, 0 disables it; no override keeps the env value).
+			eff := lim
+			if key.RateLimitKeyPerMinute != nil {
+				eff.KeyPerMinute = *key.RateLimitKeyPerMinute
+			}
+			if key.RateLimitProjectPerMinute != nil {
+				eff.ProjectPerMinute = *key.RateLimitProjectPerMinute
 			}
 			if eff.Enabled() {
 				allowed, wait, err := st.AllowRate(c.Request.Context(), key.ProjectID, key.ID, eff)

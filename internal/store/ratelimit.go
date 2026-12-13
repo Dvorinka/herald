@@ -160,28 +160,9 @@ func (s *Store) SetProjectRateLimits(ctx context.Context, slug string, keyPerMin
 	return out, nil
 }
 
-// EffectiveRateLimit resolves the buckets for one authenticated key: a
-// stored project override wins per bucket (0 disables it), a missing
-// override keeps the instance-provided env value. A project row that
-// vanished mid-flight falls back to env rather than failing the request.
-func (s *Store) EffectiveRateLimit(ctx context.Context, projectID string, env RateLimit) (RateLimit, error) {
-	var keyPerMinute, projectPerMinute *int
-	err := s.db.QueryRow(ctx, `
-		SELECT rate_limit_key_per_minute, rate_limit_project_per_minute
-		FROM projects WHERE id = $1`, projectID).
-		Scan(&keyPerMinute, &projectPerMinute)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return env, nil
-	}
-	if err != nil {
-		return RateLimit{}, fmt.Errorf("read effective rate limit: %w", err)
-	}
-	eff := env
-	if keyPerMinute != nil {
-		eff.KeyPerMinute = *keyPerMinute
-	}
-	if projectPerMinute != nil {
-		eff.ProjectPerMinute = *projectPerMinute
-	}
-	return eff, nil
-}
+// The effective limit for an authenticated key is resolved by the caller
+// from the overrides Authenticate already loaded off the projects row
+// (APIKey.RateLimitKeyPerMinute / RateLimitProjectPerMinute): a stored
+// override wins per bucket (0 disables it), a missing override keeps the
+// instance-provided env value. Folding it into Authenticate's join saves
+// one query per key request on the accept path.

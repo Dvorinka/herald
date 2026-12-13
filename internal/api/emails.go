@@ -136,6 +136,23 @@ func prepareAttachments(in []sendAttachment) ([]pendingAttachment, string, strin
 // returns before the email is created, so the same Idempotency-Key is safe
 // to retry.
 func (h *handlers) fetchAttachmentURLs(ctx context.Context, in []pendingAttachment) ([]store.Attachment, string, string, int) {
+	// The common case is no URL attachments at all (plain sends): return
+	// the already-decoded attachments without building an HTTP client and
+	// transport for a fetch that will never happen.
+	needsFetch := false
+	for _, p := range in {
+		if p.url != "" {
+			needsFetch = true
+			break
+		}
+	}
+	if !needsFetch {
+		out := make([]store.Attachment, len(in))
+		for i, p := range in {
+			out[i] = p.att
+		}
+		return out, "", "", http.StatusOK
+	}
 	guard := h.attachmentGuard
 	if guard == nil {
 		guard = netguard.NewDefault()
