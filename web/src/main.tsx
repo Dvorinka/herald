@@ -10,6 +10,7 @@ import { ApiError } from "@/api/client";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
+import { useLocale } from "./lib/i18n";
 import { router } from "./router";
 
 const queryClient = new QueryClient({
@@ -25,15 +26,22 @@ const queryClient = new QueryClient({
 const root = document.getElementById("root");
 if (!root) throw new Error("#root is missing from index.html");
 
-createRoot(root).render(
-  <StrictMode>
-    <QueryClientProvider client={queryClient}>
-      <MotionConfig reducedMotion="user">
-        <TooltipProvider>
-          <RouterProvider router={router} />
-          <Toaster />
-        </TooltipProvider>
-      </MotionConfig>
-    </QueryClientProvider>
-  </StrictMode>,
-);
+// Subscribing at the root re-renders the router tree on a locale switch,
+// so screens whose strings come through lib helpers update too.
+function Root() {
+  useLocale();
+  return (
+    <StrictMode>
+      <QueryClientProvider client={queryClient}>
+        <MotionConfig reducedMotion="user">
+          <TooltipProvider>
+            <RouterProvider router={router} />
+            <Toaster />
+          </TooltipProvider>
+        </MotionConfig>
+      </QueryClientProvider>
+    </StrictMode>
+  );
+}
+
+createRoot(root).render(<Root />);

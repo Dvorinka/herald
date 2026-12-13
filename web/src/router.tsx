@@ -4,6 +4,7 @@ import { createBrowserRouter, Navigate, useRouteError } from "react-router";
 import { useMe } from "@/api/queries";
 import { ErrorState, Loading } from "@/components/common";
 import { authGate } from "@/lib/auth";
+import { t, useLocale } from "@/lib/i18n";
 import { AppShell } from "@/shell/app-shell";
 
 const Overview = lazy(() => import("@/routes/overview"));
@@ -39,6 +40,7 @@ const InviteAccept = lazy(() => import("@/routes/invite-accept"));
 
 /** "/" opens the first project the user can see. */
 function Home() {
+  useLocale();
   const me = useMe();
   const gate = authGate(me.error);
   if (gate === "bootstrap") return <Navigate to="/bootstrap" replace />;
@@ -46,25 +48,27 @@ function Home() {
   if (me.isError) return <div className="mx-auto max-w-xl p-10"><ErrorState error={me.error} retry={() => void me.refetch()} /></div>;
   const first = me.data?.projects[0];
   if (!me.data) return <div className="p-10"><Loading /></div>;
-  if (!first) return <div className="mx-auto max-w-xl p-10 text-fg-muted">This account has no projects yet.</div>;
+  if (!first) return <div className="mx-auto max-w-xl p-10 text-fg-muted">{t("This account has no projects yet.")}</div>;
   return <Navigate to={`/p/${first.slug}/overview`} replace />;
 }
 
 /** A render error inside a screen: say so, keep the request id, offer a reload. */
 function Crashed() {
+  useLocale();
   const error = useRouteError();
   return (
     <div className="mx-auto max-w-xl p-10">
-      <ErrorState error={error instanceof Error ? error : new Error("This screen failed to render.")} retry={() => window.location.reload()} />
+      <ErrorState error={error instanceof Error ? error : new Error(t("This screen failed to render."))} retry={() => window.location.reload()} />
     </div>
   );
 }
 
 function NotFound() {
+  useLocale();
   return (
     <div className="mx-auto max-w-xl p-10">
-      <h1 className="mb-2 text-2xl font-semibold">Nothing here</h1>
-      <p className="text-fg-muted">This address is not a page in herald. <a className="link" href="/">Go to the overview</a>.</p>
+      <h1 className="mb-2 text-2xl font-semibold">{t("Nothing here")}</h1>
+      <p className="text-fg-muted">{t("This address is not a page in herald.")} <a className="link" href="/">{t("Go to the overview")}</a>.</p>
     </div>
   );
 }
