@@ -181,6 +181,20 @@ func TestListEmailsExactFilters(t *testing.T) {
 		}
 	})
 
+	t.Run("q with a quote still matches tag values exactly", func(t *testing.T) {
+		// A quote or backslash is escaped in the JSON text behind the
+		// trigram tags prefilter, so such q values must take the exact
+		// legacy predicate rather than silently miss the tag value.
+		quoted := createEmailAt(t, pool, s, projectID, "Quoted tag", map[string]string{"note": `say a"b needle`}, []string{"ops@example.com"}, nil, at(7, 10))
+		got, _, err := s.ListEmails(ctx, projectID, store.EmailFilter{Q: `a"b`, Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := []string{quoted.ID}; !reflect.DeepEqual(emailIDs(got), want) {
+			t.Fatalf("q=a\"b ids %v, want %v", emailIDs(got), want)
+		}
+	})
+
 	t.Run("filters combine", func(t *testing.T) {
 		after := at(1, 0)
 		before := at(4, 0)

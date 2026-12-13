@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -603,23 +604,78 @@ func (s *Store) ListInboundForReprocess(ctx context.Context, projectID, status s
 // the real address (the same rule as the email list's senderMailbox).
 const inboundMailbox = `coalesce(nullif(substring(mail_from from '<([^<>]+)>[[:space:]]*$'), ''), mail_from)`
 
-func (s *Store) ListInbound(ctx context.Context, projectID string, filter InboundFilter) ([]InboundMessage, string, error) {
-	limit := filter.Limit
-	if limit <= 0 || limit > 200 {
-		limit = 50
+// inboundStatuses lists every status the inbound_messages CHECK
+// constraint allows (the inbound-routes migration widened it last).
+// CountInboundByStatus probes one capped count per entry on the
+// unfiltered path; a migration that adds a status must add it here too.
+var inboundStatuses = []string{"received", "parsed", "failed", "duplicate", "dropped"}
+
+// inboundQUnion is emailQUnion's inbound twin: it reports whether the
+// trigram candidate UNION beats the legacy OR predicate for this q,
+// decided by the same capped per-branch probe. Both shapes return
+// exactly the legacy matches; the probe only chooses the access path.
+func (s *Store) inboundQUnion(ctx context.Context, projectID, q string) bool {
+	if qFallsBackToScan(q) {
+		return false
 	}
+	pattern := likeContains(q)
+	// The array branches go through inbound_array_text, the IMMUTABLE
+	// col::text wrapper the trigram indexes are built on; the legacy
+	// predicate keeps the bare cast.
+	cols := []string{"mail_from", "subject", "message_id", "id",
+		"inbound_array_text(envelope_recipients)", "inbound_array_text(mail_to)", "inbound_array_text(mail_cc)"}
+	var sb strings.Builder
+	sb.WriteString("SELECT ")
+	for i, col := range cols {
+		if i > 0 {
+			sb.WriteString(", ")
+		}
+		fmt.Fprintf(&sb, "(SELECT count(*) FROM (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND %s ILIKE $2 LIMIT %d) t)", col, StatusCountCap)
+	}
+	var counts [7]int64
+	err := s.db.QueryRow(ctx, sb.String(), projectID, pattern).Scan(
+		&counts[0], &counts[1], &counts[2], &counts[3], &counts[4], &counts[5], &counts[6])
+	if err != nil {
+		return false // the real query below surfaces any database error
+	}
+	for _, c := range counts {
+		if c >= StatusCountCap {
+			return false
+		}
+	}
+	return true
+}
+
+// inboundListWhere builds the shared inbound list filter clause;
+// includeStatus=false serves the facet counts, which respect every filter
+// except status itself. unionQ selects the trigram candidate-UNION q
+// shape; its branches reference $1 because project is always the first
+// arg.
+func inboundListWhere(projectID string, filter InboundFilter, includeStatus, unionQ bool) (string, []any) {
 	args := []any{projectID}
 	where := "project_id = $1"
-	if filter.Status != "" {
+	if includeStatus && filter.Status != "" {
 		args = append(args, filter.Status)
 		where += fmt.Sprintf(" AND status = $%d", len(args))
 	}
 	if filter.Q != "" {
 		args = append(args, likeContains(filter.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
-			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
-			n, n, n, n, n, n, n)
+		if unionQ {
+			where += fmt.Sprintf(` AND id IN (
+				SELECT id FROM inbound_messages WHERE project_id = $1 AND mail_from ILIKE $%d
+				UNION SELECT id FROM inbound_messages WHERE project_id = $1 AND subject ILIKE $%d
+				UNION SELECT id FROM inbound_messages WHERE project_id = $1 AND message_id ILIKE $%d
+				UNION SELECT id FROM inbound_messages WHERE project_id = $1 AND id ILIKE $%d
+				UNION SELECT id FROM inbound_messages WHERE project_id = $1 AND inbound_array_text(envelope_recipients) ILIKE $%d
+				UNION SELECT id FROM inbound_messages WHERE project_id = $1 AND inbound_array_text(mail_to) ILIKE $%d
+				UNION SELECT id FROM inbound_messages WHERE project_id = $1 AND inbound_array_text(mail_cc) ILIKE $%d
+			)`, n, n, n, n, n, n, n)
+		} else {
+			where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
+				OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
+				n, n, n, n, n, n, n)
+		}
 	}
 	if filter.Subject != "" {
 		args = append(args, "%"+filter.Subject+"%")
@@ -646,6 +702,16 @@ func (s *Store) ListInbound(ctx context.Context, projectID string, filter Inboun
 		args = append(args, filter.Domain)
 		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", inboundMailbox, len(args))
 	}
+	return where, args
+}
+
+func (s *Store) ListInbound(ctx context.Context, projectID string, filter InboundFilter) ([]InboundMessage, string, error) {
+	limit := filter.Limit
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	unionQ := filter.Q != "" && s.inboundQUnion(ctx, projectID, filter.Q)
+	where, args := inboundListWhere(projectID, filter, true, unionQ)
 	if filter.Cursor != "" {
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {
@@ -687,40 +753,15 @@ func (s *Store) ListInbound(ctx context.Context, projectID string, filter Inboun
 // filters as ListInbound except status itself, so facet counts stay stable
 // while the status facet is toggled. Counts cap at StatusCountCap.
 func (s *Store) CountInboundByStatus(ctx context.Context, projectID string, filter InboundFilter) (map[string]int, error) {
-	args := []any{projectID}
-	where := "project_id = $1"
-	if filter.Q != "" {
-		args = append(args, likeContains(filter.Q))
-		n := len(args)
-		where += fmt.Sprintf(` AND (mail_from ILIKE $%d OR subject ILIKE $%d OR message_id ILIKE $%d OR id ILIKE $%d
-			OR envelope_recipients::text ILIKE $%d OR mail_to::text ILIKE $%d OR mail_cc::text ILIKE $%d)`,
-			n, n, n, n, n, n, n)
+	if filter.Q == "" && filter.Subject == "" && filter.After == nil && filter.Before == nil &&
+		filter.From == "" && filter.To == "" && filter.Domain == "" {
+		// Unfiltered facet: one capped index-only probe per status over
+		// the covering (project_id, status) index, O(statuses x cap) at
+		// any table size (see CountEmailsByStatus).
+		return s.countInboundByStatusCapped(ctx, projectID)
 	}
-	if filter.Subject != "" {
-		args = append(args, "%"+filter.Subject+"%")
-		where += fmt.Sprintf(" AND subject ILIKE $%d", len(args))
-	}
-	if filter.After != nil {
-		args = append(args, *filter.After)
-		where += fmt.Sprintf(" AND received_at >= $%d", len(args))
-	}
-	if filter.Before != nil {
-		args = append(args, *filter.Before)
-		where += fmt.Sprintf(" AND received_at < $%d", len(args))
-	}
-	if filter.From != "" {
-		args = append(args, filter.From)
-		where += fmt.Sprintf(" AND lower(%s) = lower($%d::text)", inboundMailbox, len(args))
-	}
-	if filter.To != "" {
-		args = append(args, filter.To)
-		n := len(args)
-		where += fmt.Sprintf(` AND (EXISTS (SELECT 1 FROM unnest(mail_to) a WHERE lower(a) = lower($%d::text)) OR EXISTS (SELECT 1 FROM unnest(envelope_recipients) a WHERE lower(a) = lower($%d::text)))`, n, n)
-	}
-	if filter.Domain != "" {
-		args = append(args, filter.Domain)
-		where += fmt.Sprintf(" AND lower(substring(%s from '@([^@]+)$')) = lower($%d::text)", inboundMailbox, len(args))
-	}
+	unionQ := filter.Q != "" && s.inboundQUnion(ctx, projectID, filter.Q)
+	where, args := inboundListWhere(projectID, filter, false, unionQ)
 	rows, err := s.db.Query(ctx, fmt.Sprintf(
 		`SELECT status, LEAST(COUNT(*), %d) FROM inbound_messages WHERE %s GROUP BY status`, StatusCountCap, where), args...)
 	if err != nil {
@@ -735,6 +776,38 @@ func (s *Store) CountInboundByStatus(ctx context.Context, projectID string, filt
 			return nil, fmt.Errorf("scan inbound status count: %w", err)
 		}
 		out[status] = count
+	}
+	return out, rows.Err()
+}
+
+// countInboundByStatusCapped is the unfiltered inbound facet: one capped
+// count per status (inboundStatuses) through the covering index.
+// Zero-count statuses are omitted, matching GROUP BY.
+func (s *Store) countInboundByStatusCapped(ctx context.Context, projectID string) (map[string]int, error) {
+	args := []any{projectID}
+	var sb strings.Builder
+	for i, status := range inboundStatuses {
+		args = append(args, status)
+		if i > 0 {
+			sb.WriteString("\nUNION ALL ")
+		}
+		fmt.Fprintf(&sb, "SELECT $%d::text AS status, count(*) AS count FROM (SELECT 1 FROM inbound_messages WHERE project_id = $1 AND status = $%d LIMIT %d) capped", len(args), len(args), StatusCountCap)
+	}
+	rows, err := s.db.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("count inbound by status: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var status string
+		var count int64
+		if err := rows.Scan(&status, &count); err != nil {
+			return nil, fmt.Errorf("scan inbound status count: %w", err)
+		}
+		if count > 0 {
+			out[status] = int(count)
+		}
 	}
 	return out, rows.Err()
 }

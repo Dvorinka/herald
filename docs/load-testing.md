@@ -5,6 +5,8 @@
 > misses are findings, recorded below with their likely bottlenecks;
 > the ROADMAP §7.4 item therefore stays unticked. This document is the
 > evidence, not a certification (see [Limitations](#limitations)).
+> A same-day follow-up fixed the two list misses at 1M; see
+> [Follow-up measurement](#follow-up-measurement-list-perf-fix-2026-12-13-same-machine).
 
 ## Run it
 
@@ -99,7 +101,7 @@ not less). Commands: the longhand run above for the main table;
 | Sustained outbound | 100 msg/s | 1 worker: 46/s · 4 workers: 77/s steady (`-only outbound`, 3000 queued) · 8 workers: 227/s steady on this 16-core host. Full-sequence run with 4 workers after the inbound phase: 52/s | **MISS** at production-like worker counts; clears only with 8 claim loops here |
 | `POST /v1/inbound` 1 MB | p99 < 200 ms to 202 | n=200, 1 MiB each, concurrency 8: p50 32.4 ms, **p99 49.2 ms**, 0 errors | **PASS** |
 | Webhook fan-out lag | p95 < 5 s event → first attempt | n=200 burst, 1 dispatcher: p50 3.35 s, **p95 4.45 s**, max 4.61 s | **PASS, thin margin** |
-| Dashboard list views | < 300 ms on 10M emails | At **1M** seed: first page p95 128 ms, deep cursor 132 ms, status filter 137 ms — but `q` search p95 8.7 s. Query plans + extrapolation below | **MISS** (search outright; counts-dominated pages projected to miss at 10M) |
+| Dashboard list views | < 300 ms on 10M emails | At **1M** seed: first page p95 128 ms, deep cursor 132 ms, status filter 137 ms — but `q` search p95 8.7 s. **Follow-up fix measured:** first page p95 12.0 ms, deep cursor 11.6 ms, status filter 11.7 ms, `q` search p95 169.6 ms (see follow-up below) | **MISS originally; PASS at 1M after the follow-up fix** (10M: counts are O(cap) now; `q` caveat below) |
 
 Raw lines from the main run:
 
@@ -119,6 +121,40 @@ PLAN name=search-q seq_scan_on_emails=false … Parallel Index Scan Backward usi
 DETAIL phase=list seeded=1000000 in 2m5.816s
 DETAIL phase=list emails_total_size=654 MB emails_indexes_size=375 MB
 ```
+
+### Follow-up measurement: list-perf fix (2026-12-13, same machine)
+
+The two dashboard-list misses were fixed in a follow-up change
+(covering facet indexes + pg_trgm indexes + a capped per-status facet
+query and a probe-decided trigram candidate UNION for `q`; see the
+migration `list_perf_indexes`). Re-running `-only list` at the same
+**1M** seed / 20 reps on this machine, fresh scratch database:
+
+```
+RESULT phase=list-first-page target="p95<300ms at seed=1000000" n=20 errors=0 p50=11.2ms p95=12.0ms … verdict=PASS
+RESULT phase=list-deep-cursor target="p95<300ms at seed=1000000" n=20 errors=0 p50=10.7ms p95=11.6ms … verdict=PASS
+RESULT phase=list-status-sent target="p95<300ms at seed=1000000" n=20 errors=0 p50=10.4ms p95=11.7ms … verdict=PASS
+RESULT phase=list-search-q target="p95<300ms at seed=1000000" n=20 errors=0 p50=168.3ms p95=169.6ms … verdict=PASS
+DETAIL phase=list seeded=1000000 in 5m57.53s
+DETAIL phase=list emails_total_size=792 MB emails_indexes_size=514 MB
+```
+
+Before/after on the underlying queries (EXPLAIN ANALYZE on a seeded
+1M scratch DB, steady-state after `VACUUM ANALYZE`): status-count facet
+parallel seq scan 141 ms → capped per-status index-only probes
+~1.5 ms per present status (12 branches, O(statuses × 10,001) index
+tuples at any table size); `q` list query 3,186 ms → 24 ms trigram
+bitmap UNION; `q` facet count 2,910 ms → 26 ms. The same shapes were
+applied to inbound lists (200k-row scratch: facet seq scan 29 ms →
+~1.5 ms per capped branch; `q` list 223 ms → 13 ms). Costs of the fix,
+recorded honestly: indexes grow from 373 MB to 514 MB at 1M rows
+(+141 MB, ~+1.4 GB projected at 10M), and bulk seeding slowed from
+2m06s to 5m58s because inserts maintain the trigram indexes. Search
+semantics are unchanged (existing list/search tests pass unmodified);
+a `<3`-character `q`, a `q` with JSON-escaped characters (`"`, `\`,
+controls), or a `q` whose branch alone matches ≥10,001 rows falls back
+to the previous per-row predicate, which is the fast shape for dense
+matches and the only exact shape for the escaped cases.
 
 ## Bottlenecks behind the misses
 
@@ -150,6 +186,11 @@ bounds break:
   The capped `LEAST(COUNT(*), 10001)` does not short-circuit the
   scan. Candidate follow-ups (not done here): an index that makes
   the count index-only, or counting from a cheaper source.
+  *(Follow-up: done exactly that way — covering `(project_id, mode,
+  status)` index plus one capped `LIMIT 10001` probe per status, so
+  the facet is O(statuses × cap) instead of O(table); ~12 ms HTTP
+  pages at 1M and size-independent at 10M. See the follow-up
+  measurement above.)*
 - **`q` search is a per-row filter over the whole project.** The
   search predicate ORs sender/subject/provider-message ILIKE with
   `EXISTS` probes into recipients and tag values per candidate row;
@@ -158,6 +199,12 @@ bounds break:
   needs a different access path (e.g. trigram indexes on the scanned
   columns, or searching an index-backed subset first); it will not
   speed up with table size.
+  *(Follow-up: trigram indexes on every searched column plus a
+  deduped candidate UNION, chosen by a capped per-branch probe —
+  dense matches keep the legacy ordered walk. 170 ms HTTP at 1M.
+  At 10M the trigram posting lists for common trigrams grow with the
+  table, so a selective `q` may exceed 300 ms there even though the
+  1M seed passes; see the 10M caveat.)*
 - **Webhook lag tail is dispatcher queueing.** One dispatcher
   goroutine delivers sequentially (~22 ms per loopback delivery
   including claim/finish transactions), so a 200-event burst puts
@@ -187,6 +234,16 @@ query-plan evidence instead of a faked 10M:
 So the 10M dashboard target is **not** met: not at 10M (projected,
 via the linear count), and not even at 1M for search. The unticked
 ROADMAP item points here.
+
+**Follow-up (2026-12-13):** with the capped per-status facet and
+trigram candidate UNION, every list subpath passes at 1M (above).
+At 10M the no-`q` views are credibly inside 300 ms — the page query
+is a PK walk and the facet stops at 10,001 index tuples per status —
+while selective `q` search is **not guaranteed** at 10M: its bitmap
+scans intersect trigram posting lists that grow with the table
+(a recipient-address `q` already cost ~100 ms of posting
+intersection at 1M), so common-trigram searches may pass 300 ms at
+10M. The ROADMAP item stays unticked on that caveat (and outbound).
 
 ## Limitations
 
