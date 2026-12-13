@@ -293,6 +293,20 @@ func (h *handlers) createProvider(c *gin.Context) {
 		creds = store.ProviderCredentials{
 			APIKey: *key, SigningKey: strPtrValue(signing),
 		}
+	} else if typ == "sendgrid" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		pub, okPub := rawPtr(req.PublicKey, 1024)
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okKey || !okPub || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A sendgrid provider needs api_key; public_key is optional and host must be an API base URL without spaces.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIKey: *key, WebhookPublicKey: strPtrValue(pub),
+		}
 	} else {
 		host, okHost := trimmedPtr(req.Host, 253)
 		username, okUser := rawPtr(req.Username, 512)
@@ -759,6 +773,39 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.Host = host
 			}
 		}
+	} else if p.Type == "sendgrid" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A sendgrid provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if req.PublicKey != nil {
+			v, ok := rawPtr(req.PublicKey, 1024)
+			if !ok {
+				invalid("public_key must be at most 1024 characters.")
+				return
+			}
+			creds.WebhookPublicKey = *v
+		}
+		if creds.APIKey == "" {
+			invalid("A sendgrid provider needs api_key.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a SendGrid API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else {
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
@@ -926,6 +973,10 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 		})
 	case "resend":
 		return provider.NewResend(provider.ResendConfig{
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
+		})
+	case "sendgrid":
+		return provider.NewSendGrid(provider.SendGridConfig{
 			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
 		})
 	default:

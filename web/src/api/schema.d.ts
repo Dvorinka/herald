@@ -1846,6 +1846,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/providers/sendgrid/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * SendGrid Event Webhook for one provider row
+         * @description The endpoint a SendGrid Event Webhook points at for one
+         *     `sendgrid` provider row; `{id}` is the herald provider row id. It
+         *     is not called with an API key or session. SendGrid posts a JSON
+         *     array of event objects. When the provider row stores a
+         *     `public_key`, the ECDSA signature must verify: the
+         *     `X-Twilio-Email-Event-Webhook-Signature` header (base64) over
+         *     `X-Twilio-Email-Event-Webhook-Timestamp` + the raw request body,
+         *     verified with that P-256 public key (base64 DER or PEM); no
+         *     timestamp freshness window is enforced, and a repeated
+         *     `sg_event_id` does not apply twice. Without a public key the
+         *     unguessable provider row id in the path is the only credential,
+         *     so configuring one is recommended. Event objects `delivered`,
+         *     `bounce`, `blocked`, `dropped`, `spamreport`, `open` and
+         *     `click` map onto `email.delivered`, `email.bounced` (hard/block
+         *     bounces suppress, soft bounces count toward the threshold),
+         *     `email.complained`, `email.opened` and `email.clicked`;
+         *     `deferred` maps to `email.delayed` (SendGrid is still
+         *     retrying). All apply through the same feedback path as SES.
+         *     Correlation is by the `herald_email_id` custom arg sent with
+         *     the message, falling back to `sg_message_id`. `processed`,
+         *     `unsubscribe`, `group_unsubscribe` and related unsubscribe
+         *     events are accepted and ignored: they carry no topic, and
+         *     herald's own unsubscribe state owns consent. Events for
+         *     unknown emails or other projects are accepted and ignored.
+         */
+        post: operations["postSendGridWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/brevo/webhook/{id}": {
         parameters: {
             query?: never;
@@ -8603,6 +8646,40 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    postSendGridWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `sendgrid` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>[];
             };
         };
         responses: {
