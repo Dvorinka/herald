@@ -7,26 +7,24 @@ set -eu
 REPO="Dvorinka/herald"
 VERSION="${HERALD_VERSION:-}"
 DRY_RUN=0
-for arg in "$@"; do
-  case "$arg" in
+while [ $# -gt 0 ]; do
+  case "$1" in
   --dry-run) DRY_RUN=1 ;;
-  --version=*) VERSION=${arg#--version=} ;;
+  --version=*) VERSION=${1#--version=} ;;
   --version)
-    echo "error: --version needs a value, e.g. --version v1.2.3" >&2; exit 2
+    [ $# -ge 2 ] || {
+      echo "error: --version needs a value, e.g. --version v1.2.3" >&2; exit 2
+    }
+    VERSION=$2; shift
     ;;
   -h | --help)
     sed -n '2,4p' "$0"; exit 0
     ;;
   *)
-    echo "error: unknown argument: $arg (try --help)" >&2; exit 2
+    echo "error: unknown argument: $1 (try --help)" >&2; exit 2
     ;;
   esac
-done
-# --version <value> form
-prev=""
-for arg in "$@"; do
-  if [ "$prev" = "--version" ]; then VERSION="$arg"; fi
-  prev="$arg"
+  shift
 done
 
 os=$(uname -s)
