@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 
 import type { components } from "../src/api/schema";
 import type { ContactProperties } from "../src/lib/contacts";
-import type { SmsMessage, SmsSender } from "../src/lib/sms";
+import type { SmsInboundMessage, SmsMessage, SmsSender } from "../src/lib/sms";
 
 type S = components["schemas"];
 
@@ -50,6 +50,7 @@ export interface ProjectStore {
   providers: S["Provider"][];
   smsSenders: SmsSender[];
   smsMessages: SmsMessage[];
+  smsInboundMessages: SmsInboundMessage[];
   /** Mock-only device tokens: the API returns a token only on create/rotate. */
   smsDeviceTokens: Map<string, string>;
   /** Mock-only credential store: the API never returns these, only credentials_set. */
@@ -1312,6 +1313,7 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     providers: [],
     smsSenders: [],
     smsMessages: [],
+    smsInboundMessages: [],
     smsDeviceTokens: new Map(),
     providerCreds: new Map(),
     inboundSources: [],
@@ -1811,6 +1813,17 @@ function seedSms(store: ProjectStore) {
     msg({ id: "sms_4FailedMock1", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "Twilio 21211: the destination number is invalid", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
     msg({ id: "sms_5SendingMock1", sender_id: SMS_ANDROID_ID, body: "Gate code changed to 5519", status: "sending", attempts: 1, provider_message_id: null, sent_at: null, created_at: iso(T0 - 90_000), updated_at: iso(T0 - 60_000) }),
     msg({ id: "sms_6CancelMock1", body: "This one was cancelled before sending", status: "canceled", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - DAY), updated_at: iso(T0 - DAY + 120_000) }),
+  );
+  const inbound = (over: Partial<SmsInboundMessage>): SmsInboundMessage => ({
+    id: newId("smsin_"), sender_id: SMS_TWILIO_ID, from_number: "+420 777 000 222", to_number: "+15551234567",
+    body: "Hello", keyword: null, action: "ignored", suppression_id: null,
+    provider_message_id: "SM_mock_in_001", received_at: iso(T0 - HOUR), created_at: iso(T0 - HOUR),
+    ...over,
+  });
+  store.smsInboundMessages.push(
+    inbound({ id: "smsin_2StopMock1234", body: "STOP", keyword: "STOP", action: "opt_out", suppression_id: "sup_2StopMock12345", received_at: iso(T0 - 2 * HOUR), created_at: iso(T0 - 2 * HOUR) }),
+    inbound({ id: "smsin_3ReplyMock1234", sender_id: SMS_ANDROID_ID, from_number: "+420 602 111 222", to_number: "+420 777 555 010", body: "Thanks, got it", provider_message_id: null, received_at: iso(T0 - 50 * MIN), created_at: iso(T0 - 50 * MIN) }),
+    inbound({ id: "smsin_4StartMock123", from_number: "+420 731 900 100", body: "START", keyword: "START", action: "opt_in", received_at: iso(T0 - DAY), created_at: iso(T0 - DAY) }),
   );
 }
 

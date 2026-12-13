@@ -1,0 +1,189 @@
+import { Search } from "lucide-react";
+import { Fragment, useState } from "react";
+import { useSearchParams } from "react-router";
+
+import { Empty, ErrorState, Loading, PageHead } from "@/components/common";
+import { Input } from "@/components/ui/input";
+import { formatRelative } from "@/lib/format";
+import { t, tText, useLocale } from "@/lib/i18n";
+import { getSmsInbound, type SmsInboundMessage } from "@/lib/sms";
+import { useProject } from "@/lib/project";
+import { SMS_INBOUND_ACTIONS, SmsInboundActionWord, senderName, useSmsInbound, useSmsSenders } from "./sms-shared";
+
+function InboundDetail({ message }: { message: SmsInboundMessage }) {
+  useLocale();
+  return (
+    <div className="grid gap-2 py-1 text-sm" data-testid="sms-inbound-detail">
+      <p className="whitespace-pre-wrap">{message.body}</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-fg-subtle">
+        <dt>{t("From")}</dt>
+        <dd className="font-mono">{message.from_number}</dd>
+        <dt>{t("To number")}</dt>
+        <dd className="font-mono">{message.to_number ?? "—"}</dd>
+        <dt>{t("Keyword")}</dt>
+        <dd>{message.keyword ?? "—"}</dd>
+        <dt>{t("Provider message id")}</dt>
+        <dd className="font-mono">{message.provider_message_id ?? "—"}</dd>
+        <dt>{t("Suppressions")}</dt>
+        <dd className="font-mono">{message.suppression_id ?? "—"}</dd>
+        <dt>{t("Received")}</dt>
+        <dd title={message.received_at}>{formatRelative(message.received_at)}</dd>
+      </dl>
+    </div>
+  );
+}
+
+export default function SmsInbound() {
+  useLocale();
+  const project = useProject();
+  const [params, setParams] = useSearchParams();
+  const action = params.get("action") ?? "";
+  const senderId = params.get("sender_id") ?? "";
+  const fromNumber = params.get("from_number") ?? "";
+  const [search, setSearch] = useState(fromNumber);
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [detail, setDetail] = useState<SmsInboundMessage | null>(null);
+  const senders = useSmsSenders();
+  const inbound = useSmsInbound({
+    action: action || undefined,
+    senderId: senderId || undefined,
+    fromNumber: fromNumber || undefined,
+  });
+  const rows = inbound.data?.data ?? [];
+  const senderRows = senders.data?.data ?? [];
+
+  const setFilter = (k: string, v: string) => {
+    const next = new URLSearchParams(params);
+    if (v) next.set(k, v);
+    else next.delete(k);
+    setParams(next, { replace: true });
+  };
+
+  const toggle = (id: string) => {
+    if (expanded === id) {
+      setExpanded(null);
+      setDetail(null);
+      return;
+    }
+    setExpanded(id);
+    setDetail(null);
+    void getSmsInbound(project, id).then(setDetail).catch(() => undefined);
+  };
+
+  return (
+    <div className="grid gap-5">
+      <PageHead
+        title={t("Inbound SMS")}
+        sub={t("Text messages herald received, and the actions they triggered.")}
+      />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap gap-1" role="group" aria-label={t("Action")}>
+          <button type="button" className="chip" aria-pressed={action === ""} onClick={() => setFilter("action", "")} data-testid="sms-inbound-facet-all">
+            {t("All actions")}
+          </button>
+          {SMS_INBOUND_ACTIONS.map((a) => (
+            <button
+              key={a.value}
+              type="button"
+              className="chip"
+              aria-pressed={action === a.value}
+              onClick={() => setFilter("action", a.value)}
+              data-testid={`sms-inbound-facet-${a.value}`}
+            >
+              {tText(a.label)}
+            </button>
+          ))}
+        </div>
+        <select
+          className="h-9 rounded-md border border-border bg-bg px-3 text-sm"
+          value={senderId}
+          onChange={(e) => setFilter("sender_id", e.target.value)}
+          aria-label={t("Sender")}
+          data-testid="sms-inbound-sender-filter"
+        >
+          <option value="">{t("All senders")}</option>
+          {senderRows.map((s) => (
+            <option key={s.id} value={s.id}>{s.name}</option>
+          ))}
+        </select>
+        <form
+          className="relative ms-auto"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setFilter("from_number", search.trim());
+          }}
+        >
+          <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-fg-subtle" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t("Search by number")}
+            aria-label={t("Search by number")}
+            className="w-56 ps-9"
+            data-testid="sms-inbound-search-from"
+          />
+        </form>
+      </div>
+
+      {inbound.isError ? (
+        <ErrorState error={inbound.error} retry={() => void inbound.refetch()} />
+      ) : inbound.isPending ? (
+        <Loading rows={5} />
+      ) : rows.length === 0 ? (
+        <Empty title={t("No inbound SMS match")}>
+          {t("Messages received on your senders appear here. An opt-out keyword suppresses that number.")}
+        </Empty>
+      ) : (
+        <div className="card card-flush overflow-hidden">
+          <table className="table table-stack" aria-label={t("Inbound SMS")} data-testid="sms-inbound-table">
+            <thead>
+              <tr>
+                <th>{t("Action")}</th>
+                <th>{t("From")}</th>
+                <th>{t("Message")}</th>
+                <th>{t("Keyword")}</th>
+                <th>{t("Sender")}</th>
+                <th>{t("Received")}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((m) => (
+                <Fragment key={m.id}>
+                  <tr
+                    data-testid="sms-inbound-row"
+                    tabIndex={0}
+                    aria-expanded={expanded === m.id}
+                    onClick={() => toggle(m.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") toggle(m.id);
+                    }}
+                  >
+                    <td><SmsInboundActionWord action={m.action} /></td>
+                    <td className="font-mono text-sm">{m.from_number}</td>
+                    <td>
+                      <span className="two">
+                        <span>{m.body}</span>
+                        {m.to_number && <span className="s font-mono">→ {m.to_number}</span>}
+                      </span>
+                    </td>
+                    <td>{m.keyword ? <span className="chip" data-testid="sms-inbound-keyword">{m.keyword}</span> : "—"}</td>
+                    <td>{senderName(senderRows, m.sender_id)}</td>
+                    <td title={m.received_at}>{formatRelative(m.received_at)}</td>
+                  </tr>
+                  {expanded === m.id && (
+                    <tr key={`${m.id}-detail`}>
+                      <td colSpan={6}>
+                        {detail && detail.id === m.id ? <InboundDetail message={detail} /> : <InboundDetail message={m} />}
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
+  );
+}

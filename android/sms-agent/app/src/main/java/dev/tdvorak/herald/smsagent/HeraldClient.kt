@@ -36,6 +36,24 @@ class HeraldClient(private val baseUrl: String, private val token: String) {
         if (code !in 200..299) throw IOException("result failed: HTTP $code ${body.take(200)}")
     }
 
+    /**
+     * Reports one received SMS to the gateway inbound endpoint. [toNumber]
+     * is the receiving subscription identifier when the device cannot name
+     * its own number (e.g. "subscription:1"); [receivedAt] is ISO-8601 UTC.
+     * Throws on any non-2xx so the caller can leave the failure on the
+     * status line (the message is not re-queued locally).
+     */
+    fun reportInbound(fromNumber: String, toNumber: String?, body: String, providerMessageId: String?, receivedAt: String) {
+        val payload = JSONObject()
+            .put("from_number", fromNumber)
+            .put("body", body)
+            .put("received_at", receivedAt)
+        if (!toNumber.isNullOrBlank()) payload.put("to_number", toNumber)
+        if (!providerMessageId.isNullOrBlank()) payload.put("provider_message_id", providerMessageId)
+        val (code, respBody) = post("/v1/sms-gateway/inbound", payload)
+        if (code !in 200..299) throw IOException("inbound report failed: HTTP $code ${respBody.take(200)}")
+    }
+
     /** Returns the server-requested heartbeat interval in seconds. */
     fun heartbeat(batteryPercent: Int?, signalDbm: Int?, appVersion: String?): Int {
         val payload = JSONObject()

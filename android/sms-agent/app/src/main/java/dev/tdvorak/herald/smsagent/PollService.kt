@@ -36,6 +36,7 @@ class PollService : Service() {
 
     @Volatile private var stopped = false
     private lateinit var prefs: Prefs
+    private var inboundReceiver: InboundReceiver? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -43,6 +44,23 @@ class PollService : Service() {
         super.onCreate()
         prefs = Prefs(this)
         startForegroundWithNotification()
+        registerInboundReceiver()
+    }
+
+    /** Inbound reports only happen while this foreground service runs. */
+    private fun registerInboundReceiver() {
+        if (inboundReceiver != null) return
+        val receiver = InboundReceiver(prefs) { line -> setStatus(line) }
+        val filter = InboundReceiver.filter()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // SMS_RECEIVED_ACTION is a system protected broadcast: on
+            // API 33+ it must be RECEIVER_EXPORTED to reach a dynamically
+            // registered receiver.
+            registerReceiver(receiver, filter, RECEIVER_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag") registerReceiver(receiver, filter)
+        }
+        inboundReceiver = receiver
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -59,6 +77,10 @@ class PollService : Service() {
     override fun onDestroy() {
         stopped = true
         worker?.interrupt()
+        inboundReceiver?.let {
+            try { unregisterReceiver(it) } catch (_: IllegalArgumentException) { }
+            inboundReceiver = null
+        }
         super.onDestroy()
     }
 

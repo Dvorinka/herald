@@ -43,5 +43,9 @@ class Prefs(context: Context) {
         get() = sp.getLong("last_heartbeat_at", 0L)
         set(v) = sp.edit().putLong("last_heartbeat_at", v).apply()
 
+    var lastInboundAt: Long
+        get() = sp.getLong("last_inbound_at", 0L)
+        set(v) = sp.edit().putLong("last_inbound_at", v).apply()
+
     val configured: Boolean get() = serverUrl.isNotBlank() && token.isNotBlank()
 }

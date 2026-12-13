@@ -86,6 +86,22 @@ function page<T extends { id: string }>(items: T[], url: URL) {
   return { data, next_cursor: start + limit < items.length && last ? last.id : null };
 }
 
+const SMS_OPT_OUT = new Set(["STOP", "STOPALL", "UNSUBSCRIBE", "CANCEL", "END", "QUIT"]);
+const SMS_OPT_IN = new Set(["START", "UNSTOP", "YES", "SUBSCRIBE"]);
+
+interface SmsInboundKeyword {
+  keyword: string | null;
+  action: "opt_out" | "opt_in" | "ignored";
+}
+
+/** First-token keyword rule, mirroring store.SMSKeywordFor. */
+function smsInboundKeyword(body: string): SmsInboundKeyword {
+  const first = (body.trim().split(/\s+/)[0] ?? "").replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, "").toUpperCase();
+  if (SMS_OPT_OUT.has(first)) return { keyword: first, action: "opt_out" };
+  if (SMS_OPT_IN.has(first)) return { keyword: first, action: "opt_in" };
+  return { keyword: null, action: "ignored" };
+}
+
 function storeFor(req: IncomingMessage): ProjectStore {
   const slug = req.headers["herald-project"];
   const s = typeof slug === "string" ? stores.get(slug) : stores.values().next().value;
@@ -2547,6 +2563,81 @@ const routes: Route[] = [
     }
     m.updated_at = iso(Date.now());
     return [200, { ok: true }];
+  }],
+  ["GET", /^\/v1\/sms\/inbound$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const senderId = url.searchParams.get("sender_id") ?? "";
+    const from = (url.searchParams.get("from_number") ?? "").replaceAll(" ", "");
+    const action = url.searchParams.get("action") ?? "";
+    const items = [...s.smsInboundMessages]
+      .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
+      .filter((m) => (!senderId || m.sender_id === senderId) && (!action || m.action === action) && (!from || m.from_number.replaceAll(" ", "").includes(from)));
+    return [200, page(items, url)];
+  }],
+  ["GET", /^\/v1\/sms\/inbound\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    return [200, find(s.smsInboundMessages, id, "Inbound SMS message")];
+  }],
+  ["POST", /^\/v1\/sms-gateway\/inbound$/, async (_m, req) => {
+    const s = storeFor(req);
+    const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    let senderId = "";
+    for (const [id, stored] of s.smsDeviceTokens) if (stored === token) senderId = id;
+    const sender = s.smsSenders.find((x) => x.id === senderId);
+    if (!sender || sender.kind !== "android" || !sender.enabled) throw new HttpError(404, "not_found", "No such SMS device.");
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const from = typeof field(v, "from_number") === "string" ? String(field(v, "from_number")).trim() : "";
+    const bodyText = typeof field(v, "body") === "string" ? String(field(v, "body")) : "";
+    if (!from || !bodyText) throw new HttpError(400, "invalid_request", "from_number and body are required.");
+    const { keyword, action } = smsInboundKeyword(bodyText);
+    let suppressionId: string | null = null;
+    if (action === "opt_out") {
+      suppressionId = newId("sup_");
+      s.suppressions.unshift({ id: suppressionId, type: "sms", address: from, domain: null, reason: `sms opt-out keyword ${keyword}`, notes: `keyword ${keyword}, sender ${sender.id}`, created_at: iso(Date.now()) });
+    } else if (action === "opt_in") {
+      s.suppressions = s.suppressions.filter((x) => !(x.type === "sms" && x.address === from));
+    }
+    const now = iso(Date.now());
+    const m = {
+      id: newId("smsin_"), sender_id: sender.id, from_number: from,
+      to_number: typeof field(v, "to_number") === "string" ? String(field(v, "to_number")) : null,
+      body: bodyText, keyword, action, suppression_id: suppressionId,
+      provider_message_id: typeof field(v, "provider_message_id") === "string" ? String(field(v, "provider_message_id")) : null,
+      received_at: typeof field(v, "received_at") === "string" ? String(field(v, "received_at")) : now,
+      created_at: now,
+    };
+    s.smsInboundMessages.unshift(m);
+    sender.last_seen_at = now;
+    return [201, m];
+  }],
+  ["POST", /^\/v1\/sms-gateway\/twilio\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const sender = s.smsSenders.find((x) => x.id === id);
+    if (!sender || sender.kind !== "twilio" || !sender.enabled) throw new HttpError(404, "not_found", "There is no enabled twilio SMS sender with that id.");
+    // The mock stores no Twilio auth token to verify against; a missing
+    // signature header is the failure it can honestly mirror.
+    if (!req.headers["x-twilio-signature"]) throw new HttpError(401, "unauthorized", "The Twilio webhook signature is missing or wrong.");
+    const params = new URLSearchParams(await readText(req));
+    const from = (params.get("From") ?? "").trim();
+    if (!from) throw new HttpError(400, "invalid_request", "From is required.");
+    const bodyText = params.get("Body") ?? "";
+    const { keyword, action } = smsInboundKeyword(bodyText);
+    let suppressionId: string | null = null;
+    if (action === "opt_out") {
+      suppressionId = newId("sup_");
+      s.suppressions.unshift({ id: suppressionId, type: "sms", address: from, domain: null, reason: `sms opt-out keyword ${keyword}`, notes: `keyword ${keyword}, sender ${sender.id}`, created_at: iso(Date.now()) });
+    } else if (action === "opt_in") {
+      s.suppressions = s.suppressions.filter((x) => !(x.type === "sms" && x.address === from));
+    }
+    const now = iso(Date.now());
+    s.smsInboundMessages.unshift({
+      id: newId("smsin_"), sender_id: sender.id, from_number: from,
+      to_number: params.get("To") ?? null, body: bodyText, keyword, action,
+      suppression_id: suppressionId, provider_message_id: params.get("MessageSid") ?? null,
+      received_at: now, created_at: now,
+    });
+    return [200, "", "text/plain"];
   }],
   ["GET", /^\/v1\/providers$/, (_m, req) => {
     const s = storeFor(req);

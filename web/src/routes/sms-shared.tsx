@@ -14,9 +14,11 @@ import { t, tText, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 import {
   createSmsMessage,
+  listSmsInbound,
   listSmsMessages,
   listSmsSenders,
   smsRoleAllows,
+  type SmsInboundAction,
   type SmsMessage,
   type SmsMessageStatus,
   type SmsSender,
@@ -38,6 +40,27 @@ export function useSmsMessages(filters: { status?: string; senderId?: string; to
     queryFn: () => listSmsMessages(project, { status: filters.status, sender_id: filters.senderId, to: filters.to, limit: 50 }),
     staleTime: 5_000,
   });
+}
+
+export function useSmsInbound(filters: { senderId?: string; fromNumber?: string; action?: string }) {
+  const project = useProject();
+  return useQuery({
+    queryKey: ["sms-inbound", project, filters.senderId ?? "", filters.fromNumber ?? "", filters.action ?? ""],
+    queryFn: () => listSmsInbound(project, { sender_id: filters.senderId, from_number: filters.fromNumber, action: filters.action, limit: 50 }),
+    staleTime: 5_000,
+  });
+}
+
+export const SMS_INBOUND_ACTIONS: { value: SmsInboundAction; label: string; status: string }[] = [
+  { value: "opt_out", label: "Opted out", status: "suppressed" },
+  { value: "opt_in", label: "Opted in", status: "ok" },
+  { value: "ignored", label: "Ignored", status: "received" },
+];
+
+export function SmsInboundActionWord({ action }: { action: string }) {
+  useLocale();
+  const found = SMS_INBOUND_ACTIONS.find((a) => a.value === action);
+  return <Status status={found?.status ?? "received"}>{found ? tText(found.label) : action}</Status>;
 }
 
 /** The signed-in user's role in this project (session auth knows roles, not key scopes). */
