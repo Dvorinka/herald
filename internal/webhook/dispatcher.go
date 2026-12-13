@@ -36,19 +36,14 @@ type Dispatcher struct {
 	interval    time.Duration
 	tracer      trace.Tracer
 	concurrency int
-	// disableMu serialises the overdue-endpoint sweep that opens every
-	// ProcessOnce: with several Run loops claiming concurrently they
-	// would otherwise run the same UPDATEs against the same rows.
-	disableMu sync.Mutex
 }
 
-// defaultConcurrency bounds how many claimed deliveries one Dispatcher
-// works on at once in Run. One slow endpoint otherwise head-of-line
-// blocks every other project's deliveries behind its 10s HTTP timeout
-// (the §7.4 webhook tail: a 200-event burst put p95 at 4.45s with a
-// single sequential dispatcher). Claims use SKIP LOCKED, so concurrent
-// loops never take the same row; per-endpoint ordering was never
-// promised. WithConcurrency(1) restores the sequential loop exactly.
+// defaultConcurrency bounds the batch one Dispatcher claims per pass and
+// delivers at once. One slow endpoint otherwise head-of-line blocks every
+// other project's deliveries behind its 10s HTTP timeout (the §7.4 webhook
+// tail: a 200-event burst put p95 at 4.45s with a single sequential
+// dispatcher). Claims use SKIP LOCKED; per-endpoint ordering was never
+// promised. WithConcurrency(1) claims and delivers one at a time.
 const defaultConcurrency = 8
 
 // DispatcherOption customizes a Dispatcher at construction.
@@ -88,23 +83,7 @@ func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key, guard *net
 }
 
 func (d *Dispatcher) Run(ctx context.Context) {
-	n := d.concurrency
-	if n < 1 {
-		n = 1
-	}
-	if n == 1 {
-		d.runLoop(ctx)
-		return
-	}
-	var wg sync.WaitGroup
-	for range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			d.runLoop(ctx)
-		}()
-	}
-	wg.Wait()
+	d.runLoop(ctx)
 }
 
 func (d *Dispatcher) runLoop(ctx context.Context) {
@@ -147,16 +126,39 @@ func signature(secret string, id string, timestamp int64, body []byte) (string, 
 }
 
 func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
-	d.disableMu.Lock()
-	err := d.store.DisableOverdueWebhookEndpoints(ctx)
-	d.disableMu.Unlock()
-	if err != nil {
+	if err := d.store.DisableOverdueWebhookEndpoints(ctx); err != nil {
 		return false, err
 	}
-	delivery, endpoint, ok, err := d.store.ClaimWebhookDelivery(ctx)
-	if err != nil || !ok {
-		return ok, err
+	n := d.concurrency
+	if n < 1 {
+		n = 1
 	}
+	claimed, err := d.store.ClaimWebhookDeliveries(ctx, n)
+	if err != nil || len(claimed) == 0 {
+		return len(claimed) > 0, err
+	}
+	if len(claimed) == 1 {
+		return true, d.deliverOne(ctx, claimed[0].Delivery, claimed[0].Endpoint)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var errs []error
+	for _, c := range claimed {
+		wg.Add(1)
+		go func(c store.ClaimedWebhookDelivery) {
+			defer wg.Done()
+			if err := d.deliverOne(ctx, c.Delivery, c.Endpoint); err != nil {
+				mu.Lock()
+				errs = append(errs, err)
+				mu.Unlock()
+			}
+		}(c)
+	}
+	wg.Wait()
+	return true, errors.Join(errs...)
+}
+
+func (d *Dispatcher) deliverOne(ctx context.Context, delivery store.WebhookDelivery, endpoint store.WebhookEndpoint) error {
 	// One span per claimed delivery covers enrichment, signing and the
 	// POST. The no-op tracer (tracing unconfigured) ends spans that
 	// record nothing.
@@ -240,10 +242,7 @@ func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
 		span.SetStatus(codes.Error, deliverErr.Error())
 		span.RecordError(deliverErr)
 	}
-	if err := d.store.FinishWebhookDelivery(ctx, delivery.ID, status, responseBody, deliverErr, time.Since(start)); err != nil {
-		return true, err
-	}
-	return true, nil
+	return d.store.FinishWebhookDelivery(ctx, delivery.ID, status, responseBody, deliverErr, time.Since(start))
 }
 
 // maxWebhookAttachmentBytes caps one decoded attachment carried inline in a
