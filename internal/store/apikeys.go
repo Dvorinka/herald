@@ -23,6 +23,13 @@ type APIKey struct {
 	CreatedAt   time.Time
 	LastUsedAt  *time.Time
 	RevokedAt   *time.Time
+	// RateLimitKeyPerMinute / RateLimitProjectPerMinute are the project's
+	// stored bucket overrides (nil = no override, the instance default
+	// applies). Authenticate fills them from the projects row it already
+	// joins, so the auth middleware resolves the effective limit with no
+	// second query per request.
+	RateLimitKeyPerMinute     *int
+	RateLimitProjectPerMinute *int
 }
 
 // Authenticate finds the live key with this hash and notes that it was used.
@@ -30,10 +37,12 @@ type APIKey struct {
 func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 	var k APIKey
 	err := s.db.QueryRow(ctx, `
-		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.mode, k.scopes, k.created_at, k.last_used_at, k.revoked_at
+		SELECT k.id, k.project_id, p.slug, k.name, k.prefix, k.mode, k.scopes, k.created_at, k.last_used_at, k.revoked_at,
+			p.rate_limit_key_per_minute, p.rate_limit_project_per_minute
 		FROM api_keys k JOIN projects p ON p.id = k.project_id
 		WHERE k.hash = $1 AND k.revoked_at IS NULL`, hash,
-	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt)
+	).Scan(&k.ID, &k.ProjectID, &k.ProjectSlug, &k.Name, &k.Prefix, &k.Mode, &k.Scopes, &k.CreatedAt, &k.LastUsedAt, &k.RevokedAt,
+		&k.RateLimitKeyPerMinute, &k.RateLimitProjectPerMinute)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return APIKey{}, ErrNotFound
 	}

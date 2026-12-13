@@ -185,11 +185,17 @@ func (s *Store) emailRecipients(ctx context.Context, emailID string) ([]Recipien
 }
 
 func insertRecipientsTx(ctx context.Context, tx pgx.Tx, emailID string, kind string, addresses []string) error {
-	for _, address := range addresses {
-		if _, err := tx.Exec(ctx, `
-			INSERT INTO email_recipients (email_id, kind, address) VALUES ($1, $2, $3)`, emailID, kind, address); err != nil {
-			return fmt.Errorf("insert recipient: %w", err)
-		}
+	if len(addresses) == 0 {
+		return nil
+	}
+	// One statement per kind instead of one per recipient: a send may carry
+	// up to 50 addresses per kind, and every extra round trip inside the
+	// accept transaction is latency the §7.4 budget feels. Rows, keys and
+	// constraints are identical; recipient reads order by kind/address.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO email_recipients (email_id, kind, address)
+		SELECT $1, $2, unnest($3::text[])`, emailID, kind, addresses); err != nil {
+		return fmt.Errorf("insert recipient: %w", err)
 	}
 	return nil
 }
@@ -230,25 +236,38 @@ func (s *Store) idempotentEmailTx(ctx context.Context, tx pgx.Tx, projectID, key
 
 // FindIdempotentEmail returns an existing email before send-time suppression
 // checks. CreateEmail repeats the check transactionally to cover racing sends.
+//
+// The pre-check is a read-only SELECT, not a transaction: expired keys are
+// excluded by the expires_at predicate here, and the create transaction
+// still sweeps expired rows before inserting, so an expired key reads as
+// absent and is then re-usable exactly as before. Skipping the old
+// BEGIN/DELETE/COMMIT per pre-check removes a committing transaction from
+// every keyed send's accept path.
 func (s *Store) FindIdempotentEmail(ctx context.Context, projectID, key string, bodyHash []byte) (Email, bool, error) {
 	if key == "" {
 		return Email{}, false, nil
 	}
-	tx, err := s.db.Begin(ctx)
-	if err != nil {
-		return Email{}, false, err
-	}
-	defer tx.Rollback(ctx)
-
-	e, found, err := s.idempotentEmailTx(ctx, tx, projectID, key, bodyHash)
-	if err != nil {
-		return Email{}, false, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return Email{}, false, err
-	}
-	if !found {
+	var priorID string
+	var priorHash []byte
+	err := s.db.QueryRow(ctx, `
+		SELECT email_id, body_hash FROM idempotency_keys
+		WHERE project_id = $1 AND key = $2 AND expires_at > now()`, projectID, key,
+	).Scan(&priorID, &priorHash)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return Email{}, false, nil
+	}
+	if err != nil {
+		return Email{}, false, fmt.Errorf("read idempotency key: %w", err)
+	}
+	if string(priorHash) != string(bodyHash) {
+		return Email{}, false, ErrIdempotencyConflict
+	}
+	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE project_id = $1 AND id = $2`, projectID, priorID))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Email{}, false, ErrNotFound
+	}
+	if err != nil {
+		return Email{}, false, fmt.Errorf("read email: %w", err)
 	}
 	e.Recipients, err = s.emailRecipients(ctx, e.ID)
 	return e, true, err
@@ -310,9 +329,14 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	headersRaw, _ := json.Marshal(e.Headers)
 	tagsRaw, _ := json.Marshal(e.Tags)
 	varsRaw, _ := json.Marshal(e.Variables)
+	// last_event_at starts at now(): this transaction's first event is
+	// always inserted below, and Postgres now() is the transaction start
+	// time, so every event row in this transaction carries exactly this
+	// value as created_at. Setting it here saves the follow-up UPDATE the
+	// old code needed to stamp the first event's time after the fact.
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, message_id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+		INSERT INTO emails (id, message_id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime, last_event_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, now())
 		RETURNING created_at, updated_at, next_attempt_at`,
 		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
@@ -390,9 +414,6 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 			return Email{}, false, err
 		}
 		last = ev.CreatedAt
-	}
-	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, e.ID, last); err != nil {
-		return Email{}, false, err
 	}
 	e.LastEventAt = &last
 

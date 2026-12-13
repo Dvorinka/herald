@@ -159,6 +159,94 @@ controls), or a `q` whose branch alone matches ≥10,001 rows falls back
 to the previous per-row predicate, which is the fast shape for dense
 matches and the only exact shape for the escaped cases.
 
+### Follow-up measurement: send-accept under a 2 vCPU constraint (2026-12-13, same machine)
+
+The unconstrained send-accept PASS above (p99 28.1 ms on 16 cores)
+does not answer the §7.4 question on the reference host. This
+follow-up re-runs only the send phase under the same constraint
+method used for the constrained verdicts: a dedicated Postgres 16
+container (`--cpus=2 --cpuset-cpus=0,1 --memory=3g`) and the harness
+binary built before/after the fixes below, each run via
+`systemd-run --user --scope -p MemoryMax=1G --setenv=GOMAXPROCS=2
+taskset -c 0,1` — so herald and Postgres share two logical CPUs that
+are SMT siblings of one physical core (stricter than a
+2-physical-core reading, as before). Params match the #298
+constrained runs where the phase allows: `-only send
+-send-requests 3000 -send-concurrency 16` (the harness send phase
+sends no `Idempotency-Key`, template or attachments, one recipient
+per mail; those paths are profiled by probe below, not by this
+harness). Host weather during the reps was worse than #298's
+counted runs: 1-minute load 3.3–5.7 at rep starts.
+
+**Profile (sequential probe on the same constrained setup, warm,
+n=200 unless noted).** Standalone accept-path queries cost ~0.13–0.16 ms
+each end-to-end (server execution 0.02–0.06 ms by `EXPLAIN ANALYZE`;
+the rest is pgx round trip + parse on the pinned core):
+`Authenticate` ~0.16 ms, the separate `EffectiveRateLimit` projects
+lookup ~0.13 ms (paid per key request even with buckets disabled),
+`DomainByName` ~0.15 ms, `SuppressedAddresses` ~0.13 ms against an
+empty table (but shaped as a full scan of the project's
+suppressions, transferring every row per send). A statement inside a
+transaction costs ~0.11 ms (6×`SELECT 1` + commit: 0.71 ms; empty
+commit: 0.25 ms), while `CreateEmail` — the accept transaction
+itself (email insert, recipient inserts, event insert + webhook
+fan-out probe, `last_event_at` update, commit) — measured p50
+4.3–13.4 ms across probe runs, i.e. dominated by the write commit
+(WAL flush on the shared NVMe) and the email row's index
+maintenance, not by statement count. `FindIdempotentEmail` on a key
+miss cost ~0.43 ms (BEGIN + expired-sweep DELETE + SELECT + COMMIT);
+template rendering and attachment handling are not exercised by the
+harness send phase (rendering is CPU-only on already-fetched
+template rows; URL-attachment fetch constructed an HTTP client and
+transport even when no attachment had a URL).
+
+**Fixes landed with this measurement** (semantics unchanged; the
+existing send/idempotency/suppression test suites pin them):
+rate-limit overrides now ride along on `Authenticate`'s existing
+projects join (−1 query per key request; the standalone
+`EffectiveRateLimit` lookup is gone); `FindIdempotentEmail` is a
+read-only SELECT with the expiry predicate instead of a committing
+transaction with a sweep (−1 tx/commit per keyed send; the create
+transaction still sweeps expired keys before inserting, probe
+0.43 ms → 0.15 ms); `SuppressedAddresses` fetches only rows that can
+match the recipients (exact-address or recipient-domain entries via
+the existing partial `lower()` indexes) instead of every suppression
+in the project, with the exact-beats-domain precedence unchanged;
+the accept transaction stamps `last_event_at` in the email INSERT
+(`now()` is transaction-constant in Postgres, so the value is
+identical to the removed follow-up UPDATE's) and inserts recipients
+one statement per kind instead of one per recipient; URL-attachment
+fetch returns early when no attachment carries a URL. Net for the
+harness shape: 9 statements + 1 commit → 7 statements + 1 commit
+per accepted send (plus, for keyed sends, one fewer transaction).
+
+**Before/after, interleaved reps** (B = before, A = after; all
+n=3000, 0 errors, all MISS):
+
+```
+B1 p50=25.4ms p95=37.6ms  p99=114.0ms max=325.1ms
+A1 p50=24.1ms p95=61.3ms  p99=247.7ms max=347.7ms
+B2 p50=32.5ms p95=69.1ms  p99=178.5ms max=334.6ms
+A2 p50=25.0ms p95=55.2ms  p99=69.4ms  max=229.0ms
+B3 p50=27.0ms p95=43.4ms  p99=72.2ms  max=278.6ms
+A3 p50=23.0ms p95=48.6ms  p99=71.6ms  max=239.9ms
+A4 p50=27.3ms p95=55.9ms  p99=173.2ms max=1147.7ms  (after recipient batching; 1-recipient shape unchanged)
+```
+
+Medians: p50 27.0 ms → 24.6 ms (−9%, every A rep's p50 at or below
+the B median); p95/p99 medians do not improve within the noise
+(B p99 median 114.0 ms over 3 reps; A p99 median ~122 ms over 4,
+with spikes on both sides — A1 247.7 ms and A4's 1147.7 ms max are
+shared-host weather at load ~6, not a regression signal: B2 the
+same hour spiked to 178.5 ms). **Verdict under constraint: still
+MISS in every rep**, by ~2×+ at the median. The remaining wall is
+the per-send write commit and index maintenance inside the accept
+transaction on one shared physical core — cutting either means
+weakening durability (e.g. `synchronous_commit=off`) or dropping
+indexes the list paths need, both semantic changes this pass does
+not make. Send-accept under constraint joins outbound as an open
+§7.4 gap; the ROADMAP item stays unticked.
+
 ## Bottlenecks behind the misses
 
 No optimizations were attempted for this pass beyond measurement;
