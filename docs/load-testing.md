@@ -122,6 +122,19 @@ DETAIL phase=list seeded=1000000 in 2m5.816s
 DETAIL phase=list emails_total_size=654 MB emails_indexes_size=375 MB
 ```
 
+### Follow-up measurement: batch outbox claim (2026-12-13, same machine)
+
+The concurrent delivery path claimed one email per committed store
+transaction, serialising claim round-trips ahead of delivery. The
+claim is now one transaction per delivery batch (`ClaimEmails`, same
+predicates, ordering, direct per-destination cap and lease reclaim),
+and the worker claims a full batch per pass. Re-running
+`-only outbound -send-requests 3000 -outbox-workers 8` on this host:
+**594.5/s sustained, 606.7/s steady, drain 5.2s for 3000 messages —
+PASS** (previously ~76/s median at comparable settings; reference-host
+2 vCPU/4 GB numbers will be lower, and the ROADMAP §7.4 box still
+waits on the 10M list proof, so it stays unticked).
+
 ### Follow-up measurement: list-perf fix (2026-12-13, same machine)
 
 The two dashboard-list misses were fixed in a follow-up change

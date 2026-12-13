@@ -1130,46 +1130,51 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 const DirectPerDestinationConcurrency = 3
 
 // ClaimEmail atomically moves one due outbound row to sending. A crashed
-// sending row becomes claimable again after two minutes; the provider handoff
-// is idempotent because SMTP either accepts the message or the retry is a new
-// attempt the operator can inspect. providerName is the instance provider's
-// name, used in the attempted event unless the sending domain selects a
-// provider row, whose type and id are recorded instead.
+// claim (a worker that dies between claim and handoff) becomes claimable
+// again once its two-minute lease expires: a 'sending' row whose
+// updated_at is older than that is re-claimed, attempts incremented, and
+// a fresh email.attempted event recorded — the same transition the
+// queued path takes. Rows in test mode are never claimed here; the
+// sandbox reads them instead.
 //
-// Ordering: rows without the fan-out "broadcast" tag claim before
-// broadcast-tagged rows (FIFO within each class), matching the
-// emails_outbox_priority index. Only the fan-out path sets that tag, so
-// transactional mail inserted behind a draining broadcast is claimed
-// next instead of queueing behind the whole campaign; broadcast rows
-// still drain in order whenever no transactional work is due.
+// Ordering: transactional mail (no 'broadcast' tag) before broadcasts,
+// FIFO by next_attempt_at then created_at within a class; a due
+// 'scheduled' email first records email.queued in the claim
+// transaction, so the timeline reads queued → attempted with no window
+// where the row is sending but neither event exists.
 //
-// Direct rows (the sending domain's selected provider row, its failover
-// chain's first entry, the project's default row, or the instance provider
-// is 'direct') get two extra rules, evaluated against the destination
-// domains of the email's recipients:
+// Direct delivery is capped per destination domain
+// (DirectPerDestinationConcurrency): a direct candidate is only
+// claimable while fewer than that many fresh 'sending' direct emails
+// share a recipient destination domain with it. The cap is part of the
+// claim query, so concurrent workers cannot overshoot it; rows over
+// the cap stay queued for a later pass.
 //
-//   - Cap: a direct candidate is skipped while DirectPerDestinationConcurrency
-//     or more direct emails to any of its destination domains are already
-//     sending (fresh rows only; a stale 'sending' row past the two-minute
-//     reclaim window no longer counts). Other destination domains and other
-//     providers are never blocked by a capped domain — the claim moves on
-//     to the next due row, so one busy destination cannot starve the rest.
-//     The count is taken at selection time, so workers claiming in the
-//     same instant can overshoot briefly; the next claim sees the cap.
-//   - Fairness: direct candidates order by that same in-flight count
-//     before FIFO, so a destination with nothing in flight is claimed
-//     ahead of one already sending (round-robin-ish across domains).
-//     Non-direct rows count as zero and keep their relative FIFO order.
-//
-// The retry schedule is untouched: a capped row simply stays queued and is
-// reconsidered on the next claim, like any not-yet-due row.
-func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
+// ClaimEmails claims up to n due rows in ONE transaction — one SELECT
+// ... FOR UPDATE SKIP LOCKED with the same predicates and ordering,
+// then the same per-row scheduled/attempted events and 'sending'
+// transition ClaimEmail has always written. The outbox worker's
+// concurrent path claims a full delivery batch per pass instead of one
+// committed transaction per email, which was the serial bottleneck
+// under load. Two invariants are preserved inside the transaction: a
+// direct row is only marked sending after re-checking the
+// per-destination cap against rows already marked sending by this
+// batch (visible in-tx), and rows are processed in claim order, so
+// ordering and cap semantics match sequential claiming. Any error
+// rolls the whole batch back — a batch is claimed all-or-nothing, and
+// unclaimed rows simply stay due for the next pass.
+func (s *Store) ClaimEmails(ctx context.Context, providerName string, n int) ([]Email, error) {
+	if n < 1 {
+		n = 1
+	}
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
-		return Email{}, false, err
+		return nil, err
 	}
 	defer tx.Rollback(ctx)
-	var emailID, priorStatus, projectID, providerID, providerType string
+	type candidate struct {
+		id, priorStatus, projectID, providerID, providerType, effectiveType string
+	}
 	// The attempted event names the provider that will be resolved for
 	// this row: the sending domain's selected provider when it has one,
 	// else the project's default provider, otherwise the instance provider
@@ -1177,34 +1182,36 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 	// any '>' (senders are validated addresses at insert, so this is the
 	// envelope domain).
 	//
-	// Effective provider type (for the direct rules in the func comment):
-	// the failover chain's first entry wins when the domain has a chain,
-	// else the selected/default row, else the instance provider ($1) —
-	// the same precedence the worker resolves at handoff. The event
-	// columns below keep naming p as before. destDomain is a recipient's
-	// destination domain; directInflight counts fresh 'sending' direct
-	// emails sharing any destination domain with the candidate email e.
+	// Effective provider type (for the direct rules above): the failover
+	// chain's first entry wins when the domain has a chain, else the
+	// selected/default row, else the instance provider ($1) — the same
+	// precedence the worker resolves at handoff. destDomain is a
+	// recipient's destination domain; directInflight counts fresh
+	// 'sending' direct emails sharing any destination domain with the
+	// candidate email e.
 	destDomain := func(recipientAlias string) string {
 		return fmt.Sprintf("lower(regexp_replace(split_part(%s.address, '@', 2), '[^a-zA-Z0-9.-].*$', ''))", recipientAlias)
 	}
 	effectiveType := func(domainAlias, providerAlias, chainAlias string) string {
 		return fmt.Sprintf("CASE WHEN coalesce(cardinality(%s.provider_chain), 0) > 0 THEN coalesce(%s.type, '') ELSE coalesce(%s.type, $1) END", domainAlias, chainAlias, providerAlias)
 	}
-	directInflight := fmt.Sprintf(`(SELECT count(DISTINCT e2.id)
+	directInflight := func(selfAlias string) string {
+		return fmt.Sprintf(`(SELECT count(DISTINCT e2.id)
 		FROM emails e2
 		LEFT JOIN domains d2 ON d2.project_id = e2.project_id
 			AND lower(d2.name) = lower(split_part(regexp_replace(e2.sender, '^.*@', ''), '>', 1))
 		LEFT JOIN projects pr2 ON pr2.id = e2.project_id
 		LEFT JOIN providers p2 ON p2.id = coalesce(d2.provider_id, pr2.default_provider_id)
 		LEFT JOIN providers pc2 ON pc2.id = d2.provider_chain[1]
-		WHERE e2.status = 'sending' AND e2.updated_at >= now() - interval '2 minutes' AND e2.id <> e.id
+		WHERE e2.status = 'sending' AND e2.updated_at >= now() - interval '2 minutes' AND e2.id <> %s.id
 		  AND %s = 'direct'
 		  AND EXISTS (SELECT 1 FROM email_recipients r2
-			JOIN email_recipients r1 ON r1.email_id = e.id
+			JOIN email_recipients r1 ON r1.email_id = %s.id
 			WHERE r2.email_id = e2.id AND %s = %s))`,
-		effectiveType("d2", "p2", "pc2"), destDomain("r2"), destDomain("r1"))
+			selfAlias, effectiveType("d2", "p2", "pc2"), selfAlias, destDomain("r2"), destDomain("r1"))
+	}
 	claimQuery := fmt.Sprintf(`
-		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, '')
+		SELECT e.id, e.status, e.project_id, coalesce(p.id, ''), coalesce(p.type, ''), %s
 		FROM emails e
 		LEFT JOIN domains d ON d.project_id = e.project_id
 			AND lower(d.name) = lower(split_part(regexp_replace(e.sender, '^.*@', ''), '>', 1))
@@ -1219,66 +1226,110 @@ func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, boo
 		ORDER BY (e.tags ? 'broadcast'),
 			CASE WHEN %s = 'direct' THEN %s ELSE 0 END,
 			e.next_attempt_at, e.created_at
-		LIMIT 1
+		LIMIT $3
 		FOR UPDATE OF e SKIP LOCKED`,
-		effectiveType("d", "p", "pc"), directInflight, effectiveType("d", "p", "pc"), directInflight)
-	err = tx.QueryRow(ctx, claimQuery, providerName, DirectPerDestinationConcurrency).Scan(&emailID, &priorStatus, &projectID, &providerID, &providerType)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return Email{}, false, nil
-	}
+		effectiveType("d", "p", "pc"), effectiveType("d", "p", "pc"), directInflight("e"), effectiveType("d", "p", "pc"), directInflight("e"))
+	rows, err := tx.Query(ctx, claimQuery, providerName, DirectPerDestinationConcurrency, n)
 	if err != nil {
-		return Email{}, false, fmt.Errorf("claim email: %w", err)
+		return nil, fmt.Errorf("claim emails: %w", err)
 	}
-	if priorStatus == "scheduled" {
-		if _, err := insertEventTx(ctx, tx, projectID, "email.queued", "email", emailID, map[string]any{
-			"detail": "The scheduled time arrived and the email entered the outbox",
-		}); err != nil {
-			return Email{}, false, err
+	var batch []candidate
+	for rows.Next() {
+		var c candidate
+		if err := rows.Scan(&c.id, &c.priorStatus, &c.projectID, &c.providerID, &c.providerType, &c.effectiveType); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("claim emails: %w", err)
 		}
+		batch = append(batch, c)
 	}
-	var attempt int
-	if err := tx.QueryRow(ctx, `
-		UPDATE emails SET status = 'sending', attempts = attempts + 1, updated_at = now()
-		WHERE id = $1 RETURNING project_id, attempts`, emailID).Scan(&projectID, &attempt); err != nil {
-		return Email{}, false, fmt.Errorf("mark sending: %w", err)
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("claim emails: %w", err)
 	}
-	attemptData := map[string]any{
-		"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
-		"attempt":  attempt,
-		"provider": providerName,
-	}
-	if providerType != "" {
-		attemptData["provider"] = providerType
-		attemptData["provider_id"] = providerID
-	}
-	ev, err := insertEventTx(ctx, tx, projectID, "email.attempted", "email", emailID, attemptData)
-	if err != nil {
-		return Email{}, false, err
-	}
-	if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, emailID, ev.CreatedAt); err != nil {
-		return Email{}, false, err
+	rows.Close()
+	claimed := make([]Email, 0, len(batch))
+	for _, c := range batch {
+		if c.effectiveType == "direct" {
+			// Re-check the cap in-tx: rows marked sending above in
+			// this same batch count, exactly as sequential claims
+			// would see them after each commit.
+			var inflight int
+			q := fmt.Sprintf(`SELECT %s FROM emails e WHERE e.id = $2`, directInflight("e"))
+			if err := tx.QueryRow(ctx, q, providerName, c.id).Scan(&inflight); err != nil {
+				return nil, fmt.Errorf("claim emails: %w", err)
+			}
+			if inflight >= DirectPerDestinationConcurrency {
+				continue
+			}
+		}
+		if c.priorStatus == "scheduled" {
+			if _, err := insertEventTx(ctx, tx, c.projectID, "email.queued", "email", c.id, map[string]any{
+				"detail": "The scheduled time arrived and the email entered the outbox",
+			}); err != nil {
+				return nil, err
+			}
+		}
+		var attempt int
+		if err := tx.QueryRow(ctx, `
+			UPDATE emails SET status = 'sending', attempts = attempts + 1, updated_at = now()
+			WHERE id = $1 RETURNING project_id, attempts`, c.id).Scan(&c.projectID, &attempt); err != nil {
+			return nil, fmt.Errorf("mark sending: %w", err)
+		}
+		attemptData := map[string]any{
+			"detail":   fmt.Sprintf("Provider handoff attempt %d claimed", attempt),
+			"attempt":  attempt,
+			"provider": providerName,
+		}
+		if c.providerType != "" {
+			attemptData["provider"] = c.providerType
+			attemptData["provider_id"] = c.providerID
+		}
+		ev, err := insertEventTx(ctx, tx, c.projectID, "email.attempted", "email", c.id, attemptData)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, c.id, ev.CreatedAt); err != nil {
+			return nil, err
+		}
+		claimed = append(claimed, Email{ID: c.id})
 	}
 	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	out := make([]Email, 0, len(claimed))
+	for _, stub := range claimed {
+		e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE id = $1`, stub.ID))
+		if err != nil {
+			return out, fmt.Errorf("read claimed email: %w", err)
+		}
+		e.Recipients, err = s.emailRecipients(ctx, stub.ID)
+		if err != nil {
+			return out, err
+		}
+		e.Attachments, err = s.emailAttachments(ctx, stub.ID)
+		if err != nil {
+			return out, err
+		}
+		// RawMIME rides only on the claim path: list/detail reads would
+		// otherwise haul up to a full message per row into every page.
+		if err := s.db.QueryRow(ctx, `SELECT raw_mime FROM emails WHERE id = $1`, stub.ID).Scan(&e.RawMIME); err != nil {
+			return out, fmt.Errorf("read claimed raw mime: %w", err)
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+// ClaimEmail claims one due email; see ClaimEmails for the semantics.
+func (s *Store) ClaimEmail(ctx context.Context, providerName string) (Email, bool, error) {
+	batch, err := s.ClaimEmails(ctx, providerName, 1)
+	if err != nil {
 		return Email{}, false, err
 	}
-	e, err := scanEmail(s.db.QueryRow(ctx, `SELECT `+emailColumns+` FROM emails WHERE id = $1`, emailID))
-	if err != nil {
-		return Email{}, false, fmt.Errorf("read claimed email: %w", err)
+	if len(batch) == 0 {
+		return Email{}, false, nil
 	}
-	e.Recipients, err = s.emailRecipients(ctx, emailID)
-	if err != nil {
-		return e, true, err
-	}
-	e.Attachments, err = s.emailAttachments(ctx, emailID)
-	if err != nil {
-		return e, true, err
-	}
-	// RawMIME rides only on the claim path: list/detail reads would
-	// otherwise haul up to a full message per row into every page.
-	if err := s.db.QueryRow(ctx, `SELECT raw_mime FROM emails WHERE id = $1`, emailID).Scan(&e.RawMIME); err != nil {
-		return e, true, fmt.Errorf("read claimed raw mime: %w", err)
-	}
-	return e, true, nil
+	return batch[0], true, nil
 }
 
 func transitionEmail(ctx context.Context, s *Store, emailID, status, detail, response string, provider, providerMessageID *string, nextAttempt *time.Time) error {
