@@ -4,12 +4,13 @@ import { Link } from "react-router";
 import { toast } from "sonner";
 
 import { ApiError, type Schemas } from "@/api/client";
-import { useCreateProject, useDeleteProject, useProjects, useRenameProject } from "@/api/queries";
+import { useCreateProject, useDeleteProject, useOrganizationDetails, useProjects, useRenameProject } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { projectOrgIndex } from "@/lib/organizations";
 import { useProject } from "@/lib/project";
 
 type Project = Schemas["ProjectRecord"];
@@ -36,7 +37,7 @@ export function confirmMatches(typed: string, name: string): boolean {
 const created = (iso: string) =>
   new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
-function Row({ p, current, total }: { p: Project; current: string; total: number }) {
+function Row({ p, current, total, orgName }: { p: Project; current: string; total: number; orgName?: string }) {
   const rename = useRenameProject();
   const del = useDeleteProject();
   const [name, setName] = useState(p.name);
@@ -73,6 +74,11 @@ function Row({ p, current, total }: { p: Project; current: string; total: number
         <div className="eyebrow-st">
           <span className="font-mono text-sm">{p.slug}</span>
           {p.slug === current && <span className="pill">current</span>}
+          {orgName && (
+            <span className="pill" data-testid="project-org" title={`Grouped in ${orgName}`}>
+              {orgName}
+            </span>
+          )}
           <span className="subtle text-sm">created {created(p.created_at)}</span>
         </div>
         <form onSubmit={save} className="mt-2 flex flex-wrap items-center gap-2">
@@ -153,6 +159,8 @@ function Row({ p, current, total }: { p: Project; current: string; total: number
 export default function Projects() {
   const current = useProject();
   const projects = useProjects();
+  const orgDetails = useOrganizationDetails();
+  const orgIndex = projectOrgIndex(orgDetails.data ?? []);
   const create = useCreateProject();
   const [slug, setSlug] = useState("");
   const [name, setName] = useState("");
@@ -213,7 +221,7 @@ export default function Projects() {
         {list.length === 0 ? (
           <Empty title="No projects yet">Create the first project below; it starts with one admin API key.</Empty>
         ) : (
-          list.map((p) => <Row key={p.slug} p={p} current={current} total={list.length} />)
+          list.map((p) => <Row key={p.slug} p={p} current={current} total={list.length} orgName={orgIndex.get(p.id)?.orgName} />)
         )}
       </div>
       <section className="section" aria-label="New project">

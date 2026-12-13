@@ -1,4 +1,4 @@
-import { Ban, ChartColumn, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
+import { Ban, Building2, ChartColumn, Filter, FlaskConical, FolderGit2, Globe, Inbox, KeyRound, LayoutDashboard, LayoutTemplate, Route, ScrollText, Send, Server, Settings as SettingsIcon, Share2, Users, Webhook, Zap, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   key: string;
@@ -52,7 +52,13 @@ export const NAV: { label?: string; items: NavItem[] }[] = [
       { key: "settings", label: "Settings", path: "settings", icon: SettingsIcon, hotkey: "s" },
     ],
   },
-  { label: "Instance", items: [{ key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" }] },
+  {
+    label: "Instance",
+    items: [
+      { key: "projects", label: "Projects", path: "projects", icon: FolderGit2, hotkey: "p" },
+      { key: "organizations", label: "Organizations", path: "organizations", icon: Building2, hotkey: "" },
+    ],
+  },
 ];
 
 export const ALL_NAV = NAV.flatMap((g) => g.items);
@@ -75,5 +81,6 @@ export function routeForId(id: string): string | null {
   if (/^ev_[A-Za-z0-9]{4,}$/.test(id)) return `events?sel=${id}`;
   if (/^wd_[A-Za-z0-9]{4,}$/.test(id)) return `webhooks?d=${id}`;
   if (/^ct_[A-Za-z0-9]{4,}$/.test(id)) return `contacts`;
+  if (/^org_[A-Za-z0-9]{4,}$/.test(id)) return `organizations/${id}`;
   return null;
 }

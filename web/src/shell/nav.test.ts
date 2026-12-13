@@ -13,6 +13,7 @@ describe("routeForId", () => {
     expect(routeForId("tp_3Kp8wQ2nHk3c")).toBe("templates/tp_3Kp8wQ2nHk3c");
     expect(routeForId("ev_3Kp8wQ2nHk3c")).toBe("events?sel=ev_3Kp8wQ2nHk3c");
     expect(routeForId("wd_3Kp8wQ2nHk3c")).toBe("webhooks?d=wd_3Kp8wQ2nHk3c");
+    expect(routeForId("org_SeedAcmeOrg1")).toBe("organizations/org_SeedAcmeOrg1");
   });
 
   it("rejects ui.md's old prefix spellings, short ids and free text", () => {

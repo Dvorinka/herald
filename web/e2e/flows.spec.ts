@@ -1646,3 +1646,41 @@ test("settings: project default provider saves against the API and sticks", asyn
   await expect(page.getByText("Default provider updated")).toBeVisible();
 });
 
+
+test("organizations: seeded org groups both projects; create an org, a project, and group it", async ({ page }) => {
+  // The seeded organization opens with both fixture projects and its members.
+  await page.goto(`${P}/organizations/org_SeedAcmeOrg1`);
+  await expect(page.getByTestId("org-info")).toContainText("Acme Agency");
+  await expect(page.getByTestId("org-project-row")).toHaveCount(2);
+  await expect(page.getByTestId("org-members-table")).toContainText("priya.nair@example.com");
+
+  const stamp = Date.now().toString(36);
+  const slug = `e2eorg${stamp}`;
+  const projName = `E2E org project ${stamp}`;
+  await page.goto(`${P}/projects`);
+  await page.getByTestId("project-slug").fill(slug);
+  await page.locator("#project-name").fill(projName);
+  await page.getByTestId("create-project").click();
+  await expect(page.getByTestId("first-key")).toBeVisible();
+  await page.getByTestId("first-key").getByRole("button", { name: "Done" }).click();
+
+  const name = `E2E org ${stamp}`;
+  await page.goto(`${P}/organizations`);
+  await expect(page.getByTestId("organization-row").filter({ hasText: "Acme Agency" })).toBeVisible();
+  await page.getByTestId("org-name").fill(name);
+  await page.getByTestId("create-organization").click();
+  const row = page.getByTestId("organization-row").filter({ hasText: name });
+  await expect(row).toBeVisible();
+  await row.getByRole("link", { name: "Open" }).click();
+  await expect(page.getByTestId("org-info")).toContainText(name);
+  await expect(page.getByTestId("org-project-row")).toHaveCount(0);
+
+  // Group the new project into the organization; it appears on the detail.
+  await page.getByTestId("assign-project").selectOption({ label: `${projName} (${slug})` });
+  await page.getByTestId("assign-project-submit").click();
+  await expect(page.getByTestId("org-project-row")).toContainText(slug);
+
+  // The project itself now carries the organization pill on the Projects screen.
+  await page.goto(`${P}/projects`);
+  await expect(page.getByTestId("project-row").filter({ hasText: slug })).toContainText(name);
+});
