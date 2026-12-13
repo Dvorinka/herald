@@ -87,7 +87,7 @@ var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-
 // dkimSelector is the stored selector only when herald holds the signing
 // key; SES-managed domains store the same default but sign in AWS.
 func dkimSelector(d store.Domain) *string {
-	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailgun") || strings.EqualFold(strings.TrimSpace(*d.Provider), "brevo") || strings.EqualFold(strings.TrimSpace(*d.Provider), "scaleway") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sesv2") || strings.EqualFold(strings.TrimSpace(*d.Provider), "cloudflare") || strings.EqualFold(strings.TrimSpace(*d.Provider), "resend") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sendgrid") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailjet")) {
+	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailgun") || strings.EqualFold(strings.TrimSpace(*d.Provider), "brevo") || strings.EqualFold(strings.TrimSpace(*d.Provider), "scaleway") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sesv2") || strings.EqualFold(strings.TrimSpace(*d.Provider), "cloudflare") || strings.EqualFold(strings.TrimSpace(*d.Provider), "resend") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sendgrid") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailjet") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sparkpost")) {
 		return nil
 	}
 	if strings.TrimSpace(d.DKIMSelector) == "" {
@@ -149,6 +149,12 @@ func domainInstructions(d store.Domain, instanceProvider string) []string {
 		return []string{
 			fmt.Sprintf("Verify the %s sender domain in Scaleway TEM and publish the SPF and DKIM records Scaleway shows for it. herald cannot know Scaleway's DKIM selectors through the send API, so it stores no DKIM key for Scaleway domains.", d.Name),
 			"Scaleway signs accepted mail with the domain's Scaleway DKIM; herald does not add a DKIM signature for Scaleway.",
+		}
+	}
+	if domainProvider(d, instanceProvider) == "sparkpost" {
+		return []string{
+			fmt.Sprintf("Verify the %s sending domain in SparkPost and publish the SPF and DKIM records SparkPost shows for it. herald cannot know SparkPost's DKIM selectors through the send API, so it stores no DKIM key for SparkPost domains.", d.Name),
+			"SparkPost signs accepted mail with the domain's SparkPost DKIM; herald does not add a DKIM signature for SparkPost.",
 		}
 	}
 	if domainProvider(d, instanceProvider) == "brevo" {
@@ -281,7 +287,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 	}
 	var sealed []byte
 	var publicKey *string
-	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "sesv2" && providerName != "cloudflare" && providerName != "resend" && providerName != "sendgrid" && providerName != "mailjet" {
+	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "sesv2" && providerName != "cloudflare" && providerName != "resend" && providerName != "sendgrid" && providerName != "mailjet" && providerName != "sparkpost" {
 		generated, public, err := generateDKIM(h.secretKey)
 		if err != nil {
 			return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Domain keys cannot be generated with this configuration."}
@@ -347,8 +353,8 @@ func (h *handlers) createDomain(c *gin.Context) {
 	}
 	if req.Provider != nil {
 		requested := strings.ToLower(strings.TrimSpace(*req.Provider))
-		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "brevo" && requested != "scaleway" && requested != "sesv2" && requested != "cloudflare" && requested != "resend" && requested != "sendgrid" && requested != "mailjet" {
-			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, sesv2, smtp, postmark, mailgun, brevo, scaleway, resend, cloudflare, sendgrid or mailjet.")
+		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "brevo" && requested != "scaleway" && requested != "sesv2" && requested != "cloudflare" && requested != "resend" && requested != "sendgrid" && requested != "mailjet" && requested != "sparkpost" {
+			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, sesv2, smtp, postmark, mailgun, brevo, scaleway, resend, cloudflare, sendgrid, mailjet or sparkpost.")
 			return
 		}
 		if selected != nil {
@@ -563,7 +569,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			}
 			var sealed []byte
 			var publicKey *string
-			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo" && *providerType != "scaleway" && *providerType != "sesv2" && *providerType != "cloudflare" && *providerType != "resend" && *providerType != "sendgrid" && *providerType != "mailjet")) && d.DKIMPrivateEncrypted == nil {
+			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo" && *providerType != "scaleway" && *providerType != "sesv2" && *providerType != "cloudflare" && *providerType != "resend" && *providerType != "sendgrid" && *providerType != "mailjet" && *providerType != "sparkpost")) && d.DKIMPrivateEncrypted == nil {
 				generated, public, err := generateDKIM(h.secretKey)
 				if err != nil {
 					fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")

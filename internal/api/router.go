@@ -214,6 +214,7 @@ func New(d Deps) *gin.Engine {
 	// provider row id in the path, plus the row's optional HTTP Basic
 	// Auth pair when set, are the credentials.
 	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
+	r.POST("/v1/providers/sparkpost/webhook/:id", h.sparkpostWebhook)
 
 	// SendGrid delivery events arrive signed (ECDSA P-256 over
 	// timestamp+body with the row's configured public key when one is
