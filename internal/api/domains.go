@@ -736,12 +736,52 @@ func (h *handlers) getDomainMtaStsPolicy(c *gin.Context) {
 	c.Data(http.StatusOK, "text/plain; charset=utf-8", []byte(mtaStsPolicy(d)))
 }
 
+func domainHealthCheckJSON(c store.DomainHealthCheck) gin.H {
+	blocklisted := c.Blocklisted
+	if blocklisted == nil {
+		blocklisted = []string{}
+	}
+	return gin.H{"id": c.ID, "domain_id": c.DomainID, "checked_at": c.CheckedAt,
+		"dns_drift": c.DNSDrift, "records_found": c.RecordsFound, "records_required": c.RecordsRequired,
+		"blocklisted": blocklisted}
+}
+
+// listDomainHealthHistory pages one domain's daily health-check snapshots
+// newest first. A domain outside this project is a 404, like every other
+// domain-scoped read.
+func (h *handlers) listDomainHealthHistory(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID, domainID := keyOf(c).ProjectID, c.Param("id")
+	if _, err := h.store.GetDomain(ctx, projectID, domainID); errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
+		return
+	} else if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the domain. Try again shortly.")
+		return
+	}
+	checks, next, err := h.store.ListDomainHealthChecks(ctx, projectID, domainID, c.Query("cursor"), pageLimit(c))
+	if errors.Is(err, store.ErrInvalidCursor) {
+		fail(c, http.StatusBadRequest, "invalid_cursor", "That cursor is unknown or belongs to another domain.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not list the domain's health history. Try again shortly.")
+		return
+	}
+	data := []gin.H{}
+	for _, check := range checks {
+		data = append(data, domainHealthCheckJSON(check))
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data, "next_cursor": nullable(next)})
+}
+
 func (h *handlers) registerDomainRoutes(v1 *gin.RouterGroup) {
 	v1.POST("/domains", need(apikey.Admin), h.createDomain)
 	v1.PATCH("/domains/:id", need(apikey.Admin), h.updateDomain)
 	v1.GET("/domains", need(apikey.Read), h.listDomains)
 	v1.DELETE("/domains/:id", need(apikey.Admin), h.deleteDomain)
 	v1.GET("/domains/:id/records", need(apikey.Read), h.domainRecords)
+	v1.GET("/domains/:id/health-history", need(apikey.Read), h.listDomainHealthHistory)
 	v1.GET("/domains/:id/mta-sts.txt", need(apikey.Read), h.getDomainMtaStsPolicy)
 	v1.POST("/domains/:id/verify", need(apikey.Admin), h.verifyDomain)
 }
