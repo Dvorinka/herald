@@ -48,7 +48,7 @@
 //     subscribed to email.sent; -webhook-events events are recorded
 //     through store.RecordEvent (the production fan-out transaction)
 //     while the production webhook dispatcher (one goroutine per
-//     -webhook-workers, its production default of 1) delivers them.
+//     -webhook-workers, each pinned to concurrency 1 so the flag counts goroutines exactly) delivers them.
 //     Lag per delivery is attempts[0].At minus its duration, minus
 //     the delivery's created_at — event commit to first attempt.
 //  5. dashboard-list: -list-seed emails (+1 recipient each) are bulk
@@ -133,7 +133,7 @@ func main() {
 	flag.IntVar(&o.inboundSize, "inbound-size", 1<<20, "inbound message size in bytes (ROADMAP target: 1 MB)")
 	flag.IntVar(&o.outboxWorkers, "outbox-workers", 4, "concurrent outbox worker goroutines (production serve runs 1 per process; see docs/load-testing.md)")
 	flag.IntVar(&o.webhookEvents, "webhook-events", 200, "events fanned out in the webhook phase")
-	flag.IntVar(&o.webhookWorkers, "webhook-workers", 1, "concurrent webhook dispatcher goroutines (production runs 1)")
+	flag.IntVar(&o.webhookWorkers, "webhook-workers", 1, "concurrent webhook dispatcher goroutines (production default 8 per dispatcher)")
 	flag.IntVar(&o.webhookConcurrency, "webhook-concurrency", 16, "concurrent event records in the webhook phase")
 	flag.IntVar(&o.listSeed, "list-seed", 200000, "emails bulk-seeded for the dashboard-list phase (10M is the ROADMAP scale; see docs/load-testing.md)")
 	flag.IntVar(&o.listReps, "list-reps", 20, "timed repetitions per dashboard-list subpath (after 3 warmups)")
@@ -857,7 +857,7 @@ func phaseWebhook(ctx context.Context, pool *pgxpool.Pool, st *store.Store, proj
 	dctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for range o.webhookWorkers {
-		go webhook.NewDispatcher(st, log, secret.Key{}, guard).Run(dctx)
+		go webhook.NewDispatcher(st, log, secret.Key{}, guard, webhook.WithConcurrency(1)).Run(dctx)
 	}
 
 	var ticket atomic.Int64
