@@ -448,7 +448,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
       one-click unsubscribe, complaint-rate visibility
 - [x] A 50k-contact broadcast completes without blocking transactional sends (executable proof: `scripts/broadcast-load`, measured run in [docs/broadcast-load-proof.md](docs/broadcast-load-proof.md))
 
-### v0.4 — Inbound power *(current)*
+### v0.4 — Inbound power
 
 Inbound stops being "a stored blob + webhook" and becomes routable mail.
 
@@ -468,7 +468,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 **Exit criteria**
 - [ ] Invico's supplier-invoice intake runs entirely on herald routing rules, no app-side mail parsing
 
-### v0.5 — Deliverability and insight
+### v0.5 — Deliverability and insight *(current)*
 
 - [x] Analytics: volume, delivery rate, bounce rate, complaint rate over time per project/domain/tag
 - [x] Domain health page: DNS records live-checked daily, alerts on drift
