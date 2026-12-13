@@ -12,7 +12,7 @@ import type { components } from "../src/api/schema";
 
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
-import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, settle, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
 
 type S = components["schemas"];
 
@@ -627,7 +627,7 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
     if ([...raw].length > max) throw new HttpError(400, "invalid_request", msg);
     return raw;
   };
-  if (kind === "ses") {
+  if (kind === "ses" || kind === "sesv2") {
     const region = strField(v, "region");
     if (region !== undefined) {
       if ([...region.trim()].length > 64) throw new HttpError(400, "invalid_request", "region must be at most 64 characters.");
@@ -638,7 +638,13 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
     if (access !== undefined) out.creds.access_key_id = access;
     if (secret !== undefined) out.creds.secret_access_key = secret;
     if (!partial && ((out.region ?? "") === "" || (access ?? "").trim() === "" || (secret ?? "").trim() === "")) {
-      throw new HttpError(400, "invalid_request", "An ses provider needs region, access_key_id and secret_access_key.");
+      throw new HttpError(400, "invalid_request", "An ses or sesv2 provider needs region, access_key_id and secret_access_key.");
+    }
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a SESv2 API base URL without spaces.");
+      out.host = trimmed;
     }
   } else if (kind === "postmark") {
     const token = opt("server_token", 512, "server_token must be at most 512 characters.");
@@ -1931,7 +1937,7 @@ const routes: Route[] = [
     if (selected) {
       created.provider_id = selected.id;
       created.provider = selected.type;
-      if (selected.type === "ses") created.region = selected.region ?? created.region;
+      if (selected.type === "ses" || selected.type === "sesv2") created.region = selected.region ?? created.region;
     }
     return [201, created];
   }],
@@ -1998,7 +2004,7 @@ const routes: Route[] = [
         if (!p) throw new HttpError(400, "invalid_provider_id", "provider_id does not name a provider in this project.");
         d.provider_id = p.id;
         d.provider = p.type;
-        if (p.type === "ses") d.region = p.region ?? d.region;
+        if (p.type === "ses" || p.type === "sesv2") d.region = p.region ?? d.region;
       }
       // Mirror the server: a provider switch returns the domain to pending.
       d.status = "pending";
@@ -2010,7 +2016,7 @@ const routes: Route[] = [
         if (first) {
           d.provider_id = first.id;
           d.provider = first.type;
-          if (first.type === "ses") d.region = first.region ?? d.region;
+          if (first.type === "ses" || first.type === "sesv2") d.region = first.region ?? d.region;
           d.status = "pending";
           d.checked_at = iso(Date.now());
         }
@@ -2050,6 +2056,16 @@ const routes: Route[] = [
     s.providerCreds.set(p.id, parsed.creds);
     return [201, providerOut(s, p)];
   }],
+  ["GET", /^\/v1\/providers\/health$/, (_m, req) => {
+    const s = storeFor(req);
+    const now = Date.now();
+    const health = (p: S["Provider"]) => {
+      if (p.id === SES_PROVIDER_ID) return { provider_id: p.id, name: p.name, type: p.type, status: "healthy" as const, consecutive_failures: 0, cooldown_remaining_seconds: 0, last_success_at: iso(now - 5 * 60_000), last_failure_at: iso(now - 3 * 3_600_000), sends_24h: 128, successes_24h: 127, failures_24h: 1 };
+      if (p.id === SMTP_PROVIDER_ID) return { provider_id: p.id, name: p.name, type: p.type, status: "cooldown" as const, consecutive_failures: 3, cooldown_remaining_seconds: 240, last_success_at: iso(now - 2 * 3_600_000), last_failure_at: iso(now - 60_000), sends_24h: 42, successes_24h: 39, failures_24h: 3 };
+      return { provider_id: p.id, name: p.name, type: p.type, status: "healthy" as const, consecutive_failures: 0, cooldown_remaining_seconds: 0, last_success_at: null, last_failure_at: null, sends_24h: 0, successes_24h: 0, failures_24h: 0 };
+    };
+    return [200, { data: [...s.providers].sort((a, b) => a.name.localeCompare(b.name)).map(health) }];
+  }],
   ["POST", /^\/v1\/providers\/([\w-]+)\/test-connection$/, ([, id = ""], req) => {
     // The mock cannot dial: ordinary hosts report a successful probe and a
     // host named "unreachable" reports the ok:false dial-failure shape.
@@ -2071,7 +2087,7 @@ const routes: Route[] = [
     if (parsed.type !== undefined && parsed.type !== p.type) throw new HttpError(400, "invalid_request", "A provider's type cannot be changed; create a new provider instead.");
     if (parsed.name !== undefined && s.providers.some((x) => x.id !== p.id && x.name === parsed.name)) throw new HttpError(409, "provider_exists", "A provider with that name already exists in this project.");
     const creds = { ...s.providerCreds.get(p.id), ...parsed.creds };
-    if (p.type === "ses") {
+    if (p.type === "ses" || p.type === "sesv2") {
       if ((parsed.region ?? p.region ?? "") === "") throw new HttpError(400, "invalid_request", "An ses provider needs a region.");
       if (!creds.access_key_id || !creds.secret_access_key) throw new HttpError(400, "invalid_request", "An ses provider needs access_key_id and secret_access_key.");
     } else if (p.type === "postmark") {

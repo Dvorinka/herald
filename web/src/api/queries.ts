@@ -550,6 +550,14 @@ export function useProviders() {
   });
 }
 
+export function useProviderHealth() {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "provider-health"],
+    queryFn: () => unwrap(api.GET("/v1/providers/health", { params: { header: scoped(p) } })),
+  });
+}
+
 export function useCreateProvider() {
   const p = useProject();
   const qc = useQueryClient();
