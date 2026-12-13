@@ -54,10 +54,13 @@ func scanDomainHealthCheck(row pgx.Row) (DomainHealthCheck, error) {
 	return c, err
 }
 
-// ListDomainHealthChecks pages one domain's snapshots newest first by id
-// (ids are time-sorted), following the other lists: the cursor is the
-// last id of the previous page and must name a snapshot of this domain
-// in this project.
+// ListDomainHealthChecks pages one domain's snapshots newest first by
+// checked_at (id breaks ties), following the other lists: the cursor
+// is the last id of the previous page and must name a snapshot of this
+// domain in this project. Ordering by id alone would be wrong here:
+// ids are minted at insert time, so snapshots inserted in the same
+// millisecond (backfill, tests, a catch-up run) sort by random suffix
+// instead of by when the check actually ran.
 func (s *Store) ListDomainHealthChecks(ctx context.Context, projectID, domainID, cursor string, limit int) ([]DomainHealthCheck, string, error) {
 	if limit <= 0 {
 		limit = 50
@@ -68,19 +71,20 @@ func (s *Store) ListDomainHealthChecks(ctx context.Context, projectID, domainID,
 	where := "project_id = $1 AND domain_id = $2"
 	args := []any{projectID, domainID}
 	if cursor != "" {
-		var exists bool
-		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM domain_health_checks WHERE project_id = $1 AND domain_id = $2 AND id = $3)`, projectID, domainID, cursor).Scan(&exists); err != nil {
-			return nil, "", err
-		}
-		if !exists {
+		var cursorAt time.Time
+		err := s.db.QueryRow(ctx, `SELECT checked_at FROM domain_health_checks WHERE project_id = $1 AND domain_id = $2 AND id = $3`, projectID, domainID, cursor).Scan(&cursorAt)
+		if err == pgx.ErrNoRows {
 			return nil, "", ErrInvalidCursor
 		}
-		args = append(args, cursor)
-		where += fmt.Sprintf(" AND id < $%d", len(args))
+		if err != nil {
+			return nil, "", err
+		}
+		args = append(args, cursorAt, cursor)
+		where += fmt.Sprintf(" AND (checked_at, id) < ($%d, $%d)", len(args)-1, len(args))
 	}
 	args = append(args, limit+1)
 	rows, err := s.db.Query(ctx, `SELECT `+domainHealthCheckColumns+` FROM domain_health_checks WHERE `+where+`
-		ORDER BY id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
+		ORDER BY checked_at DESC, id DESC LIMIT $`+fmt.Sprint(len(args)), args...)
 	if err != nil {
 		return nil, "", fmt.Errorf("list domain health checks: %w", err)
 	}
