@@ -1798,18 +1798,23 @@ export interface paths {
          *     stores `webhook_username`/`webhook_password`, requests must carry
          *     matching HTTP Basic Auth; without them the unguessable provider
          *     row id in the path is the only credential, so configuring Basic
-         *     Auth is recommended where the sender supports it. `event` values
-         *     `delivered`, `hard_bounce`, `soft_bounce`, `blocked`,
-         *     `invalid_email`, `spam`, `opened` and `clicked` map onto
-         *     `email.delivered`, `email.bounced` (hard/soft/blocked/invalid
-         *     class), `email.complained`, `email.opened` and `email.clicked`,
-         *     correlated by Scaleway `message-id` (the id the send returned) or by
-         *     the herald email id echoed in `tag`/`tags`; hard bounces and
+         *     Auth is recommended where the sender supports it (TEM webhooks
+         *     deliver through Scaleway Topics, so a forwarding hop can present
+         *     the Basic Auth pair). `type` values `email_delivered`,
+         *     `email_dropped`/`email_mailbox_not_found`, `email_deferred`,
+         *     `email_blocklisted` and `email_spam` (the bare aliases
+         *     `hard_bounce`, `soft_bounce`, `spam`/`complaint`, `opened` and
+         *     `clicked` are also accepted tolerantly) map onto
+         *     `email.delivered`, `email.bounced` (hard/soft/block class),
+         *     `email.complained`, `email.opened` and `email.clicked`,
+         *     correlated by the herald email id echoed in the
+         *     `X-Herald-Email-Id` entry of `email_headers` or by Scaleway
+         *     `email_id` (the `message_id` the send returned); hard bounces and
          *     complained recipients are suppressed through the same feedback
-         *     path as SES. A repeated Scaleway event (same `uuid` when present,
-         *     else the same message id) does not apply twice. Events for
-         *     unknown emails or other projects are accepted and ignored, and
-         *     unknown event types are ignored safely.
+         *     path as SES. A repeated Scaleway event (same event `id` when
+         *     present, else the same Scaleway email id) does not apply twice.
+         *     Events for unknown emails or other projects are accepted and
+         *     ignored, and unknown event types are ignored safely.
          */
         post: operations["postScalewayWebhook"];
         delete?: never;
