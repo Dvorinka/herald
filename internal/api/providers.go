@@ -139,8 +139,8 @@ func (h *handlers) createProvider(c *gin.Context) {
 	}
 	name, ok := trimmedPtr(&req.Name, 120)
 	typ := strings.ToLower(strings.TrimSpace(req.Type))
-	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2" && typ != "cloudflare") {
-		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, sesv2 or cloudflare are required.")
+	if !ok || name == nil || *name == "" || (typ != "ses" && typ != "smtp" && typ != "postmark" && typ != "mailgun" && typ != "sendgrid" && typ != "brevo" && typ != "direct" && typ != "scaleway" && typ != "sesv2" && typ != "cloudflare" && typ != "resend") {
+		fail(c, http.StatusBadRequest, "invalid_request", "name and a type of ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, sesv2, cloudflare or resend are required.")
 		return
 	}
 	p := store.Provider{ProjectID: keyOf(c).ProjectID, Name: *name, Type: typ}
@@ -277,6 +277,20 @@ func (h *handlers) createProvider(c *gin.Context) {
 			p.HELO = helo
 		}
 		creds = store.ProviderCredentials{}
+	} else if typ == "resend" {
+		key, okKey := rawPtr(req.APIKey, 512)
+		signing, okSigning := rawPtr(req.SigningKey, 512)
+		host, okHost := trimmedPtr(req.Host, 253)
+		if !okKey || !okSigning || !okHost || key == nil || strings.TrimSpace(*key) == "" || (host != nil && strings.ContainsAny(*host, " \t\r\n")) {
+			fail(c, http.StatusBadRequest, "invalid_request", "A resend provider needs api_key; signing_key is optional.")
+			return
+		}
+		if host != nil && *host != "" {
+			p.Host = host
+		}
+		creds = store.ProviderCredentials{
+			APIKey: *key, SigningKey: strPtrValue(signing),
+		}
 	} else {
 		host, okHost := trimmedPtr(req.Host, 253)
 		username, okUser := rawPtr(req.Username, 512)
@@ -710,6 +724,39 @@ func (h *handlers) updateProvider(c *gin.Context) {
 				p.HELO = helo
 			}
 		}
+	} else if p.Type == "resend" {
+		if req.APIKey != nil {
+			v, ok := rawPtr(req.APIKey, 512)
+			if !ok || strings.TrimSpace(*v) == "" {
+				invalid("A resend provider needs a non-empty api_key.")
+				return
+			}
+			creds.APIKey = *v
+		}
+		if req.SigningKey != nil {
+			v, ok := rawPtr(req.SigningKey, 512)
+			if !ok {
+				invalid("signing_key must be at most 512 characters.")
+				return
+			}
+			creds.SigningKey = *v
+		}
+		if creds.APIKey == "" {
+			invalid("A resend provider needs api_key.")
+			return
+		}
+		if req.Host != nil {
+			host, ok := trimmedPtr(req.Host, 253)
+			if !ok || strings.ContainsAny(*host, " \t\r\n") {
+				invalid("host must be a Resend API base URL without spaces.")
+				return
+			}
+			if *host == "" {
+				p.Host = nil
+			} else {
+				p.Host = host
+			}
+		}
 	} else {
 		if req.Host != nil {
 			host, ok := trimmedPtr(req.Host, 253)
@@ -874,6 +921,10 @@ func providerTransport(p store.Provider, creds store.ProviderCredentials) (provi
 	case "cloudflare":
 		return provider.NewCloudflare(provider.CloudflareConfig{
 			APIToken: creds.APIToken, AccountID: creds.AccountID, BaseURL: postmarkBaseURL(p),
+		})
+	case "resend":
+		return provider.NewResend(provider.ResendConfig{
+			APIKey: creds.APIKey, BaseURL: postmarkBaseURL(p),
 		})
 	default:
 		return nil, fmt.Errorf("unknown provider type %q", p.Type)
