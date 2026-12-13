@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -27,14 +28,28 @@ import (
 )
 
 type Dispatcher struct {
-	store     *store.Store
-	log       *slog.Logger
-	secretKey secret.Key
-	client    *http.Client
-	guard     *netguard.Guard
-	interval  time.Duration
-	tracer    trace.Tracer
+	store       *store.Store
+	log         *slog.Logger
+	secretKey   secret.Key
+	client      *http.Client
+	guard       *netguard.Guard
+	interval    time.Duration
+	tracer      trace.Tracer
+	concurrency int
+	// disableMu serialises the overdue-endpoint sweep that opens every
+	// ProcessOnce: with several Run loops claiming concurrently they
+	// would otherwise run the same UPDATEs against the same rows.
+	disableMu sync.Mutex
 }
+
+// defaultConcurrency bounds how many claimed deliveries one Dispatcher
+// works on at once in Run. One slow endpoint otherwise head-of-line
+// blocks every other project's deliveries behind its 10s HTTP timeout
+// (the §7.4 webhook tail: a 200-event burst put p95 at 4.45s with a
+// single sequential dispatcher). Claims use SKIP LOCKED, so concurrent
+// loops never take the same row; per-endpoint ordering was never
+// promised. WithConcurrency(1) restores the sequential loop exactly.
+const defaultConcurrency = 8
 
 // DispatcherOption customizes a Dispatcher at construction.
 type DispatcherOption func(*Dispatcher)
@@ -42,6 +57,17 @@ type DispatcherOption func(*Dispatcher)
 // WithTracerProvider traces each claimed webhook delivery (see
 // ProcessOnce). A nil provider leaves the no-op tracer in place, which is
 // also the default when no option is passed.
+// WithConcurrency bounds how many deliveries Run works on at once.
+// Values below 1 are treated as 1.
+func WithConcurrency(n int) DispatcherOption {
+	return func(d *Dispatcher) {
+		if n < 1 {
+			n = 1
+		}
+		d.concurrency = n
+	}
+}
+
 func WithTracerProvider(tp trace.TracerProvider) DispatcherOption {
 	return func(d *Dispatcher) {
 		if tp != nil {
@@ -54,7 +80,7 @@ func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key, guard *net
 	if guard == nil {
 		guard = netguard.NewDefault()
 	}
-	d := &Dispatcher{store: st, log: log, secretKey: key, client: guard.HTTPClient(10 * time.Second), guard: guard, interval: time.Second, tracer: trace.NewNoopTracerProvider().Tracer("herald/webhook")}
+	d := &Dispatcher{store: st, log: log, secretKey: key, client: guard.HTTPClient(10 * time.Second), guard: guard, interval: time.Second, tracer: trace.NewNoopTracerProvider().Tracer("herald/webhook"), concurrency: defaultConcurrency}
 	for _, opt := range opts {
 		opt(d)
 	}
@@ -62,6 +88,26 @@ func NewDispatcher(st *store.Store, log *slog.Logger, key secret.Key, guard *net
 }
 
 func (d *Dispatcher) Run(ctx context.Context) {
+	n := d.concurrency
+	if n < 1 {
+		n = 1
+	}
+	if n == 1 {
+		d.runLoop(ctx)
+		return
+	}
+	var wg sync.WaitGroup
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			d.runLoop(ctx)
+		}()
+	}
+	wg.Wait()
+}
+
+func (d *Dispatcher) runLoop(ctx context.Context) {
 	for {
 		for {
 			processed, err := d.ProcessOnce(ctx)
@@ -101,7 +147,10 @@ func signature(secret string, id string, timestamp int64, body []byte) (string, 
 }
 
 func (d *Dispatcher) ProcessOnce(ctx context.Context) (bool, error) {
-	if err := d.store.DisableOverdueWebhookEndpoints(ctx); err != nil {
+	d.disableMu.Lock()
+	err := d.store.DisableOverdueWebhookEndpoints(ctx)
+	d.disableMu.Unlock()
+	if err != nil {
 		return false, err
 	}
 	delivery, endpoint, ok, err := d.store.ClaimWebhookDelivery(ctx)
