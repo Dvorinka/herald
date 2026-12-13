@@ -529,6 +529,16 @@ export function useDomainRecords(id: string | undefined) {
   });
 }
 
+export function useDomainHealthHistory(id: string | undefined) {
+  const p = useProject();
+  return useQuery({
+    queryKey: [p, "domain-health-history", id],
+    enabled: id !== undefined,
+    queryFn: () =>
+      unwrap(api.GET("/v1/domains/{id}/health-history", { params: { header: scoped(p), path: { id: id ?? "" } } })),
+  });
+}
+
 export function useCreateDomain() {
   const p = useProject();
   const qc = useQueryClient();

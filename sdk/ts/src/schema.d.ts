@@ -2025,6 +2025,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/domains/{id}/health-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Daily DNS and blocklist check history for one domain
+         * @description Requires the `read` scope. Returns one snapshot per daily health-check run for this domain, newest first, cursor-paginated (`limit`/`cursor`, `next_cursor`): when the run happened, whether the required DNS records had drifted from their verified values, how many required records the DNS lookup found (`records_found` is null when that lookup failed and the previous drift state carried forward), and the DNS blocklist zones the domain was listed on. Snapshots are appended only when at least one check succeeded, and are pruned after 180 days by the retention sweeper. A domain outside this project is `404`.
+         */
+        get: operations["listDomainHealthHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhook-endpoints": {
         parameters: {
             query?: never;
@@ -4162,6 +4182,25 @@ export interface components {
         };
         DomainList: {
             data: components["schemas"]["Domain"][];
+        };
+        DomainHealthCheck: {
+            /** @example dhc_01JE6Z */
+            id: string;
+            domain_id: string;
+            /** Format: date-time */
+            checked_at: string;
+            /** @description Whether the domain's required DNS records had drifted from their verified values at this run (the previous state carried forward when the DNS lookup failed). */
+            dns_drift: boolean;
+            /** @description Required records the DNS lookup found this run; null when the lookup failed. */
+            records_found?: number | null;
+            records_required: number;
+            /** @description DNS blocklist zones the domain was listed on at this run; empty when clean or when the domain does not send. */
+            blocklisted: string[];
+        };
+        DomainHealthCheckList: {
+            data: components["schemas"]["DomainHealthCheck"][];
+            /** @description Pass as `cursor` for the next page; null when no more checks match. */
+            next_cursor: string | null;
         };
         CreateDomainRequest: {
             name: string;
@@ -8842,6 +8881,36 @@ export interface operations {
                 };
                 content: {
                     "text/plain": string;
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listDomainHealthHistory: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DomainHealthCheckList"];
                 };
             };
             default: components["responses"]["Error"];
