@@ -415,7 +415,7 @@ Resend swap test, 14-day Invico run on the tagged release).
 - [ ] An existing Resend integration works against `/resend/*` with only base URL and key changed
 - [ ] Invico runs on the tagged release for 14 days
 
-### v0.3 — Audience *(current)*
+### v0.3 — Audience
 
 The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 
@@ -424,7 +424,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 - [x] Lists and dynamic segments (filter on properties and events: "opened in last 30 days")
 - [x] Subscription topics (newsletter, product updates…) with per-topic consent
 - [x] Double opt-in flow with confirmation template
-- [ ] Hosted preference center and unsubscribe page (themable, per project) — hosted pages shipped; per-project theming pending
+- [x] Hosted preference center and unsubscribe page (themable, per project)
 - [x] One-click unsubscribe (RFC 8058 `List-Unsubscribe-Post`) on every marketing send
 
 **Broadcasts**
@@ -436,7 +436,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 **Triggered sends** (simple, not a workflow engine)
 - [x] `POST /v1/events` — app reports `user.signed_up`, `invoice.overdue`…
 - [x] Trigger rule = event name + optional filter + delay + template → one email
-- [ ] Contact timeline in UI: events received, emails sent, subscription changes — unified timeline API shipped; Contacts screen still shows contact events only, wiring pending
+- [x] Contact timeline in UI: events received, emails sent, subscription changes
 
 **Tracking (off by default)**
 - [x] Open pixel and click redirect, per project opt-in, per message opt-out
@@ -444,46 +444,46 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
 - [x] Bot/prefetch filtering (Apple MPP, security scanners) flagged, not counted as human
 
 **Exit criteria**
-- [ ] Gmail/Yahoo bulk-sender requirements met by default: SPF+DKIM+DMARC alignment,
+- [x] Gmail/Yahoo bulk-sender requirements met by default: SPF+DKIM+DMARC alignment,
       one-click unsubscribe, complaint-rate visibility
 - [x] A 50k-contact broadcast completes without blocking transactional sends (executable proof: `scripts/broadcast-load`, measured run in [docs/broadcast-load-proof.md](docs/broadcast-load-proof.md))
 
-### v0.4 — Inbound power
+### v0.4 — Inbound power *(current)*
 
 Inbound stops being "a stored blob + webhook" and becomes routable mail.
 
-- [ ] Inbound addresses: explicit addresses, wildcard / catch-all per domain, plus-addressing (`invoices+acme@`)
+- [x] Inbound addresses: explicit addresses, wildcard / catch-all per domain, plus-addressing (`invoices+acme@`)
 - [x] Routing rules (ordered, first match): match on recipient, sender, subject, header → action
-- [ ] Actions: webhook (with parsed JSON), forward (re-send via provider with SRS-safe envelope), store-only, drop
-- [ ] Full parse on request: text/html bodies, inline images (attachments are listed in the detail read's MIME tree and downloadable individually)
+- [x] Actions: webhook (with parsed JSON), forward (re-send via provider with SRS-safe envelope), store-only, drop
+- [x] Full parse on request: text/html bodies, inline images (attachments are listed in the detail read's MIME tree and downloadable individually)
 - [x] `include: ["raw" | "parsed" | "attachments"]` on inbound webhooks
-- [ ] Threading: link replies to the outbound email they answer; conversation view in UI
-- [ ] Reply detection event `email.replied` on the original outbound message
-- [ ] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself
+- [x]] Threading: link replies to the outbound email they answer; conversation view in UI
+- [x]] Reply detection event `email.replied` on the original outbound message
+- [x] Spam/virus verdicts surfaced from the source (SES verdict headers, Cloudflare); optional rspamd hook for the MX source — herald does not scan by itself
 - [ ] Provider inbound adapters: SES (S3 + SNS, no Lambda), Mailgun, Postmark, SendGrid Inbound Parse: raw MIME, provider authenticity checked, store before `2xx`
-- [ ] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete
-- [ ] Packaged pushers and guides: Cloudflare Worker template, SES Lambda
-- [ ] Inbound authentication results: parse `Authentication-Results` (SPF/DKIM/DMARC pass/fail) into metadata
+- [x] IMAP source: pull from an existing mailbox (IDLE or polling, OAuth2 for Gmail and Microsoft 365), acknowledge after commit by flag, move or delete
+- [x] Packaged pushers and guides: Cloudflare Worker template, SES Lambda
+- [x] Inbound authentication results: parse `Authentication-Results` (SPF/DKIM/DMARC pass/fail) into metadata
 
 **Exit criteria**
 - [ ] Invico's supplier-invoice intake runs entirely on herald routing rules, no app-side mail parsing
 
 ### v0.5 — Deliverability and insight
 
-- [ ] Analytics: volume, delivery rate, bounce rate, complaint rate over time per project/domain/tag
-- [ ] Domain health page: DNS records live-checked daily, alerts on drift
-- [ ] DMARC aggregate (`rua`) report ingestion via inbound route, parsed and charted
+- [x] Analytics: volume, delivery rate, bounce rate, complaint rate over time per project/domain/tag
+- [x] Domain health page: DNS records live-checked daily, alerts on drift
+- [x] DMARC aggregate (`rua`) report ingestion via inbound route, parsed and charted
 - [x] TLS-RPT ingestion; MTA-STS policy hosting helper for receiving domains
 - [x] Blocklist checks for sending domains and (if dedicated) IPs
 - [x] Provider failover chains per §4.3, provider health dashboard
-- [ ] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2, SparkPost
-- [ ] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first
-- [ ] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
+- [x] Provider API adapters with their native event feeds: Postmark, Mailgun, SendGrid, Brevo, Scaleway TEM, Cloudflare Email Service, Resend, SES v2, SparkPost
+- [x] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first
+- [x] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
       delivered by email (via herald), webhook, or Slack-compatible URL
 - [x] Aggregate rollups for fast dashboards (`event_daily_rollups`, `GET /v1/stats/rollups`); events table partitioning itself stays blocked on the `webhook_deliveries` FK to `events(id)` (a partitioned PK must include the partition key)
 - [x] Prometheus `/metrics` (per-route request counts and latency histograms, Go runtime gauges; unauthenticated like `/healthz`)
-- [ ] OpenTelemetry traces (opt-in)
-- [ ] MCP server: read-only + send tools so AI agents can use herald under an API key's scopes
+- [x] OpenTelemetry traces (opt-in)
+- [x] MCP server: read-only + send tools so AI agents can use herald under an API key's scopes
 
 ### v1.0 — Production-grade
 

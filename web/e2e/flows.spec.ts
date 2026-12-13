@@ -1435,18 +1435,30 @@ test("emails keyboard: J/K/Enter, [/] on detail, Esc back to the selected row", 
   await expect(table).toBeVisible();
   const rows = table.locator("tbody tr");
   await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  // A detail screen subscribes to the event stream for its subject on mount.
+  // That request proves the screen committed (so its keyboard handler is
+  // live); a URL match alone can fire mid-transition, before the handler
+  // exists, and the next keypress is dropped. Register before pressing.
+  const detailMounted = () =>
+    page.waitForRequest((r) => r.url().includes("/v1/events/stream?") && r.url().includes("subject_id="));
   await page.keyboard.press("j");
   await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("k");
   await expect(rows.first()).toHaveAttribute("aria-selected", "true");
+  const entered = detailMounted();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/emails\/em_/);
+  await entered;
   const firstUrl = page.url();
+  const stepped = detailMounted();
   await page.keyboard.press("]");
   await expect(page).not.toHaveURL(firstUrl, { timeout: 15_000 });
   await expect(page).toHaveURL(/\/emails\/em_/);
+  await stepped;
+  const returned = detailMounted();
   await page.keyboard.press("[");
   await expect(page).toHaveURL(firstUrl, { timeout: 15_000 });
+  await returned;
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/emails\?sel=em_/);
   await expect(page.locator('[data-testid="email-row"][aria-selected="true"]')).toBeVisible();
@@ -1461,8 +1473,15 @@ test("inbound keyboard: J/Enter, C then I copies the id, ? opens the shortcuts s
   await expect(rows.first()).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("j");
   await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
+  // Same mount sync as the emails keyboard test: wait for the detail
+  // screen's subject stream request before pressing C/I, so the detail
+  // keyboard handler is live (a URL match can fire mid-transition).
+  const entered = page.waitForRequest(
+    (r) => r.url().includes("/v1/events/stream?") && r.url().includes("subject_id="),
+  );
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/inbound\/in_/);
+  await entered;
   const id = page.url().split("/").at(-1);
   await page.keyboard.press("c");
   await page.keyboard.press("i");

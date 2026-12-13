@@ -1946,6 +1946,62 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/providers/mailjet/webhook/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mailjet delivery-event webhook for one provider row
+         * @description The endpoint a Mailjet event webhook points at for one
+         *     `mailjet` provider row; `{id}` is the herald provider row id. It is
+         *     not called with an API key or session. When the provider row
+         *     stores `webhook_username`/`webhook_password`, requests must carry
+         *     matching HTTP Basic Auth; without them the unguessable provider
+         *     row id in the path is the only credential, so configuring Basic
+         *     Auth is recommended where the sender supports it. Mailjet posts
+         *     a JSON array of events; `Event` values `delivered`, `bounced`,
+         *     `blocked`, `spamcompl`, `open` and `click` map onto
+         *     `email.delivered`, `email.bounced` (hard/soft/block class),
+         *     `email.complained`, `email.opened` and `email.clicked`,
+         *     correlated by the herald email id echoed in `CustomID` or by
+         *     Mailjet `MessageID` (the id the send returned); hard bounces and
+         *     complained recipients are suppressed through the same feedback
+         *     path as SES. A repeated event does not apply twice. Events for
+         *     unknown emails or other projects are accepted and ignored, and
+         *     unknown event types are ignored safely.
+         */
+        post: operations["postMailjetWebhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/emails/{id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Inbound replies linked to one outbound email
+         * @description Returns distinct inbound messages whose RFC 5322 `In-Reply-To` or `References` headers identify this outbound email, oldest first in conversation order. Stored duplicate inbound copies are not linked and never appear as a second reply. Requires the `read` scope.
+         */
+        get: operations["listEmailReplies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/providers/brevo/webhook/{id}": {
         parameters: {
             query?: never;
@@ -3256,6 +3312,8 @@ export interface components {
             /** @example ses */
             provider?: string | null;
             provider_message_id?: string | null;
+            /** @description The RFC 5322 Message-ID herald writes on the wire, angle brackets included. Stable for the life of the email and used to match inbound replies. */
+            message_id?: string;
             /**
              * Format: date-time
              * @description When this email row last changed (status, attempts, provider handoff, or event bookkeeping); the stored updated_at.
@@ -3937,7 +3995,7 @@ export interface components {
             brand_name?: string | null;
         };
         /** @enum {string} */
-        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
+        EventType: "email.scheduled" | "email.queued" | "email.attempted" | "email.suppression_checked" | "email.sent" | "email.delayed" | "email.delivered" | "email.bounced" | "email.complained" | "email.failed" | "email.suppressed" | "email.test" | "email.canceled" | "email.replied" | "inbound.received" | "inbound.stored" | "inbound.duplicate" | "inbound.failed" | "inbound.routed" | "inbound.route_failed" | "domain.verified" | "domain.failed" | "domain.degraded" | "webhook.test" | "webhook.endpoint_disabled";
         Event: {
             id: string;
             type: components["schemas"]["EventType"];
@@ -4012,6 +4070,10 @@ export interface components {
         Inbound: components["schemas"]["InboundSummary"] & {
             message_id: string;
             in_reply_to: string;
+            /** @description Message-IDs parsed from the References header, in header order, angle brackets included. */
+            reference_ids?: string[];
+            /** @description The outbound email this message replies to when In-Reply-To or References matches one in this project. */
+            replied_email_id?: string | null;
             /**
              * Format: date-time
              * @description When the parser finished structuring this message (header and MIME extraction). Null until processed; duplicates are never processed.
@@ -4063,6 +4125,9 @@ export interface components {
                 /** @description The MIME part path (from `parts`) of the first part that failed to decode, derived at read time; null when no part carries an error or the raw MIME is gone. */
                 part?: string | null;
             } | null;
+        };
+        InboundReplyList: {
+            data: components["schemas"]["InboundSummary"][];
         };
         InboundList: {
             data: components["schemas"]["InboundSummary"][];
@@ -4276,7 +4341,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "sparkpost";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -4301,7 +4366,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "sparkpost";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "direct" | "scaleway" | "resend" | "sesv2" | "cloudflare" | "mailjet" | "sparkpost";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -8867,6 +8932,66 @@ export interface operations {
             401: components["responses"]["Error"];
             404: components["responses"]["Error"];
             503: components["responses"]["Error"];
+        };
+    };
+    postMailjetWebhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The herald `mailjet` provider row id. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description The event was accepted (or safely ignored). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example ok */
+                        status?: string;
+                    };
+                };
+            };
+            400: components["responses"]["Error"];
+            401: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            503: components["responses"]["Error"];
+        };
+    };
+    listEmailReplies: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InboundReplyList"];
+                };
+            };
+            default: components["responses"]["Error"];
         };
     };
     postBrevoWebhook: {

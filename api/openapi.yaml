@@ -3621,6 +3621,80 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/providers/mailjet/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postMailjetWebhook
+      summary: Mailjet delivery-event webhook for one provider row
+      description: |
+        The endpoint a Mailjet event webhook points at for one
+        `mailjet` provider row; `{id}` is the herald provider row id. It is
+        not called with an API key or session. When the provider row
+        stores `webhook_username`/`webhook_password`, requests must carry
+        matching HTTP Basic Auth; without them the unguessable provider
+        row id in the path is the only credential, so configuring Basic
+        Auth is recommended where the sender supports it. Mailjet posts
+        a JSON array of events; `Event` values `delivered`, `bounced`,
+        `blocked`, `spamcompl`, `open` and `click` map onto
+        `email.delivered`, `email.bounced` (hard/soft/block class),
+        `email.complained`, `email.opened` and `email.clicked`,
+        correlated by the herald email id echoed in `CustomID` or by
+        Mailjet `MessageID` (the id the send returned); hard bounces and
+        complained recipients are suppressed through the same feedback
+        path as SES. A repeated event does not apply twice. Events for
+        unknown emails or other projects are accepted and ignored, and
+        unknown event types are ignored safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `mailjet` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A Mailjet event webhook payload (a JSON array of Event/Email/MessageID/CustomID objects).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/emails/{id}/replies:
+    get:
+      tags: [emails]
+      operationId: listEmailReplies
+      summary: Inbound replies linked to one outbound email
+      description: >-
+        Returns distinct inbound messages whose RFC 5322 `In-Reply-To` or
+        `References` headers identify this outbound email, oldest first in
+        conversation order. Stored duplicate inbound copies are not linked and
+        never appear as a second reply. Requires the `read` scope.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundReplyList" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/providers/brevo/webhook/{id}:
     post:
       tags: [providers]
@@ -5601,6 +5675,9 @@ components:
             sent_at: { type: [string, "null"], format: date-time }
             provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
+            message_id:
+              type: string
+              description: The RFC 5322 Message-ID herald writes on the wire, angle brackets included. Stable for the life of the email and used to match inbound replies.
             updated_at:
               type: string
               format: date-time
@@ -6573,6 +6650,7 @@ components:
         - email.suppressed
         - email.test
         - email.canceled
+        - email.replied
         - inbound.received
         - inbound.stored
         - inbound.duplicate
@@ -6695,6 +6773,13 @@ components:
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
+            reference_ids:
+              type: array
+              description: Message-IDs parsed from the References header, in header order, angle brackets included.
+              items: { type: string }
+            replied_email_id:
+              type: [string, "null"]
+              description: The outbound email this message replies to when In-Reply-To or References matches one in this project.
             processed_at:
               type: [string, "null"]
               format: date-time
@@ -6800,6 +6885,12 @@ components:
                     The MIME part path (from `parts`) of the first part that
                     failed to decode, derived at read time; null when no part
                     carries an error or the raw MIME is gone.
+
+    InboundReplyList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
 
     InboundList:
       type: object
@@ -7205,7 +7296,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, sparkpost]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -7266,7 +7357,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, sparkpost]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet, sparkpost]
 
     Provider:
       type: object
