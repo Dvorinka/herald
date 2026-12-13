@@ -37,6 +37,99 @@ instance (see [Backup and restore](backup.md) for `pg_dump`, the env file
 and `herald backup verify`). Upgrade with `docker compose pull && docker compose up -d`
 (migrations run before the API starts).
 
+## High availability (multiple replicas)
+
+Herald's app tier is stateless and leader-free: run N processes against
+one Postgres, behind a load balancer, and each one is interchangeable.
+The shape:
+
+```text
+                 ┌─ herald serve ─┐
+load balancer ── ┤  herald serve  ├── shared Postgres (queues, sessions)
+  (/readyz)      └─ herald serve ─┘        │
+                 ┌─ herald worker ─┐       └─ shared S3 bucket (if used)
+                 └─ herald worker ─┘
+```
+
+Requirements for every replica (a replica missing one is a bug, not a
+degraded mode):
+
+- **Same `HERALD_DATABASE_URL`** — Postgres holds the queues, sessions,
+  rate buckets, idempotency keys and all other state. Run migrations
+  **once** before the replicas serve (`herald migrate up`, or the
+  Compose `migrate` service); `/readyz` answers 503 while migrations
+  are pending, so the load balancer will hold traffic until the schema
+  catches up.
+- **Same `HERALD_SECRET_KEY`** — webhook secrets, DKIM keys and stored
+  provider credentials are sealed with it; a replica with a different
+  key cannot read them.
+- **Same body-storage config.** The default (Postgres `bytea`) is
+  shared by construction. With `HERALD_STORAGE=s3`, every replica must
+  point at the same bucket/prefix with working credentials — there is
+  no local-disk mode, so a replica that cannot read the bucket cannot
+  read those bodies. Never mix modes across replicas mid-flight;
+  move bodies with `herald storage-migrate` first.
+
+What that buys, verified by tests with two concurrent instances on one
+database (`internal/outbox/ha_replica_test.go`,
+`internal/store/ha_replica_test.go`):
+
+- **No sticky sessions.** Dashboard sessions are Postgres rows
+  (hashed token + CSRF secret), API rate-limit buckets and the sign-in
+  throttle are Postgres counters, and `Idempotency-Key` is a Postgres
+  unique constraint — any replica can serve any request.
+- **No duplicate sends.** The outbox claims each due email with
+  `FOR UPDATE SKIP LOCKED`, webhook deliveries likewise (with a short
+  lease), broadcast fan-out claims its batch in one transaction, and
+  alert episodes are claimed by an atomic upsert. Two workers racing
+  the same queue hand each email off exactly once. The exception is a
+  crash *during* a provider handoff: the claim lease expires (2 minutes
+  for email, 30 seconds for webhooks) and the row is retried, so a
+  crash mid-send can still produce one duplicate at the provider —
+  at-least-once at the transport edge, exactly-once claiming.
+- **One nightly sweep and one daily health check.** The retention
+  sweeper (with the event-rollup recompute) and the domain health
+  checker (DNS drift + blocklists) are claimed with a Postgres advisory
+  lock (`store.TryAdvisoryLock`); replicas that lose the race skip that
+  pass instead of duplicating work and history snapshots.
+- **Event streams work across replicas.** `GET /v1/events/stream`
+  polls the events table, so a stream pinned to one replica still sees
+  events written by others (≤500 ms lag). The load balancer must
+  tolerate long-lived SSE connections; clients reconnect with
+  `after=<last id>` and resume.
+
+Known limitations, honestly:
+
+- **Postgres itself is a single point of failure** in this shape. Use
+  a managed HA Postgres (or your own primary/replica setup) for real
+  HA — herald adds no elect-and-failover logic of its own, and `/readyz`
+  fails closed when the database is unreachable.
+- **The IMAP poller runs on every replica**: each replica polls every
+  enabled mailbox and holds one IDLE watcher connection per source.
+  Ingest deduplicates (store-before-acknowledge), so no duplicate mail
+  is stored, but connection counts multiply and some IMAP servers cap
+  concurrent connections per account. OAuth2 refresh-token rotation is
+  persisted best-effort by whichever replica exchanged; concurrent
+  exchanges against a rotating provider are the known rough edge. If
+  mailbox connection limits bite, run `herald worker` for IMAP-heavy
+  projects and `serve --no-worker` for the API tier as a stopgap.
+- **Provider failover health is per-process** (an in-memory cooldown
+  optimization, mirrored best-effort onto the provider row) and
+  **per-process metrics** are summed by the scraper across replicas.
+  The inbound SMTP listener's per-IP connection cap is likewise
+  per-process, so its effective value is the cap times the replica
+  count.
+- **SMTP ports (25/587/465)** need a TCP-level load balancer or DNS
+  spread in front; an HTTP load balancer does not carry them.
+
+Local two-replica proof with Docker (the base stack publishes a fixed
+port for `api`, which is also why `--scale` does not work there):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.ha.yml up -d --build
+curl localhost:8080/readyz localhost:8081/readyz   # both replicas ready
+```
+
 ## Fly.io
 
 [`fly.toml`](../fly.toml) at the repo root defines the app: the root

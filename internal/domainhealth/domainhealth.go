@@ -121,6 +121,19 @@ func (c *Checker) Run(ctx context.Context) {
 }
 
 func (c *Checker) once(ctx context.Context) {
+	// One replica per pass: state writes would converge, but each extra
+	// pass appends a duplicate domain_health_checks snapshot per domain.
+	// The advisory lock is the claim; the loser waits for its next pass.
+	release, locked, err := c.store.TryAdvisoryLock(ctx, "herald.domain-health-check")
+	if err != nil {
+		c.log.ErrorContext(ctx, "domain health check lock", "error", err)
+		return
+	}
+	if !locked {
+		c.log.InfoContext(ctx, "domain health check skipped: another replica holds the check lock")
+		return
+	}
+	defer release()
 	if err := c.CheckOnce(ctx, c.now()); err != nil {
 		c.log.ErrorContext(ctx, "domain health check", "error", err)
 	}

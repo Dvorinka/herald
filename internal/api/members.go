@@ -290,8 +290,7 @@ func (h *handlers) acceptInvite(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "An invite token is required.")
 		return
 	}
-	if ok, retry := h.throttle.allow("invite:"+c.ClientIP(), loginIPLimit); !ok {
-		h.throttleReject(c, retry)
+	if !h.allowAttempt(c, "invite:"+c.ClientIP(), loginIPLimit) {
 		return
 	}
 	sum := sha256.Sum256([]byte(req.Token))
