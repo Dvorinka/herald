@@ -242,6 +242,7 @@ func TestBackupCoreTablesMatchMigrations(t *testing.T) {
 		t.Fatal(err)
 	}
 	createTable := regexp.MustCompile(`CREATE TABLE (?:IF NOT EXISTS )?([a-z_]+)`)
+	renamedAway := regexp.MustCompile(`ALTER TABLE ([a-z_]+) RENAME TO`)
 	want := map[string]bool{}
 	for _, e := range entries {
 		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sql") {
@@ -251,8 +252,24 @@ func TestBackupCoreTablesMatchMigrations(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range createTable.FindAllStringSubmatch(string(raw), -1) {
-			want[m[1]] = true
+		// Tables a migration renames away (rebuild-and-swap migrations:
+		// create events_new, copy, drop old, rename to events) never
+		// exist at migration head, so they are not core tables. Monthly
+		// partitions (CREATE TABLE ... PARTITION OF) are children of a
+		// listed parent, not core tables themselves.
+		transient := map[string]bool{}
+		for _, m := range renamedAway.FindAllStringSubmatch(string(raw), -1) {
+			transient[m[1]] = true
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			if strings.Contains(line, "PARTITION OF") {
+				continue
+			}
+			for _, m := range createTable.FindAllStringSubmatch(line, -1) {
+				if !transient[m[1]] {
+					want[m[1]] = true
+				}
+			}
 		}
 	}
 	have := map[string]bool{}
