@@ -131,7 +131,7 @@ func importResend(ctx context.Context, args []string, cfg config, st *store.Stor
 		return errors.New("RESEND_API_KEY is not set")
 	}
 	if cfg.provider == "" {
-		return errors.New("HERALD_OUTBOUND_PROVIDER is not set; choose ses or smtp (see .env.example)")
+		return errors.New("HERALD_OUTBOUND_PROVIDER is not set; choose ses, smtp or direct (see .env.example)")
 	}
 	project, err := st.ProjectBySlug(ctx, args[1])
 	if err != nil {

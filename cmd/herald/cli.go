@@ -91,8 +91,14 @@ func configCheck(getenv func(string) string, stdout io.Writer) error {
 		default:
 			problems = append(problems, fmt.Sprintf("HERALD_SMTP_SECURITY %q: use starttls, tls or none", cfg.smtpSecurity))
 		}
+	case "direct":
+		// No credentials to check; direct delivery needs outbound
+		// port 25 and matching reverse DNS (`herald doctor direct`).
+		if strings.ContainsAny(cfg.directHELO, " \t\r\n") {
+			problems = append(problems, fmt.Sprintf("HERALD_DIRECT_HELO %q must be a single hostname without spaces", cfg.directHELO))
+		}
 	default:
-		problems = append(problems, fmt.Sprintf("HERALD_OUTBOUND_PROVIDER %q: use ses or smtp", cfg.provider))
+		problems = append(problems, fmt.Sprintf("HERALD_OUTBOUND_PROVIDER %q: use ses, smtp or direct", cfg.provider))
 	}
 	if len(problems) > 0 {
 		for _, p := range problems {

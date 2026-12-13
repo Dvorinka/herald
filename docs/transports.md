@@ -403,7 +403,7 @@ API. It suits an operator who already runs on Cloudflare. It needs the
 Workers Paid plan and has a 5 MiB message limit. See
 [competitors/cloudflare.md](competitors/cloudflare.md).
 
-### `direct`: herald delivers itself (v0.5)
+### `direct`: herald delivers itself (v0.5, shipped)
 
 Herald looks up the recipient's MX and delivers over port 25, with no
 provider in between.
@@ -411,16 +411,67 @@ provider in between.
 - **Pick it when** you have a clean IP, outbound port 25 open, reverse DNS
   that matches your HELO name, and modest volume. It suits a home lab, an
   internal tool, or a team that wants no third party at all.
-- **What herald does:** one queue per destination domain, kept in Postgres
-  like the rest of the outbox. It tries MX hosts in preference order, uses
-  STARTTLS when offered, enforces MTA-STS where a domain publishes it, signs
-  DKIM, and limits concurrency and rate per destination. A `4xx` retries on
-  the RFC 5321 schedule for up to five days. A `5xx` is a bounce at once,
-  with the server's reply on the event.
-- **`herald doctor direct`** checks before the first send: it tests outbound
-  25, reverse DNS and forward-confirmed DNS, that the HELO name matches, that
-  SPF includes the IP, and the common blocklists. The dashboard shows what is
-  missing, and you can still send.
+- **Requirements** (all checked by `herald doctor direct`):
+  - Outbound TCP port 25 egress (many clouds and ISPs block it).
+  - A stable public IP whose PTR record forward-confirms to a hostname,
+    and that hostname is the HELO name herald presents
+    (`HERALD_DIRECT_HELO`, or the provider row's `helo`).
+  - SPF at the sending (and bounce) domain authorizing that IP, and a
+    DKIM TXT record for the sending domain: herald signs direct mail
+    with the domain's herald DKIM key, the same signing path as the
+    `smtp` relay. For bulk-sender rules (Gmail/Yahoo) the signed DKIM
+    and the authorized SPF must also DMARC-align with the `From`
+    domain, as with any provider.
+  - The IP not listed on common blocklists.
+- **What herald does (MVP):** for each recipient domain it resolves MX
+  records and tries the hosts in preference order on port 25, falling
+  back to the domain's A/AAAA addresses when it publishes no MX
+  (implicit MX, RFC 5321 §5.1); a null MX means the domain accepts no
+  mail and fails permanently. It uses STARTTLS when the server
+  advertises it, verifying the certificate against the MX hostname;
+  a failed TLS handshake tries the next MX rather than silently
+  downgrading that host to plaintext. EHLO falling back to HELO covers
+  pre-ESMTP servers. `MAIL FROM` is the same recipient-bound VERP
+  return path other single-recipient sends use, and the DATA is the
+  shared MIME builder output, DKIM-signed by the sending domain.
+  Enforcing a recipient domain's published MTA-STS policy is a
+  follow-up: the MVP is opportunistic STARTTLS with certificate
+  verification, while MTA-STS policy *hosting* for receiving domains
+  already ships separately.
+- **Queues:** there is no separate per-destination queue table in the
+  MVP — the Postgres outbox is the queue, exactly as for every other
+  provider. The worker claims one email at a time; the adapter groups
+  that email's recipients by domain and shares one SMTP session per
+  domain. Claim ordering by destination domain (so one domain's mail
+  goes out together) and per-destination concurrency/rate limits are
+  follow-ups. One caveat to know: in a multi-domain email, groups
+  already delivered stay delivered if a later group fails and the
+  outbox retries the email.
+- **Retries and failures** follow RFC 5321 through the existing outbox
+  backoff: `4xx` replies and connection/DNS failures are transient; a
+  `5xx` recipient or mailbox rejection is permanent at once and names
+  the recipient (auto-suppression, as with `smtp`); a `5xx` greeting
+  tries the next MX host and is transient only if every host refuses;
+  no MX and no address is permanent with the cause on the event.
+- **`herald doctor direct`** checks before the first send, in order:
+  outbound port 25 to a probe MX (default `gmail.com`; `--probe-domain`
+  or `HERALD_DIRECT_PROBE_DOMAIN` to change, `--probe-addr host:port`
+  to probe a specific server), HELO acceptance and forward resolution,
+  reverse DNS with forward confirmation, SPF, DKIM TXT, and the
+  the daily domain-health checker's blocklist zones (`zen.spamhaus.org`
+  for the IP, `bl.spamhaus.org`/`dnsbl.sorbs.net` for the domain).
+  Sending domain comes from `--domain` or
+  `HERALD_BOUNCE_DOMAIN`; the public IP from `--ip`,
+  `HERALD_DIRECT_PUBLIC_IP`, or a best-effort discovery lookup. Each
+  check prints `PASS`/`WARN`/`FAIL` with operator guidance; any
+  `FAIL` exits nonzero. `--json` prints a machine-readable report.
+  The command is read-only and needs no database.
+- **Selecting it:** create a `direct` provider row (no credentials —
+  optional `helo` only) or set `HERALD_OUTBOUND_PROVIDER=direct` with
+  `HERALD_DIRECT_HELO` as the instance default, then select it on the
+  domain or as the project default, like any other provider. The
+  provider test-connection probe speaks EHLO to the probe domain's MX
+  and sends no mail.
 - IP pools and warm-up schedules for high volume stay
   [beyond 1.0](../ROADMAP.md#beyond-10--considered-not-committed).
 
@@ -497,8 +548,8 @@ Every channel maps onto the same events: `email.delivered`, `email.delayed`,
   `provider` and `imap` rows hold the configuration their transports
   consume. The Providers screen ([ui.md §3.10](design/ui.md)) gains an
   *Inbound* tab with a setup snippet for each source.
-- **Providers shipped (v0.2, Postmark/Mailgun v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
-  project-scoped `ses`/`smtp`/`postmark`/`mailgun` rows with AES-GCM-encrypted, write-only
+- **Providers shipped (v0.2, Postmark/Mailgun/direct v0.5):** `POST/GET/PATCH/DELETE /v1/providers` manage
+  project-scoped `ses`/`smtp`/`postmark`/`mailgun`/`direct` rows with AES-GCM-encrypted, write-only
   credentials; a domain selects one with `provider_id` (create or
   `PATCH /v1/domains/:id`) and sends through it. A project may also name a
   default provider (`default_provider_id` on `PATCH /v1/projects/:slug`,

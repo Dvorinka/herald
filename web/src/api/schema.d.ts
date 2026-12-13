@@ -4010,7 +4010,7 @@ export interface components {
              * @description The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
              * @enum {string}
              */
-            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "brevo" | "resend";
+            provider?: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "resend" | "direct";
             /** @description A provider in this project (`/v1/providers`) whose encrypted credentials deliver this domain's mail. Omit it to use the instance provider. */
             provider_id?: string;
             /** @description Ordered failover chain of provider row ids, first entry primary (must agree with `provider_id` when both are sent; duplicates are dropped, order preserved). Omit for the legacy single-provider selection. */
@@ -4035,7 +4035,7 @@ export interface components {
             mta_sts_mode?: "off" | "testing" | "enforce";
         };
         /** @enum {string} */
-        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "brevo" | "resend";
+        ProviderType: "ses" | "smtp" | "postmark" | "mailgun" | "sendgrid" | "brevo" | "resend" | "direct";
         Provider: {
             /** @example pv_01JE6Z */
             id: string;
@@ -4113,7 +4113,7 @@ export interface components {
              * @enum {string}
              */
             security: "starttls" | "tls" | "none";
-            /** @description SMTP only. */
+            /** @description SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO. */
             helo?: string;
         };
         UpdateProviderRequest: {
