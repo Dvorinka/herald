@@ -3325,6 +3325,61 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/providers/resend/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postResendWebhook
+      summary: Resend delivery-event webhook for one provider row
+      description: |
+        The endpoint a Resend webhook points at for one `resend` provider
+        row; `{id}` is the herald provider row id. It is not called with
+        an API key or session. When the provider row stores a
+        `signing_key`, the Svix signature (`svix-id`, `svix-timestamp`
+        and `svix-signature` headers: base64 HMAC-SHA256 of
+        `svix-id.svix-timestamp.body` keyed with the signing secret)
+        must verify in constant time and the timestamp must be within
+        five minutes of now; a repeated `svix-id` does not apply twice.
+        Without a signing key the unguessable provider row id in the
+        path is the only credential, so configuring one is recommended.
+        Event `type` values `email.delivered`, `email.bounced`,
+        `email.complained`, `email.delivery_delayed`, `email.opened`
+        and `email.clicked` map onto `email.delivered`, `email.bounced`,
+        `email.complained`, `email.delayed`, `email.opened` and
+        `email.clicked`, correlated by the `herald_email_id` tag sent
+        with the message or by Resend's `data.email_id`; hard bounces
+        and complained recipients are suppressed through the same
+        feedback path as SES. Events for unknown emails or other
+        projects are accepted and ignored, and unknown event types are
+        ignored safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `resend` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A Resend webhook payload (`type`, `created_at`, `data` with `email_id`, `to`, `tags`, event fields).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/providers/brevo/webhook/{id}:
     post:
       tags: [providers]
