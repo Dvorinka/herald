@@ -39,6 +39,8 @@ var AuditTypes = []string{
 	"inbound_source.created", "inbound_source.updated", "inbound_source.deleted", "inbound_source.token_rotated",
 	"webhook_endpoint.created", "webhook_endpoint.updated", "webhook_endpoint.deleted", "webhook_endpoint.secret_rotated",
 	"provider.created", "provider.updated", "provider.deleted",
+	"sms_sender.created", "sms_sender.updated", "sms_sender.deleted", "sms_sender.token_rotated",
+	"sms.canceled",
 	"settings.retention_changed", "settings.tracking_changed", "settings.rate_limits_changed", "settings.alert_thresholds_changed",
 }
 

@@ -73,6 +73,14 @@ const (
 	ProjectsAdmin     Scope = "projects:admin"
 	MembersAdmin      Scope = "members:admin"
 	ApiKeysAdmin      Scope = "apikeys:admin"
+	// SMS scopes (v1.0) are deliberately NOT covered by the legacy bundles:
+	// send/read/inbound never imply sms:* — only admin (or the exact
+	// granular scope) passes an sms check. SMS moves a different resource
+	// (paid/carrier traffic) than the mail the legacy bundles were minted
+	// for, so a mail key must not silently gain it.
+	SMSRead  Scope = "sms:read"
+	SMSSend  Scope = "sms:send"
+	SMSAdmin Scope = "sms:admin"
 )
 
 // allScopes is the complete valid vocabulary: legacy bundles first, then the
@@ -92,6 +100,7 @@ var allScopes = []Scope{
 	BroadcastsRead, BroadcastsWrite,
 	StatsRead, SearchRead, DmarcRead, TlsrptRead, InstanceRead,
 	AuditAdmin, SettingsAdmin, ProjectsAdmin, MembersAdmin, ApiKeysAdmin,
+	SMSRead, SMSSend, SMSAdmin,
 }
 
 // AllScopes returns every scope a key may carry, legacy and granular.
@@ -167,6 +176,25 @@ func PlausibleSourceToken(token string) bool {
 	return strings.HasPrefix(token, sourceTokenLive) && len(token) <= 128
 }
 
+const deviceTokenPrefix = "smsd_"
+
+// NewDeviceToken returns a fresh Android SMS sender enrollment token, the
+// prefix that is safe to show again, and the hash to store. Same shape and
+// entropy as an API key; only the credential it unlocks differs (the
+// /v1/sms-gateway/* device protocol, never an API key route).
+func NewDeviceToken() (token, prefix string, hash []byte) {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	token = deviceTokenPrefix + enc.EncodeToString(b)
+	return token, token[:len(deviceTokenPrefix)+4], Hash(token)
+}
+
+// PlausibleDeviceToken rejects tokens that cannot be device tokens before
+// any lookup.
+func PlausibleDeviceToken(token string) bool {
+	return strings.HasPrefix(token, deviceTokenPrefix) && len(token) <= 128
+}
+
 // sendActionScopes are the granular actions the legacy send bundle covers:
 // every route gated by send before v1.0 (email send/batch/cancel, template
 // test-send, custom-event ingest).
@@ -174,10 +202,12 @@ var sendActionScopes = []Scope{EmailsSend, TemplatesSend, EventsSend}
 
 // Allows reports whether a key with these scopes may act with scope s. The
 // legacy admin bundle passes everything. A granular need is also met by the
-// legacy bundle that historically covered it: read meets every :read need,
-// send meets the send actions, inbound meets inbound:write. Legacy needs
-// (Send/Read/Inbound/Admin) are met only by the exact bundle or admin, so a
-// granular-only key never satisfies a legacy check.
+// legacy bundle that historically covered it: read meets every :read need
+// EXCEPT sms:read, send meets the send actions (sms:send is not one),
+// inbound meets inbound:write. The sms:* family is never implied by a
+// legacy bundle — only admin or the exact granular scope passes it.
+// Legacy needs (Send/Read/Inbound/Admin) are met only by the exact bundle
+// or admin, so a granular-only key never satisfies a legacy check.
 func Allows(scopes []string, s Scope) bool {
 	if slices.Contains(scopes, string(Admin)) {
 		return true
@@ -186,6 +216,8 @@ func Allows(scopes []string, s Scope) bool {
 		return true
 	}
 	switch {
+	case s == SMSRead || s == SMSSend || s == SMSAdmin:
+		return false
 	case strings.HasSuffix(string(s), ":read"):
 		return slices.Contains(scopes, string(Read))
 	case slices.Contains(sendActionScopes, s):

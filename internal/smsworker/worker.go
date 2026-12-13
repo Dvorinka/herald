@@ -1,0 +1,171 @@
+// Package smsworker is the SMS background loop: it reclaims expired
+// claims and delivers queued provider-kind messages (twilio/http) inline.
+// Android messages are delivered by device poll, never here — but their
+// expired claims reclaim the same way. Claims use FOR UPDATE SKIP LOCKED
+// in the store, so concurrent workers are safe without an advisory lock
+// (the periodic reclaim is equally claim-safe: it only moves rows whose
+// lease lapsed, and a late outcome from the old claimer then matches no
+// sending row).
+package smsworker
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/secret"
+	"github.com/Dvorinka/herald/internal/smsprovider"
+	"github.com/Dvorinka/herald/internal/store"
+)
+
+// Lease is how long a claim (device poll or provider batch) may run
+// before ReclaimExpiredSMS requeues it — mirroring the email outbox's
+// two-minute stale reclaim.
+const Lease = 2 * time.Minute
+
+type Worker struct {
+	store      *store.Store
+	secretKey  secret.Key
+	log        *slog.Logger
+	interval   time.Duration
+	batch      int
+	lease      time.Duration
+	httpClient *http.Client
+	// newSender builds the adapter for a row; tests inject a fake.
+	newSender func(store.SMSSender, store.SMSCredentials) (smsprovider.Sender, error)
+}
+
+// Option customizes a Worker.
+type Option func(*Worker)
+
+func WithInterval(d time.Duration) Option {
+	return func(w *Worker) { w.interval = d }
+}
+
+func WithLease(d time.Duration) Option {
+	return func(w *Worker) { w.lease = d }
+}
+
+func WithBatchSize(n int) Option {
+	return func(w *Worker) {
+		if n > 0 {
+			w.batch = n
+		}
+	}
+}
+
+func New(st *store.Store, key secret.Key, log *slog.Logger, opts ...Option) *Worker {
+	w := &Worker{store: st, secretKey: key, log: log, interval: time.Second, batch: 10, lease: Lease}
+	w.newSender = func(snd store.SMSSender, creds store.SMSCredentials) (smsprovider.Sender, error) {
+		return smsprovider.NewForSender(snd, creds, w.httpClient)
+	}
+	for _, opt := range opts {
+		opt(w)
+	}
+	return w
+}
+
+func (w *Worker) Run(ctx context.Context) {
+	for {
+		for {
+			processed, err := w.ProcessOnce(ctx)
+			if err != nil && ctx.Err() == nil {
+				w.log.ErrorContext(ctx, "sms worker pass", "error", err)
+			}
+			if !processed || ctx.Err() != nil {
+				break
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(w.interval):
+		}
+	}
+}
+
+// ProcessOnce reclaims expired claims, then delivers one provider batch.
+// Sequential by design for v1: throughput is provider-bound.
+func (w *Worker) ProcessOnce(ctx context.Context) (bool, error) {
+	if _, err := w.store.ReclaimExpiredSMS(ctx, w.lease); err != nil {
+		return false, err
+	}
+	msgs, err := w.store.ClaimSMSProviderBatch(ctx, w.batch)
+	if err != nil {
+		return false, err
+	}
+	for _, m := range msgs {
+		if err := w.deliver(ctx, m); err != nil {
+			w.log.ErrorContext(ctx, "sms deliver", "error", err, "message_id", m.ID)
+		}
+	}
+	return len(msgs) > 0, nil
+}
+
+func (w *Worker) deliver(ctx context.Context, m store.SMSMessage) error {
+	// Suppression re-check before every provider handoff (always).
+	hits, err := w.store.SuppressedAddresses(ctx, m.ProjectID, []string{m.ToNumber})
+	if err != nil {
+		return err
+	}
+	// Only a type='sms' row blocks SMS; an email bounce row for the same
+	// string cannot exist (addresses are emails, numbers are E.164), but
+	// the type check keeps the rule explicit.
+	if sup, ok := hits[m.ToNumber]; ok && sup.Type == "sms" {
+		return w.store.MarkSMSSuppressed(ctx, m.ID)
+	}
+	if m.SenderID == nil {
+		return errors.New("sms message has no sender")
+	}
+	snd, err := w.store.GetSMSSender(ctx, m.ProjectID, *m.SenderID)
+	if err != nil {
+		return err
+	}
+	if !snd.Enabled || snd.Kind == "android" {
+		// Disabled after assignment: put it back with a backoff-shaped
+		// outcome the caller can see — recorded as transient so it
+		// retries (and eventually fails) rather than vanishing.
+		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{
+			MessageID: m.ID, Transient: true, ErrorDetail: "sms sender is disabled",
+		})
+	}
+	plain, err := secret.Open(w.secretKey, snd.CredentialsEncrypted)
+	if err != nil {
+		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{
+			MessageID: m.ID, Permanent: true, ErrorDetail: "sms sender credentials cannot be read",
+		})
+	}
+	creds, err := store.UnmarshalSMSCredentials(plain)
+	if err != nil {
+		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{
+			MessageID: m.ID, Permanent: true, ErrorDetail: "sms sender credentials are invalid",
+		})
+	}
+	adapter, err := w.newSender(snd, creds)
+	if err != nil {
+		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{
+			MessageID: m.ID, Permanent: true, ErrorDetail: err.Error(),
+		})
+	}
+	from := ""
+	if snd.FromNumber != nil {
+		from = *snd.FromNumber
+	}
+	providerID, serr := adapter.Send(ctx, smsprovider.Message{ID: m.ID, To: m.ToNumber, From: from, Body: m.Body})
+	if serr == nil {
+		return w.store.RecordSMSOutcome(ctx, store.SMSOutcome{MessageID: m.ID, Sent: true, ProviderMessageID: providerID})
+	}
+	oc := store.SMSOutcome{MessageID: m.ID, ErrorDetail: serr.Error()}
+	switch {
+	case smsprovider.IsTransient(serr):
+		oc.Transient = true
+	case smsprovider.IsPermanent(serr):
+		oc.Permanent = true
+		oc.Suppress = smsprovider.RejectedRecipient(serr) != ""
+	default:
+		oc.Transient = true
+	}
+	return w.store.RecordSMSOutcome(ctx, oc)
+}
