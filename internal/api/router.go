@@ -21,6 +21,7 @@ import (
 	openapi "github.com/Dvorinka/herald/api"
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/migrations"
@@ -88,6 +89,9 @@ type Deps struct {
 	// and callback routes answer 404. The secret is never returned by
 	// any route.
 	OIDC oidc.Config
+	// VAPID is the instance WebPush keypair/subject from env. Zero value
+	// disables push sends (subscriptions/reads still work).
+	VAPID pushprovider.Config
 }
 
 type handlers struct {
@@ -112,6 +116,7 @@ type handlers struct {
 	publicURL           string
 	oidcCfg             oidc.Config
 	oidcClient          *oidc.Client
+	vapid               pushprovider.Config
 }
 
 const defaultInboundMaxBytes int64 = 40 << 20 // 40 MiB
@@ -176,7 +181,7 @@ func New(d Deps) *gin.Engine {
 	if attachmentGuard == nil {
 		attachmentGuard = webhookGuard
 	}
-	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC}
+	h := &handlers{log: d.Log, store: d.Store, secretKey: d.SecretKey, inboundMaxBytes: inboundMaxBytes, webhookGuard: webhookGuard, attachmentGuard: attachmentGuard, outboundProvider: strings.ToLower(d.OutboundProvider), lookupTXT: lookupTXT, lookupCNAME: lookupCNAME, sesTopicARN: d.SESTopicARN, softBounceThreshold: d.SoftBounceThreshold, bounceDomain: d.BounceDomain, feedbackClient: d.FeedbackHTTPClient, sesS3Endpoint: d.SESS3Endpoint, secureCookies: d.SecureCookies, version: d.Version, workersRunning: d.WorkersRunning, workersTotal: d.WorkersTotal, publicURL: d.PublicURL, oidcCfg: d.OIDC, vapid: d.VAPID}
 	if d.OIDC.Enabled() {
 		h.oidcClient = oidc.New(d.OIDC)
 	}
@@ -209,6 +214,7 @@ func New(d Deps) *gin.Engine {
 	h.registerSMSRoutes(v1)
 	h.registerSMSGatewayRoutes(r)
 	h.registerSMSTwilioInboundRoute(r)
+	h.registerPushRoutes(v1)
 	h.registerRetentionRoutes(v1)
 	h.registerThresholdRoutes(v1)
 	h.registerProjectRoutes(v1)

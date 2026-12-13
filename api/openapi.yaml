@@ -3810,36 +3810,6 @@ paths:
               schema: { $ref: "#/components/schemas/SMSMessage" }
         default: { $ref: "#/components/responses/Error" }
 
-  /v1/sms/messages/{id}/resend:
-    post:
-      tags: [sms]
-      operationId: resendSMSMessage
-      summary: Resend a finished SMS message as a new message
-      description: >-
-        Requires the `sms:send` scope. Creates a NEW sms_message copying
-        to, body, sender and metadata from the stored one, with
-        `metadata.resend_of` set to the original message id (the rest of
-        the metadata carries over). The copy goes through the same send
-        path as POST /v1/sms/messages: suppression is checked first (a
-        suppressed number still returns 201 with status suppressed), and
-        an Idempotency-Key header dedupes a repeated resend. Only a
-        finished message can be resent — sent, delivered or failed;
-        queued, sending, suppressed and canceled answer 409
-        sms_not_resendable (a suppressed original is recorded-only; use
-        the opt-in flow before resending to that number). Events:
-        sms.queued (or sms.suppressed) on the new message, actor-recorded.
-      x-herald-since: v1.0
-      parameters:
-        - $ref: "#/components/parameters/Id"
-        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key for a repeated resend; replays return the resend message." }
-      responses:
-        "201":
-          description: The new message (a replayed idempotency key returns 200 instead)
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/SMSMessage" }
-        default: { $ref: "#/components/responses/Error" }
-
   /v1/sms-gateway/poll:
     post:
       tags: [sms-gateway]
@@ -4024,6 +3994,36 @@ paths:
         "200": { description: Stored }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/sms/messages/{id}/resend:
+    post:
+      tags: [sms]
+      operationId: resendSMSMessage
+      summary: Resend a finished SMS message as a new message
+      description: >-
+        Requires the `sms:send` scope. Creates a NEW sms_message copying
+        to, body, sender and metadata from the stored one, with
+        `metadata.resend_of` set to the original message id (the rest of
+        the metadata carries over). The copy goes through the same send
+        path as POST /v1/sms/messages: suppression is checked first (a
+        suppressed number still returns 201 with status suppressed), and
+        an Idempotency-Key header dedupes a repeated resend. Only a
+        finished message can be resent — sent, delivered or failed;
+        queued, sending, suppressed and canceled answer 409
+        sms_not_resendable (a suppressed original is recorded-only; use
+        the opt-in flow before resending to that number). Events:
+        sms.queued (or sms.suppressed) on the new message, actor-recorded.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key for a repeated resend; replays return the resend message." }
+      responses:
+        "201":
+          description: The new message (a replayed idempotency key returns 200 instead)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/sms-gateway/twilio/{sender_id}/status:
     post:
       tags: [sms-gateway]
@@ -4077,6 +4077,202 @@ paths:
       responses:
         "200": { description: Recorded (or a documented no-op/ignore) }
         default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/subscriptions:
+    get:
+      tags: [push]
+      operationId: listPushSubscriptions
+      summary: Push subscriptions in this project (keys never returned)
+      description: >-
+        Requires the `push:read` scope (legacy read does NOT imply it; only
+        admin or the exact scope passes). Subscription keys are secrets and
+        are never returned.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSubscriptionList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [push]
+      operationId: createPushSubscription
+      summary: Register or refresh a browser push subscription
+      description: >-
+        Requires the `push:write` scope. Upserts on (project, endpoint):
+        a new endpoint answers 201; a re-subscribe of the same endpoint
+        refreshes the sealed keys and user_agent, revives a gone
+        subscription, and answers 200 with the existing row. `keys` are
+        stored sealed (endpoint+keys grant send capability) and are
+        never returned. Events: push_subscription.created on create,
+        push_subscription.updated on refresh (both audit-catalogued).
+        Registering does not require VAPID config; sending does.
+      x-herald-since: v1.0
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreatePushSubscriptionRequest" }
+      responses:
+        "201":
+          description: Created (a refresh of an existing endpoint answers 200)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSubscription" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/subscriptions/{id}:
+    get:
+      tags: [push]
+      operationId: getPushSubscription
+      summary: One push subscription, without keys
+      description: Requires the `push:read` scope.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushSubscription" }
+        default: { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [push]
+      operationId: deletePushSubscription
+      summary: Delete a push subscription
+      description: >-
+        Requires the `push:write` scope. Refused with 409
+        push_subscription_in_use while queued or sending messages
+        reference the subscription; terminal history keeps no FK
+        (subscription_id is set null).
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204": { description: Deleted }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/vapid-public-key:
+    get:
+      tags: [push]
+      operationId: getPushVapidPublicKey
+      summary: The instance VAPID public key for browser subscribing
+      description: >-
+        Requires the `push:read` scope (dashboard sessions with a
+        developer+ role carry it; API keys need the exact scope). Returns
+        the configured public key as base64url, or 404
+        push_not_configured when the instance has no usable VAPID
+        keypair (HERALD_VAPID_PUBLIC_KEY / HERALD_VAPID_PRIVATE_KEY unset
+        or invalid). Herald never generates a keypair: keys must be
+        stable across restarts or every browser subscription breaks.
+      x-herald-since: v1.0
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushVapidPublicKey" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/messages:
+    get:
+      tags: [push]
+      operationId: listPushMessages
+      summary: Push messages in this project, newest first
+      description: >-
+        Requires the `push:read` scope. Filters: status,
+        subscription_id. Cursor/limit like the other lists.
+      x-herald-since: v1.0
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [queued, sending, sent, failed, canceled] } }
+        - { name: subscription_id, in: query, schema: { type: string } }
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushMessageList" }
+        default: { $ref: "#/components/responses/Error" }
+    post:
+      tags: [push]
+      operationId: sendPushMessage
+      summary: Queue a push notification to one subscription
+      description: >-
+        Requires the `push:send` scope (legacy send does NOT imply it).
+        Unconfigured VAPID (no usable
+        HERALD_VAPID_PUBLIC_KEY/HERALD_VAPID_PRIVATE_KEY) answers 400
+        push_not_configured before anything queues. `title` is 1–200
+        characters, `body` 1–2000; `url` is an optional http(s) URL or
+        absolute path opened when the notification is clicked. Unknown
+        subscription answers 404 push_subscription_not_found; a gone
+        subscription (push service answered 404/410) answers 409
+        push_subscription_gone. Idempotency: the Idempotency-Key header
+        takes precedence over the body's idempotency_key; a replay with
+        the same payload returns 200 with the original message, a
+        different payload under the same key returns 409
+        idempotency_conflict. Delivery is WebPush (RFC 8292/8291): 2xx
+        sent, 404/410 marks the subscription gone, 429/5xx retries with
+        backoff (30s doubling to 15m, 3 attempts). Events: push.queued,
+        push.sent, push.failed, push.subscription_gone.
+      x-herald-since: v1.0
+      parameters:
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key; takes precedence over the body's idempotency_key." }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendPushRequest" }
+      responses:
+        "201":
+          description: Queued; a replayed idempotency key returns 200 instead
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/messages/{id}:
+    get:
+      tags: [push]
+      operationId: getPushMessage
+      summary: One push message
+      description: Requires the `push:read` scope.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/push/messages/{id}/cancel:
+    post:
+      tags: [push]
+      operationId: cancelPushMessage
+      summary: Cancel a queued push message
+      description: >-
+        Requires the `push:send` scope. Only a queued message can be
+        canceled; anything else answers 409 push_not_cancellable.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PushMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
 
   /v1/providers:
     get:
@@ -7690,7 +7886,7 @@ components:
         mode: { $ref: "#/components/schemas/Mode" }
         scopes:
           type: array
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write] }
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
@@ -7718,7 +7914,7 @@ components:
         scopes:
           type: array
           minItems: 1
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write] }
           description: >-
             Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
             `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
@@ -7771,7 +7967,7 @@ components:
         scopes:
           type: array
           description: Scopes for the first key. Defaults to `[admin]`.
-          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin, sms:read, sms:send, sms:admin, push:read, push:send, push:write] }
 
     CreateProjectResponse:
       type: object
@@ -7843,6 +8039,14 @@ components:
         - sms_sender.updated
         - sms_sender.deleted
         - sms_sender.token_rotated
+        - push.queued
+        - push.sent
+        - push.failed
+        - push.canceled
+        - push.subscription_gone
+        - push_subscription.created
+        - push_subscription.updated
+        - push_subscription.deleted
 
     Event:
       type: object
@@ -7852,7 +8056,7 @@ components:
         type: { $ref: "#/components/schemas/EventType" }
         subject_type:
           type: string
-          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender, sms_inbound]
+          enum: [email, inbound, domain, webhook_endpoint, contact, broadcast, project_invite, user, api_key, project, inbound_source, provider, sms_message, sms_sender, sms_inbound, push_message, push_subscription]
         subject_id: { type: string }
         created_at: { type: string, format: date-time }
         detail:
@@ -8705,7 +8909,7 @@ components:
         provider_message_id: { type: string }
         last_error: { type: string }
         sent_at: { type: string, format: date-time }
-        delivered_at: { type: string, format: date-time, description: Stamped when a provider delivery receipt (Twilio status callback) reports the message delivered; absent for senders with no delivery reporting (http, android) }
+        delivered_at: { type: string, format: date-time, description: When the provider reported delivery (Twilio status callback), absent until then }
         metadata: { type: object, additionalProperties: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -8805,6 +9009,89 @@ components:
         body: { type: string, minLength: 1, maxLength: 1600 }
         provider_message_id: { type: string, maxLength: 255, description: Device report id, when the device has one }
         received_at: { type: string, format: date-time, description: When the device received it; defaults to now }
+
+    PushSubscription:
+      type: object
+      required: [id, endpoint, status, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [pushsub_01J] }
+        endpoint: { type: string, description: Push service URL; the subscription keys are sealed and never returned }
+        user_agent: { type: string }
+        status: { type: string, enum: [active, gone], description: "gone once the push service answers 404/410" }
+        last_used_at: { type: string, format: date-time, description: Last successful send }
+        expires_at: { type: string, format: date-time, description: When the subscription was marked gone, if ever }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PushSubscriptionList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/PushSubscription" } }
+        next_cursor: { type: [string, "null"] }
+
+    PushSubscriptionKeys:
+      type: object
+      required: [p256dh, auth]
+      properties:
+        p256dh: { type: string, description: "Base64url 65-byte uncompressed P-256 point (browser PushSubscription keys.p256dh)" }
+        auth: { type: string, description: "Base64url auth secret (at least 16 bytes)" }
+
+    CreatePushSubscriptionRequest:
+      type: object
+      required: [endpoint, keys]
+      properties:
+        endpoint: { type: string, description: "https push service URL (http only for loopback)" }
+        keys: { $ref: "#/components/schemas/PushSubscriptionKeys" }
+        user_agent: { type: string, maxLength: 512 }
+
+    PushVapidPublicKey:
+      type: object
+      required: [public_key]
+      properties:
+        public_key: { type: string, description: "Base64url uncompressed P-256 public key for PushManager.subscribe" }
+
+    PushMessage:
+      type: object
+      required: [id, title, body, status, attempts, next_attempt_at, created_at, updated_at]
+      properties:
+        id: { type: string, examples: [push_01J] }
+        subscription_id: { type: [string, "null"] }
+        title: { type: string }
+        body: { type: string }
+        url: { type: string, description: Deep link opened on click }
+        status:
+          type: string
+          enum: [queued, sending, sent, failed, canceled]
+        attempts: { type: integer, minimum: 0 }
+        next_attempt_at: { type: string, format: date-time }
+        provider_message_id: { type: string, description: Push service Location/id on a 2xx }
+        last_error: { type: string }
+        sent_at: { type: string, format: date-time }
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    PushMessageList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/PushMessage" } }
+        next_cursor: { type: [string, "null"] }
+
+    SendPushRequest:
+      type: object
+      required: [subscription_id, title, body]
+      properties:
+        subscription_id: { type: string }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 2000 }
+        url: { type: string, description: "http(s) URL or absolute path like /inbox" }
+        idempotency_key:
+          type: string
+          maxLength: 255
+          description: Dedupe key; the Idempotency-Key header takes precedence when both are sent
+        metadata: { type: object, additionalProperties: true }
 
     ProviderType:
       type: string

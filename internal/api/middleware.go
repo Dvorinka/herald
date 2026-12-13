@@ -331,9 +331,9 @@ func resolveSessionProject(c *gin.Context, st *store.Store, sess store.Session, 
 func roleScopes(role string) []string {
 	switch role {
 	case "developer":
-		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.SMSRead), string(apikey.SMSSend)}
+		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.SMSRead), string(apikey.SMSSend), string(apikey.PushRead), string(apikey.PushSend), string(apikey.PushWrite)}
 	case "admin", "owner":
-		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.Admin), string(apikey.SMSRead), string(apikey.SMSSend), string(apikey.SMSAdmin)}
+		return []string{string(apikey.Send), string(apikey.Read), string(apikey.Inbound), string(apikey.Admin), string(apikey.SMSRead), string(apikey.SMSSend), string(apikey.SMSAdmin), string(apikey.PushRead), string(apikey.PushSend), string(apikey.PushWrite)}
 	default: // viewer, and anything a future role forgets
 		return []string{string(apikey.Read)}
 	}
