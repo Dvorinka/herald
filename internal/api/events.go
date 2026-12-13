@@ -237,8 +237,8 @@ func (h *handlers) listEventDeliveries(c *gin.Context) {
 }
 
 func (h *handlers) registerEventRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/events", need(apikey.Read), h.listEvents)
-	v1.GET("/events/stream", need(apikey.Read), h.streamEvents)
-	v1.GET("/events/:id", need(apikey.Read), h.getEvent)
-	v1.GET("/events/:id/deliveries", need(apikey.Read), h.listEventDeliveries)
+	v1.GET("/events", need(apikey.EventsRead), h.listEvents)
+	v1.GET("/events/stream", need(apikey.EventsRead), h.streamEvents)
+	v1.GET("/events/:id", need(apikey.EventsRead), h.getEvent)
+	v1.GET("/events/:id/deliveries", need(apikey.EventsRead), h.listEventDeliveries)
 }

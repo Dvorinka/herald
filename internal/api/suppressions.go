@@ -245,9 +245,9 @@ func (h *handlers) deleteSuppression(c *gin.Context) {
 }
 
 func (h *handlers) registerSuppressionRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/suppressions", need(apikey.Read), h.listSuppressions)
-	v1.POST("/suppressions", need(apikey.Admin), h.createSuppression)
-	v1.POST("/suppressions/import", need(apikey.Admin), h.importSuppressions)
-	v1.GET("/suppressions/:id", need(apikey.Read), h.getSuppression)
-	v1.DELETE("/suppressions/:id", need(apikey.Admin), h.deleteSuppression)
+	v1.GET("/suppressions", need(apikey.SuppressionsRead), h.listSuppressions)
+	v1.POST("/suppressions", need(apikey.SuppressionsWrite), h.createSuppression)
+	v1.POST("/suppressions/import", need(apikey.SuppressionsWrite), h.importSuppressions)
+	v1.GET("/suppressions/:id", need(apikey.SuppressionsRead), h.getSuppression)
+	v1.DELETE("/suppressions/:id", need(apikey.SuppressionsWrite), h.deleteSuppression)
 }

@@ -64,5 +64,5 @@ func (h *handlers) listTlsrptReports(c *gin.Context) {
 }
 
 func (h *handlers) registerTlsrptRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/tlsrpt/reports", need(apikey.Read), h.listTlsrptReports)
+	v1.GET("/tlsrpt/reports", need(apikey.TlsrptRead), h.listTlsrptReports)
 }

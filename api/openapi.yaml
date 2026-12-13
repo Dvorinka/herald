@@ -4515,7 +4515,7 @@ paths:
       operationId: listApiKeys
       summary: API keys in this project, without their secrets
       description: Requires the `admin` scope. Active and revoked keys are listed with metadata and display prefixes only; secrets and hashes are never returned.
-      x-herald-since: v0.1
+      x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
       responses:
@@ -4536,8 +4536,10 @@ paths:
         with it are accepted, evented and kept in the sandbox
         (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage
         API keys or push inbound mail (`403 test_mode_forbidden`). Omitting
-        `mode` mints a live key.
-      x-herald-since: v0.1
+        `mode` mints a live key. Fine-grained `<resource>:<action>` scopes
+        are accepted alongside the legacy bundles (v1.0); a key may grant only
+        scopes it effectively holds.
+      x-herald-since: v1.0
       parameters:
         - $ref: "#/components/parameters/Project"
       requestBody:
@@ -5203,7 +5205,7 @@ paths:
       operationId: createProject
       summary: Create a project with its first API key
       description: Requires the `admin` scope. The first key's plaintext is returned only here; only its hash is stored. A duplicate slug is `409 already_exists`.
-      x-herald-since: v0.2
+      x-herald-since: v1.0
       requestBody:
         required: true
         content:
@@ -6974,7 +6976,18 @@ components:
         name: { type: string }
         prefix: { type: string }
         mode: { $ref: "#/components/schemas/Mode" }
-        scopes: { type: array, items: { type: string, enum: [send, read, inbound, admin] } }
+        scopes:
+          type: array
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin] }
+          description: >-
+            Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
+            `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
+            original rights exactly: `admin` passes every check, `read` passes
+            every `:read` check, `send` passes `emails:send`, `templates:send`
+            and `events:send`, and `inbound` passes `inbound:write` (inbound
+            reads stay gated by `read`, as before v1.0). A key holding only
+            granular scopes gets exactly those actions. There are no wildcards;
+            unknown scope strings are rejected with `400 invalid_request`.
         created_at: { type: string, format: date-time }
         last_used_at: { type: [string, "null"], format: date-time }
         revoked_at: { type: [string, "null"], format: date-time }
@@ -6990,7 +7003,19 @@ components:
       required: [name, scopes]
       properties:
         name: { type: string, minLength: 1, maxLength: 120, pattern: '.*\S.*' }
-        scopes: { type: array, minItems: 1, items: { type: string, enum: [send, read, inbound, admin] } }
+        scopes:
+          type: array
+          minItems: 1
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin] }
+          description: >-
+            Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained
+            `<resource>:<action>` scopes (v1.0). Legacy bundles keep their
+            original rights exactly: `admin` passes every check, `read` passes
+            every `:read` check, `send` passes `emails:send`, `templates:send`
+            and `events:send`, and `inbound` passes `inbound:write` (inbound
+            reads stay gated by `read`, as before v1.0). A key holding only
+            granular scopes gets exactly those actions. There are no wildcards;
+            unknown scope strings are rejected with `400 invalid_request`.
         mode:
           allOf:
             - $ref: "#/components/schemas/Mode"
@@ -7034,7 +7059,7 @@ components:
         scopes:
           type: array
           description: Scopes for the first key. Defaults to `[admin]`.
-          items: { type: string, enum: [send, read, inbound, admin] }
+          items: { type: string, enum: [send, read, inbound, admin, emails:read, emails:send, emails:admin, domains:read, domains:write, providers:read, providers:admin, webhooks:read, webhooks:write, inbound:read, inbound:write, inbound:admin, contacts:read, contacts:write, suppressions:read, suppressions:write, templates:read, templates:write, templates:send, events:read, events:send, triggers:read, triggers:write, broadcasts:read, broadcasts:write, stats:read, search:read, dmarc:read, tlsrpt:read, instance:read, audit:admin, settings:admin, projects:admin, members:admin, apikeys:admin] }
 
     CreateProjectResponse:
       type: object

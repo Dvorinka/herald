@@ -49,9 +49,9 @@ func isBotUA(ua string) bool {
 }
 
 func (h *handlers) registerTrackingRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/settings/tracking", need(apikey.Admin), h.getTracking)
-	v1.PATCH("/settings/tracking", need(apikey.Admin), h.patchTracking)
-	v1.POST("/settings/tracking/verify", need(apikey.Admin), h.verifyTrackingDomain)
+	v1.GET("/settings/tracking", need(apikey.SettingsAdmin), h.getTracking)
+	v1.PATCH("/settings/tracking", need(apikey.SettingsAdmin), h.patchTracking)
+	v1.POST("/settings/tracking/verify", need(apikey.SettingsAdmin), h.verifyTrackingDomain)
 }
 
 type trackingSettings struct {

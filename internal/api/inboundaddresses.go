@@ -118,8 +118,8 @@ func (h *handlers) deleteInboundAddress(c *gin.Context) {
 }
 
 func (h *handlers) registerInboundAddressRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/inbound-addresses", need(apikey.Read), h.listInboundAddresses)
-	v1.POST("/inbound-addresses", need(apikey.Admin), h.createInboundAddress)
-	v1.GET("/inbound-addresses/:id", need(apikey.Read), h.getInboundAddress)
-	v1.DELETE("/inbound-addresses/:id", need(apikey.Admin), h.deleteInboundAddress)
+	v1.GET("/inbound-addresses", need(apikey.InboundRead), h.listInboundAddresses)
+	v1.POST("/inbound-addresses", need(apikey.InboundAdmin), h.createInboundAddress)
+	v1.GET("/inbound-addresses/:id", need(apikey.InboundRead), h.getInboundAddress)
+	v1.DELETE("/inbound-addresses/:id", need(apikey.InboundAdmin), h.deleteInboundAddress)
 }

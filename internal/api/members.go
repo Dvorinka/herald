@@ -376,7 +376,7 @@ func (h *handlers) acceptInvite(c *gin.Context) {
 
 func (h *handlers) registerMemberRoutes(r *gin.Engine, v1 *gin.RouterGroup) {
 	session := requireSessionMember()
-	admin := need(apikey.Admin)
+	admin := need(apikey.MembersAdmin)
 	v1.GET("/members", session, h.listMembers)
 	v1.PATCH("/members/:userId", session, admin, h.updateMemberRole)
 	v1.DELETE("/members/:userId", session, admin, h.removeMember)

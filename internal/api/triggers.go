@@ -442,11 +442,11 @@ func (h *handlers) listTriggerFirings(c *gin.Context) {
 }
 
 func (h *handlers) registerTriggerRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/events", need(apikey.Send), h.ingestEvent)
-	v1.GET("/triggers", need(apikey.Read), h.listTriggers)
-	v1.POST("/triggers", need(apikey.Admin), h.createTrigger)
-	v1.GET("/triggers/:id", need(apikey.Read), h.getTrigger)
-	v1.PATCH("/triggers/:id", need(apikey.Admin), h.updateTrigger)
-	v1.DELETE("/triggers/:id", need(apikey.Admin), h.deleteTrigger)
-	v1.GET("/triggers/:id/firings", need(apikey.Read), h.listTriggerFirings)
+	v1.POST("/events", need(apikey.EventsSend), h.ingestEvent)
+	v1.GET("/triggers", need(apikey.TriggersRead), h.listTriggers)
+	v1.POST("/triggers", need(apikey.TriggersWrite), h.createTrigger)
+	v1.GET("/triggers/:id", need(apikey.TriggersRead), h.getTrigger)
+	v1.PATCH("/triggers/:id", need(apikey.TriggersWrite), h.updateTrigger)
+	v1.DELETE("/triggers/:id", need(apikey.TriggersWrite), h.deleteTrigger)
+	v1.GET("/triggers/:id/firings", need(apikey.TriggersRead), h.listTriggerFirings)
 }

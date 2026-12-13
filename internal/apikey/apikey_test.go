@@ -3,6 +3,7 @@ package apikey
 import (
 	"bytes"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -66,6 +67,136 @@ func TestPlausible(t *testing.T) {
 		if got := Plausible(token); got != want {
 			t.Errorf("Plausible(%.20q) = %v, want %v", token, got, want)
 		}
+	}
+}
+
+func TestValidScope(t *testing.T) {
+	for _, s := range AllScopes() {
+		if !ValidScope(string(s)) {
+			t.Errorf("AllScopes contains %q but ValidScope rejects it", s)
+		}
+	}
+	for _, s := range []string{"send", "read", "inbound", "admin", "emails:read", "emails:send", "apikeys:admin"} {
+		if !ValidScope(s) {
+			t.Errorf("ValidScope(%q) = false, want true", s)
+		}
+	}
+	for _, s := range []string{"", "*", "emails:*", "emails:write", "bogus", "owner", "EMAILS:READ", " emails:read"} {
+		if ValidScope(s) {
+			t.Errorf("ValidScope(%q) = true, want false", s)
+		}
+	}
+	// No duplicates in the vocabulary.
+	seen := map[Scope]bool{}
+	for _, s := range AllScopes() {
+		if seen[s] {
+			t.Errorf("scope %q listed twice", s)
+		}
+		seen[s] = true
+	}
+}
+
+// TestAllowsLegacyEquivalence pins the pre-v1.0 rights of every legacy
+// bundle against the granular needs routes now declare: read covered all
+// reads and nothing else, send covered sends only, inbound covered ingest
+// only (inbound reads were read-gated), admin everything.
+func TestAllowsLegacyEquivalence(t *testing.T) {
+	legacy := map[string][]string{
+		"send":    {"send"},
+		"read":    {"read"},
+		"inbound": {"inbound"},
+		"admin":   {"admin"},
+		"none":    nil,
+	}
+	cases := []struct {
+		need Scope
+		want map[string]bool // per legacy bundle
+	}{
+		{EmailsRead, map[string]bool{"send": false, "read": true, "inbound": false, "admin": true, "none": false}},
+		{DomainsRead, map[string]bool{"send": false, "read": true, "inbound": false, "admin": true, "none": false}},
+		{SettingsAdmin, map[string]bool{"send": false, "read": false, "inbound": false, "admin": true, "none": false}},
+		{ApiKeysAdmin, map[string]bool{"send": false, "read": false, "inbound": false, "admin": true, "none": false}},
+		{DomainsWrite, map[string]bool{"send": false, "read": false, "inbound": false, "admin": true, "none": false}},
+		{EmailsSend, map[string]bool{"send": true, "read": false, "inbound": false, "admin": true, "none": false}},
+		{TemplatesSend, map[string]bool{"send": true, "read": false, "inbound": false, "admin": true, "none": false}},
+		{EventsSend, map[string]bool{"send": true, "read": false, "inbound": false, "admin": true, "none": false}},
+		{InboundWrite, map[string]bool{"send": false, "read": false, "inbound": true, "admin": true, "none": false}},
+		{InboundRead, map[string]bool{"send": false, "read": true, "inbound": false, "admin": true, "none": false}},
+		{InboundAdmin, map[string]bool{"send": false, "read": false, "inbound": false, "admin": true, "none": false}},
+	}
+	for _, c := range cases {
+		for name, scopes := range legacy {
+			if got := Allows(scopes, c.need); got != c.want[name] {
+				t.Errorf("Allows(%s, %s) = %v, want %v", name, c.need, got, c.want[name])
+			}
+		}
+	}
+	// Every granular read is covered by legacy read.
+	for _, s := range AllScopes() {
+		if len(string(s)) > 6 && string(s)[len(string(s))-6:] == ":read" {
+			if !Allows([]string{"read"}, s) {
+				t.Errorf("legacy read should allow %s", s)
+			}
+		}
+	}
+}
+
+func TestAllowsGranular(t *testing.T) {
+	cases := []struct {
+		scopes []string
+		need   Scope
+		want   bool
+	}{
+		{[]string{"emails:read"}, EmailsRead, true},
+		{[]string{"emails:read"}, EmailsSend, false},
+		{[]string{"emails:read"}, DomainsRead, false},
+		{[]string{"emails:read"}, Read, false},
+		{[]string{"emails:send"}, Send, false},
+		{[]string{"domains:write"}, DomainsWrite, true},
+		{[]string{"domains:write"}, DomainsRead, false},
+		{[]string{"apikeys:admin"}, ApiKeysAdmin, true},
+		{[]string{"apikeys:admin"}, Admin, false},
+		{[]string{"admin"}, ApiKeysAdmin, true},
+	}
+	for _, c := range cases {
+		if got := Allows(c.scopes, c.need); got != c.want {
+			t.Errorf("Allows(%v, %s) = %v, want %v", c.scopes, c.need, got, c.want)
+		}
+	}
+}
+
+func TestSendOnlyAndCanGrant(t *testing.T) {
+	for scopes, want := range map[string]bool{
+		"send":                    true,
+		"emails:send":             true,
+		"send,read":               false,
+		"emails:send,emails:read": false,
+		"read":                    false,
+		"admin":                   false,
+		"":                        false,
+	} {
+		var list []string
+		if scopes != "" {
+			list = strings.Split(scopes, ",")
+		}
+		if got := SendOnly(list); got != want {
+			t.Errorf("SendOnly(%v) = %v, want %v", list, got, want)
+		}
+	}
+	if !CanGrant([]string{"admin"}, []Scope{Admin, EmailsRead}) {
+		t.Error("admin should grant anything")
+	}
+	if !CanGrant([]string{"apikeys:admin"}, []Scope{ApiKeysAdmin}) {
+		t.Error("apikeys:admin should grant itself")
+	}
+	if CanGrant([]string{"apikeys:admin"}, []Scope{Admin}) {
+		t.Error("apikeys:admin must not mint a full admin key")
+	}
+	if CanGrant([]string{"apikeys:admin"}, []Scope{Send}) {
+		t.Error("apikeys:admin must not mint a send key it does not hold")
+	}
+	if !CanGrant([]string{"read"}, []Scope{EmailsRead}) {
+		t.Error("legacy read effectively holds emails:read")
 	}
 }
 

@@ -2487,7 +2487,7 @@ export interface paths {
         put?: never;
         /**
          * Create an API key
-         * @description Requires the `admin` scope of a live key. The plaintext key is returned only in this response; herald stores only its SHA-256 hash. `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends with it are accepted, evented and kept in the sandbox (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage API keys or push inbound mail (`403 test_mode_forbidden`). Omitting `mode` mints a live key.
+         * @description Requires the `admin` scope of a live key. The plaintext key is returned only in this response; herald stores only its SHA-256 hash. `mode: "test"` (v0.2) mints a test-mode key (`hk_test_...`); sends with it are accepted, evented and kept in the sandbox (`GET /v1/emails?mode=test`) but never delivered, and it cannot manage API keys or push inbound mail (`403 test_mode_forbidden`). Omitting `mode` mints a live key. Fine-grained `<resource>:<action>` scopes are accepted alongside the legacy bundles (v1.0); a key may grant only scopes it effectively holds.
          */
         post: operations["createApiKey"];
         delete?: never;
@@ -4130,7 +4130,8 @@ export interface components {
             name: string;
             prefix: string;
             mode: components["schemas"]["Mode"];
-            scopes: ("send" | "read" | "inbound" | "admin")[];
+            /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin")[];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -4143,7 +4144,8 @@ export interface components {
         };
         CreateApiKeyRequest: {
             name: string;
-            scopes: ("send" | "read" | "inbound" | "admin")[];
+            /** @description Legacy bundles (`send`, `read`, `inbound`, `admin`) and fine-grained `<resource>:<action>` scopes (v1.0). Legacy bundles keep their original rights exactly: `admin` passes every check, `read` passes every `:read` check, `send` passes `emails:send`, `templates:send` and `events:send`, and `inbound` passes `inbound:write` (inbound reads stay gated by `read`, as before v1.0). A key holding only granular scopes gets exactly those actions. There are no wildcards; unknown scope strings are rejected with `400 invalid_request`. */
+            scopes: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin")[];
             /**
              * @description `test` mints a test-mode key (`hk_test_...`); omitted or `live` mints a live key.
              * @default live
@@ -4174,7 +4176,7 @@ export interface components {
             slug: string;
             name: string;
             /** @description Scopes for the first key. Defaults to `[admin]`. */
-            scopes?: ("send" | "read" | "inbound" | "admin")[];
+            scopes?: ("send" | "read" | "inbound" | "admin" | "emails:read" | "emails:send" | "emails:admin" | "domains:read" | "domains:write" | "providers:read" | "providers:admin" | "webhooks:read" | "webhooks:write" | "inbound:read" | "inbound:write" | "inbound:admin" | "contacts:read" | "contacts:write" | "suppressions:read" | "suppressions:write" | "templates:read" | "templates:write" | "templates:send" | "events:read" | "events:send" | "triggers:read" | "triggers:write" | "broadcasts:read" | "broadcasts:write" | "stats:read" | "search:read" | "dmarc:read" | "tlsrpt:read" | "instance:read" | "audit:admin" | "settings:admin" | "projects:admin" | "members:admin" | "apikeys:admin")[];
         };
         CreateProjectResponse: {
             project: components["schemas"]["ProjectRecord"];

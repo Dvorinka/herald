@@ -173,6 +173,6 @@ func (h *handlers) getDmarcSummary(c *gin.Context) {
 }
 
 func (h *handlers) registerDmarcRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/dmarc/reports", need(apikey.Read), h.listDmarcReports)
-	v1.GET("/dmarc/summary", need(apikey.Read), h.getDmarcSummary)
+	v1.GET("/dmarc/reports", need(apikey.DmarcRead), h.listDmarcReports)
+	v1.GET("/dmarc/summary", need(apikey.DmarcRead), h.getDmarcSummary)
 }

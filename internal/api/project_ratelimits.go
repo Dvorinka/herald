@@ -63,6 +63,6 @@ func (h *handlers) setProjectRateLimits(c *gin.Context) {
 }
 
 func (h *handlers) registerProjectRateLimitRoutes(v1 *gin.RouterGroup) {
-	v1.GET("/projects/:slug/rate-limits", need(apikey.Admin), h.getProjectRateLimits)
-	v1.PUT("/projects/:slug/rate-limits", need(apikey.Admin), h.setProjectRateLimits)
+	v1.GET("/projects/:slug/rate-limits", need(apikey.ProjectsAdmin), h.getProjectRateLimits)
+	v1.PUT("/projects/:slug/rate-limits", need(apikey.ProjectsAdmin), h.setProjectRateLimits)
 }

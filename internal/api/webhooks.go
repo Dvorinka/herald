@@ -460,15 +460,15 @@ func (h *handlers) replayWebhookDelivery(c *gin.Context) {
 }
 
 func (h *handlers) registerWebhookRoutes(v1 *gin.RouterGroup) {
-	v1.POST("/webhook-endpoints", need(apikey.Admin), h.createWebhookEndpoint)
-	v1.GET("/webhook-endpoints", need(apikey.Read), h.listWebhookEndpoints)
-	v1.GET("/webhook-endpoints/:id", need(apikey.Read), h.getWebhookEndpoint)
-	v1.PATCH("/webhook-endpoints/:id", need(apikey.Admin), h.updateWebhookEndpoint)
-	v1.DELETE("/webhook-endpoints/:id", need(apikey.Admin), h.deleteWebhookEndpoint)
-	v1.POST("/webhook-endpoints/:id/rotate-secret", need(apikey.Admin), h.rotateWebhookEndpointSecret)
-	v1.POST("/webhook-endpoints/:id/test", need(apikey.Admin), h.testWebhookEndpoint)
-	v1.GET("/webhook-endpoints/:id/deliveries", need(apikey.Read), h.listWebhookDeliveries)
-	v1.POST("/webhook-endpoints/:id/replay", need(apikey.Admin), h.replayWebhookEndpointDeliveries)
-	v1.GET("/webhook-deliveries/:id", need(apikey.Read), h.getWebhookDelivery)
-	v1.POST("/webhook-deliveries/:id/replay", need(apikey.Admin), h.replayWebhookDelivery)
+	v1.POST("/webhook-endpoints", need(apikey.WebhooksWrite), h.createWebhookEndpoint)
+	v1.GET("/webhook-endpoints", need(apikey.WebhooksRead), h.listWebhookEndpoints)
+	v1.GET("/webhook-endpoints/:id", need(apikey.WebhooksRead), h.getWebhookEndpoint)
+	v1.PATCH("/webhook-endpoints/:id", need(apikey.WebhooksWrite), h.updateWebhookEndpoint)
+	v1.DELETE("/webhook-endpoints/:id", need(apikey.WebhooksWrite), h.deleteWebhookEndpoint)
+	v1.POST("/webhook-endpoints/:id/rotate-secret", need(apikey.WebhooksWrite), h.rotateWebhookEndpointSecret)
+	v1.POST("/webhook-endpoints/:id/test", need(apikey.WebhooksWrite), h.testWebhookEndpoint)
+	v1.GET("/webhook-endpoints/:id/deliveries", need(apikey.WebhooksRead), h.listWebhookDeliveries)
+	v1.POST("/webhook-endpoints/:id/replay", need(apikey.WebhooksWrite), h.replayWebhookEndpointDeliveries)
+	v1.GET("/webhook-deliveries/:id", need(apikey.WebhooksRead), h.getWebhookDelivery)
+	v1.POST("/webhook-deliveries/:id/replay", need(apikey.WebhooksWrite), h.replayWebhookDelivery)
 }

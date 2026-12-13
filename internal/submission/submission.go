@@ -142,8 +142,9 @@ func (s *session) Auth(mech string) (sasl.Server, error) {
 			return errors.New("invalid credentials")
 		}
 		// Send-only, strictly: a key that can do more is refused, so a
-		// leaked app config cannot read mail (docs/transports.md).
-		if len(key.Scopes) != 1 || key.Scopes[0] != string(apikey.Send) {
+		// leaked app config cannot read mail (docs/transports.md). The
+		// granular emails:send alone is the same privilege as send alone.
+		if !apikey.SendOnly(key.Scopes) {
 			return errors.New("invalid credentials")
 		}
 		s.projectID = key.ProjectID

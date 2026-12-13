@@ -16,6 +16,15 @@ import (
 )
 
 // Scope limits what a key may do. Admin allows everything.
+//
+// Two vocabularies share the type (v1.0, additive per docs/api-stability.md):
+// the legacy bundles send/read/inbound/admin, and fine-grained
+// resource-scoped permissions of the form <resource>:<action>. A key may
+// hold any mix. Legacy bundles keep exactly their pre-v1.0 rights: admin
+// passes every check, read passes every :read check, send passes the
+// send actions (emails:send, templates:send, events:send), and inbound
+// passes inbound:write (ingest). Inbound reads were gated by read before
+// v1.0 and stay that way — the inbound bundle alone still cannot read.
 type Scope string
 
 const (
@@ -24,6 +33,75 @@ const (
 	Inbound Scope = "inbound"
 	Admin   Scope = "admin"
 )
+
+// Fine-grained resource scopes (v1.0). The route registration in
+// internal/api is the route->scope table; this list is the whole vocabulary
+// (no wildcards), mirrored by the enum in api/openapi.yaml.
+const (
+	EmailsRead        Scope = "emails:read"
+	EmailsSend        Scope = "emails:send"
+	EmailsAdmin       Scope = "emails:admin"
+	DomainsRead       Scope = "domains:read"
+	DomainsWrite      Scope = "domains:write"
+	ProvidersRead     Scope = "providers:read"
+	ProvidersAdmin    Scope = "providers:admin"
+	WebhooksRead      Scope = "webhooks:read"
+	WebhooksWrite     Scope = "webhooks:write"
+	InboundRead       Scope = "inbound:read"
+	InboundWrite      Scope = "inbound:write"
+	InboundAdmin      Scope = "inbound:admin"
+	ContactsRead      Scope = "contacts:read"
+	ContactsWrite     Scope = "contacts:write"
+	SuppressionsRead  Scope = "suppressions:read"
+	SuppressionsWrite Scope = "suppressions:write"
+	TemplatesRead     Scope = "templates:read"
+	TemplatesWrite    Scope = "templates:write"
+	TemplatesSend     Scope = "templates:send"
+	EventsRead        Scope = "events:read"
+	EventsSend        Scope = "events:send"
+	TriggersRead      Scope = "triggers:read"
+	TriggersWrite     Scope = "triggers:write"
+	BroadcastsRead    Scope = "broadcasts:read"
+	BroadcastsWrite   Scope = "broadcasts:write"
+	StatsRead         Scope = "stats:read"
+	SearchRead        Scope = "search:read"
+	DmarcRead         Scope = "dmarc:read"
+	TlsrptRead        Scope = "tlsrpt:read"
+	InstanceRead      Scope = "instance:read"
+	AuditAdmin        Scope = "audit:admin"
+	SettingsAdmin     Scope = "settings:admin"
+	ProjectsAdmin     Scope = "projects:admin"
+	MembersAdmin      Scope = "members:admin"
+	ApiKeysAdmin      Scope = "apikeys:admin"
+)
+
+// allScopes is the complete valid vocabulary: legacy bundles first, then the
+// granular scopes in the order the spec's enum lists them.
+var allScopes = []Scope{
+	Send, Read, Inbound, Admin,
+	EmailsRead, EmailsSend, EmailsAdmin,
+	DomainsRead, DomainsWrite,
+	ProvidersRead, ProvidersAdmin,
+	WebhooksRead, WebhooksWrite,
+	InboundRead, InboundWrite, InboundAdmin,
+	ContactsRead, ContactsWrite,
+	SuppressionsRead, SuppressionsWrite,
+	TemplatesRead, TemplatesWrite, TemplatesSend,
+	EventsRead, EventsSend,
+	TriggersRead, TriggersWrite,
+	BroadcastsRead, BroadcastsWrite,
+	StatsRead, SearchRead, DmarcRead, TlsrptRead, InstanceRead,
+	AuditAdmin, SettingsAdmin, ProjectsAdmin, MembersAdmin, ApiKeysAdmin,
+}
+
+// AllScopes returns every scope a key may carry, legacy and granular.
+func AllScopes() []Scope { return slices.Clone(allScopes) }
+
+// ValidScope reports whether s is a known scope string. Unknown values and
+// wildcards ("*", "emails:*") are rejected; there is no wildcard in v1.
+func ValidScope(s string) bool {
+	return slices.ContainsFunc(allScopes, func(sc Scope) bool { return string(sc) == s })
+}
 
 // Mode says whether a key moves real mail. A test-mode key's sends are
 // accepted and evented but never delivered.
@@ -89,7 +167,52 @@ func PlausibleSourceToken(token string) bool {
 	return strings.HasPrefix(token, sourceTokenLive) && len(token) <= 128
 }
 
-// Allows reports whether a key with these scopes may act with scope s.
+// sendActionScopes are the granular actions the legacy send bundle covers:
+// every route gated by send before v1.0 (email send/batch/cancel, template
+// test-send, custom-event ingest).
+var sendActionScopes = []Scope{EmailsSend, TemplatesSend, EventsSend}
+
+// Allows reports whether a key with these scopes may act with scope s. The
+// legacy admin bundle passes everything. A granular need is also met by the
+// legacy bundle that historically covered it: read meets every :read need,
+// send meets the send actions, inbound meets inbound:write. Legacy needs
+// (Send/Read/Inbound/Admin) are met only by the exact bundle or admin, so a
+// granular-only key never satisfies a legacy check.
 func Allows(scopes []string, s Scope) bool {
-	return slices.Contains(scopes, string(s)) || slices.Contains(scopes, string(Admin))
+	if slices.Contains(scopes, string(Admin)) {
+		return true
+	}
+	if slices.Contains(scopes, string(s)) {
+		return true
+	}
+	switch {
+	case strings.HasSuffix(string(s), ":read"):
+		return slices.Contains(scopes, string(Read))
+	case slices.Contains(sendActionScopes, s):
+		return slices.Contains(scopes, string(Send))
+	case s == InboundWrite:
+		return slices.Contains(scopes, string(Inbound))
+	}
+	return false
+}
+
+// SendOnly reports whether scopes are exactly one send-capable scope and
+// nothing else — the strict rule the SMTP submission listener applies, so a
+// leaked app config cannot read mail. The granular emails:send alone is the
+// same privilege as the legacy send bundle alone.
+func SendOnly(scopes []string) bool {
+	return len(scopes) == 1 && (scopes[0] == string(Send) || scopes[0] == string(EmailsSend))
+}
+
+// CanGrant reports whether a key holding callerScopes may mint a key with
+// the requested scopes: it may grant only scopes it effectively holds. This
+// stops an apikeys:admin-only key from minting a full admin key and
+// escalating past its own privilege.
+func CanGrant(callerScopes []string, requested []Scope) bool {
+	for _, s := range requested {
+		if !Allows(callerScopes, s) {
+			return false
+		}
+	}
+	return true
 }
