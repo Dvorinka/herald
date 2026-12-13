@@ -319,6 +319,45 @@ bounds break:
   delivery chain's own per-send commits (suppression-checked event,
   mark-sent) — cutting either means a cheaper selection shape or fewer
   transactions per send, not more claim batching.
+
+  *Follow-up — batched outcome commits.* The delivery pool no longer
+  writes each send's outcome as it goes. `send` now accumulates the
+  whole outcome in memory (terminal transition, suppression_checked
+  and failover events, recipient suppressions, provider-health
+  mirrors, bounce suppressions) and the pool commits every outcome of
+  the batch in one transaction (`store.CommitSendOutcomes`) after the
+  batch drains: 2 commits per send → 1 per batch on the instance-
+  provider path, 3 → 1 with a provider row. Reads stay immediate
+  (suppression recheck before every handoff, in-memory health tracker
+  updated at handoff time), so failover/cooldown decisions inside a
+  claim are unchanged; the terminal update carries a
+  `status='sending'` guard so a lost-commit retry or a lease race
+  skips instead of duplicating events. Durability: rows stay
+  'sending' until the batch commit lands, so a crash or failed commit
+  replays the batch through the lease (at-least-once, as before) and
+  never loses a committed outcome. Best-effort mirrors keep their old
+  tolerance via savepoints (a failing bounce suppression or health
+  mirror no longer blocks the outcome it rode with). One visible
+  change: `email.suppression_checked` lands with the batch commit
+  instead of before the handoff, so a cancelled batch leaves no
+  suppression_checked events behind.
+
+  Profile before the change (this host, warm, component probe):
+  reads 0.12–0.20 ms each; `RecordEvent` transaction 2.7 ms;
+  mark-sent transition transaction 3.4 ms; provider-health exec
+  2.0–2.3 ms; batch claim 17.4 ms/8 (~2.2 ms/email). The same probe's
+  full sequential drain (instant provider, concurrency 1) went
+  78.2/s → 98.1/s. Harness reps this session do **not** separate the
+  configs: interleaved 1-worker reps on the shared host were bimodal
+  for both binaries (unconstrained 1500-queued steady: before
+  146.7/63.2/s, after 95.1/143.3/s; constrained #298-method reps hit
+  the stalled mode for both, with single unstalled reps at 125.3/s
+  before and 143.1/s after; host load swung 2→27 during the reps).
+  Read the commit-count reduction and the probe as the evidence, not
+  a harness-proven rate: **§7.4 outbound stays MISS/unticked** — no
+  reliable constrained pass either way, and the remaining serial
+  claim (~2 ms/email) plus the stalled-mode Postgres behaviour are
+  the next walls.
 - **Every dashboard list call pays a full status count.** `GET
   /v1/emails` runs `CountEmailsByStatus` beside the page fetch. At
   1M rows its plan is a parallel seq scan + hash aggregate at
