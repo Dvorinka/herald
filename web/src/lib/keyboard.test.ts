@@ -1,6 +1,35 @@
-import { describe, expect, it } from "vitest";
+import { act, createElement, useState } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { flushSync } from "react-dom";
+import { afterEach, describe, expect, it } from "vitest";
 
-import { adjacentId, isTypingTarget, moveSel } from "./keyboard";
+import { adjacentId, isTypingTarget, moveSel, useDetailKeys, useListKeys } from "./keyboard";
+
+// SAFETY: React reads this well-known test global to enable act(); setting it is the documented switch.
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+function press(key: string) {
+  window.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+}
+
+const mounted: Root[] = [];
+afterEach(() => {
+  act(() => {
+    for (const root of mounted.splice(0)) root.unmount();
+  });
+});
+
+/** Mount synchronously and dispatch a keypress in the same tick, the way a
+ *  key typed right after navigating lands on the freshly committed screen.
+ *  The hooks register in a layout effect so the listener is live before the
+ *  screen paints; a passive effect left the first keypress droppable. */
+function mount(ui: ReturnType<typeof createElement>) {
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  mounted.push(root);
+  return { root, ui };
+}
 
 describe("moveSel", () => {
   it("moves and clamps at both ends", () => {
@@ -56,5 +85,52 @@ describe("isTypingTarget", () => {
     expect(isTypingTarget(row)).toBe(false);
     expect(isTypingTarget(document.body)).toBe(false);
     expect(isTypingTarget(null)).toBe(false);
+  });
+});
+
+describe("keyboard hooks answer keypresses on a freshly mounted screen", () => {
+  it("useListKeys answers a keypress dispatched in the mount tick", () => {
+    const seen: number[] = [];
+    function Probe() {
+      const [sel, setSel] = useState(0);
+      useListKeys({
+        sel,
+        count: 3,
+        onSel: (n) => {
+          seen.push(n);
+          setSel(n);
+        },
+        onRefresh: () => {},
+      });
+      return null;
+    }
+    const { root, ui } = mount(createElement(Probe));
+    act(() => {
+      flushSync(() => root.render(ui));
+      press("j");
+    });
+    expect(seen).toEqual([1]);
+  });
+
+  it("useDetailKeys answers ] dispatched in the mount tick", async () => {
+    const navigated: string[] = [];
+    function Probe() {
+      useDetailKeys({
+        id: "em_b",
+        ids: ["em_b", "em_a"],
+        hasNextPage: false,
+        fetchNextPage: async () => ({ ids: ["em_b", "em_a"], hasNextPage: false }),
+        onBack: () => {},
+        navigateTo: (next) => navigated.push(next),
+      });
+      return null;
+    }
+    const { root, ui } = mount(createElement(Probe));
+    act(() => {
+      flushSync(() => root.render(ui));
+      press("]");
+    });
+    await act(async () => {});
+    expect(navigated).toEqual(["em_a"]);
   });
 });
