@@ -3137,7 +3137,7 @@ paths:
         domain, empty derives it from the sender address), `signing_key`
         (optional Mailgun webhook signing key) and `host` (optional
         Mailgun API base-URL override, for example an EU endpoint) are
-        optional. For `brevo`, `api_key` is required; for `scaleway`, `api_key` (IAM secret key) and `project_id` are required and `region` defaults to `fr-par`; for `mailjet`, `api_key` (public key) and `signing_key` (secret key) are required;
+        optional. For `brevo`, `api_key` is required; for `scaleway`, `api_key` (IAM secret key) and `project_id` are required and `region` defaults to `fr-par`;
         `webhook_username`/`webhook_password` (optional HTTP Basic Auth
         pair for the Brevo event webhook) and `host` (optional Brevo API
         base-URL override, for example a test fake) are optional. For
@@ -3508,6 +3508,118 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/providers/sendgrid/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postSendGridWebhook
+      summary: SendGrid Event Webhook for one provider row
+      description: |
+        The endpoint a SendGrid Event Webhook points at for one
+        `sendgrid` provider row; `{id}` is the herald provider row id. It
+        is not called with an API key or session. SendGrid posts a JSON
+        array of event objects. When the provider row stores a
+        `public_key`, the ECDSA signature must verify: the
+        `X-Twilio-Email-Event-Webhook-Signature` header (base64) over
+        `X-Twilio-Email-Event-Webhook-Timestamp` + the raw request body,
+        verified with that P-256 public key (base64 DER or PEM); no
+        timestamp freshness window is enforced, and a repeated
+        `sg_event_id` does not apply twice. Without a public key the
+        unguessable provider row id in the path is the only credential,
+        so configuring one is recommended. Event objects `delivered`,
+        `bounce`, `blocked`, `dropped`, `spamreport`, `open` and
+        `click` map onto `email.delivered`, `email.bounced` (hard/block
+        bounces suppress, soft bounces count toward the threshold),
+        `email.complained`, `email.opened` and `email.clicked`;
+        `deferred` maps to `email.delayed` (SendGrid is still
+        retrying). All apply through the same feedback path as SES.
+        Correlation is by the `herald_email_id` custom arg sent with
+        the message, falling back to `sg_message_id`. `processed`,
+        `unsubscribe`, `group_unsubscribe` and related unsubscribe
+        events are accepted and ignored: they carry no topic, and
+        herald's own unsubscribe state owns consent. Events for
+        unknown emails or other projects are accepted and ignored.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `sendgrid` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items: { type: object }
+              description: A SendGrid Event Webhook batch (event objects with `event`, `email`, `timestamp`, `sg_event_id`, `sg_message_id`, `custom_args`, event fields).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/providers/mailjet/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postMailjetWebhook
+      summary: Mailjet delivery-event webhook for one provider row
+      description: |
+        The endpoint a Mailjet event webhook points at for one
+        `mailjet` provider row; `{id}` is the herald provider row id. It is
+        not called with an API key or session. When the provider row
+        stores `webhook_username`/`webhook_password`, requests must carry
+        matching HTTP Basic Auth; without them the unguessable provider
+        row id in the path is the only credential, so configuring Basic
+        Auth is recommended where the sender supports it. Mailjet posts
+        a JSON array of events; `Event` values `delivered`, `bounced`,
+        `blocked`, `spamcompl`, `open` and `click` map onto
+        `email.delivered`, `email.bounced` (hard/soft/block class),
+        `email.complained`, `email.opened` and `email.clicked`,
+        correlated by the herald email id echoed in `CustomID` or by
+        Mailjet `MessageID` (the id the send returned); hard bounces and
+        complained recipients are suppressed through the same feedback
+        path as SES. A repeated event does not apply twice. Events for
+        unknown emails or other projects are accepted and ignored, and
+        unknown event types are ignored safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `mailjet` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A Mailjet event webhook payload (a JSON array of Event/Email/MessageID/CustomID objects).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
   /v1/providers/brevo/webhook/{id}:
     post:
       tags: [providers]
@@ -3605,58 +3717,6 @@ paths:
             schema:
               type: object
               description: A Scaleway TEM webhook payload (`type`, `email_to`, `email_id`, `id`, `email_headers`, event fields).
-      responses:
-        "200":
-          description: The event was accepted (or safely ignored).
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  status: { type: string, example: ok }
-        "400": { $ref: "#/components/responses/Error" }
-        "401": { $ref: "#/components/responses/Error" }
-        "404": { $ref: "#/components/responses/Error" }
-        "503": { $ref: "#/components/responses/Error" }
-
-  /v1/providers/mailjet/webhook/{id}:
-    post:
-      tags: [providers]
-      operationId: postMailjetWebhook
-      summary: Mailjet delivery-event webhook for one provider row
-      description: |
-        The endpoint a Mailjet event webhook points at for one
-        `mailjet` provider row; `{id}` is the herald provider row id. It is
-        not called with an API key or session. When the provider row
-        stores `webhook_username`/`webhook_password`, requests must carry
-        matching HTTP Basic Auth; without them the unguessable provider
-        row id in the path is the only credential, so configuring Basic
-        Auth is recommended where the sender supports it. Mailjet posts
-        a JSON array of events; `Event` values `delivered`, `bounced`,
-        `blocked`, `spamcompl`, `open` and `click` map onto
-        `email.delivered`, `email.bounced` (hard/soft/block class),
-        `email.complained`, `email.opened` and `email.clicked`,
-        correlated by the herald email id echoed in `CustomID` or by
-        Mailjet `MessageID` (the id the send returned); hard bounces and
-        complained recipients are suppressed through the same feedback
-        path as SES. A repeated event does not apply twice. Events for
-        unknown emails or other projects are accepted and ignored, and
-        unknown event types are ignored safely.
-      x-herald-since: v0.5
-      security: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          schema: { type: string }
-          description: The herald `mailjet` provider row id.
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              description: A Mailjet event webhook payload (a JSON array of Event/Email/MessageID/CustomID objects).
       responses:
         "200":
           description: The event was accepted (or safely ignored).
@@ -7144,7 +7204,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, mailjet, resend, sesv2, cloudflare]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -7205,7 +7265,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, mailjet, resend, sesv2, cloudflare]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway, resend, sesv2, cloudflare, mailjet]
 
     Provider:
       type: object
@@ -7315,23 +7375,31 @@ components:
         webhook_username:
           type: string
           maxLength: 512
-          description: Postmark, brevo, scaleway and mailjet only. Optional HTTP Basic Auth username for the provider event webhook (`/v1/providers/postmark/webhook/{id}`, `/v1/providers/brevo/webhook/{id}`, `/v1/providers/scaleway/webhook/{id}` or `/v1/providers/mailjet/webhook/{id}`); must be sent together with `webhook_password`. Write-only; stored encrypted, never returned.
+          description: Postmark, brevo and scaleway only. Optional HTTP Basic Auth username for the provider event webhook (`/v1/providers/postmark/webhook/{id}`, `/v1/providers/brevo/webhook/{id}` or `/v1/providers/scaleway/webhook/{id}`); must be sent together with `webhook_password`. Write-only; stored encrypted, never returned.
         webhook_password:
           type: string
           maxLength: 512
-          description: Postmark, brevo, scaleway and mailjet only. Optional HTTP Basic Auth password for the provider event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned.
+          description: Postmark, brevo and scaleway only. Optional HTTP Basic Auth password for the provider event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned.
         api_key:
           type: string
           maxLength: 512
-          description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header), for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`) and for `mailjet` (the Mailjet public key, sent as the HTTP Basic Auth user with `signing_key` as the password). Write-only; stored encrypted, never returned.
+          description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header) and for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`). Write-only; stored encrypted, never returned.
         api_token:
+          type: string
+          maxLength: 512
           description: Required for `cloudflare` (the Cloudflare API token, sent as a Bearer token). Write-only; stored encrypted, never returned.
         account_id:
+          type: string
+          maxLength: 128
           description: Required for `cloudflare` (the Cloudflare account id the token is scoped to, used in the Email Sending API path). Stored encrypted with the other credentials, never returned.
+        public_key:
+          type: string
+          maxLength: 1024
+          description: SendGrid only. Optional Event Webhook verification key (ECDSA P-256 public key, base64 DER or PEM); when stored, `/v1/providers/sendgrid/webhook/{id}` requires a valid SendGrid signature. Write-only; stored encrypted, never returned.
         signing_key:
           type: string
           maxLength: 512
-          description: Mailgun webhook signing key; for mailjet, the Mailjet secret key (HTTP Basic Auth password). Optional webhook signing key when the schema is used for mailgun, when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned.
+          description: Mailgun only. Optional webhook signing key; when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned.
         project_id:
           type: string
           maxLength: 128
@@ -7343,7 +7411,7 @@ components:
         host:
           type: string
           maxLength: 253
-          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun`, `brevo`, `scaleway` and `mailjet`, an optional API base-URL override (for example an EU endpoint or a test fake).
+          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun`, `brevo` and `scaleway`, an optional API base-URL override (for example an EU endpoint or a test fake).
         port:
           type: integer
           minimum: 1
@@ -7377,12 +7445,13 @@ components:
         region: { type: string, maxLength: 64 }
         server_token: { type: string, maxLength: 512, description: Postmark only. Write-only replacement; an empty value is refused (a postmark provider needs a token) }
         message_stream: { type: string, maxLength: 128, description: Postmark only. Message stream slug; an empty value clears it back to the default stream }
-        webhook_username: { type: string, maxLength: 512, description: Postmark/brevo/scaleway/mailjet only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
-        webhook_password: { type: string, maxLength: 512, description: Postmark/brevo/scaleway/mailjet only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
-        api_key: { type: string, maxLength: 512, description: Mailgun/brevo/scaleway/mailjet only. Write-only replacement; an empty value is refused (a mailgun/brevo/scaleway/mailjet provider needs an API key) }
-        signing_key: { type: string, maxLength: 512, description: Mailgun and mailjet only. Write-only replacement; an empty value clears it (for mailgun the webhook then relies on the provider row id alone, a mailjet provider needs a non-empty value) }
+        webhook_username: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
+        webhook_password: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
+        api_key: { type: string, maxLength: 512, description: Mailgun, brevo and scaleway only. Write-only replacement; an empty value is refused (a mailgun, brevo or scaleway provider needs an API key) }
         api_token: { type: string, maxLength: 512, description: Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an API token) }
         account_id: { type: string, maxLength: 128, description: Cloudflare only. Write-only replacement; an empty value is refused (a cloudflare provider needs an account id) }
+        public_key: { type: string, maxLength: 1024, description: SendGrid only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
+        signing_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
         project_id: { type: string, maxLength: 128, description: Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) }
         domain: { type: string, maxLength: 253, description: Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address }
         host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun/Brevo/Scaleway API base-URL override }

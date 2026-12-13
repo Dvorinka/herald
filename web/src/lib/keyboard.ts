@@ -1,4 +1,4 @@
-import { useEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, type RefObject } from "react";
 import { toast } from "sonner";
 
 /** Selection index after moving `dir` rows in a list of `count`, clamped. */
@@ -45,7 +45,9 @@ export interface ListKeys {
  *  Selection always indexes the rows actually shown, never held arrivals. */
 export function useListKeys({ sel, count, onSel, onOpen, onRefresh, searchRef, copyId }: ListKeys) {
   const cAt = useRef(0);
-  useEffect(() => {
+  // Layout effect, not passive: the listener must exist before paint, or a
+  // keypress typed right after navigating here is dropped (no handler yet).
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || isTypingTarget(e.target)) return;
       const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
@@ -79,7 +81,9 @@ export interface DetailKeys {
  *  is found; Esc goes back to the list, C then I copies this item's id. */
 export function useDetailKeys({ id, ids, hasNextPage, fetchNextPage, onBack, navigateTo }: DetailKeys) {
   const cAt = useRef(0);
-  useEffect(() => {
+  // Layout effect for the same reason as useListKeys: [/], Esc and C-then-I
+  // typed immediately after opening the item must not be dropped.
+  useLayoutEffect(() => {
     const go = async (dir: 1 | -1) => {
       let cur = ids;
       let more = hasNextPage;

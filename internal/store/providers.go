@@ -78,6 +78,11 @@ type ProviderCredentials struct {
 	// event webhook, the Brevo pattern.
 	APIToken  string `json:"api_token,omitempty"`
 	AccountID string `json:"account_id,omitempty"`
+	// SendGrid field. WebhookPublicKey is the optional ECDSA P-256
+	// public key for Event Webhook signature verification (empty
+	// leaves the provider row id in the webhook path as the only
+	// credential, like Postmark without Basic Auth).
+	WebhookPublicKey string `json:"public_key,omitempty"`
 }
 
 func (c ProviderCredentials) Marshal() ([]byte, error) {

@@ -48,6 +48,7 @@ export interface ProviderForm {
   webhookPassword: string;
   apiToken: string;
   accountId: string;
+  publicKey: string;
   host: string;
   port: string;
   security: ProviderSecurity;
@@ -58,7 +59,7 @@ export interface ProviderForm {
 
 export const emptyProviderForm: ProviderForm = {
   name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
-  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", projectId: "", webhookUsername: "", webhookPassword: "", apiToken: "", accountId: "",
+  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", projectId: "", webhookUsername: "", publicKey: "", webhookPassword: "", apiToken: "", accountId: "",
   host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
 };
 
@@ -85,6 +86,14 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
   if (f.type === "ses" || f.type === "sesv2") {
     // SAFETY: port/security are required by the generated type but ignored for ses by the API.
     return { name, type: f.type, region: f.region.trim(), access_key_id: f.accessKeyId, secret_access_key: f.secretAccessKey, port: 587, security: "starttls", ...(f.type === "sesv2" && f.host.trim() !== "" ? { host: f.host.trim() } : {}) };
+  }
+  if (f.type === "sendgrid") {
+    // SAFETY: port/security are required by the generated type but ignored for sendgrid by the API.
+    return {
+      name, type: "sendgrid", api_key: f.apiKey, port: 587, security: "starttls",
+      ...(f.publicKey !== "" ? { public_key: f.publicKey } : {}),
+      ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
+    };
   }
   if (f.type === "postmark") {
     // SAFETY: port/security are required by the generated type but ignored for postmark by the API.
@@ -146,6 +155,10 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.region.trim() !== "" && f.region.trim() !== (p.region ?? "")) out.region = f.region.trim();
     if (f.accessKeyId !== "") out.access_key_id = f.accessKeyId;
     if (f.secretAccessKey !== "") out.secret_access_key = f.secretAccessKey;
+  } else if (p.type === "sendgrid") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.publicKey !== "") out.public_key = f.publicKey;
+    if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
   } else if (p.type === "postmark") {
     if (f.serverToken !== "") out.server_token = f.serverToken;
     if (f.messageStream.trim() !== "") out.message_stream = f.messageStream.trim();
@@ -386,6 +399,18 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
                   <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://email.eu-west-1.amazonaws.com" data-testid="provider-host" />
                 </Field>
               ) : null}
+            </>
+          ) : form.type === "sendgrid" ? (
+            <>
+              <Field id="provider-api-key" label="API key" help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
+              </Field>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.sendgrid.com. Set a test fake here when needed.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.sendgrid.com" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-public-key" label="Event Webhook public key (optional)" help={editing ? credHelp : "When set, SendGrid event webhooks must carry a valid ECDSA signature."}>
+                <Input id="provider-public-key" type="password" autoComplete="new-password" value={form.publicKey} onChange={(e) => set({ publicKey: e.target.value })} data-testid="provider-public-key" />
+              </Field>
             </>
           ) : form.type === "postmark" ? (
             <>
@@ -1067,7 +1092,7 @@ export default function Providers() {
         <InboundSourcesTab domains={domainList} creating={creatingInbound} onCloseCreating={() => setCreatingInbound(false)} />
       ) : list.length === 0 ? (
         <Empty title="No providers yet" action={<Button onClick={() => setCreating(true)}><Plus />Add provider</Button>}>
-          Domains without a selection still send through the instance provider from the environment. Add a provider row to give a domain its own SES, SMTP or Postmark credentials.
+          Domains without a selection still send through the instance provider from the environment. Add a provider row to give a domain its own SES, SMTP, Postmark or SendGrid credentials.
         </Empty>
       ) : (
         <section className="section" aria-labelledby="providers-heading">

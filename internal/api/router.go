@@ -213,6 +213,12 @@ func New(d Deps) *gin.Engine {
 	// Auth pair when set, are the credentials.
 	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
 
+	// SendGrid delivery events arrive signed (ECDSA P-256 over
+	// timestamp+body with the row's configured public key when one is
+	// stored), not keyed: the provider row id in the path, plus the
+	// signature when configured, are the credentials.
+	r.POST("/v1/providers/sendgrid/webhook/:id", h.sendgridWebhook)
+
 	// Resend delivery events arrive Svix-signed (svix-id/svix-timestamp/
 	// svix-signature with the row's signing key when one is stored),
 	// not keyed: the provider row id in the path, plus the signature
