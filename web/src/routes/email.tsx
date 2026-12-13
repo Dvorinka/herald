@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { ApiError, type Schemas } from "@/api/client";
 import { useQueryClient } from "@tanstack/react-query";
 
-import { emailAttachmentQuery, useCancelEmail, useEmail, useEmails, useEvents, useLiveDetail, useSendEmail } from "@/api/queries";
+import { emailAttachmentQuery, useCancelEmail, useEmail, useEmails, useEvents, useLiveDetail, useResendEmail } from "@/api/queries";
 import { CopyButton } from "@/components/brand/copy-button";
 import { Journey, Notice, type JourneyStep } from "@/components/brand/devices";
 import { Mark, Pennant } from "@/components/brand/marks";
@@ -209,19 +209,12 @@ function AttachmentDownloads({ e }: { e: Email }) {
 function SendAgain({ e }: { e: Email }) {
   useLocale();
   const [open, setOpen] = useState(false);
-  const send = useSendEmail();
+  const send = useResendEmail();
   const navigate = useNavigate();
   const project = useProject();
   const go = async () => {
     try {
-      const res = await send.mutateAsync({
-        from: e.from,
-        to: e.to,
-        subject: e.subject,
-        ...(e.html ? { html: e.html } : {}),
-        ...(e.text ? { text: e.text } : {}),
-        tags: e.tags,
-      });
+      const res = await send.mutateAsync(e.id);
       setOpen(false);
       toast.success(t("Sent again"), { description: res.id });
       void navigate(`/p/${project}/emails/${res.id}`);

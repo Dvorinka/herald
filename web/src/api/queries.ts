@@ -322,6 +322,20 @@ export function useSendEmail() {
   });
 }
 
+export function useResendEmail() {
+  const p = useProject();
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      unwrap(
+        api.POST("/v1/emails/{id}/resend", {
+          params: { header: { ...scoped(p), "Idempotency-Key": crypto.randomUUID() }, path: { id } },
+        }),
+      ),
+    onSuccess: () => qc.invalidateQueries({ queryKey: [p, "emails"] }),
+  });
+}
+
 export function useCancelEmail() {
   const p = useProject();
   const qc = useQueryClient();

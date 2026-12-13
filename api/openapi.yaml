@@ -1614,6 +1614,39 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/emails/{id}/resend:
+    post:
+      tags: [emails]
+      operationId: resendEmail
+      summary: Send a stored email again
+      description: >-
+        Queues a new email copied from the stored one: sender, the to/cc/bcc
+        recipient split, subject, bodies, reply-to, custom headers, tags,
+        topic and attachment bytes all carry over, and the copy runs the
+        same send path as `POST /v1/emails` (sender-domain gate,
+        suppression and topic-unsubscribe drops, events). Bodies are the
+        stored rendered ones, so a template send resends even after its
+        template is gone; `scheduled_at` does not carry over. An email
+        whose bodies the retention sweeper removed returns
+        `409 email_body_swept`. Unknown ids, and ids from another project,
+        return `404 not_found`. Honors `Idempotency-Key` like a fresh send.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "202":
+          description: The copy was queued.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SendEmailResponse" }
+        "409":
+          description: The email's bodies were swept (`email_body_swept`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/events:
     get:
       tags: [events]
