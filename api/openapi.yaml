@@ -3810,6 +3810,36 @@ paths:
               schema: { $ref: "#/components/schemas/SMSMessage" }
         default: { $ref: "#/components/responses/Error" }
 
+  /v1/sms/messages/{id}/resend:
+    post:
+      tags: [sms]
+      operationId: resendSMSMessage
+      summary: Resend a finished SMS message as a new message
+      description: >-
+        Requires the `sms:send` scope. Creates a NEW sms_message copying
+        to, body, sender and metadata from the stored one, with
+        `metadata.resend_of` set to the original message id (the rest of
+        the metadata carries over). The copy goes through the same send
+        path as POST /v1/sms/messages: suppression is checked first (a
+        suppressed number still returns 201 with status suppressed), and
+        an Idempotency-Key header dedupes a repeated resend. Only a
+        finished message can be resent — sent, delivered or failed;
+        queued, sending, suppressed and canceled answer 409
+        sms_not_resendable (a suppressed original is recorded-only; use
+        the opt-in flow before resending to that number). Events:
+        sms.queued (or sms.suppressed) on the new message, actor-recorded.
+      x-herald-since: v1.0
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - { name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 255 }, description: "Dedupe key for a repeated resend; replays return the resend message." }
+      responses:
+        "201":
+          description: The new message (a replayed idempotency key returns 200 instead)
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SMSMessage" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/sms-gateway/poll:
     post:
       tags: [sms-gateway]
@@ -3992,6 +4022,60 @@ paths:
                 MessageSid: { type: string }
       responses:
         "200": { description: Stored }
+        default: { $ref: "#/components/responses/Error" }
+
+  /v1/sms-gateway/twilio/{sender_id}/status:
+    post:
+      tags: [sms-gateway]
+      operationId: twilioSMSStatusWebhook
+      summary: Twilio message-status callback for one twilio sender
+      description: >-
+        Public webhook: set the Messages API StatusCallback (per message
+        or on the number/messaging service) to this URL. Auth mirrors the
+        inbound webhook exactly: the sender_id names the twilio SMS
+        sender whose sealed auth_token verifies X-Twilio-Signature
+        (base64(HMAC-SHA1(auth_token, url + sorted form params)) over the
+        full request URL; missing/wrong signature 401; unknown,
+        non-twilio or disabled sender 404). Form fields MessageSid and
+        MessageStatus are required; ErrorCode/ErrorMessage are optional.
+        The message is resolved by (sender_id,
+        provider_message_id = MessageSid) and the transition is stored
+        before the 200 (a storage failure answers 503 so Twilio
+        retries). Mapping: delivered -> status delivered, delivered_at
+        stamped, sms.delivered event; failed/undelivered -> status
+        failed (sms.failed event, error detail recorded; a permanent
+        recipient error code — 30006, 30007, 21610, 21614 — also creates
+        a type=sms suppression for the number); sent -> stays sent
+        (stamps sent_at when missing); queued/sending and unknown
+        statuses -> no-op. Terminal states are sticky: delivered,
+        failed, suppressed and canceled never regress, and duplicate
+        callbacks are idempotent (one event). An unknown MessageSid
+        answers 200 and is ignored: a signature-verified callback for a
+        message herald does not hold (callback raced ahead of the send
+        outcome, or for a message sent outside herald on the same
+        account) is normal noise, and a non-2xx would only make Twilio
+        retry it. Generic http senders have no standard callback and
+        android devices cannot report carrier delivery, so their
+        messages stay sent as the terminal state. The supplied URL must
+        be the public URL Twilio called (Host + X-Forwarded-Proto
+        handling as on the inbound webhook).
+      x-herald-since: v1.0
+      parameters:
+        - { name: sender_id, in: path, required: true, schema: { type: string }, description: The twilio SMS sender id }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [MessageSid, MessageStatus]
+              properties:
+                MessageSid: { type: string }
+                MessageStatus: { type: string, enum: [queued, sending, sent, delivered, failed, undelivered] }
+                ErrorCode: { type: string }
+                ErrorMessage: { type: string }
+      responses:
+        "200": { description: Recorded (or a documented no-op/ignore) }
         default: { $ref: "#/components/responses/Error" }
 
   /v1/providers:
@@ -7749,6 +7833,7 @@ components:
         - webhook.endpoint_disabled
         - sms.queued
         - sms.sent
+        - sms.delivered
         - sms.failed
         - sms.suppressed
         - sms.canceled
@@ -8620,6 +8705,7 @@ components:
         provider_message_id: { type: string }
         last_error: { type: string }
         sent_at: { type: string, format: date-time }
+        delivered_at: { type: string, format: date-time, description: Stamped when a provider delivery receipt (Twilio status callback) reports the message delivered; absent for senders with no delivery reporting (http, android) }
         metadata: { type: object, additionalProperties: true }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
