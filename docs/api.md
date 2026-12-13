@@ -449,7 +449,7 @@ is stored normally.
 
 Inbound list (`GET /v1/inbound`) and detail (`GET /v1/inbound/:id`) carry the stored `source` transport (`push` for `POST /v1/inbound`).
 
-Detail: the summary fields plus `message_id`, `in_reply_to`, `processed_at`
+Detail: the summary fields plus `message_id`, `in_reply_to`, parsed `reference_ids`, `replied_email_id` (the outbound email linked by threading, else `null`), `processed_at`
 (when the parser finished structuring the message; null until processed,
 and duplicates are never processed), `duplicate_of`
 (the canonical message for a stored shifted copy, else `null`), `sha256`,

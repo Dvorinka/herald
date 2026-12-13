@@ -3568,6 +3568,28 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
 
+  /v1/emails/{id}/replies:
+    get:
+      tags: [emails]
+      operationId: listEmailReplies
+      summary: Inbound replies linked to one outbound email
+      description: >-
+        Returns distinct inbound messages whose RFC 5322 `In-Reply-To` or
+        `References` headers identify this outbound email, oldest first in
+        conversation order. Stored duplicate inbound copies are not linked and
+        never appear as a second reply. Requires the `read` scope.
+      x-herald-since: v0.4
+      parameters:
+        - $ref: "#/components/parameters/Project"
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/InboundReplyList" }
+        default: { $ref: "#/components/responses/Error" }
+
   /v1/providers/brevo/webhook/{id}:
     post:
       tags: [providers]
@@ -5548,6 +5570,9 @@ components:
             sent_at: { type: [string, "null"], format: date-time }
             provider: { type: [string, "null"], examples: [ses] }
             provider_message_id: { type: [string, "null"] }
+            message_id:
+              type: string
+              description: The RFC 5322 Message-ID herald writes on the wire, angle brackets included. Stable for the life of the email and used to match inbound replies.
             updated_at:
               type: string
               format: date-time
@@ -6520,6 +6545,7 @@ components:
         - email.suppressed
         - email.test
         - email.canceled
+        - email.replied
         - inbound.received
         - inbound.stored
         - inbound.duplicate
@@ -6642,6 +6668,13 @@ components:
           properties:
             message_id: { type: string }
             in_reply_to: { type: string }
+            reference_ids:
+              type: array
+              description: Message-IDs parsed from the References header, in header order, angle brackets included.
+              items: { type: string }
+            replied_email_id:
+              type: [string, "null"]
+              description: The outbound email this message replies to when In-Reply-To or References matches one in this project.
             processed_at:
               type: [string, "null"]
               format: date-time
@@ -6747,6 +6780,12 @@ components:
                     The MIME part path (from `parts`) of the first part that
                     failed to decode, derived at read time; null when no part
                     carries an error or the raw MIME is gone.
+
+    InboundReplyList:
+      type: object
+      required: [data]
+      properties:
+        data: { type: array, items: { $ref: "#/components/schemas/InboundSummary" } }
 
     InboundList:
       type: object
