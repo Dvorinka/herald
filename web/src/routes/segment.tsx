@@ -6,9 +6,11 @@ import { useSegment, useSegmentContacts, useTopics } from "@/api/queries";
 import { CurlButton, Empty, ErrorState, Loading, PageHead } from "@/components/common";
 import { summarizeDefinition } from "@/lib/audience";
 import { formatNumber, formatRelative } from "@/lib/format";
+import { t, tn, useLocale } from "@/lib/i18n";
 import { useProject } from "@/lib/project";
 
 export default function SegmentContacts() {
+  useLocale();
   const project = useProject();
   const { id = "" } = useParams();
   const segment = useSegment(id);
@@ -26,7 +28,7 @@ export default function SegmentContacts() {
     <>
       <p className="text-sm">
         <Link className="link inline-flex items-center gap-1" to={`/p/${project}/segments`}>
-          <ArrowLeft size={14} /> Segments & topics
+          <ArrowLeft size={14} /> {t("Segments & topics")}
         </Link>
       </p>
       <PageHead
@@ -36,17 +38,17 @@ export default function SegmentContacts() {
       />
       <div className="mb-4">
         <span className="text-3xl font-semibold tabular-nums" data-testid="segment-member-count">{formatNumber(seg.contact_count)}</span>{" "}
-        <span className="text-fg-muted">contacts match right now</span>
+        <span className="text-fg-muted">{t("contacts match right now")}</span>
       </div>
       {rows.length === 0 ? (
-        <Empty title="No contacts match yet">When a contact fits this definition, they show up here.</Empty>
+        <Empty title={t("No contacts match yet")}>{t("When a contact fits this definition, they show up here.")}</Empty>
       ) : (
         <section className="section" aria-labelledby="members-heading">
           <div className="section-head">
-            <h2 id="members-heading">Matching contacts</h2>
-            <span className="meta">{rows.length} shown</span>
+            <h2 id="members-heading">{t("Matching contacts")}</h2>
+            <span className="meta">{tn(rows.length, "{count} shown")}</span>
           </div>
-          <table className="table table-stack table-plain" aria-label="Contacts in segment" data-testid="segment-contacts-table">
+          <table className="table table-stack table-plain" aria-label={t("Contacts in segment")} data-testid="segment-contacts-table">
             <colgroup>
               <col />
               <col style={{ width: "42%" }} className="hide-sm" />
@@ -54,9 +56,9 @@ export default function SegmentContacts() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Email</th>
-                <th scope="col" data-sm="hide">Properties</th>
-                <th scope="col" className="num" data-sm="end">Added</th>
+                <th scope="col">{t("Email")}</th>
+                <th scope="col" data-sm="hide">{t("Properties")}</th>
+                <th scope="col" className="num" data-sm="end">{t("Added")}</th>
               </tr>
             </thead>
             <tbody>
@@ -67,7 +69,7 @@ export default function SegmentContacts() {
                   </td>
                   <td data-sm="hide">
                     <span className="subtle" style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>
-                      {Object.entries(c.properties).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(" · ") || "No properties"}
+                      {Object.entries(c.properties).map(([k, v]) => `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`).join(" · ") || t("No properties")}
                     </span>
                   </td>
                   <td className="num subtle" data-sm="end" title={c.created_at}>{formatRelative(c.created_at)}</td>
@@ -78,7 +80,7 @@ export default function SegmentContacts() {
           {members.hasNextPage && (
             <div className="list-foot">
               <button type="button" className="link underline decoration-border-strong underline-offset-3" onClick={() => void members.fetchNextPage()} disabled={members.isFetchingNextPage} data-testid="load-more-members">
-                {members.isFetchingNextPage ? "Loading" : "Load more"}
+                {members.isFetchingNextPage ? t("Loading") : t("Load more")}
               </button>
             </div>
           )}
