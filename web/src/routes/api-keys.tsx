@@ -135,8 +135,7 @@ function CreateKeyDialog({ open, onOpenChange }: { open: boolean; onOpenChange: 
                       <div className="flex flex-wrap gap-2">
                         {group.scopes.map((scope) => (
                           <div key={scope.value} className="flex items-start gap-2 rounded-md border border-border-strong px-2.5 py-1.5 text-sm has-checked:border-fg has-checked:bg-bg-hover">
-                            {/* SAFETY: scope.value comes only from lib/scopes.ts vocabulary (legacy literals + <resource>:<action> builders), every value a member of the spec scope enum. */}
-                            <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(scope.value as Scope)} onChange={() => toggle(scope.value as Scope)} data-testid={`scope-${scope.value}`} />
+                            <input id={`scope-${scope.value}`} type="checkbox" className="mt-1 size-4 accent-current" checked={scopes.includes(/* SAFETY: scope.value only comes from lib/scopes.ts vocabulary, all members of the spec scope enum. */ scope.value as Scope)} onChange={() => toggle(/* SAFETY: same invariant as checked above; scope.value is only ever a lib/scopes.ts vocabulary value. */ scope.value as Scope)} data-testid={`scope-${scope.value}`} />
                             <Label htmlFor={`scope-${scope.value}`} className="grid gap-0.5 font-normal">
                               <span className="font-medium">{scope.label} <span className="mono text-xs text-fg-muted">{scope.value}</span></span>
                               <span className="text-fg-muted">{scope.help}</span>
