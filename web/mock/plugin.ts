@@ -13,6 +13,7 @@ import type { components } from "../src/api/schema";
 import { asJsonObject, asJsonValue, type ContactProperties } from "../src/lib/contacts.ts";
 
 import { acceptInbound, addDomain, addEmail, addProject, attempt, broadcastOut, checkDns, dmarcReports, dmarcSummary, domainInstructions, evaluateInboundRoutes, fanOut, iso, malformedTemplate, me, MissingVariables, newId, projectRecord, removeProject, renderTemplateParts, reprocess, segmentMatches, segmentOut, SES_PROVIDER_ID, settle, SMTP_PROVIDER_ID, stats, stores, templateOut, templateSummary, templateVariables, templateVersion, testDelivery, tlsrptReports, type ProjectStore, type TemplateRecord, type TemplateVersionRecord } from "./data.ts";
+import type { SmsSender } from "../src/lib/sms.ts";
 
 type S = components["schemas"];
 
@@ -314,7 +315,7 @@ function apiKeyFields(v: unknown): S["CreateApiKeyRequest"] {
   const name = field(v, "name");
   const scopes = field(v, "scopes");
   if (typeof name !== "string" || name.trim() === "" || [...name].length > 120) throw new HttpError(400, "invalid_request", "name must be non-blank and at most 120 characters.");
-  const valid = ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin", "sms:read", "sms:send", "sms:admin"];
+  const valid = ["send", "read", "inbound", "admin", "emails:read", "emails:send", "emails:admin", "domains:read", "domains:write", "providers:read", "providers:admin", "webhooks:read", "webhooks:write", "inbound:read", "inbound:write", "inbound:admin", "contacts:read", "contacts:write", "suppressions:read", "suppressions:write", "templates:read", "templates:write", "templates:send", "events:read", "events:send", "triggers:read", "triggers:write", "broadcasts:read", "broadcasts:write", "stats:read", "search:read", "dmarc:read", "tlsrpt:read", "instance:read", "audit:admin", "settings:admin", "projects:admin", "members:admin", "apikeys:admin"];
   if (!Array.isArray(scopes) || scopes.length === 0 || scopes.some((s) => typeof s !== "string" || !valid.includes(s))) {
     throw new HttpError(400, "invalid_request", "scopes must be a non-empty list of known legacy or granular scopes.");
   }
@@ -2383,150 +2384,169 @@ const routes: Route[] = [
     if (typeof receiving === "boolean") d.receiving = receiving;
     return [200, d];
   }],
-  // --- SMS (minimal shape mirror; screens land with the dashboard slice) ---
-  ["POST", /^\/v1\/sms\/senders$/, async (_m, req) => {
-    const s = storeFor(req);
-    // SAFETY: dev-only mock; the fields are validated immediately below before any use.
-    const body = await readJson(req) as S["CreateSMSSenderRequest"];
-    if (!body.name || (body.kind !== "twilio" && body.kind !== "http" && body.kind !== "android")) throw new HttpError(400, "invalid_request", "name and a kind of twilio, http or android are required.");
-    if (body.kind === "twilio" && (!body.credentials?.account_sid || !body.credentials?.auth_token || !body.from_number)) throw new HttpError(400, "invalid_request", "A twilio sender needs credentials.account_sid, credentials.auth_token and from_number.");
-    if (body.kind === "http" && (!body.config?.endpoint || !body.from_number)) throw new HttpError(400, "invalid_request", "An http sender needs config.endpoint and from_number.");
-    const now = iso(Date.now());
-    const snd: S["SMSSender"] = {
-      id: newId("smsnd_"), kind: body.kind, name: body.name, enabled: body.enabled ?? true,
-      from_number: body.from_number ?? null, config: body.config ?? {},
-      credentials_set: body.kind !== "android", created_at: now, updated_at: now,
-    };
-    s.smsSenders.push(snd);
-    if (body.kind !== "android") return [201, snd];
-    const token = "smsd_" + randomBytes(32).toString("base64url").replace(/[^a-z0-9]/gi, "").slice(0, 52).toLowerCase();
-    s.smsTokens.set(snd.id, token);
-    return [201, { ...snd, token, token_prefix: token.slice(0, 9) }];
-  }],
+  // --- SMS channel (fixed contract; spec operations land with the backend slice) ---
   ["GET", /^\/v1\/sms\/senders$/, (_m, req) => {
     const s = storeFor(req);
-    return [200, { data: s.smsSenders }];
+    return [200, { data: s.smsSenders.map((x) => ({ ...x, token: undefined })) }];
   }],
-  ["GET", /^\/v1\/sms\/senders\/([\w-]+)$/, ([, id = ""], req) => {
+  ["POST", /^\/v1\/sms\/senders$/, async (_m, req) => {
     const s = storeFor(req);
-    return [200, find(s.smsSenders, id, "sms sender")];
-  }],
-  ["PATCH", /^\/v1\/sms\/senders\/([\w-]+)$/, async ([, id = ""], req) => {
-    const s = storeFor(req);
-    const snd = find(s.smsSenders, id, "sms sender");
-    // SAFETY: dev-only mock; only the validated fields below are applied.
-    const body = await readJson(req) as S["UpdateSMSSenderRequest"];
-    if (body.name !== undefined) snd.name = body.name;
-    if (body.enabled !== undefined) snd.enabled = body.enabled;
-    if (body.from_number !== undefined) snd.from_number = body.from_number === "" ? null : body.from_number;
-    if (body.config !== undefined) {
-      // SAFETY: config is a free-form object in the schema; merging keeps the stored keys.
-      const merged = { ...snd.config, ...body.config } as S["SMSSender"]["config"];
-      snd.config = merged;
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const kind = field(v, "kind");
+    if (kind !== "twilio" && kind !== "http" && kind !== "android") throw new HttpError(400, "invalid_request", "kind must be twilio, http or android.");
+    const name = field(v, "name");
+    if (typeof name !== "string" || name.trim() === "") throw new HttpError(400, "invalid_request", "An SMS sender needs a name.");
+    const now = iso(Date.now());
+    // SAFETY: kind was checked against the three contract values just above, so the narrowing holds.
+    const sender: SmsSender = {
+      id: newId("smss_"), kind: kind as SmsSender["kind"], name: name.trim(), enabled: true,
+      from_number: typeof field(v, "from_number") === "string" ? String(field(v, "from_number")) : null,
+      credentials_set: kind === "android" || isObj(field(v, "credentials")),
+      config: stringMap(field(v, "config")) ?? {},
+      last_seen_at: null, battery_percent: null, signal_dbm: null, app_version: null,
+      created_at: now, updated_at: now,
+    };
+    let token: string | undefined;
+    if (kind === "android") {
+      token = `smst_${randomBytes(18).toString("base64url")}`;
+      s.smsDeviceTokens.set(sender.id, token);
     }
-    snd.updated_at = iso(Date.now());
-    return [200, snd];
-  }],
-  ["DELETE", /^\/v1\/sms\/senders\/([\w-]+)$/, ([, id = ""], req) => {
-    const s = storeFor(req);
-    find(s.smsSenders, id, "sms sender");
-    if (s.smsMessages.some((m) => m.sender_id === id && (m.status === "queued" || m.status === "sending"))) throw new HttpError(409, "sms_sender_in_use", "This sender still has queued or sending messages.");
-    s.smsSenders = s.smsSenders.filter((x) => x.id !== id);
-    return [204, null];
+    s.smsSenders.push(sender);
+    return [201, token ? { ...sender, token } : sender];
   }],
   ["POST", /^\/v1\/sms\/senders\/([\w-]+)\/rotate-token$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    const snd = find(s.smsSenders, id, "sms sender");
-    if (snd.kind !== "android") throw new HttpError(400, "invalid_request", "Only android senders have a device token to rotate.");
-    const token = "smsd_" + randomBytes(32).toString("base64url").replace(/[^a-z0-9]/gi, "").slice(0, 52).toLowerCase();
-    s.smsTokens.set(snd.id, token);
-    return [200, { ...snd, token, token_prefix: token.slice(0, 9) }];
+    const sender = find(s.smsSenders, id, "SMS sender");
+    if (sender.kind !== "android") throw new HttpError(400, "invalid_request", "Only android senders have a device token to rotate.");
+    const token = `smst_${randomBytes(18).toString("base64url")}`;
+    s.smsDeviceTokens.set(id, token);
+    sender.updated_at = iso(Date.now());
+    return [200, { ...sender, token }];
   }],
   ["POST", /^\/v1\/sms\/senders\/([\w-]+)\/test$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    const snd = find(s.smsSenders, id, "sms sender");
-    if (snd.kind === "android") throw new HttpError(400, "invalid_request", "Android senders have no provider to probe.");
-    return [200, { id: snd.id, kind: snd.kind, ok: true }];
+    const sender = find(s.smsSenders, id, "SMS sender");
+    if (sender.kind === "android") throw new HttpError(400, "invalid_request", "Android devices are tested by sending them a message.");
+    return [200, { ok: sender.credentials_set, latency_ms: 18, detail: sender.credentials_set ? undefined : "No credentials are stored for this sender." }];
   }],
-  ["POST", /^\/v1\/sms\/messages$/, async (_m, req) => {
+  ["GET", /^\/v1\/sms\/senders\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    // SAFETY: dev-only mock; to/body are validated immediately below.
-    const body = await readJson(req) as S["SendSMSRequest"];
-    const to = (body.to ?? "").replace(/[\s\-().]/g, "").replace(/^00/, "+");
-    if (!/^\+[1-9]\d{6,14}$/.test(to)) throw new HttpError(400, "invalid_request", "to must be an E.164 number.");
-    if (!body.body || body.body.length > 1600) throw new HttpError(400, "invalid_request", "body must be 1–1600 characters.");
-    const suppressed = s.suppressions.some((x) => x.type === "sms" && x.address === to);
-    const sender = body.sender_id ? s.smsSenders.find((x) => x.id === body.sender_id) : s.smsSenders.find((x) => x.enabled);
-    if (!sender && !suppressed) throw new HttpError(400, "no_sms_sender", "This project has no enabled SMS sender.");
-    const now = iso(Date.now());
-    const msg: S["SMSMessage"] = {
-      id: newId("sms_"), sender_id: sender?.id ?? null, to, body: body.body,
-      status: suppressed ? "suppressed" : "queued", attempts: 0, next_attempt_at: now,
-      metadata: body.metadata ?? {}, created_at: now, updated_at: now,
-    };
-    s.smsMessages.unshift(msg);
-    return [201, msg];
+    return [200, { ...find(s.smsSenders, id, "SMS sender"), token: undefined }];
+  }],
+  ["PATCH", /^\/v1\/sms\/senders\/([\w-]+)$/, async ([, id = ""], req) => {
+    const s = storeFor(req);
+    const sender = find(s.smsSenders, id, "SMS sender");
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const enabledField = field(v, "enabled");
+    if (typeof enabledField === "boolean") sender.enabled = enabledField;
+    if (typeof field(v, "name") === "string" && String(field(v, "name")).trim()) sender.name = String(field(v, "name")).trim();
+    if ("from_number" in v) sender.from_number = field(v, "from_number") === null ? null : String(field(v, "from_number"));
+    const configField = stringMap(field(v, "config"));
+    if (configField) sender.config = { ...sender.config, ...configField };
+    if (isObj(field(v, "credentials"))) sender.credentials_set = true;
+    sender.updated_at = iso(Date.now());
+    return [200, { ...sender, token: undefined }];
+  }],
+  ["DELETE", /^\/v1\/sms\/senders\/([\w-]+)$/, ([, id = ""], req) => {
+    const s = storeFor(req);
+    find(s.smsSenders, id, "SMS sender");
+    if (s.smsMessages.some((m) => m.sender_id === id && (m.status === "queued" || m.status === "sending"))) {
+      throw new HttpError(409, "sms_sender_in_use", "Queued or sending SMS messages still use this sender; cancel them first.");
+    }
+    s.smsSenders = s.smsSenders.filter((x) => x.id !== id);
+    s.smsDeviceTokens.delete(id);
+    return [204, "", "text/plain"];
   }],
   ["GET", /^\/v1\/sms\/messages$/, (_m, req, url) => {
     const s = storeFor(req);
-    let items = s.smsMessages;
-    const status = url.searchParams.get("status");
-    const senderId = url.searchParams.get("sender_id");
-    const to = url.searchParams.get("to");
-    if (status) items = items.filter((m) => m.status === status);
-    if (senderId) items = items.filter((m) => m.sender_id === senderId);
-    if (to) items = items.filter((m) => m.to === to.replace(/[\s\-().]/g, ""));
-    return [200, { data: items, next_cursor: null }];
+    const status = url.searchParams.get("status") ?? "";
+    const senderId = url.searchParams.get("sender_id") ?? "";
+    const to = (url.searchParams.get("to") ?? url.searchParams.get("q") ?? "").replaceAll(" ", "");
+    const digits = (v: string) => v.replaceAll(" ", "");
+    const items = [...s.smsMessages]
+      .toSorted((a, b) => b.created_at.localeCompare(a.created_at))
+      .filter((m) => (!status || m.status === status) && (!senderId || m.sender_id === senderId) && (!to || digits(m.to).includes(to)));
+    return [200, page(items, url)];
   }],
-  ["GET", /^\/v1\/sms\/messages\/([\w-]+)$/, ([, id = ""], req) => {
+  ["POST", /^\/v1\/sms\/messages$/, async (_m, req) => {
     const s = storeFor(req);
-    return [200, find(s.smsMessages, id, "sms message")];
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const to = field(v, "to");
+    const body = field(v, "body");
+    if (typeof to !== "string" || to.trim() === "" || typeof body !== "string" || body.trim() === "") {
+      throw new HttpError(400, "invalid_request", "An SMS needs a destination number and a body.");
+    }
+    const requested = typeof field(v, "sender_id") === "string" ? String(field(v, "sender_id")) : "";
+    const sender = (requested ? s.smsSenders.find((x) => x.id === requested) : undefined) ?? s.smsSenders.find((x) => x.enabled);
+    if (!sender) throw new HttpError(409, "no_sms_sender", "No enabled SMS sender is configured for this project.");
+    if (!sender.enabled) throw new HttpError(409, "sms_sender_disabled", "The chosen SMS sender is disabled.");
+    const now = iso(Date.now());
+    const viaDevice = sender.kind === "android";
+    const m = {
+      id: newId("sms_"), sender_id: sender.id, to: to.trim(), body,
+      status: viaDevice ? "queued" : "sent",
+      attempts: viaDevice ? 0 : 1,
+      provider_message_id: viaDevice ? null : `SMmock${Date.now().toString(36)}`,
+      last_error: null, created_at: now, updated_at: now, sent_at: viaDevice ? null : now,
+    };
+    s.smsMessages.unshift(m);
+    return [201, m];
   }],
   ["POST", /^\/v1\/sms\/messages\/([\w-]+)\/cancel$/, ([, id = ""], req) => {
     const s = storeFor(req);
-    const msg = find(s.smsMessages, id, "sms message");
-    if (msg.status !== "queued") throw new HttpError(409, "sms_not_cancellable", "Only a queued SMS message can be canceled.");
-    msg.status = "canceled";
-    msg.updated_at = iso(Date.now());
-    return [200, msg];
+    const m = find(s.smsMessages, id, "SMS message");
+    if (m.status !== "queued") throw new HttpError(409, "sms_not_cancellable", `A ${m.status} SMS message cannot be cancelled.`);
+    m.status = "canceled";
+    m.updated_at = iso(Date.now());
+    return [200, m];
   }],
-  ["POST", /^\/v1\/sms-gateway\/poll$/, (_m, req) => {
+  ["GET", /^\/v1\/sms\/messages\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
+    return [200, find(s.smsMessages, id, "SMS message")];
+  }],
+  ["POST", /^\/v1\/sms-gateway\/poll$/, () => [204, "", "text/plain"]],
+  ["POST", /^\/v1\/sms-gateway\/heartbeat$/, async (_m, req) => {
+    const s = storeFor(req);
+    const v = await readJson(req);
     const auth = req.headers.authorization ?? "";
-    const senderId = [...s.smsTokens.entries()].find(([, tok]) => auth === `Bearer ${tok}`)?.[0];
-    if (!senderId) throw new HttpError(404, "not_found", "No such SMS device.");
-    const msg = s.smsMessages.find((m) => m.sender_id === senderId && m.status === "queued");
-    if (!msg) return [204, null];
-    msg.status = "sending";
-    return [200, { message_id: msg.id, to: msg.to, body: msg.body }];
+    const token = auth.replace(/^Bearer\s+/i, "");
+    for (const [senderId, stored] of s.smsDeviceTokens) {
+      if (stored === token) {
+        const sender = s.smsSenders.find((x) => x.id === senderId);
+        if (sender) {
+          sender.last_seen_at = iso(Date.now());
+          if (isObj(v)) {
+            const batteryField = field(v, "battery_percent");
+            if (typeof batteryField === "number") sender.battery_percent = batteryField;
+            const signalField = field(v, "signal_dbm");
+            if (typeof signalField === "number") sender.signal_dbm = signalField;
+            if (typeof field(v, "app_version") === "string") sender.app_version = String(field(v, "app_version"));
+          }
+        }
+      }
+    }
+    return [200, { min_interval_seconds: 30 }];
   }],
   ["POST", /^\/v1\/sms-gateway\/result$/, async (_m, req) => {
     const s = storeFor(req);
-    const auth = req.headers.authorization ?? "";
-    const senderId = [...s.smsTokens.entries()].find(([, tok]) => auth === `Bearer ${tok}`)?.[0];
-    if (!senderId) throw new HttpError(404, "not_found", "No such SMS device.");
-    // SAFETY: dev-only mock; message_id is matched against stored messages below.
-    const body = await readJson(req) as S["SMSResultRequest"];
-    const msg = s.smsMessages.find((m) => m.id === body.message_id);
-    if (!msg || msg.sender_id !== senderId || msg.status !== "sending") throw new HttpError(409, "sms_not_claimed", "That message is not claimed by this device.");
-    msg.attempts += 1;
-    msg.status = body.status === "sent" ? "sent" : "failed";
-    return [200, msg];
-  }],
-  ["POST", /^\/v1\/sms-gateway\/heartbeat$/, async (_m, req) => {
-    const s = storeFor(req);
-    const auth = req.headers.authorization ?? "";
-    const senderId = [...s.smsTokens.entries()].find(([, tok]) => auth === `Bearer ${tok}`)?.[0];
-    if (!senderId) throw new HttpError(404, "not_found", "No such SMS device.");
-    const snd = find(s.smsSenders, senderId, "sms sender");
-    // SAFETY: dev-only mock; telemetry fields are copied onto the stored sender only.
-    const body = await readJson(req) as S["SMSHeartbeatRequest"];
-    if (body.battery_percent !== undefined) snd.battery_percent = body.battery_percent;
-    if (body.signal_dbm !== undefined) snd.signal_dbm = body.signal_dbm;
-    if (body.app_version !== undefined) snd.app_version = body.app_version;
-    snd.last_seen_at = iso(Date.now());
-    const interval = snd.config?.min_interval_seconds;
-    return [200, { min_interval_seconds: interval ?? 6 }];
+    const v = await readJson(req);
+    if (!isObj(v)) throw new HttpError(400, "invalid_request", "Expected a JSON object.");
+    const m = s.smsMessages.find((x) => x.id === String(field(v, "message_id") ?? ""));
+    if (!m) throw new HttpError(404, "not_found", "Unknown SMS message.");
+    m.attempts += 1;
+    if (field(v, "status") === "sent") {
+      m.status = "sent";
+      m.sent_at = iso(Date.now());
+      m.provider_message_id = typeof field(v, "provider_message_id") === "string" ? String(field(v, "provider_message_id")) : m.provider_message_id;
+    } else {
+      m.status = "failed";
+      m.last_error = typeof field(v, "error") === "string" ? String(field(v, "error")) : "The device reported a failure.";
+    }
+    m.updated_at = iso(Date.now());
+    return [200, { ok: true }];
   }],
   ["GET", /^\/v1\/providers$/, (_m, req) => {
     const s = storeFor(req);

@@ -33,6 +33,9 @@ const Webhooks = lazy(() => import("@/routes/webhooks"));
 const Settings = lazy(() => import("@/routes/settings"));
 const EventLog = lazy(() => import("@/routes/events"));
 const Templates = lazy(() => import("@/routes/templates"));
+const SmsMessages = lazy(() => import("@/routes/sms"));
+const SmsMessageDetail = lazy(() => import("@/routes/sms-message"));
+const SmsSenders = lazy(() => import("@/routes/sms-senders"));
 const Setup = lazy(() => import("@/routes/setup"));
 const Login = lazy(() => import("@/routes/login"));
 const Bootstrap = lazy(() => import("@/routes/bootstrap"));
@@ -121,6 +124,9 @@ export const router = createBrowserRouter([
           { path: "organizations/:id", element: <Organizations /> },
           { path: "templates", element: <Templates /> },
           { path: "templates/:id", element: <Templates /> },
+          { path: "sms", element: <SmsMessages /> },
+          { path: "sms/senders", element: <SmsSenders /> },
+          { path: "sms/:id", element: <SmsMessageDetail /> },
           { path: "*", element: <NotFound /> },
         ],
       },

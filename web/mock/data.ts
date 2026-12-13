@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 
 import type { components } from "../src/api/schema";
 import type { ContactProperties } from "../src/lib/contacts";
+import type { SmsMessage, SmsSender } from "../src/lib/sms";
 
 type S = components["schemas"];
 
@@ -47,6 +48,10 @@ export interface ProjectStore {
   endpoints: S["WebhookEndpoint"][];
   deliveries: S["WebhookDelivery"][];
   providers: S["Provider"][];
+  smsSenders: SmsSender[];
+  smsMessages: SmsMessage[];
+  /** Mock-only device tokens: the API returns a token only on create/rotate. */
+  smsDeviceTokens: Map<string, string>;
   /** Mock-only credential store: the API never returns these, only credentials_set. */
   providerCreds: Map<string, { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string; api_token?: string; account_id?: string }>;
   inboundSources: S["InboundSource"][];
@@ -72,10 +77,6 @@ export interface ProjectStore {
   triggers: S["Trigger"][];
   thresholds: S["AlertThresholds"];
   retention: S["RetentionSettings"];
-  smsSenders: S["SMSSender"][];
-  smsMessages: S["SMSMessage"][];
-  /** Mock-only device tokens by sender id: shown once at create/rotate. */
-  smsTokens: Map<string, string>;
   tracking: S["TrackingSettings"];
   members: S["Member"][];
   invites: S["Invite"][];
@@ -1309,6 +1310,9 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     endpoints: [],
     deliveries: [],
     providers: [],
+    smsSenders: [],
+    smsMessages: [],
+    smsDeviceTokens: new Map(),
     providerCreds: new Map(),
     inboundSources: [],
     inboundRoutes: [],
@@ -1324,9 +1328,6 @@ function emptyStore(project: S["Project"], createdAt: string): ProjectStore {
     outcomes: new Map(),
     thresholds: { bounce_rate: 0.02, complaint_rate: 0.001, alert_emails: [], alert_webhook_url: "" },
     retention: { inbound_days: 90, outbound_days: 30 },
-    smsSenders: [],
-    smsMessages: [],
-    smsTokens: new Map(),
     tracking: { tracking_enabled: false, tracking_domain: null, tracking_domain_status: "unset", tracking_domain_checked_at: null, tracking_target_host: "mail.example.com" },
     members: [],
     invites: [],
@@ -1779,6 +1780,40 @@ function seedContacts(store: ProjectStore) {
   store.contacts.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+export const SMS_TWILIO_ID = "smss_7TwilioAcme1";
+export const SMS_ANDROID_ID = "smss_7AndroidPh1";
+
+/** SMS fixtures mirroring the fixed gateway contract: one provider sender, one online device, mixed-status messages. */
+function seedSms(store: ProjectStore) {
+  store.smsSenders.push(
+    {
+      id: SMS_TWILIO_ID, kind: "twilio", name: "Twilio (US)", enabled: true,
+      from_number: "+15551234567", credentials_set: true, config: {},
+      last_seen_at: null, created_at: iso(T0 - 9 * DAY), updated_at: iso(T0 - 9 * DAY),
+    },
+    {
+      id: SMS_ANDROID_ID, kind: "android", name: "Pixel 8 (office)", enabled: true,
+      from_number: null, credentials_set: true, config: {},
+      last_seen_at: iso(T0 - 40_000), battery_percent: 72, signal_dbm: -83, app_version: "0.1.0",
+      created_at: iso(T0 - 3 * DAY), updated_at: iso(T0 - 40_000),
+    },
+  );
+  store.smsDeviceTokens.set(SMS_ANDROID_ID, "smst_mock_device_token_7AndroidPh1");
+  const msg = (over: Partial<SmsMessage>): SmsMessage => ({
+    id: newId("sms_"), sender_id: SMS_TWILIO_ID, to: "+420 777 000 111", body: "Your invoice is ready",
+    status: "sent", attempts: 1, provider_message_id: "SM_mock_001", last_error: null,
+    created_at: iso(T0 - 2 * HOUR), updated_at: iso(T0 - 2 * HOUR), sent_at: iso(T0 - 2 * HOUR + 8_000),
+    ...over,
+  });
+  store.smsMessages.push(
+    msg({ id: "sms_2xK9fQ7mRw4k", body: "Your invoice INV-2026-0142 is ready", status: "sent", provider_message_id: "SM8f2xK9mock", created_at: iso(T0 - 3 * HOUR), updated_at: iso(T0 - 3 * HOUR), sent_at: iso(T0 - 3 * HOUR + 5_000) }),
+    msg({ id: "sms_3QueuedMock1", sender_id: SMS_ANDROID_ID, body: "Delivery code 482 913", status: "queued", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - 6 * MIN), updated_at: iso(T0 - 6 * MIN) }),
+    msg({ id: "sms_4FailedMock1", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "Twilio 21211: the destination number is invalid", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
+    msg({ id: "sms_5SendingMock1", sender_id: SMS_ANDROID_ID, body: "Gate code changed to 5519", status: "sending", attempts: 1, provider_message_id: null, sent_at: null, created_at: iso(T0 - 90_000), updated_at: iso(T0 - 60_000) }),
+    msg({ id: "sms_6CancelMock1", body: "This one was cancelled before sending", status: "canceled", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - DAY), updated_at: iso(T0 - DAY + 120_000) }),
+  );
+}
+
 function seedAcme(): ProjectStore {
   const s = emptyStore({ id: "prj_1", slug: "acme-billing", name: "Acme Billing", role: "owner", domains: 4, created_at: iso(T0 - 200 * DAY), joined_at: iso(T0 - 200 * DAY) }, iso(T0 - 200 * DAY));
   seedEmails(s);
@@ -1786,6 +1821,7 @@ function seedAcme(): ProjectStore {
   seedDmarc(s);
   seedTlsrpt(s);
   seedProviders(s);
+  seedSms(s);
   seedInboundSources(s);
   s.members = [
     { ...member("Sam Ortiz", "sam.ortiz@example.com", "owner", 200), id: me.user.id },

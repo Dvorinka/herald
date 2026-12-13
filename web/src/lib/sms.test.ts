@@ -1,0 +1,89 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  createSmsMessageBody,
+  createSmsSenderBody,
+  smsBattery,
+  smsDeviceOnline,
+  smsScopeAllows,
+  smsSignal,
+  type SmsSender,
+} from "./sms";
+
+const sender = (over: Partial<SmsSender> = {}): SmsSender => ({
+  id: "smss_1",
+  kind: "android",
+  name: "Phone",
+  enabled: true,
+  from_number: null,
+  credentials_set: true,
+  config: {},
+  last_seen_at: "2026-12-13T10:00:00Z",
+  created_at: "2026-12-13T09:00:00Z",
+  updated_at: "2026-12-13T10:00:00Z",
+  ...over,
+});
+
+describe("smsScopeAllows", () => {
+  it("maps legacy bundles and the granular sms scopes", () => {
+    expect(smsScopeAllows(["admin"], "admin")).toBe(true);
+    expect(smsScopeAllows(["send"], "send")).toBe(true);
+    expect(smsScopeAllows(["read"], "send")).toBe(false);
+    expect(smsScopeAllows(["sms:send"], "send")).toBe(true);
+    expect(smsScopeAllows(["sms:send"], "admin")).toBe(false);
+    expect(smsScopeAllows(["sms:admin"], "send")).toBe(true);
+    expect(smsScopeAllows(["sms:read"], "read")).toBe(true);
+  });
+});
+
+describe("smsDeviceOnline", () => {
+  it("is online only for android devices seen in the last five minutes", () => {
+    const now = Date.parse("2026-12-13T10:03:00Z");
+    expect(smsDeviceOnline(sender(), now)).toBe(true);
+    expect(smsDeviceOnline(sender(), Date.parse("2026-12-13T10:10:00Z"))).toBe(false);
+    expect(smsDeviceOnline(sender({ kind: "twilio" }), now)).toBe(false);
+    expect(smsDeviceOnline(sender({ last_seen_at: null }), now)).toBe(false);
+  });
+});
+
+describe("device facts", () => {
+  it("reads battery and signal from the sender or its config", () => {
+    expect(smsBattery(sender({ battery_percent: 72 }))).toBe(72);
+    expect(smsBattery(sender({ config: { battery_percent: 41 } }))).toBe(41);
+    expect(smsBattery(sender())).toBeNull();
+    expect(smsSignal(sender({ config: { signal_dbm: -83 } }))).toBe(-83);
+    expect(smsSignal(sender())).toBeNull();
+  });
+});
+
+describe("create bodies", () => {
+  it("builds a twilio sender with credentials", () => {
+    expect(createSmsSenderBody({
+      kind: "twilio", name: " Twilio ", fromNumber: " +15551234567 ",
+      accountSid: " AC123 ", authToken: "secret",
+    })).toEqual({
+      kind: "twilio", name: "Twilio", from_number: "+15551234567",
+      credentials: { account_sid: "AC123", auth_token: "secret" },
+    });
+  });
+  it("builds an http sender with endpoint config and only filled credentials", () => {
+    const body = createSmsSenderBody({
+      kind: "http", name: "Gateway", fromNumber: "+15550000000",
+      endpoint: " https://gw.example/sms ", authStyle: "bearer", authToken: "tok",
+    });
+    expect(body).toEqual({
+      kind: "http", name: "Gateway", from_number: "+15550000000",
+      config: { endpoint: "https://gw.example/sms", auth_style: "bearer" },
+      credentials: { token: "tok" },
+    });
+  });
+  it("builds an android sender with a name alone", () => {
+    expect(createSmsSenderBody({ kind: "android", name: "Pixel", fromNumber: "+1555" }))
+      .toEqual({ kind: "android", name: "Pixel" });
+  });
+  it("builds a message body with an optional sender", () => {
+    expect(createSmsMessageBody({ to: " +15551234567 ", body: "hi" })).toEqual({ to: "+15551234567", body: "hi" });
+    expect(createSmsMessageBody({ to: "+1", body: "hi", senderId: "smss_1" }))
+      .toEqual({ to: "+1", body: "hi", sender_id: "smss_1" });
+  });
+});
