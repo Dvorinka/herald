@@ -457,15 +457,30 @@ provider in between.
   follow-up: the MVP is opportunistic STARTTLS with certificate
   verification, while MTA-STS policy *hosting* for receiving domains
   already ships separately.
-- **Queues:** there is no separate per-destination queue table in the
-  MVP — the Postgres outbox is the queue, exactly as for every other
-  provider. The worker claims one email at a time; the adapter groups
-  that email's recipients by domain and shares one SMTP session per
-  domain. Claim ordering by destination domain (so one domain's mail
-  goes out together) and per-destination concurrency/rate limits are
-  follow-ups. One caveat to know: in a multi-domain email, groups
-  already delivered stay delivered if a later group fails and the
-  outbox retries the email.
+- **Queues:** there is no separate per-destination queue table — the
+  Postgres outbox is the queue, exactly as for every other provider.
+  The worker claims one email at a time; the adapter groups that
+  email's recipients by domain and shares one SMTP session per
+  domain. Claim ordering and limits are per destination domain, in
+  the claim query (`store.ClaimEmail`,
+  `DirectPerDestinationConcurrency`): at most **3** direct emails may
+  be in flight (`sending`, not yet past the two-minute stale reclaim)
+  to the same destination domain at once, across all workers claiming
+  from the outbox — a conservative cap, since many receiving MTAs
+  throttle senders that open many parallel sessions to one domain,
+  and one worker alone never has more than one in flight. A candidate
+  at the cap is skipped, not blocked on: other destination domains
+  (and every other provider) claim next, so one busy destination
+  cannot starve the rest. Direct candidates also order by their
+  destination domain's in-flight count before FIFO, which interleaves
+  domains round-robin-ish when several workers claim at once. The cap
+  is a named constant, not an env or API setting. It is checked when
+  a claim is selected, so workers claiming in the same instant can
+  overshoot briefly; the next claim sees the cap. The retry schedule
+  is unchanged — a capped email simply stays queued until its
+  destination frees a slot. One caveat to know: in a multi-domain
+  email, groups already delivered stay delivered if a later group
+  fails and the outbox retries the email.
 - **Retries and failures** follow RFC 5321 through the existing outbox
   backoff: `4xx` replies and connection/DNS failures are transient; a
   `5xx` recipient or mailbox rejection is permanent at once and names
