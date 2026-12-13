@@ -1,5 +1,7 @@
 import type { Schemas } from "@/api/client";
 
+import { t } from "./i18n";
+
 export type SuppressionEntry = Schemas["CreateSuppressionRequest"];
 export type SuppressionType = Schemas["SuppressionType"];
 
@@ -110,24 +112,24 @@ export function parseSuppressionCsv(text: string, defaultReason = "Imported from
       }
     }
     const typeRaw = at("type", 1).toLowerCase();
-    const reason = at("reason", 2) || defaultReason.trim() || "Imported from CSV";
+    const reason = at("reason", 2) || defaultReason.trim() || t("Imported from CSV");
     const notes = at("notes", 3);
     const reject = (error: string): ParsedSuppressionRow => ({ line, entry: null, error, target: "" });
 
-    if (address !== "" && domain !== "") return reject("Give exactly one of address or domain.");
-    if (address === "" && domain === "") return reject("Give exactly one of address or domain.");
+    if (address !== "" && domain !== "") return reject(t("Give exactly one of address or domain."));
+    if (address === "" && domain === "") return reject(t("Give exactly one of address or domain."));
     const type = TYPES.find((t) => t === typeRaw);
-    if (typeRaw !== "" && type === undefined) return reject("type must be bounce, complaint or manual.");
+    if (typeRaw !== "" && type === undefined) return reject(t("type must be bounce, complaint or manual."));
 
     const base: SuppressionEntry = { type: type ?? "manual", reason, ...(notes ? { notes } : {}) };
     if (address !== "") {
       const box = mailbox(address);
-      if (box.length > 320) return reject("address must be at most 320 characters.");
-      if (!/^[^@\s]+@[^@\s]+$/.test(box)) return reject("address must be a valid email address.");
+      if (box.length > 320) return reject(t("address must be at most 320 characters."));
+      if (!/^[^@\s]+@[^@\s]+$/.test(box)) return reject(t("address must be a valid email address."));
       return { line, entry: { ...base, address: box }, error: null, target: `a:${box}` };
     }
     const name = domain.trim().toLowerCase();
-    if (name.length > 253 || !DOMAIN.test(name)) return reject("domain must be a domain name, not an address or URL.");
+    if (name.length > 253 || !DOMAIN.test(name)) return reject(t("domain must be a domain name, not an address or URL."));
     return { line, entry: { ...base, domain: name }, error: null, target: `d:${name}` };
   });
 }

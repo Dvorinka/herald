@@ -16,7 +16,8 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
+import { t, tn, tText, useLocale } from "@/lib/i18n";
 import { useListKeys } from "@/lib/keyboard";
 import { useProject } from "@/lib/project";
 import {
@@ -36,9 +37,10 @@ const TYPE_META: Record<SuppressionType, { status: string; label: string; help: 
 const TYPES: SuppressionType[] = ["bounce", "complaint", "manual"];
 const isType = (v: string | null): v is SuppressionType => TYPES.some((t) => t === v);
 const targetOf = (s: Suppression) => s.address ?? s.domain ?? "";
-const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : "The request failed.");
+const errorText = (err: unknown) => (err instanceof ApiError ? `${err.message} (${err.code})` : t("The request failed."));
 
 function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  useLocale();
   const create = useCreateSuppression();
   const [kind, setKind] = useState<TargetKind>("address");
   const [type, setType] = useState<SuppressionType>("manual");
@@ -70,7 +72,7 @@ function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     };
     try {
       const created = await create.mutateAsync(body);
-      toast.success("Suppression added", { description: targetOf(created) });
+      toast.success(t("Suppression added"), { description: targetOf(created) });
       close(false);
     } catch (err) {
       setError(errorText(err));
@@ -81,29 +83,29 @@ function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenCha
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-lg" data-testid="add-suppression-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Add suppression</DialogTitle>
-          <DialogDescription>herald checks suppressions when a send is accepted and again before every provider handoff.</DialogDescription>
+          <DialogTitle className="text-lg font-semibold">{t("Add suppression")}</DialogTitle>
+          <DialogDescription>{t("herald checks suppressions when a send is accepted and again before every provider handoff.")}</DialogDescription>
         </DialogHeader>
         <form id="add-suppression-form" className="grid gap-4" onSubmit={(e) => void submit(e)}>
           <div className="field">
-            <span className="field-label">Suppress</span>
+            <span className="field-label">{t("Suppress")}</span>
             <Seg
-              label="Suppress kind"
+              label={t("Suppress kind")}
               value={kind}
               onChange={setKind}
               options={[
-                { value: "address", label: "Address" },
-                { value: "domain", label: "Domain" },
+                { value: "address", label: t("Address") },
+                { value: "domain", label: t("Domain") },
               ]}
             />
             <p className="field-help">
               {kind === "address"
-                ? "One mailbox, normalized to its lowercase address."
-                : "The exact recipient domain. Subdomains stay separate."}
+                ? t("One mailbox, normalized to its lowercase address.")
+                : t("The exact recipient domain. Subdomains stay separate.")}
             </p>
           </div>
           <div className="field">
-            <Label htmlFor="suppression-target">{kind === "address" ? "Email address" : "Domain"}</Label>
+            <Label htmlFor="suppression-target">{kind === "address" ? t("Email address") : t("Domain")}</Label>
             <Input
               id="suppression-target"
               required
@@ -114,31 +116,31 @@ function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             />
           </div>
           <div className="field">
-            <span className="field-label">Type</span>
+            <span className="field-label">{t("Type")}</span>
             <Seg
-              label="Suppression type"
+              label={t("Suppression type")}
               value={type}
               onChange={setType}
-              options={TYPES.map((t) => ({ value: t, label: TYPE_META[t].label }))}
+              options={TYPES.map((x) => ({ value: x, label: tText(TYPE_META[x].label) }))}
             />
-            <p className="field-help">{TYPE_META[type].help}</p>
+            <p className="field-help">{tText(TYPE_META[type].help)}</p>
           </div>
           <div className="field">
-            <Label htmlFor="suppression-reason">Reason</Label>
+            <Label htmlFor="suppression-reason">{t("Reason")}</Label>
             <Input id="suppression-reason" required value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Imported hard bounce" data-testid="suppression-reason" />
           </div>
           <div className="field">
             <Label htmlFor="suppression-notes">
-              Notes <span className="text-fg-subtle">optional</span>
+              {t("Notes")} <span className="text-fg-subtle">{t("optional")}</span>
             </Label>
             <Input id="suppression-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Where this entry came from" data-testid="suppression-notes" />
           </div>
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </form>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={() => close(false)}>Cancel</Button>
+          <Button variant="secondary" onClick={() => close(false)}>{t("Cancel")}</Button>
           <Button type="submit" form="add-suppression-form" disabled={create.isPending || target.trim() === "" || reason.trim() === ""} data-testid="create-suppression-submit">
-            {create.isPending ? "Adding" : "Add suppression"}
+            {create.isPending ? t("Adding") : t("Add suppression")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -147,6 +149,7 @@ function AddSuppressionDialog({ open, onOpenChange }: { open: boolean; onOpenCha
 }
 
 function RemoveSuppressionDialog({ suppression, onClose }: { suppression: Suppression | null; onClose: () => void }) {
+  useLocale();
   const remove = useDeleteSuppression();
   const [error, setError] = useState<string | null>(null);
   const close = () => {
@@ -158,7 +161,7 @@ function RemoveSuppressionDialog({ suppression, onClose }: { suppression: Suppre
     setError(null);
     try {
       await remove.mutateAsync(suppression.id);
-      toast.success("Suppression removed", { description: targetOf(suppression) });
+      toast.success(t("Suppression removed"), { description: targetOf(suppression) });
       close();
     } catch (err) {
       setError(errorText(err));
@@ -169,20 +172,20 @@ function RemoveSuppressionDialog({ suppression, onClose }: { suppression: Suppre
     <Dialog open={suppression !== null} onOpenChange={(open) => { if (!open) close(); }}>
       <DialogContent className="gap-5 rounded-[20px] p-6 sm:max-w-md" data-testid="remove-suppression-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Remove {suppression ? targetOf(suppression) : "suppression"}</DialogTitle>
-          <DialogDescription>herald can hand later mail for this recipient or domain to a provider again. Existing suppressed emails stay in the log.</DialogDescription>
+          <DialogTitle className="text-lg font-semibold">{t("Remove {target}", { target: suppression ? targetOf(suppression) : t("suppression") })}</DialogTitle>
+          <DialogDescription>{t("herald can hand later mail for this recipient or domain to a provider again. Existing suppressed emails stay in the log.")}</DialogDescription>
         </DialogHeader>
         {suppression?.type === "complaint" && (
           <div className="notice t-purpure">
-            <div className="title">This was a spam complaint</div>
-            <p className="text">Sending to someone who marked you as spam hurts every sender on this domain.</p>
+            <div className="title">{t("This was a spam complaint")}</div>
+            <p className="text">{t("Sending to someone who marked you as spam hurts every sender on this domain.")}</p>
           </div>
         )}
         {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={close}>Cancel</Button>
+          <Button variant="secondary" onClick={close}>{t("Cancel")}</Button>
           <Button variant="danger" onClick={() => void submit()} disabled={remove.isPending} data-testid="confirm-remove-suppression">
-            {remove.isPending ? "Removing" : "Remove suppression"}
+            {remove.isPending ? t("Removing") : t("Remove suppression")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -199,9 +202,10 @@ function ImportSuppressionDialog({
   onOpenChange: (open: boolean) => void;
   existing: Suppression[];
 }) {
+  useLocale();
   const importSuppressions = useImportSuppressions();
   const [text, setText] = useState("");
-  const [defaultReason, setDefaultReason] = useState("Imported from CSV");
+  const [defaultReason, setDefaultReason] = useState(() => t("Imported from CSV"));
   const [result, setResult] = useState<Schemas["SuppressionImportResult"] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
@@ -214,7 +218,7 @@ function ImportSuppressionDialog({
 
   const reset = () => {
     setText("");
-    setDefaultReason("Imported from CSV");
+    setDefaultReason(t("Imported from CSV"));
     setResult(null);
     setError(null);
   };
@@ -232,8 +236,8 @@ function ImportSuppressionDialog({
     try {
       const res = await importSuppressions.mutateAsync(preview.toAdd.map((r) => r.entry!));
       setResult(res);
-      toast.success("Suppressions imported", {
-        description: `${res.created} added, ${res.existing} already suppressed, ${res.invalid.length} rejected`,
+      toast.success(t("Suppressions imported"), {
+        description: t("{created} added, {existing} already suppressed, {rejected} rejected", { created: formatNumber(res.created), existing: formatNumber(res.existing), rejected: formatNumber(res.invalid.length) }),
       });
     } catch (err) {
       setError(errorText(err));
@@ -244,20 +248,18 @@ function ImportSuppressionDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="max-h-[calc(100vh-2rem)] gap-5 overflow-y-auto rounded-[20px] p-6 sm:max-w-xl" data-testid="import-suppression-dialog">
         <DialogHeader>
-          <DialogTitle className="text-lg font-semibold">Import CSV</DialogTitle>
+          <DialogTitle className="text-lg font-semibold">{t("Import CSV")}</DialogTitle>
           <DialogDescription>
-            One row per suppression, up to 1000 at a time. A header row may name address, domain, type, reason and notes
-            in any order; without one, rows are target, type, reason, notes, and a target containing @ is an address,
-            otherwise a domain. Rows without a reason take the default below.
+            {t("One row per suppression, up to 1000 at a time. A header row may name address, domain, type, reason and notes in any order; without one, rows are target, type, reason, notes, and a target containing @ is an address, otherwise a domain. Rows without a reason take the default below.")}
           </DialogDescription>
         </DialogHeader>
         <div className="grid gap-4">
           <div className="field">
-            <Label htmlFor="import-default-reason">Default reason</Label>
+            <Label htmlFor="import-default-reason">{t("Default reason")}</Label>
             <Input id="import-default-reason" value={defaultReason} onChange={(e) => { setDefaultReason(e.target.value); setResult(null); }} data-testid="import-default-reason" />
           </div>
           <div className="field">
-            <Label htmlFor="import-csv">CSV</Label>
+            <Label htmlFor="import-csv">{t("CSV")}</Label>
             <textarea
               id="import-csv"
               value={text}
@@ -269,14 +271,14 @@ function ImportSuppressionDialog({
             />
             <div className="flex items-center gap-3">
               <Button variant="secondary" size="sm" onClick={() => file.current?.click()}>
-                <Upload />Choose a .csv file
+                <Upload />{t("Choose a .csv file")}
               </Button>
               <input
                 ref={file}
                 type="file"
                 accept=".csv,text/csv,text/plain"
                 className="hidden"
-                aria-label="Choose a CSV file"
+                aria-label={t("Choose a CSV file")}
                 data-testid="import-file"
                 onChange={async (e) => {
                   const f = e.target.files?.[0];
@@ -284,33 +286,32 @@ function ImportSuppressionDialog({
                   e.target.value = "";
                 }}
               />
-              <p className="field-help">The file stays in this browser; only the rows below are sent.</p>
+              <p className="field-help">{t("The file stays in this browser; only the rows below are sent.")}</p>
             </div>
           </div>
           {text.trim() !== "" && (
             <div data-testid="import-preview">
               <p className="text-sm" role="status">
-                <b>{preview.toAdd.length}</b> to add{"\u00B7"} <b>{preview.skipped}</b> already suppressed{"\u00B7"}{" "}
-                <b>{preview.invalid.length}</b> to reject
+                <b>{formatNumber(preview.toAdd.length)}</b> {t("to add")}{"\u00B7"} <b>{formatNumber(preview.skipped)}</b> {t("already suppressed")}{"\u00B7"}{" "}
+                <b>{formatNumber(preview.invalid.length)}</b> {t("to reject")}
               </p>
-              {tooMany && <p className="text-sm text-gules-text" role="alert">Split the file: herald imports at most 1000 suppressions at a time.</p>}
+              {tooMany && <p className="text-sm text-gules-text" role="alert">{t("Split the file: herald imports at most 1000 suppressions at a time.")}</p>}
               {preview.invalid.slice(0, 5).map((r) => (
                 <p key={r.line} className="text-sm text-fg-muted">
-                  Line {r.line}: {r.error}
+                  {t("Line {line}: {error}", { line: r.line, error: r.error ?? "" })}
                 </p>
               ))}
-              {preview.invalid.length > 5 && <p className="text-sm text-fg-muted">And {preview.invalid.length - 5} more rejected rows.</p>}
+              {preview.invalid.length > 5 && <p className="text-sm text-fg-muted">{tn(preview.invalid.length - 5, "And {count} more rejected row.")}</p>}
             </div>
           )}
           {result && (
             <div data-testid="import-result" role="status">
               <p className="text-sm">
-                Imported <b>{result.created}</b> new suppression{result.created === 1 ? "" : "s"}. {result.existing} already
-                suppressed, {result.invalid.length} rejected.
+                {t("Imported")} <b>{formatNumber(result.created)}</b> {tn(result.created, "new suppression")}. {t("{existing} already suppressed, {rejected} rejected.", { existing: formatNumber(result.existing), rejected: formatNumber(result.invalid.length) })}
               </p>
               {result.invalid.slice(0, 5).map((inv) => (
                 <p key={inv.index} className="text-sm text-fg-muted">
-                  Line {preview.toAdd[inv.index]?.line ?? inv.index + 1}: {inv.message}
+                  {t("Line {line}: {error}", { line: preview.toAdd[inv.index]?.line ?? inv.index + 1, error: inv.message })}
                 </p>
               ))}
             </div>
@@ -318,13 +319,13 @@ function ImportSuppressionDialog({
           {error && <p className="text-sm text-gules-text" role="alert">{error}</p>}
         </div>
         <DialogFooter className="mx-0 mb-0 rounded-none border-0 bg-transparent p-0">
-          <Button variant="secondary" onClick={() => close(false)} data-testid="close-import">Close</Button>
+          <Button variant="secondary" onClick={() => close(false)} data-testid="close-import">{t("Close")}</Button>
           <Button
             onClick={() => void submit()}
             disabled={importSuppressions.isPending || preview.toAdd.length === 0 || tooMany}
             data-testid="import-submit"
           >
-            {importSuppressions.isPending ? "Importing" : "Import suppressions"}
+            {importSuppressions.isPending ? t("Importing") : t("Import suppressions")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -333,6 +334,7 @@ function ImportSuppressionDialog({
 }
 
 export default function Suppressions() {
+  useLocale();
   const [params, setParams] = useSearchParams();
   const rawType = params.get("type");
   const filter: SuppressionType | undefined = isType(rawType) ? rawType : undefined;
@@ -414,7 +416,7 @@ export default function Suppressions() {
       a.click();
       URL.revokeObjectURL(url);
     } catch {
-      toast.error("CSV export failed. Try again.");
+      toast.error(t("CSV export failed. Try again."));
     }
   };
 
@@ -424,19 +426,19 @@ export default function Suppressions() {
   return (
     <>
       <PageHead
-        title="Suppressions"
-        sub="Addresses and domains herald will not hand to a provider. Every recipient is checked at acceptance and again before handoff."
+        title={t("Suppressions")}
+        sub={t("Addresses and domains herald will not hand to a provider. Every recipient is checked at acceptance and again before handoff.")}
         actions={
           <>
             <CurlButton path={`/v1/suppressions${curled ? `?${curled}` : ""}`} />
             <Button variant="secondary" onClick={() => void exportCsv()} disabled={rows.length === 0} data-testid="export-suppressions">
-              <Download />Export
+              <Download />{t("Export")}
             </Button>
             <Button variant="secondary" onClick={() => setImporting(true)} data-testid="open-import-suppression">
-              <Upload />Import CSV
+              <Upload />{t("Import CSV")}
             </Button>
             <Button onClick={() => setAdding(true)} data-testid="open-add-suppression">
-              <Plus />Add suppression
+              <Plus />{t("Add suppression")}
             </Button>
           </>
         }
@@ -456,53 +458,53 @@ export default function Suppressions() {
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => draft.trim() !== q && setParam("q", draft.trim())}
-            placeholder="Search by address or domain"
-            aria-label="Search suppressions"
+            placeholder={t("Search by address or domain")}
+            aria-label={t("Search suppressions")}
             className="h-full min-w-0 flex-1 bg-transparent outline-none placeholder:text-fg-subtle"
             data-testid="suppression-search"
           />
         </form>
-        <div className="facets basis-full" role="group" aria-label="Suppression type">
+        <div className="facets basis-full" role="group" aria-label={t("Suppression type")}>
           <button type="button" className="chip" aria-pressed={filter === undefined} onClick={() => setParam("type", "")}>
-            All <span className="n">{total}</span>
+            {t("All")} <span className="n">{formatNumber(total)}</span>
           </button>
           {TYPES.map((type) => (
             <button key={type} type="button" className="chip" aria-pressed={filter === type} onClick={() => setParam("type", type)} data-testid={`filter-${type}`}>
               <Mark status={TYPE_META[type].status} label="" />
-              {TYPE_META[type].label} <span className="n">{counts[type]}</span>
+              {tText(TYPE_META[type].label)} <span className="n">{formatNumber(counts[type])}</span>
             </button>
           ))}
         </div>
       </div>
       {total === 0 ? (
         <Empty
-          title="No suppressions yet"
+          title={t("No suppressions yet")}
           action={
             <>
               <Button onClick={() => setAdding(true)}>
-                <Plus />Add suppression
+                <Plus />{t("Add suppression")}
               </Button>{" "}
               <Button variant="secondary" onClick={() => setImporting(true)}>
-                <Upload />Import CSV
+                <Upload />{t("Import CSV")}
               </Button>
             </>
           }
         >
-          herald adds hard bounces itself when a provider proves a recipient is undeliverable. Add manual or imported entries here when you need them.
+          {t("herald adds hard bounces itself when a provider proves a recipient is undeliverable. Add manual or imported entries here when you need them.")}
         </Empty>
       ) : rows.length === 0 ? (
-        <Empty title="No suppressions match" action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>Clear filters</Button>}>
-          Nothing {filter ? `suppressed as ${TYPE_META[filter].label.toLowerCase()}` : ""} {q ? `matching \u201C${q}\u201D` : ""} in this project.
+        <Empty title={t("No suppressions match")} action={<Button variant="secondary" onClick={() => setParams({}, { replace: true })}>{t("Clear filters")}</Button>}>
+          {`${t("Nothing")}${filter ? t(" suppressed as {type}", { type: tText(TYPE_META[filter].label).toLowerCase() }) : ""}${q ? t(" matching “{q}”", { q }) : ""}${t(" in this project.")}`}
         </Empty>
       ) : (
         <section className="section" aria-labelledby="suppressions-heading">
           <div className="section-head">
-            <h2 id="suppressions-heading">Blocked recipients</h2>
+            <h2 id="suppressions-heading">{t("Blocked recipients")}</h2>
             <span className="meta">
-              {rows.length} shown{filter || q ? ` of ${total}` : ""}
+              {tn(rows.length, "{count} shown")}{filter || q ? t(" of {total}", { total: formatNumber(total) }) : ""}
             </span>
           </div>
-          <table className="table table-stack table-plain" aria-label="Suppressions" data-testid="suppressions-table">
+          <table className="table table-stack table-plain" aria-label={t("Suppressions")} data-testid="suppressions-table">
             <colgroup>
               <col style={{ width: 132 }} />
               <col />
@@ -512,12 +514,12 @@ export default function Suppressions() {
             </colgroup>
             <thead>
               <tr>
-                <th scope="col">Type</th>
-                <th scope="col">Address or domain</th>
-                <th scope="col" data-sm="hide">Reason</th>
-                <th scope="col" className="num" data-sm="hide">Added</th>
+                <th scope="col">{t("Type")}</th>
+                <th scope="col">{t("Address or domain")}</th>
+                <th scope="col" data-sm="hide">{t("Reason")}</th>
+                <th scope="col" className="num" data-sm="hide">{t("Added")}</th>
                 <th scope="col" className="num" data-sm="end">
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t("Actions")}</span>
                 </th>
               </tr>
             </thead>
@@ -525,18 +527,18 @@ export default function Suppressions() {
               {rows.map((s, i) => (
                 <tr key={s.id} aria-selected={i === sel} onMouseEnter={() => setSel(i)} data-testid="suppression-row">
                   <td>
-                    <Status status={TYPE_META[s.type].status}>{TYPE_META[s.type].label}</Status>
+                    <Status status={TYPE_META[s.type].status}>{tText(TYPE_META[s.type].label)}</Status>
                   </td>
                   <td>
                     <div className="two">
                       <span className="mono" style={{ overflowWrap: "anywhere", whiteSpace: "normal" }}>{targetOf(s)}</span>
-                      <span className="s">{s.address ? "Address" : "Domain"}</span>
+                      <span className="s">{s.address ? t("Address") : t("Domain")}</span>
                     </div>
                   </td>
                   <td data-sm="hide">
                     <div className="two">
                       <span>{s.reason}</span>
-                      <span className="s">{s.notes ?? "No notes"}</span>
+                      <span className="s">{s.notes ?? t("No notes")}</span>
                     </div>
                   </td>
                   <td className="num subtle" data-sm="hide" title={s.created_at}>
@@ -544,7 +546,7 @@ export default function Suppressions() {
                   </td>
                   <td className="num" data-sm="end">
                     <Button variant="danger" size="sm" onClick={() => setRemoving(s)} data-testid={`remove-${s.id}`}>
-                      <Trash2 />Remove
+                      <Trash2 />{t("Remove")}
                     </Button>
                   </td>
                 </tr>
@@ -553,21 +555,21 @@ export default function Suppressions() {
           </table>
           <div className="list-foot">
             <span>
-              <Ban size={14} /> Suppressions are project-scoped. Exact addresses win over domain entries.
+              <Ban size={14} /> {t("Suppressions are project-scoped. Exact addresses win over domain entries.")}
               {filtered.hasNextPage && (
                 <>
                   {" - "}
                   <button type="button" className="link underline decoration-border-strong underline-offset-3" onClick={() => void filtered.fetchNextPage()} disabled={filtered.isFetchingNextPage} data-testid="load-more">
-                    {filtered.isFetchingNextPage ? "Loading" : "Load more"}
+                    {filtered.isFetchingNextPage ? t("Loading") : t("Load more")}
                   </button>
                 </>
               )}
             </span>
             <span className="keys hide-sm">
-              <span><Kbd>J</Kbd><Kbd>K</Kbd> Move</span>
-              <span><Kbd>Enter</Kbd> Remove</span>
-              <span><Kbd>R</Kbd> Refresh</span>
-              <span><Kbd>/</Kbd> Search</span>
+              <span><Kbd>J</Kbd><Kbd>K</Kbd> {t("Move")}</span>
+              <span><Kbd>Enter</Kbd> {t("Remove")}</span>
+              <span><Kbd>R</Kbd> {t("Refresh")}</span>
+              <span><Kbd>/</Kbd> {t("Search")}</span>
             </span>
           </div>
         </section>
