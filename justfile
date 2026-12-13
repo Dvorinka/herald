@@ -21,6 +21,11 @@ first-send:
 broadcast-load:
     go run ./scripts/broadcast-load -outbox-workers 4
 
+# ROADMAP §7.4 load targets (minutes, scratch DB incl. a 1M-row emails seed;
+# not in `just check`). See docs/load-testing.md for design and results.
+load-test:
+    go run ./scripts/loadtest -send-requests 3000 -send-concurrency 16 -inbound-requests 200 -inbound-concurrency 8 -webhook-events 200 -list-seed 1000000 -list-reps 20 -outbox-workers 4
+
 # Validate every Compose overlay (base, dev, mta) parses; starts nothing.
 mta-config:
     docker compose -f docker-compose.yml config -q
