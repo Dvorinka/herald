@@ -497,7 +497,7 @@ Stable promises, not new surface.
 - [ ] SSO via OIDC; fine-grained API key scopes per resource
 - [ ] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model
-- [ ] Docs site with guides, API reference from OpenAPI, recipes
+- [x] Docs site with guides, API reference from OpenAPI, recipes — [docs/site/README.md](docs/site/README.md); build with `just docs-build`
 - [ ] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)
 - [ ] Load-tested targets met (see §7.4)
 

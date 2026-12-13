@@ -37,6 +37,7 @@ ignore:
   # Build outputs and release artifacts referenced by docs but generated, not committed.
   - dist-site
   - web/dist-site
+  - docs-site/dist
   - checksums.txt
   - index.html
   # Paths inside docs/competitors that belong to the projects being studied.
