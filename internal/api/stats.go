@@ -91,6 +91,54 @@ func (h *handlers) getStats(c *gin.Context) {
 	c.JSON(http.StatusOK, body)
 }
 
+// getStatsRollups serves the materialized daily event rollups (v0.5).
+// Days are UTC calendar dates; from/to default to the last 30 days ending
+// today. Only days with materialized rows come back; the nightly sweeper
+// refreshes the trailing window, so a day appears after the first refresh
+// covering it.
+func (h *handlers) getStatsRollups(c *gin.Context) {
+	today := time.Now().UTC()
+	dayStart := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+	from, to := dayStart.AddDate(0, 0, -29), dayStart
+	parse := func(name string, dst *time.Time) bool {
+		raw, present := c.GetQuery(name)
+		if !present {
+			return true
+		}
+		t, err := time.Parse("2006-01-02", raw)
+		if err != nil {
+			fail(c, http.StatusBadRequest, "invalid_filter", name+" must be a YYYY-MM-DD date.")
+			return false
+		}
+		*dst = t
+		return true
+	}
+	if !parse("from", &from) || !parse("to", &to) {
+		return
+	}
+	if to.Before(from) || to.Sub(from) > 366*24*time.Hour {
+		fail(c, http.StatusBadRequest, "invalid_filter", "to must be on or after from, at most 366 days later.")
+		return
+	}
+	days, err := h.store.ListEventRollups(c.Request.Context(), keyOf(c).ProjectID, from, to)
+	if err != nil {
+		h.log.ErrorContext(c.Request.Context(), "read event rollups", "error", err)
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read event rollups. Try again shortly.")
+		return
+	}
+	out := make([]gin.H, 0, len(days))
+	for _, d := range days {
+		item := statsCountsJSON(d.StatsCounts)
+		item["day"] = d.Day.Format("2006-01-02")
+		item["received"] = d.Received
+		out = append(out, item)
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"from": from.Format("2006-01-02"), "to": to.Format("2006-01-02"), "days": out,
+	})
+}
+
 func (h *handlers) registerStatsRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/stats", need(apikey.Read), h.getStats)
+	v1.GET("/stats/rollups", need(apikey.Read), h.getStatsRollups)
 }

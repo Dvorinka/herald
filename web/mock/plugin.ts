@@ -1415,6 +1415,20 @@ const routes: Route[] = [
     if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag" && rawGroupBy !== "provider") throw new HttpError(400, "invalid_filter", "group_by must be domain, tag or provider.");
     return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
   }],
+  ["GET", /^\/v1\/stats\/rollups$/, (_m, _req, url) => {
+    const day = (v: string | null) => {
+      if (v === null) return null;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || Number.isNaN(Date.parse(v))) throw new HttpError(400, "invalid_filter", "dates must be YYYY-MM-DD.");
+      return v;
+    };
+    const today = new Date(); today.setUTCHours(0, 0, 0, 0);
+    const fromDate = day(url.searchParams.get("from")) ?? new Date(today.getTime() - 29 * 864e5).toISOString().slice(0, 10);
+    const toDate = day(url.searchParams.get("to")) ?? today.toISOString().slice(0, 10);
+    if (toDate < fromDate || (Date.parse(toDate) - Date.parse(fromDate)) / 864e5 > 366) throw new HttpError(400, "invalid_filter", "to must be on or after from, at most 366 days later.");
+    const buckets = stats(storeFor(_req), "30d").buckets;
+    const days = buckets.filter((b) => { const d = b.start.slice(0, 10); return d >= fromDate && d <= toDate; }).map((b) => ({ day: b.start.slice(0, 10), sent: b.sent, delivered: b.delivered, bounced: b.bounced, complained: b.complained, failed: b.failed, suppressed: b.suppressed, received: 0 }));
+    return [200, { from: fromDate, to: toDate, days }];
+  }],
   ["GET", /^\/v1\/dmarc\/reports$/, (_m, req, url) => {
     const from = dmarcBound(url, "from");
     const to = dmarcBound(url, "to");

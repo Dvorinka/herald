@@ -480,7 +480,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 - [ ] Direct delivery (`direct` provider): MX lookup, per-destination queues in Postgres, MTA-STS, herald-signed DKIM, RFC 5321 retries; `herald doctor direct` checks port 25, reverse DNS, HELO, SPF and blocklists first
 - [ ] Alerts: complaint rate > 0.1 %, bounce rate > 2 %, webhook endpoint failing, DNS drift —
       delivered by email (via herald), webhook, or Slack-compatible URL
-- [ ] Events table partitioning + aggregate rollups for fast dashboards
+- [x] Aggregate rollups for fast dashboards (`event_daily_rollups`, `GET /v1/stats/rollups`); events table partitioning itself stays blocked on the `webhook_deliveries` FK to `events(id)` (a partitioned PK must include the partition key)
 - [x] Prometheus `/metrics` (per-route request counts and latency histograms, Go runtime gauges; unauthenticated like `/healthz`)
 - [ ] OpenTelemetry traces (opt-in)
 - [ ] MCP server: read-only + send tools so AI agents can use herald under an API key's scopes
