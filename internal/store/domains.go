@@ -66,10 +66,15 @@ func scanDomain(row pgx.Row) (Domain, error) {
 const domainColumns = `id, project_id, name, status, sending, receiving, provider, provider_id, region, dkim_selector,
 	dkim_private_encrypted, dkim_public_key, checked_at, dns_drift, dns_checked_at, mta_sts_mode, created_at, provider_chain, blocklisted, blocklist_checked_at`
 
-func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (Domain, error) {
+func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string, actors ...EventActor) (Domain, error) {
 	d := Domain{ID: id.New("dom"), ProjectID: projectID, Name: name, Status: "pending", Sending: true, Receiving: true,
 		Provider: provider, ProviderID: providerID, ProviderChain: []string{}, Region: region, DKIMSelector: "herald", DKIMPrivateEncrypted: privateEncrypted, DKIMPublicKey: publicKey, MtaStsMode: "off", Blocklisted: []string{}}
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Domain{}, fmt.Errorf("begin create domain: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `
 		INSERT INTO domains (id, project_id, name, provider, provider_id, region, dkim_private_encrypted, dkim_public_key)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING created_at`, d.ID, projectID, name, provider, providerID, region, privateEncrypted, publicKey,
@@ -79,6 +84,14 @@ func (s *Store) CreateDomain(ctx context.Context, projectID, name string, provid
 	}
 	if err != nil {
 		return Domain{}, fmt.Errorf("create domain: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.created", "domain", d.ID, map[string]any{
+		"name": d.Name, "provider": provider, "provider_id": providerID,
+	}, firstActor(actors)); err != nil {
+		return Domain{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Domain{}, fmt.Errorf("commit create domain: %w", err)
 	}
 	return d, nil
 }
@@ -127,7 +140,7 @@ func (s *Store) DomainByName(ctx context.Context, projectID, name string) (Domai
 // history — so the only in-use guard is in-flight mail: deleting under a
 // queued, scheduled or sending message would silently drop its DKIM
 // signature (the worker signs by domain lookup at handoff).
-func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string) error {
+func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string, actor EventActor) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return err
@@ -155,6 +168,11 @@ func (s *Store) DeleteDomain(ctx context.Context, projectID, domainID string) er
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM domains WHERE id = $1`, domainID); err != nil {
 		return fmt.Errorf("delete domain: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.deleted", "domain", domainID, map[string]any{
+		"name": name,
+	}, actor); err != nil {
+		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit domain delete: %w", err)
@@ -214,8 +232,13 @@ func (s *Store) MarkDomainChecked(ctx context.Context, domainID, status string) 
 // UpdateDomainFlags sets a domain's sending/receiving switches. Status and
 // provider selection are untouched: turning a domain back on does not
 // re-verify DNS, and turning it off does not unverify it.
-func (s *Store) UpdateDomainFlags(ctx context.Context, projectID, domainID string, sending, receiving bool) (Domain, error) {
-	d, err := scanDomain(s.db.QueryRow(ctx, `
+func (s *Store) UpdateDomainFlags(ctx context.Context, projectID, domainID string, sending, receiving bool, actor EventActor) (Domain, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Domain{}, fmt.Errorf("begin update domain flags: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	d, err := scanDomain(tx.QueryRow(ctx, `
 		UPDATE domains SET sending = $3, receiving = $4
 		WHERE project_id = $1 AND id = $2 RETURNING `+domainColumns, projectID, domainID, sending, receiving))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -223,6 +246,14 @@ func (s *Store) UpdateDomainFlags(ctx context.Context, projectID, domainID strin
 	}
 	if err != nil {
 		return Domain{}, fmt.Errorf("update domain flags: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.updated", "domain", d.ID, map[string]any{
+		"name": d.Name, "sending": sending, "receiving": receiving,
+	}, actor); err != nil {
+		return Domain{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Domain{}, fmt.Errorf("commit update domain flags: %w", err)
 	}
 	return d, nil
 }
@@ -237,10 +268,15 @@ func (s *Store) UpdateDomainFlags(ctx context.Context, projectID, domainID strin
 // domain gains that DKIM key (switching to an smtp provider); otherwise
 // stored key material is untouched. The domain returns to pending until
 // DNS is re-checked.
-func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID string, providerID, provider, region *string, privateEncrypted []byte, publicKey *string, chain []string) (Domain, error) {
+func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID string, providerID, provider, region *string, privateEncrypted []byte, publicKey *string, chain []string, actor EventActor) (Domain, error) {
 	if chain == nil {
 		chain = []string{}
 	}
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Domain{}, fmt.Errorf("begin set domain provider: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
 	query := `
 		UPDATE domains SET provider_id = $3, provider = $4, region = $5, status = 'pending', checked_at = NULL, provider_chain = $6`
 	args := []any{projectID, domainID, providerID, provider, region, chain}
@@ -249,12 +285,20 @@ func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID strin
 		args = append(args, privateEncrypted, publicKey)
 	}
 	query += ` WHERE project_id = $1 AND id = $2 RETURNING ` + domainColumns
-	d, err := scanDomain(s.db.QueryRow(ctx, query, args...))
+	d, err := scanDomain(tx.QueryRow(ctx, query, args...))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Domain{}, ErrNotFound
 	}
 	if err != nil {
 		return Domain{}, fmt.Errorf("set domain provider: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.provider_changed", "domain", d.ID, map[string]any{
+		"name": d.Name, "provider": provider, "provider_id": providerID, "region": region, "provider_chain": chain,
+	}, actor); err != nil {
+		return Domain{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Domain{}, fmt.Errorf("commit set domain provider: %w", err)
 	}
 	return d, nil
 }
@@ -264,11 +308,16 @@ func (s *Store) SetDomainProvider(ctx context.Context, projectID, domainID strin
 // provider, or the chain is empty): DNS depends on the primary, so the
 // verified status stands. Callers must already have validated that every
 // id names a provider in the project and deduplicated the list.
-func (s *Store) SetDomainProviderChain(ctx context.Context, projectID, domainID string, chain []string) (Domain, error) {
+func (s *Store) SetDomainProviderChain(ctx context.Context, projectID, domainID string, chain []string, actor EventActor) (Domain, error) {
 	if chain == nil {
 		chain = []string{}
 	}
-	d, err := scanDomain(s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Domain{}, fmt.Errorf("begin set domain provider chain: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	d, err := scanDomain(tx.QueryRow(ctx, `
 		UPDATE domains SET provider_chain = $3
 		WHERE project_id = $1 AND id = $2 RETURNING `+domainColumns, projectID, domainID, chain))
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -276,6 +325,14 @@ func (s *Store) SetDomainProviderChain(ctx context.Context, projectID, domainID 
 	}
 	if err != nil {
 		return Domain{}, fmt.Errorf("set domain provider chain: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.provider_changed", "domain", d.ID, map[string]any{
+		"name": d.Name, "provider_chain": chain,
+	}, actor); err != nil {
+		return Domain{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Domain{}, fmt.Errorf("commit set domain provider chain: %w", err)
 	}
 	return d, nil
 }
@@ -363,8 +420,13 @@ func (s *Store) BlocklistedDomainNames(ctx context.Context, projectID string) ([
 
 // SetDomainMtaStsMode sets a domain's MTA-STS hosting switch (off, testing
 // or enforce). mode must already be validated by the caller.
-func (s *Store) SetDomainMtaStsMode(ctx context.Context, projectID, domainID, mode string) (Domain, error) {
-	d, err := scanDomain(s.db.QueryRow(ctx, `
+func (s *Store) SetDomainMtaStsMode(ctx context.Context, projectID, domainID, mode string, actor EventActor) (Domain, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Domain{}, fmt.Errorf("begin update domain mta-sts mode: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	d, err := scanDomain(tx.QueryRow(ctx, `
 		UPDATE domains SET mta_sts_mode = $3
 		WHERE project_id = $1 AND id = $2
 		RETURNING `+domainColumns, projectID, domainID, mode))
@@ -374,11 +436,24 @@ func (s *Store) SetDomainMtaStsMode(ctx context.Context, projectID, domainID, mo
 	if err != nil {
 		return Domain{}, fmt.Errorf("update domain mta-sts mode: %w", err)
 	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.updated", "domain", d.ID, map[string]any{
+		"name": d.Name, "mta_sts_mode": mode,
+	}, actor); err != nil {
+		return Domain{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Domain{}, fmt.Errorf("commit update domain mta-sts mode: %w", err)
+	}
 	return d, nil
 }
 
-func (s *Store) UpdateDomainSwitches(ctx context.Context, projectID, domainID string, sending, receiving bool) (Domain, error) {
-	d, err := scanDomain(s.db.QueryRow(ctx, `
+func (s *Store) UpdateDomainSwitches(ctx context.Context, projectID, domainID string, sending, receiving bool, actor EventActor) (Domain, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return Domain{}, fmt.Errorf("begin update domain switches: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	d, err := scanDomain(tx.QueryRow(ctx, `
 		UPDATE domains SET sending = $3, receiving = $4
 		WHERE project_id = $1 AND id = $2
 		RETURNING `+domainColumns, projectID, domainID, sending, receiving))
@@ -387,6 +462,14 @@ func (s *Store) UpdateDomainSwitches(ctx context.Context, projectID, domainID st
 	}
 	if err != nil {
 		return Domain{}, fmt.Errorf("update domain switches: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "domain.updated", "domain", d.ID, map[string]any{
+		"name": d.Name, "sending": sending, "receiving": receiving,
+	}, actor); err != nil {
+		return Domain{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return Domain{}, fmt.Errorf("commit update domain switches: %w", err)
 	}
 	return d, nil
 }

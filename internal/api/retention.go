@@ -46,7 +46,7 @@ func (h *handlers) patchRetention(c *gin.Context) {
 	if req.OutboundDays != nil {
 		cur.OutboundDays = *req.OutboundDays
 	}
-	out, err := h.store.SetRetention(c.Request.Context(), keyOf(c).ProjectID, cur)
+	out, err := h.store.SetRetention(c.Request.Context(), keyOf(c).ProjectID, cur, actorOf(c))
 	if err != nil {
 		if err == store.ErrInvalidRetention {
 			fail(c, http.StatusBadRequest, "invalid_request", "Retention days must be between 0 and 36500.")

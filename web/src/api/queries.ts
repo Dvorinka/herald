@@ -1124,15 +1124,24 @@ export function useSetProjectRateLimits(slug: string) {
   });
 }
 
-/** The project-wide audit stream (Settings), newest first; `type` is an exact type or a `prefix.*` filter. */
-export function useAuditEvents(type: string) {
+/** The project audit log (Settings), newest first; `type` is an exact type or a `prefix.*` filter and `actorType` narrows by who acted. Admin-only on the API. */
+export function useAuditEvents(type: string, actorType: string) {
   const p = useProject();
   return useInfiniteQuery({
-    queryKey: [p, "audit-events", type],
+    queryKey: [p, "audit-events", type, actorType],
     queryFn: ({ pageParam }) =>
       unwrap(
-        api.GET("/v1/events", {
-          params: { header: scoped(p), query: { limit: 50, cursor: pageParam, type: type || undefined } },
+        api.GET("/v1/audit-log", {
+          params: {
+            header: scoped(p),
+            query: {
+              limit: 50,
+              cursor: pageParam,
+              type: type || undefined,
+              // SAFETY: actorType is only ever "", "user" or "api_key" (the Seg options in AuditTab), so the widened union is exact.
+              actor_type: (actorType || undefined) as "user" | "api_key" | undefined,
+            },
+          },
         }),
       ),
     // SAFETY: widens the literal undefined to the cursor type; the first page has no cursor.

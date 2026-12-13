@@ -54,7 +54,7 @@ func (h *handlers) createAPIKey(c *gin.Context) {
 	if req.Mode == string(apikey.Test) {
 		mode = apikey.Test
 	}
-	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes, mode)
+	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, req.Name, scopes, mode, actorOf(c))
 	if err != nil {
 		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the API key. Try again shortly.")
 		return
@@ -82,7 +82,7 @@ func (h *handlers) revokeAPIKey(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "cannot_revoke_current_key", "Use another key to revoke the one making this request.")
 		return
 	}
-	err := h.store.RevokeAPIKey(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	err := h.store.RevokeAPIKey(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no active API key with that id in this project.")
 		return

@@ -50,8 +50,9 @@ func (s *Store) Authenticate(ctx context.Context, hash []byte) (APIKey, error) {
 }
 
 // CreateAPIKey stores only the hash and returns the plaintext key once.
-// A mode other than Test mints a live key.
-func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope, mode apikey.Mode) (APIKey, string, error) {
+// A mode other than Test mints a live key. The optional actor records
+// apikey.created in the same transaction; handlers pass actorOf(c).
+func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes []apikey.Scope, mode apikey.Mode, actors ...EventActor) (APIKey, string, error) {
 	plain, prefix, hash := apikey.New(mode)
 	if mode != apikey.Test {
 		mode = apikey.Live
@@ -60,13 +61,26 @@ func (s *Store) CreateAPIKey(ctx context.Context, projectID, name string, scopes
 	for _, sc := range scopes {
 		k.Scopes = append(k.Scopes, string(sc))
 	}
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return APIKey{}, "", fmt.Errorf("begin create api key: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `
 		INSERT INTO api_keys (id, project_id, name, prefix, hash, scopes, mode)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
 		RETURNING created_at`, k.ID, projectID, name, prefix, hash, k.Scopes, k.Mode,
 	).Scan(&k.CreatedAt)
 	if err != nil {
 		return APIKey{}, "", fmt.Errorf("create api key: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, projectID, "apikey.created", "api_key", k.ID, map[string]any{
+		"name": k.Name, "mode": k.Mode, "scopes": k.Scopes,
+	}, firstActor(actors)); err != nil {
+		return APIKey{}, "", err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return APIKey{}, "", fmt.Errorf("commit create api key: %w", err)
 	}
 	return k, plain, nil
 }
@@ -90,16 +104,32 @@ func (s *Store) ListAPIKeys(ctx context.Context, projectID string) ([]APIKey, er
 	return out, rows.Err()
 }
 
-// RevokeAPIKey disables a key. It never deletes the audit row.
-func (s *Store) RevokeAPIKey(ctx context.Context, projectID, keyID string) error {
-	tag, err := s.db.Exec(ctx, `
+// RevokeAPIKey disables a key and records apikey.revoked in the same
+// transaction. It never deletes the audit row.
+func (s *Store) RevokeAPIKey(ctx context.Context, projectID, keyID string, actor EventActor) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin revoke api key: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var name string
+	err = tx.QueryRow(ctx, `
 		UPDATE api_keys SET revoked_at = now()
-		WHERE project_id = $1 AND id = $2 AND revoked_at IS NULL`, projectID, keyID)
+		WHERE project_id = $1 AND id = $2 AND revoked_at IS NULL
+		RETURNING name`, projectID, keyID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("revoke api key: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := insertEventActorTx(ctx, tx, projectID, "apikey.revoked", "api_key", keyID, map[string]any{
+		"name": name,
+	}, actor); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit revoke api key: %w", err)
 	}
 	return nil
 }

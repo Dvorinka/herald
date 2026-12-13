@@ -158,14 +158,14 @@ func (h *handlers) patchTracking(c *gin.Context) {
 	ctx := c.Request.Context()
 	projectID := keyOf(c).ProjectID
 	if enabled != nil {
-		if err := h.store.SetTrackingEnabled(ctx, projectID, *enabled); err != nil {
+		if err := h.store.SetTrackingEnabled(ctx, projectID, *enabled, actorOf(c)); err != nil {
 			h.log.ErrorContext(ctx, "set tracking", "error", err)
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update tracking settings. Try again shortly.")
 			return
 		}
 	}
 	if hasDomain {
-		if err := h.store.SetTrackingDomain(ctx, projectID, domain); err != nil {
+		if err := h.store.SetTrackingDomain(ctx, projectID, domain, actorOf(c)); err != nil {
 			h.log.ErrorContext(ctx, "set tracking domain", "error", err)
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not update tracking settings. Try again shortly.")
 			return

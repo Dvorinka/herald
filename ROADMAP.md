@@ -493,7 +493,7 @@ Stable promises, not new surface.
 - [x] Semantic versioning, upgrade notes per release, migrations always forward-safe
 - [ ] High availability: N stateless replicas behind a load balancer, leader-free workers
 - [x] Backup / restore guide and `herald backup verify`
-- [ ] Audit log UI: every admin action, by whom, from where
+- [x] Audit log UI: every admin action, by whom, from where (`GET /v1/audit-log`, admin scope, events-backed with actor and peer IP per row; Settings → Audit log)
 - [ ] SSO via OIDC; fine-grained API key scopes per resource
 - [ ] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model
@@ -653,7 +653,7 @@ append-only once merged.
 | `inbound_routes` | Ordered routing rules | v0.4 |
 | `threads` | Conversation linking in/out messages | v0.4 |
 | `dmarc_reports`, `tlsrpt_reports`, `domain_checks` | Deliverability data | v0.5 |
-| `audit_log` | Admin actions | v0.2 (events) → v1.0 (dedicated) |
+| `audit_log` | Admin actions (rows in `events` with actor + peer IP; dedicated `GET /v1/audit-log` read) | v0.2 (events) → v1.0 (events, admin read) |
 | `organizations` | Grouping above projects | v1.0 |
 
 ---
@@ -698,6 +698,14 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `member.invite_revoked` | Pending invite revoked | v0.2 |
 | `member.role_changed` | Member role changed | v0.2 |
 | `member.removed` | Member removed from a project | v0.2 |
+| `apikey.created` / `apikey.revoked` | API key minted / revoked | v1.0 |
+| `project.created` / `project.updated` | Project created / settings or default provider changed (deletion cascades the log with the project) | v1.0 |
+| `domain.created` / `domain.updated` / `domain.deleted` | Domain registered / switches or MTA-STS changed / removed | v1.0 |
+| `domain.provider_changed` | Domain provider selection or failover chain changed | v1.0 |
+| `inbound_source.created` / `.updated` / `.deleted` / `.token_rotated` | Inbound source lifecycle and token rotation | v1.0 |
+| `webhook_endpoint.created` / `.updated` / `.deleted` / `.secret_rotated` | Webhook endpoint lifecycle and secret rotation | v1.0 |
+| `provider.created` / `provider.updated` / `provider.deleted` | Outbound provider lifecycle | v1.0 |
+| `settings.retention_changed` / `.tracking_changed` / `.rate_limits_changed` / `.alert_thresholds_changed` | Project settings changed | v1.0 |
 
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.

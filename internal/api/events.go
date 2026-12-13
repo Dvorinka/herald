@@ -27,6 +27,14 @@ var eventTypes = map[string]bool{
 	"broadcast.started": true, "broadcast.completed": true,
 	"member.invited": true, "member.invite_revoked": true, "member.joined": true,
 	"member.role_changed": true, "member.removed": true,
+	"apikey.created": true, "apikey.revoked": true,
+	"project.created": true, "project.updated": true,
+	"domain.created": true, "domain.updated": true, "domain.deleted": true, "domain.provider_changed": true,
+	"inbound_source.created": true, "inbound_source.updated": true, "inbound_source.deleted": true, "inbound_source.token_rotated": true,
+	"webhook_endpoint.created": true, "webhook_endpoint.updated": true, "webhook_endpoint.deleted": true, "webhook_endpoint.secret_rotated": true,
+	"provider.created": true, "provider.updated": true, "provider.deleted": true,
+	"settings.retention_changed": true, "settings.tracking_changed": true,
+	"settings.rate_limits_changed": true, "settings.alert_thresholds_changed": true,
 }
 
 // eventTypeNamespaces are the catalog-closed system prefixes: an exact type
@@ -36,6 +44,8 @@ var eventTypes = map[string]bool{
 var eventTypeNamespaces = map[string]bool{
 	"email": true, "inbound": true, "domain": true, "webhook": true,
 	"contact": true, "broadcast": true, "member": true,
+	"apikey": true, "project": true, "inbound_source": true,
+	"webhook_endpoint": true, "provider": true, "settings": true,
 }
 
 func validEventTypeFilter(t string) bool {
@@ -68,6 +78,7 @@ func eventJSON(e store.Event) gin.H {
 	out["actor_api_key_name"] = e.ActorAPIKeyName
 	out["actor_user_id"] = e.ActorUserID
 	out["actor_user_name"] = e.ActorUserName
+	out["actor_ip"] = e.ActorIP
 	return out
 }
 

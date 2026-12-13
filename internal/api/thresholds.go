@@ -63,7 +63,7 @@ func (h *handlers) patchThresholds(c *gin.Context) {
 	if req.AlertWebhookURL != nil {
 		cur.AlertWebhookURL = *req.AlertWebhookURL
 	}
-	out, err := h.store.SetAlertThresholds(c.Request.Context(), keyOf(c).ProjectID, cur)
+	out, err := h.store.SetAlertThresholds(c.Request.Context(), keyOf(c).ProjectID, cur, actorOf(c))
 	if err != nil {
 		if err == store.ErrInvalidThresholds {
 			fail(c, http.StatusBadRequest, "invalid_request", "Alert rates must be greater than 0 and at most 1, alert_emails must be plain addresses (at most 20), and alert_webhook_url must be an http or https URL.")

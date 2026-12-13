@@ -40,25 +40,25 @@ func TestInviteLifecycleStore(t *testing.T) {
 	}
 
 	hash := sha256.Sum256([]byte("invite-token"))
-	inv, err := s.CreateInvite(ctx, p.ID, "dev@example.com", "developer", ownerID, hash[:], time.Now().Add(time.Hour))
+	inv, err := s.CreateInvite(ctx, p.ID, "dev@example.com", "developer", ownerID, hash[:], time.Now().Add(time.Hour), store.EventActor{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.CreateInvite(ctx, p.ID, "dev@example.com", "viewer", ownerID, hash[:], time.Now().Add(time.Hour)); !errors.Is(err, store.ErrExists) {
+	if _, err := s.CreateInvite(ctx, p.ID, "dev@example.com", "viewer", ownerID, hash[:], time.Now().Add(time.Hour), store.EventActor{}); !errors.Is(err, store.ErrExists) {
 		t.Fatalf("second pending invite err=%v, want ErrExists", err)
 	}
 	found, err := s.InviteByTokenHash(ctx, hash[:])
 	if err != nil || found.ID != inv.ID {
 		t.Fatalf("invite by token: %+v err=%v", found, err)
 	}
-	u, err := s.AcceptInvite(ctx, inv.ID, "", &store.User{Name: "Dev", Email: "dev@example.com", PasswordHash: "x"})
+	u, err := s.AcceptInvite(ctx, inv.ID, "", &store.User{Name: "Dev", Email: "dev@example.com", PasswordHash: "x"}, "")
 	if err != nil {
 		t.Fatalf("accept invite: %v", err)
 	}
 	if role, err := s.MembershipRole(ctx, p.ID, u.ID); err != nil || role != "developer" {
 		t.Fatalf("membership after accept: role=%q err=%v", role, err)
 	}
-	if _, err := s.AcceptInvite(ctx, inv.ID, u.ID, nil); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.AcceptInvite(ctx, inv.ID, u.ID, nil, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("second accept err=%v, want ErrNotFound", err)
 	}
 	pending, err := s.ListPendingInvites(ctx, p.ID)
@@ -80,10 +80,10 @@ func TestLastOwnerGuardStore(t *testing.T) {
 	if err := s.AddMembership(ctx, p.ID, ownerID, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetMemberRole(ctx, p.ID, ownerID, "owner@example.com", "admin"); !errors.Is(err, store.ErrLastOwner) {
+	if err := s.SetMemberRole(ctx, p.ID, ownerID, "owner@example.com", "admin", store.EventActor{}); !errors.Is(err, store.ErrLastOwner) {
 		t.Fatalf("demote only owner err=%v, want ErrLastOwner", err)
 	}
-	if err := s.RemoveMember(ctx, p.ID, ownerID, "owner@example.com"); !errors.Is(err, store.ErrLastOwner) {
+	if err := s.RemoveMember(ctx, p.ID, ownerID, "owner@example.com", store.EventActor{}); !errors.Is(err, store.ErrLastOwner) {
 		t.Fatalf("remove only owner err=%v, want ErrLastOwner", err)
 	}
 	// A second owner lifts the guard for both operations.
@@ -91,13 +91,13 @@ func TestLastOwnerGuardStore(t *testing.T) {
 	if err := s.AddMembership(ctx, p.ID, secondID, "owner"); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetMemberRole(ctx, p.ID, ownerID, "owner@example.com", "admin"); err != nil {
+	if err := s.SetMemberRole(ctx, p.ID, ownerID, "owner@example.com", "admin", store.EventActor{}); err != nil {
 		t.Fatalf("demote owner with second owner: %v", err)
 	}
-	if err := s.RemoveMember(ctx, p.ID, ownerID, "owner@example.com"); err != nil {
+	if err := s.RemoveMember(ctx, p.ID, ownerID, "owner@example.com", store.EventActor{}); err != nil {
 		t.Fatalf("remove demoted owner: %v", err)
 	}
-	if err := s.RemoveMember(ctx, p.ID, secondID, "second@example.com"); !errors.Is(err, store.ErrLastOwner) {
+	if err := s.RemoveMember(ctx, p.ID, secondID, "second@example.com", store.EventActor{}); !errors.Is(err, store.ErrLastOwner) {
 		t.Fatalf("remove last remaining owner err=%v, want ErrLastOwner", err)
 	}
 }

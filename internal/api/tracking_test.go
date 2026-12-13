@@ -228,7 +228,7 @@ func TestTrackingCustomDomain(t *testing.T) {
 		t.Fatalf("cleared tracking domain: %+v", ts)
 	}
 	other := "gone.example.com"
-	if err := d.Store.SetTrackingDomain(ctx, proj.ID, &other); err != nil {
+	if err := d.Store.SetTrackingDomain(ctx, proj.ID, &other, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	cnameErr = &net.DNSError{IsNotFound: true}

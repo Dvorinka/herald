@@ -608,13 +608,13 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 		resendFail(c, cerr.status, cerr.code, cerr.msg)
 		return
 	}
-	d, rerr := h.insertDomain(c.Request.Context(), keyOf(c).ProjectID, name, h.outboundProvider, nil, region)
+	d, rerr := h.insertDomain(c.Request.Context(), keyOf(c).ProjectID, name, h.outboundProvider, nil, region, actorOf(c))
 	if rerr != nil {
 		resendFail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
 	if d.Sending != sending || d.Receiving != receiving {
-		updated, err := h.store.UpdateDomainSwitches(c.Request.Context(), keyOf(c).ProjectID, d.ID, sending, receiving)
+		updated, err := h.store.UpdateDomainSwitches(c.Request.Context(), keyOf(c).ProjectID, d.ID, sending, receiving, actorOf(c))
 		if err != nil {
 			h.log.ErrorContext(c.Request.Context(), "resend create domain switches", "error", err)
 			resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the domain capabilities. Try again shortly.")
@@ -635,7 +635,7 @@ func (h *handlers) resendCreateDomain(c *gin.Context) {
 		} else {
 			want = *req.ClickTracking
 		}
-		if err := h.store.SetTrackingEnabled(c.Request.Context(), keyOf(c).ProjectID, want); err != nil {
+		if err := h.store.SetTrackingEnabled(c.Request.Context(), keyOf(c).ProjectID, want, actorOf(c)); err != nil {
 			h.log.ErrorContext(c.Request.Context(), "resend create domain tracking", "error", err)
 			resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not store the tracking setting. Try again shortly.")
 			return
@@ -661,7 +661,7 @@ func (h *handlers) resendGetDomain(c *gin.Context) {
 
 func (h *handlers) resendDeleteDomain(c *gin.Context) {
 	id := c.Param("domain_id")
-	if err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, id); err != nil {
+	if err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, id, actorOf(c)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			resendFail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 			return
@@ -739,7 +739,7 @@ func (h *handlers) resendCreateAPIKey(c *gin.Context) {
 		resendFail(c, http.StatusBadRequest, "invalid_request", "permission must be full_access or sending_access.")
 		return
 	}
-	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, name, scopes, apikey.Live)
+	k, plain, err := h.store.CreateAPIKey(c.Request.Context(), keyOf(c).ProjectID, name, scopes, apikey.Live, actorOf(c))
 	if err != nil {
 		h.log.ErrorContext(c.Request.Context(), "resend create api key", "error", err)
 		resendFail(c, http.StatusServiceUnavailable, "unavailable", "Could not create the API key. Try again shortly.")
@@ -754,7 +754,7 @@ func (h *handlers) resendDeleteAPIKey(c *gin.Context) {
 		resendFail(c, http.StatusBadRequest, "cannot_revoke_current_key", "Use another key to revoke the one making this request.")
 		return
 	}
-	if err := h.store.RevokeAPIKey(c.Request.Context(), keyOf(c).ProjectID, id); err != nil {
+	if err := h.store.RevokeAPIKey(c.Request.Context(), keyOf(c).ProjectID, id, actorOf(c)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			resendFail(c, http.StatusNotFound, "not_found", "There is no active API key with that id in this project.")
 			return

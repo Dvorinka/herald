@@ -641,6 +641,9 @@ event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+Rows written by a request also carry `actor_ip`: the peer IP that request
+arrived from (the TCP peer, never a forwarded header), snapshotted at
+insert time.
 
 ### `GET /v1/events/{id}`
 
@@ -677,6 +680,34 @@ deep links past the newest list page — the dashboard command palette jumps
 an `ev_` id straight to the Event log inspector. An event id unknown to
 the project returns `404`.
 
+### `GET /v1/audit-log?type=&actor_type=&actor_id=&from=&to=&limit=&cursor=`
+
+The audit log (`admin` scope, v1.0): the admin-action slice of the same
+event log, newest first, cursor-paginated. Every admin-scoped mutation
+records exactly one row in the same transaction as the change: `apikey.created`
+/ `apikey.revoked`, `member.invited` / `member.invite_revoked` /
+`member.joined` / `member.role_changed` / `member.removed`,
+`project.created` / `project.updated`, `domain.created` / `domain.updated` /
+`domain.deleted` / `domain.provider_changed` (the last also covers
+provider-chain edits), `inbound_source.created` / `.updated` / `.deleted` /
+`.token_rotated`, `webhook_endpoint.created` / `.updated` / `.deleted` /
+`.secret_rotated`, `provider.created` / `.updated` / `.deleted`, and
+`settings.retention_changed` / `.tracking_changed` / `.rate_limits_changed` /
+`.alert_thresholds_changed`. Each row carries the actor (dashboard user or
+API key, ids and read-time names), `actor_ip` (the request's peer IP), the
+target (`subject_type`/`subject_id`), and `data` with the recorded change
+(names, new values). Secrets, tokens and credentials never enter `data`.
+Filters: `type` (exact or `prefix.*`, closed to the audit catalog — anything
+else is `400 invalid_filter`), `actor_type` (`user` or `api_key`),
+`actor_id`, and `from`/`to` RFC 3339 bounds (both inclusive). Rows stored
+before actor capture keep null actor fields. Retention: audit rows are
+events, and the retention sweeper nulls message bodies only — it never
+deletes events — so the audit log is kept until the project is deleted
+(deleting a project deletes its log with it; the single exception is that
+no `project.deleted` row can outlive its project, so a deletion's only
+record is the request access log). The Settings screen's Audit tab pages
+this endpoint with action and actor filters.
+
 ### `GET /v1/events/:id/deliveries`
 
 The webhook deliveries one event caused, across every endpoint it fanned out
@@ -690,7 +721,8 @@ the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
 overrides with `GET`/`PUT /v1/projects/{slug}/rate-limits` (`admin` scope;
 an empty field is the instance default, `0` disables that bucket, and
 non-admin roles see a note instead of the form), and the Audit tab pages
-`GET /v1/events` newest first with the `type` filter.
+`GET /v1/audit-log` (`admin` scope) newest first with action-type and actor
+filters; other roles see an admin-only note.
 
 ## Instance
 

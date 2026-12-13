@@ -491,7 +491,7 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 		}
 		src.CredentialsEncrypted = sealed
 	}
-	created, err := h.store.CreateInboundSource(ctx, src)
+	created, err := h.store.CreateInboundSource(ctx, src, actorOf(c))
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "inbound_source_exists", "An inbound source with that name already exists in this project.")
 		return
@@ -692,7 +692,7 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 		}
 		src.CredentialsEncrypted = sealed
 	}
-	updated, err := h.store.UpdateInboundSource(ctx, projectID, src)
+	updated, err := h.store.UpdateInboundSource(ctx, projectID, src, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
 		return
@@ -710,7 +710,7 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 }
 
 func (h *handlers) deleteInboundSource(c *gin.Context) {
-	err := h.store.DeleteInboundSource(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	err := h.store.DeleteInboundSource(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
 		return
@@ -741,7 +741,7 @@ func (h *handlers) rotateInboundSourceToken(c *gin.Context) {
 		return
 	}
 	token, prefix, hash := apikey.NewSourceToken()
-	if err := h.store.RotateInboundSourceToken(ctx, projectID, src.ID, hash, prefix); err != nil {
+	if err := h.store.RotateInboundSourceToken(ctx, projectID, src.ID, hash, prefix, actorOf(c)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no inbound source with that id in this project.")
 			return

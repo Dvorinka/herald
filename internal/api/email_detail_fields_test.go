@@ -161,7 +161,7 @@ func TestGetEmailReturnsSendingAPIKey(t *testing.T) {
 	}
 
 	// Revoked keys are never deleted, so the name still resolves.
-	if err := d.Store.RevokeAPIKey(ctx, project.ID, batchKey.ID); err != nil {
+	if err := d.Store.RevokeAPIKey(ctx, project.ID, batchKey.ID, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	out = getDetail(t, batch.Data[0].ID)

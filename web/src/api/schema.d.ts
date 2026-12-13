@@ -652,6 +652,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit log — every admin action in this project, newest first
+         * @description The admin-action slice of the project event log, newest first and cursor-paginated. Requires the `admin` scope. Covers API key creation and revocation, member invites, role changes and removals, project creation and updates, domain creation, updates, deletions and provider changes, inbound source changes and token rotations, webhook endpoint changes and secret rotations, provider changes, and settings changes (retention, tracking, rate limits, alert thresholds). Each row carries who acted (a dashboard user or an API key, with names resolved at read time), the peer IP the request arrived from (`actor_ip`; the TCP peer, never a forwarded header), the target, and the recorded change in `data`. Rows written before actor capture existed keep null actor fields. Audit rows live in the immutable event log and are not removed by body retention: the retention sweeper nulls message bodies only and never deletes events. Deleting a project deletes its audit log with it.
+         */
+        get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/events/stream": {
         parameters: {
             query?: never;
@@ -4110,7 +4130,7 @@ export interface components {
             id: string;
             type: components["schemas"]["EventType"];
             /** @enum {string} */
-            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user";
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -4126,9 +4146,41 @@ export interface components {
             actor_user_id?: string | null;
             /** @description Display name of that user, resolved at read time. Null whenever actor_user_id is null. */
             actor_user_name?: string | null;
+            /** @description Peer IP of the request that performed the action this event records (the TCP peer herald accepted the connection from; forwarded headers are never trusted for this fact), snapshotted when the event was written. Null for system events and rows stored before this field existed. */
+            actor_ip?: string | null;
         };
         EventList: {
             data: components["schemas"]["Event"][];
+            next_cursor: string | null;
+        };
+        AuditLogEntry: {
+            id: string;
+            /** @description The admin-action event type: `apikey.created`, `member.invited`, `domain.provider_changed`, `settings.retention_changed`, and the rest of the audit catalog. */
+            type: string;
+            /** @enum {string} */
+            subject_type: "api_key" | "project_invite" | "user" | "project" | "domain" | "inbound_source" | "webhook_endpoint" | "provider";
+            subject_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description One plain sentence on what happened, when the row carries one. */
+            detail?: string | null;
+            /** @description Id of the API key that performed the action, or null for user and system rows. */
+            actor_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time; it survives revocation. */
+            actor_api_key_name?: string | null;
+            /** @description Id of the dashboard user that performed the action, or null for API-key and system rows. */
+            actor_user_id?: string | null;
+            /** @description Display name of that user, resolved at read time. */
+            actor_user_name?: string | null;
+            /** @description Peer IP the acting request arrived from, or null for system rows and rows stored before this field existed. */
+            actor_ip?: string | null;
+            /** @description The recorded change: target names and the new values (key name and scopes, member email and role, domain name and provider, settings windows). Secrets, tokens and credentials never enter this object. */
+            data?: {
+                [key: string]: unknown;
+            };
+        };
+        AuditLogList: {
+            data: components["schemas"]["AuditLogEntry"][];
             next_cursor: string | null;
         };
         /** @enum {string} */
@@ -6559,7 +6611,7 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
-                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`. */
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`, `apikey.`, `project.`, `inbound_source.`, `webhook_endpoint.`, `provider.`, `settings.`) that is not in the catalog is a 400 `invalid_filter`. */
                 type?: string;
             };
             header?: {
@@ -6606,6 +6658,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IngestEventResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAuditLog: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Only audit events of this type; a `prefix.*` value matches every type under the prefix (for example `member.*` or `settings.*`). A type outside the audit catalog is a 400 `invalid_filter`. */
+                type?: string;
+                /** @description Only rows acted on by this kind of actor. */
+                actor_type?: "user" | "api_key";
+                /** @description Only rows acted on by this user id or API key id (scoped by `actor_type` when both are sent). */
+                actor_id?: string;
+                /** @description Only rows at or after this RFC 3339 timestamp. */
+                from?: string;
+                /** @description Only rows at or before this RFC 3339 timestamp. */
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogList"];
                 };
             };
             default: components["responses"]["Error"];

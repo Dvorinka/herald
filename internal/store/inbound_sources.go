@@ -124,12 +124,17 @@ func scanInboundSource(row pgx.Row) (InboundSource, error) {
 	return s, err
 }
 
-func (s *Store) CreateInboundSource(ctx context.Context, src InboundSource) (InboundSource, error) {
+func (s *Store) CreateInboundSource(ctx context.Context, src InboundSource, actor EventActor) (InboundSource, error) {
 	src.ID = id.New("src")
 	if src.CredentialsEncrypted == nil {
 		src.CredentialsEncrypted = []byte{}
 	}
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("begin create inbound source: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	err = tx.QueryRow(ctx, `
 		INSERT INTO inbound_sources (id, project_id, domain_id, name, type, enabled, host, port, username,
 			credentials_encrypted, token_hash, token_prefix)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -141,6 +146,14 @@ func (s *Store) CreateInboundSource(ctx context.Context, src InboundSource) (Inb
 	}
 	if err != nil {
 		return InboundSource{}, fmt.Errorf("create inbound source: %w", err)
+	}
+	if _, err := insertEventActorTx(ctx, tx, src.ProjectID, "inbound_source.created", "inbound_source", src.ID, map[string]any{
+		"name": src.Name, "type": src.Type,
+	}, actor); err != nil {
+		return InboundSource{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return InboundSource{}, fmt.Errorf("commit create inbound source: %w", err)
 	}
 	return src, nil
 }
@@ -196,8 +209,13 @@ func (s *Store) GetInboundSourceByTokenHashAndType(ctx context.Context, tokenHas
 
 // UpdateInboundSource writes the whole row; the handler merges partial
 // input onto the current row first, so omitted fields keep their values.
-func (s *Store) UpdateInboundSource(ctx context.Context, projectID string, src InboundSource) (InboundSource, error) {
-	src, err := scanInboundSource(s.db.QueryRow(ctx, `
+func (s *Store) UpdateInboundSource(ctx context.Context, projectID string, src InboundSource, actor EventActor) (InboundSource, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return InboundSource{}, fmt.Errorf("begin update inbound source: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	src, err = scanInboundSource(tx.QueryRow(ctx, `
 		UPDATE inbound_sources SET domain_id = $3, name = $4, enabled = $5, host = $6, port = $7, username = $8,
 			credentials_encrypted = $9, updated_at = now()
 		WHERE project_id = $1 AND id = $2
@@ -212,31 +230,69 @@ func (s *Store) UpdateInboundSource(ctx context.Context, projectID string, src I
 	if err != nil {
 		return InboundSource{}, fmt.Errorf("update inbound source: %w", err)
 	}
-	return src, err
+	if _, err := insertEventActorTx(ctx, tx, projectID, "inbound_source.updated", "inbound_source", src.ID, map[string]any{
+		"name": src.Name, "type": src.Type, "enabled": src.Enabled,
+	}, actor); err != nil {
+		return InboundSource{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return InboundSource{}, fmt.Errorf("commit update inbound source: %w", err)
+	}
+	return src, nil
 }
 
-func (s *Store) DeleteInboundSource(ctx context.Context, projectID, sourceID string) error {
-	tag, err := s.db.Exec(ctx, `DELETE FROM inbound_sources WHERE project_id = $1 AND id = $2`, projectID, sourceID)
+func (s *Store) DeleteInboundSource(ctx context.Context, projectID, sourceID string, actor EventActor) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin delete inbound source: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var name, typ string
+	err = tx.QueryRow(ctx, `DELETE FROM inbound_sources WHERE project_id = $1 AND id = $2 RETURNING name, type`, projectID, sourceID).Scan(&name, &typ)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("delete inbound source: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := insertEventActorTx(ctx, tx, projectID, "inbound_source.deleted", "inbound_source", sourceID, map[string]any{
+		"name": name, "type": typ,
+	}, actor); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit delete inbound source: %w", err)
 	}
 	return nil
 }
 
-// RotateInboundSourceToken replaces a push source's token hash. The caller
-// has already checked the source is a push source in this project.
-func (s *Store) RotateInboundSourceToken(ctx context.Context, projectID, sourceID string, tokenHash []byte, tokenPrefix string) error {
-	tag, err := s.db.Exec(ctx, `
+// RotateInboundSourceToken replaces a push source's token hash and
+// records inbound_source.token_rotated in the same transaction. The
+// caller has already checked the source is a push source in this
+// project. Neither the old nor the new token appears in the event.
+func (s *Store) RotateInboundSourceToken(ctx context.Context, projectID, sourceID string, tokenHash []byte, tokenPrefix string, actor EventActor) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin rotate inbound source token: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var name, typ string
+	err = tx.QueryRow(ctx, `
 		UPDATE inbound_sources SET token_hash = $3, token_prefix = $4, updated_at = now()
-		WHERE project_id = $1 AND id = $2`, projectID, sourceID, tokenHash, tokenPrefix)
+		WHERE project_id = $1 AND id = $2 RETURNING name, type`, projectID, sourceID, tokenHash, tokenPrefix).Scan(&name, &typ)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
 	if err != nil {
 		return fmt.Errorf("rotate inbound source token: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
-		return ErrNotFound
+	if _, err := insertEventActorTx(ctx, tx, projectID, "inbound_source.token_rotated", "inbound_source", sourceID, map[string]any{
+		"name": name, "type": typ,
+	}, actor); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit rotate inbound source token: %w", err)
 	}
 	return nil
 }

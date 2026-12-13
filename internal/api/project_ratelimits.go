@@ -50,7 +50,7 @@ func (h *handlers) setProjectRateLimits(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "key_per_minute and project_per_minute must be null or greater than or equal to 0.")
 		return
 	}
-	limits, err := h.store.SetProjectRateLimits(c.Request.Context(), c.Param("slug"), req.KeyPerMinute, req.ProjectPerMinute)
+	limits, err := h.store.SetProjectRateLimits(c.Request.Context(), c.Param("slug"), req.KeyPerMinute, req.ProjectPerMinute, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
 		return

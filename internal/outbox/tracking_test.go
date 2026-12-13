@@ -35,7 +35,7 @@ func TestApplyTracking(t *testing.T) {
 		t.Fatalf("disabled tracking mutated html: %v", out.HTML)
 	}
 
-	if err := st.SetTrackingEnabled(ctx, proj.ID, true); err != nil {
+	if err := st.SetTrackingEnabled(ctx, proj.ID, true, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	out = w.applyTracking(ctx, e)
@@ -93,11 +93,11 @@ func TestApplyTrackingCustomDomain(t *testing.T) {
 	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "https://mail.example.com")
 	htmlIn := `<html><body><a href="https://example.com/a">x</a></body></html>`
 	e := store.Email{ID: "em_x", ProjectID: proj.ID, HTML: &htmlIn, Headers: map[string]string{}}
-	if err := st.SetTrackingEnabled(ctx, proj.ID, true); err != nil {
+	if err := st.SetTrackingEnabled(ctx, proj.ID, true, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	domain := "track.example.com"
-	if err := st.SetTrackingDomain(ctx, proj.ID, &domain); err != nil {
+	if err := st.SetTrackingDomain(ctx, proj.ID, &domain, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	// Pending (never checked): instance host.

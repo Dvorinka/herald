@@ -395,7 +395,7 @@ func (h *handlers) createProvider(c *gin.Context) {
 		return
 	}
 	p.CredentialsEncrypted = sealed
-	created, err := h.store.CreateProvider(c.Request.Context(), p)
+	created, err := h.store.CreateProvider(c.Request.Context(), p, actorOf(c))
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "provider_exists", "A provider with that name already exists in this project.")
 		return
@@ -1086,7 +1086,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 		return
 	}
 	p.CredentialsEncrypted = sealed
-	updated, err := h.store.UpdateProvider(ctx, projectID, p)
+	updated, err := h.store.UpdateProvider(ctx, projectID, p, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no provider with that id in this project.")
 		return
@@ -1103,7 +1103,7 @@ func (h *handlers) updateProvider(c *gin.Context) {
 }
 
 func (h *handlers) deleteProvider(c *gin.Context) {
-	err := h.store.DeleteProvider(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	err := h.store.DeleteProvider(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrProviderInUse) {
 		fail(c, http.StatusConflict, "provider_in_use", "A domain still selects this provider or it is a project default; change that selection first.")
 		return

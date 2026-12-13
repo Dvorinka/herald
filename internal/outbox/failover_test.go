@@ -60,7 +60,7 @@ func failoverSetup(t *testing.T, primary, secondary smtpSink) (*pgxpool.Pool, *s
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetDomainProviderChain(ctx, projectID, dom.ID, []string{primaryRow.ID, secondaryRow.ID}); err != nil {
+	if _, err := st.SetDomainProviderChain(ctx, projectID, dom.ID, []string{primaryRow.ID, secondaryRow.ID}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	w := NewWorker(st, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), key, "", "")

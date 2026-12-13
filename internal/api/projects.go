@@ -82,7 +82,7 @@ func (h *handlers) createProject(c *gin.Context) {
 		fail(c, http.StatusBadRequest, "invalid_request", "slug must be lowercase letters, digits and hyphens, and name is required.")
 		return
 	}
-	p, k, plain, err := h.store.CreateProject(c.Request.Context(), req.Slug, strings.TrimSpace(req.Name), scopes)
+	p, k, plain, err := h.store.CreateProject(c.Request.Context(), req.Slug, strings.TrimSpace(req.Name), scopes, actorOf(c))
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "already_exists", "A project with that slug already exists.")
 		return
@@ -223,7 +223,7 @@ func (h *handlers) updateProject(c *gin.Context) {
 	if req.BrandNameSet {
 		brandName = req.BrandName
 	}
-	p, err := h.store.UpdateProject(ctx, c.Param("slug"), name, defaultProviderID, brandColor, brandName)
+	p, err := h.store.UpdateProject(ctx, c.Param("slug"), name, defaultProviderID, brandColor, brandName, actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no project with that slug.")
 		return

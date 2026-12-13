@@ -164,7 +164,7 @@ func (h *handlers) createInvite(c *gin.Context) {
 		fail(c, http.StatusInternalServerError, "internal_error", "Could not create the invite token.")
 		return
 	}
-	inv, err := h.store.CreateInvite(c.Request.Context(), keyOf(c).ProjectID, email, req.Role, userOf(c).ID, hash, time.Now().Add(inviteTTL))
+	inv, err := h.store.CreateInvite(c.Request.Context(), keyOf(c).ProjectID, email, req.Role, userOf(c).ID, hash, time.Now().Add(inviteTTL), actorOf(c))
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "invite_exists", "That email already has a pending invite. Revoke it first, or let it expire.")
 		return
@@ -177,7 +177,7 @@ func (h *handlers) createInvite(c *gin.Context) {
 }
 
 func (h *handlers) revokeInvite(c *gin.Context) {
-	if _, err := h.store.RevokeInvite(c.Request.Context(), keyOf(c).ProjectID, c.Param("id")); err != nil {
+	if _, err := h.store.RevokeInvite(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "invite_not_found", "There is no pending invite with that id in this project.")
 			return
@@ -216,7 +216,7 @@ func (h *handlers) updateMemberRole(c *gin.Context) {
 		fail(c, http.StatusForbidden, "forbidden", "Only owners can grant the owner role or change an owner's role.")
 		return
 	}
-	err := h.store.SetMemberRole(c.Request.Context(), projectID, targetID, target.Email, req.Role)
+	err := h.store.SetMemberRole(c.Request.Context(), projectID, targetID, target.Email, req.Role, actorOf(c))
 	if errors.Is(err, store.ErrLastOwner) {
 		fail(c, http.StatusConflict, "last_owner", "This project would be left without an owner.")
 		return
@@ -255,7 +255,7 @@ func (h *handlers) removeMember(c *gin.Context) {
 		fail(c, http.StatusForbidden, "forbidden", "Only owners can remove an owner.")
 		return
 	}
-	err := h.store.RemoveMember(c.Request.Context(), projectID, targetID, target.Email)
+	err := h.store.RemoveMember(c.Request.Context(), projectID, targetID, target.Email, actorOf(c))
 	if errors.Is(err, store.ErrLastOwner) {
 		fail(c, http.StatusConflict, "last_owner", "This project would be left without an owner.")
 		return
@@ -320,7 +320,7 @@ func (h *handlers) acceptInvite(c *gin.Context) {
 				fail(c, http.StatusForbidden, "invite_email_mismatch", "This invite is for "+inv.Email+". Sign in as that user to accept it.")
 				return
 			}
-			if _, err := h.store.AcceptInvite(c.Request.Context(), inv.ID, u.ID, nil); err != nil {
+			if _, err := h.store.AcceptInvite(c.Request.Context(), inv.ID, u.ID, nil, peerIP(c)); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
 					invalidInvite(c)
 					return
@@ -350,7 +350,7 @@ func (h *handlers) acceptInvite(c *gin.Context) {
 	}
 	u, err := h.store.AcceptInvite(c.Request.Context(), inv.ID, "", &store.User{
 		Name: name, Email: inv.Email, PasswordHash: hash,
-	})
+	}, peerIP(c))
 	if errors.Is(err, store.ErrExists) {
 		fail(c, http.StatusConflict, "email_taken", "An account with this email already exists. Sign in as that account and accept the invite again.")
 		return

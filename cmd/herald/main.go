@@ -565,7 +565,7 @@ func initProject(ctx context.Context, args []string, pool *pgxpool.Pool, stdout 
 	if err != nil {
 		return err
 	}
-	if _, err := store.New(pool).SetRetention(ctx, p.ID, store.Retention{InboundDays: cfg.retentionInboundDays, OutboundDays: cfg.retentionOutboundDays}); err != nil {
+	if _, err := store.New(pool).SetRetention(ctx, p.ID, store.Retention{InboundDays: cfg.retentionInboundDays, OutboundDays: cfg.retentionOutboundDays}, store.EventActor{}); err != nil {
 		return fmt.Errorf("set retention defaults: %w", err)
 	}
 	fmt.Fprintf(stdout, "Created project %s (%s).\n\nIts admin API key, shown this once. Store it now:\n\n  %s\n\n", p.Slug, p.ID, key)
