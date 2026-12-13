@@ -197,7 +197,7 @@ export function AppShell() {
   return (
     <ProjectContext.Provider value={project}>
       <ShellContext.Provider value={actions}>
-        <a className="skip-link" href="#main">Skip to content</a>
+        <a className="skip-link" href="#main">{t("Skip to content")}</a>
         <div className="app">
           <Sidebar />
           <div className="main-col">
