@@ -79,3 +79,11 @@ web-generate:
 # The dashboard's full gate, same as CI: generated client, lint, types, tests, build, e2e.
 web-check:
     cd web && pnpm check:generated && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm e2e
+
+# --- docs site ----------------------------------------------------------------
+
+# Build the static docs site into docs-site/dist (separate artifact, not embedded
+# in the binary). Needs only Go: no network, no node_modules. Serve the output
+# directory with any static host; see docs/site/README.md.
+docs-build:
+    go run ./scripts/docs-build
