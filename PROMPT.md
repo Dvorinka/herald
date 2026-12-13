@@ -87,10 +87,10 @@ it in the PR description, and keep moving.
 - Dashboard/site: React, Vite, strict TypeScript, Tailwind, shadcn/ui on Base
   UI, Motion. Dashboard calls only the public API; `web/mock/` exists for dev.
 
-## Current release: v0.4 inbound power
+## Current release: v0.5 deliverability and insight
 
-v0.1, v0.2 and v0.3 are shipped on `main` (v0.2 tagged `v0.2.0`,
-v0.3 tagged `v0.3.0`; the 14-day Invico dogfood is deferred past v0.1). Check `ROADMAP.md` for what the
+v0.1–v0.4 are shipped on `main` (tagged `v0.2.0`, `v0.3.0`, `v0.4.0`;
+the 14-day Invico dogfood is deferred past v0.1). Check `ROADMAP.md` for what the
 current release already covers before starting new work.
 
 The v0.1 tracks, for reference, were implemented in this order, each as

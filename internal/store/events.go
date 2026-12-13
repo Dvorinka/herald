@@ -29,14 +29,31 @@ type Event struct {
 	ActorAPIKeyName *string
 	ActorUserID     *string
 	ActorUserName   *string
+	// ActorIP is the peer IP of the request that performed the action,
+	// snapshotted at insert time. Nil for system events and rows stored
+	// before the column existed.
+	ActorIP *string
 }
 
 // EventActor is the authenticated identity behind one request, snapped
 // onto the events that request writes. Empty fields store NULL: an
-// API-key request sets APIKeyID, a dashboard session sets UserID.
+// API-key request sets APIKeyID, a dashboard session sets UserID. IP is
+// the request's peer IP (RemoteAddr host, never a forwarded header) for
+// the audit log's "from where"; empty stores NULL.
 type EventActor struct {
 	APIKeyID string
 	UserID   string
+	IP       string
+}
+
+// firstActor resolves the optional trailing actor argument the
+// high-caller create functions accept: omitted (tests, CLI, workers)
+// means the recorded action has no human actor.
+func firstActor(actors []EventActor) EventActor {
+	if len(actors) == 0 {
+		return EventActor{}
+	}
+	return actors[0]
 }
 
 func eventMatches(patterns []string, typ string) bool {
@@ -78,14 +95,17 @@ func insertEventRoutedTx(ctx context.Context, tx pgx.Tx, projectID, typ, subject
 	if actor.UserID != "" {
 		e.ActorUserID = &actor.UserID
 	}
+	if actor.IP != "" {
+		e.ActorIP = &actor.IP
+	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return Event{}, fmt.Errorf("event data: %w", err)
 	}
 	err = tx.QueryRow(ctx, `
-		INSERT INTO events (id, project_id, type, subject_type, subject_id, data, actor_api_key_id, actor_user_id)
-		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''))
-		RETURNING created_at`, e.ID, projectID, typ, subjectType, subjectID, string(raw), actor.APIKeyID, actor.UserID,
+		INSERT INTO events (id, project_id, type, subject_type, subject_id, data, actor_api_key_id, actor_user_id, actor_ip)
+		VALUES ($1, $2, $3, $4, $5, $6, NULLIF($7, ''), NULLIF($8, ''), NULLIF($9, ''))
+		RETURNING created_at`, e.ID, projectID, typ, subjectType, subjectID, string(raw), actor.APIKeyID, actor.UserID, actor.IP,
 	).Scan(&e.CreatedAt)
 	if err != nil {
 		return Event{}, fmt.Errorf("insert event: %w", err)
@@ -164,6 +184,7 @@ func insertEventRoutedTx(ctx context.Context, tx pgx.Tx, projectID, typ, subject
 				"actor_api_key_name": actorKeyName,
 				"actor_user_id":      e.ActorUserID,
 				"actor_user_name":    actorUserName,
+				"actor_ip":           e.ActorIP,
 				"fields":             data,
 			},
 		})
@@ -215,7 +236,7 @@ func (s *Store) RecordEvent(ctx context.Context, projectID, typ, subjectType, su
 	return e, nil
 }
 
-const eventColumns = `e.id, e.type, e.subject_type, e.subject_id, e.data, e.created_at, e.actor_api_key_id, k.name, e.actor_user_id, u.name`
+const eventColumns = `e.id, e.type, e.subject_type, e.subject_id, e.data, e.created_at, e.actor_api_key_id, k.name, e.actor_user_id, u.name, e.actor_ip`
 
 const eventJoins = `FROM events e
 		LEFT JOIN api_keys k ON k.id = e.actor_api_key_id
@@ -224,7 +245,7 @@ const eventJoins = `FROM events e
 func scanEvent(row pgx.Row) (Event, error) {
 	var e Event
 	var raw []byte
-	err := row.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt, &e.ActorAPIKeyID, &e.ActorAPIKeyName, &e.ActorUserID, &e.ActorUserName)
+	err := row.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt, &e.ActorAPIKeyID, &e.ActorAPIKeyName, &e.ActorUserID, &e.ActorUserName, &e.ActorIP)
 	if err != nil {
 		return Event{}, err
 	}
@@ -305,18 +326,9 @@ func (s *Store) ListEventsAfter(ctx context.Context, projectID, subjectID, typ, 
 	defer rows.Close()
 	var out []Event
 	for rows.Next() {
-		var e Event
-		var raw []byte
-		if err := rows.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt, &e.ActorAPIKeyID, &e.ActorAPIKeyName, &e.ActorUserID, &e.ActorUserName); err != nil {
+		e, err := scanEvent(rows)
+		if err != nil {
 			return nil, fmt.Errorf("scan event: %w", err)
-		}
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &e.Data); err != nil {
-				return nil, fmt.Errorf("event data json: %w", err)
-			}
-		}
-		if e.Data == nil {
-			e.Data = map[string]any{}
 		}
 		out = append(out, e)
 	}
@@ -397,15 +409,9 @@ func (s *Store) ListEvents(ctx context.Context, projectID, subjectID, typ, curso
 	defer rows.Close()
 	var out []Event
 	for rows.Next() {
-		var e Event
-		var raw []byte
-		if err := rows.Scan(&e.ID, &e.Type, &e.SubjectType, &e.SubjectID, &raw, &e.CreatedAt, &e.ActorAPIKeyID, &e.ActorAPIKeyName, &e.ActorUserID, &e.ActorUserName); err != nil {
+		e, err := scanEvent(rows)
+		if err != nil {
 			return nil, "", fmt.Errorf("scan event: %w", err)
-		}
-		if len(raw) > 0 {
-			if err := json.Unmarshal(raw, &e.Data); err != nil {
-				return nil, "", fmt.Errorf("event data json: %w", err)
-			}
 		}
 		out = append(out, e)
 	}

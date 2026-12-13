@@ -21,10 +21,10 @@ func TestRetentionSweepNullsExpiredBodiesKeepsMetadata(t *testing.T) {
 	}
 
 	// 0-day windows: everything already stored is older than the window.
-	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}); err != nil {
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: -1}); !errors.Is(err, store.ErrInvalidRetention) {
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: -1}, store.EventActor{}); !errors.Is(err, store.ErrInvalidRetention) {
 		t.Fatalf("negative retention err = %v", err)
 	}
 
@@ -95,7 +95,7 @@ func TestRetentionSweepDeletesInboundObjects(t *testing.T) {
 	blobs := newMemBlobs()
 	s := store.New(pool, store.WithBlobStore(blobs))
 	projectID := blobProject(t, s)
-	if _, err := s.SetRetention(ctx, projectID, store.Retention{InboundDays: 0, OutboundDays: 0}); err != nil {
+	if _, err := s.SetRetention(ctx, projectID, store.Retention{InboundDays: 0, OutboundDays: 0}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -159,7 +159,7 @@ func TestRetentionSweepSkipsInFlight(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 90, OutboundDays: 0}); err != nil {
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 90, OutboundDays: 0}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	html := "<p>hi</p>"
@@ -214,7 +214,7 @@ func TestRetentionFactsOnDetailReads(t *testing.T) {
 		t.Errorf("email facts: days=%d present=%v, want 30/true", got.BodyRetentionDays, got.BodyPresent)
 	}
 
-	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}); err != nil {
+	if _, err := s.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE emails SET status='sent' WHERE id=$1`, email.ID); err != nil {

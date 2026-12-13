@@ -261,7 +261,7 @@ func setupSource(t *testing.T, st *store.Store, key secret.Key, host string, por
 	src, err := st.CreateInboundSource(ctx, store.InboundSource{
 		ProjectID: project.ID, Name: "mailbox", Type: store.InboundSourceIMAP, Enabled: true,
 		Host: &host, Port: &port, Username: &username, CredentialsEncrypted: sealed,
-	})
+	}, store.EventActor{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +584,7 @@ func setupOAuthSource(t *testing.T, st *store.Store, key secret.Key, host string
 	src, err := st.CreateInboundSource(ctx, store.InboundSource{
 		ProjectID: project.ID, Name: "mailbox", Type: store.InboundSourceIMAP, Enabled: true,
 		Host: &host, Port: &port, Username: &username, CredentialsEncrypted: sealed,
-	})
+	}, store.EventActor{})
 	if err != nil {
 		t.Fatal(err)
 	}

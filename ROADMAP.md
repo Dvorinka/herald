@@ -448,7 +448,7 @@ The Plunk-shaped layer: people, lists, and sending to many of them responsibly.
       one-click unsubscribe, complaint-rate visibility
 - [x] A 50k-contact broadcast completes without blocking transactional sends (executable proof: `scripts/broadcast-load`, measured run in [docs/broadcast-load-proof.md](docs/broadcast-load-proof.md))
 
-### v0.4 — Inbound power *(current)*
+### v0.4 — Inbound power
 
 Inbound stops being "a stored blob + webhook" and becomes routable mail.
 
@@ -468,7 +468,7 @@ Inbound stops being "a stored blob + webhook" and becomes routable mail.
 **Exit criteria**
 - [ ] Invico's supplier-invoice intake runs entirely on herald routing rules, no app-side mail parsing
 
-### v0.5 — Deliverability and insight
+### v0.5 — Deliverability and insight *(current)*
 
 - [x] Analytics: volume, delivery rate, bounce rate, complaint rate over time per project/domain/tag
 - [x] Domain health page: DNS records live-checked daily, alerts on drift
@@ -493,11 +493,12 @@ Stable promises, not new surface.
 - [x] Semantic versioning, upgrade notes per release, migrations always forward-safe
 - [ ] High availability: N stateless replicas behind a load balancer, leader-free workers
 - [x] Backup / restore guide and `herald backup verify`
-- [ ] Audit log UI: every admin action, by whom, from where
-- [ ] SSO via OIDC; fine-grained API key scopes per resource
+- [x] Audit log UI: every admin action, by whom, from where (`GET /v1/audit-log`, admin scope, events-backed with actor and peer IP per row; Settings → Audit log)
+- [x] SSO via OIDC (instance-level, env-configured issuer, authorization-code flow with PKCE; verified-email linking)
+- [ ] Fine-grained API key scopes per resource
 - [ ] Organizations above projects for agencies (billing-free — see [not planned yet](#not-planned-yet))
 - [ ] External security review; published threat model
-- [ ] Docs site with guides, API reference from OpenAPI, recipes
+- [x] Docs site with guides, API reference from OpenAPI, recipes — [docs/site/README.md](docs/site/README.md); build with `just docs-build`
 - [ ] UI accessibility (WCAG 2.2 AA) and i18n (English + Czech first)
 - [ ] Load-tested targets met (see §7.4)
 
@@ -653,7 +654,7 @@ append-only once merged.
 | `inbound_routes` | Ordered routing rules | v0.4 |
 | `threads` | Conversation linking in/out messages | v0.4 |
 | `dmarc_reports`, `tlsrpt_reports`, `domain_checks` | Deliverability data | v0.5 |
-| `audit_log` | Admin actions | v0.2 (events) → v1.0 (dedicated) |
+| `audit_log` | Admin actions (rows in `events` with actor + peer IP; dedicated `GET /v1/audit-log` read) | v0.2 (events) → v1.0 (events, admin read) |
 | `organizations` | Grouping above projects | v1.0 |
 
 ---
@@ -698,6 +699,14 @@ Every event is stored, shown in the UI timeline, and deliverable by webhook.
 | `member.invite_revoked` | Pending invite revoked | v0.2 |
 | `member.role_changed` | Member role changed | v0.2 |
 | `member.removed` | Member removed from a project | v0.2 |
+| `apikey.created` / `apikey.revoked` | API key minted / revoked | v1.0 |
+| `project.created` / `project.updated` | Project created / settings or default provider changed (deletion cascades the log with the project) | v1.0 |
+| `domain.created` / `domain.updated` / `domain.deleted` | Domain registered / switches or MTA-STS changed / removed | v1.0 |
+| `domain.provider_changed` | Domain provider selection or failover chain changed | v1.0 |
+| `inbound_source.created` / `.updated` / `.deleted` / `.token_rotated` | Inbound source lifecycle and token rotation | v1.0 |
+| `webhook_endpoint.created` / `.updated` / `.deleted` / `.secret_rotated` | Webhook endpoint lifecycle and secret rotation | v1.0 |
+| `provider.created` / `provider.updated` / `provider.deleted` | Outbound provider lifecycle | v1.0 |
+| `settings.retention_changed` / `.tracking_changed` / `.rate_limits_changed` / `.alert_thresholds_changed` | Project settings changed | v1.0 |
 
 Transports add no event types. `data.source` on `inbound.*` and
 `data.provider` on `email.*` say which transport carried the message.

@@ -37,7 +37,7 @@ func TestSendingDisabledDomainFailsAtHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.UpdateDomainFlags(ctx, projectID, dom.ID, false, true); err != nil {
+	if _, err := st.UpdateDomainFlags(ctx, projectID, dom.ID, false, true, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	text := "queued before the flip"

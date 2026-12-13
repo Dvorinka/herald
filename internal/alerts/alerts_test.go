@@ -73,7 +73,7 @@ func TestThresholdAlertFiresOnceClearsAndRefires(t *testing.T) {
 	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
 		BounceRate: 0.02, ComplaintRate: 0.001,
 		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
-	}); err != nil {
+	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -232,7 +232,7 @@ func TestDNSDriftAlertFiresOnceClearsAndRefires(t *testing.T) {
 	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
 		BounceRate: 0.02, ComplaintRate: 0.001,
 		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
-	}); err != nil {
+	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -370,7 +370,7 @@ func TestDomainBlocklistedAlertFiresOnceClearsAndRefires(t *testing.T) {
 	if _, err := st.SetAlertThresholds(ctx, p.ID, store.AlertThresholds{
 		BounceRate: 0.02, ComplaintRate: 0.001,
 		AlertEmails: []string{"ops@example.com"}, AlertWebhookURL: srv.URL,
-	}); err != nil {
+	}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 

@@ -965,17 +965,29 @@ test("settings: project info is read-only, retention and audit mirror their API 
   await page.getByRole("tab", { name: "Audit log" }).click();
   const audit = page.getByTestId("audit-table");
   await expect(audit).toBeVisible();
-  await expect(audit.locator("tbody tr").first()).toContainText(/(email|inbound|webhook|domain)\./);
-  await page.getByRole("button", { name: "Inbound", exact: true }).click();
-  await expect(audit.locator("tbody tr").first()).toContainText("inbound.");
-  await expect(audit.locator("tbody tr").first().locator("a")).toContainText("in_");
-  await expect(audit.locator("tbody tr").first().locator('td[data-label="Actor"]')).toHaveText("—");
-  await curl.click();
-  await expect(page.getByText("GET /v1/events?limit=50&type=inbound.*", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Emails", exact: true }).click();
+  // Other parallel flows create/revoke keys against the same mock, so
+  // the unfiltered first row is not stable; pin the seeded created row.
+  const createdRow = audit.locator("tbody tr", { hasText: /apikey\.created.*Sam Ortiz/ }).first();
+  await expect(createdRow).toContainText("apikey.created");
+  await expect(createdRow.locator('td[data-label="Actor"]')).toContainText("by Sam Ortiz");
+  await expect(createdRow.locator('td[data-label="IP"]')).toContainText("198.51.100.23");
+  await page.getByRole("button", { name: "API keys", exact: true }).click();
+  // Type-filtered first row is likewise unstable under parallel flows
+  // (runtime key events are newer); pin the seeded rows by type+actor.
+  await expect(createdRow).toBeVisible();
   await expect(audit.getByText("by API key Billing app").first()).toBeVisible();
+  await curl.click();
+  await expect(page.getByText("GET /v1/audit-log?limit=50&type=apikey.*", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "API key", exact: true }).click();
+  const revokedRow = audit.locator("tbody tr", { hasText: /apikey\.revoked.*Billing app/ }).first();
+  await expect(revokedRow).toContainText("apikey.revoked", { timeout: 15_000 });
+  await page.getByRole("button", { name: "Members", exact: true }).click();
+  await page.getByRole("button", { name: "All actors", exact: true }).click();
+  const invitedRow = audit.locator("tbody tr", { hasText: /member\.invited.*jordan\.lee@example\.com/ }).first();
+  await expect(invitedRow).toContainText("member.invited", { timeout: 15_000 });
+  await expect(invitedRow.locator('td[data-label="Detail"]')).toContainText("jordan.lee@example.com");
   await page.getByRole("button", { name: "Domains", exact: true }).click();
-  await expect(audit.locator("tbody tr").first()).toContainText("domain.");
+  await expect(audit.locator("tbody tr", { hasText: /domain\.provider_changed.*mail\.acme\.test/ }).first()).toContainText("domain.provider_changed", { timeout: 15_000 });
 });
 
 test("event log: type facet, subject search, live tail and inspector", async ({ page }) => {

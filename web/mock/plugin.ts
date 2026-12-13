@@ -1408,6 +1408,23 @@ const routes: Route[] = [
     }
     return [200, authMe({ ...me.user, email }), undefined, sessionHeaders()] satisfies [number, unknown, string?, Record<string, string | string[]>?];
   }],
+  // SSO mirrors the server's shape: config answers enabled only under the
+  // herald_mock_oidc=1 fixture cookie (disabled by default, like an
+  // unconfigured instance); login/callback 404 while disabled, and once
+  // enabled they land on the dashboard with session cookies — the mock
+  // skips the issuer round-trip, so e2e exercises button presence and the
+  // landing, not the OAuth exchange (the Go suite covers that).
+  ["GET", /^\/v1\/auth\/oidc\/config$/, (_m, req) => {
+    return [200, { enabled: cookieValue(req, "herald_mock_oidc") === "1" } satisfies S["OIDCConfig"]];
+  }],
+  ["GET", /^\/v1\/auth\/oidc\/login$/, (_m, req) => {
+    if (cookieValue(req, "herald_mock_oidc") !== "1") throw new HttpError(404, "not_found", "SSO is not configured on this instance.");
+    return [302, null, undefined, { location: "/", ...sessionHeaders() }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
+  ["GET", /^\/v1\/auth\/oidc\/callback$/, (_m, req) => {
+    if (cookieValue(req, "herald_mock_oidc") !== "1") throw new HttpError(404, "not_found", "SSO is not configured on this instance.");
+    return [302, null, undefined, { location: "/", ...sessionHeaders() }] satisfies [number, unknown, string?, Record<string, string | string[]>?];
+  }],
   ["POST", /^\/v1\/auth\/logout$/, (_m, req) => {
     // Mirrors the server's double-submit check: the header must echo the cookie.
     if (!req.headers["x-herald-csrf"] || req.headers["x-herald-csrf"] !== cookieValue(req, "herald_csrf")) {
@@ -1508,7 +1525,7 @@ const routes: Route[] = [
     const sep = rawTag?.indexOf("=") ?? -1;
     if (rawTag !== null && (sep <= 0 || sep === rawTag.length - 1)) throw new HttpError(400, "invalid_filter", "tag must be an exact key=value pair.");
     const rawGroupBy = url.searchParams.get("group_by");
-    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag" && rawGroupBy !== "provider") throw new HttpError(400, "invalid_filter", "group_by must be domain, tag or provider.");
+    if (rawGroupBy !== null && rawGroupBy !== "domain" && rawGroupBy !== "tag" && rawGroupBy !== "provider" && rawGroupBy !== "template" && rawGroupBy !== "topic") throw new HttpError(400, "invalid_filter", "group_by must be domain, tag, provider, template or topic.");
     return [200, stats(storeFor(req), range, domain, rawTag ?? undefined, rawGroupBy ?? undefined)];
   }],
   ["GET", /^\/v1\/stats\/rollups$/, (_m, _req, url) => {
@@ -1681,6 +1698,29 @@ const routes: Route[] = [
     const all = [...s.events.values()].flat().filter((e) => matchType(e.type));
     all.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
     return [200, page(all, url)];
+  }],
+  ["GET", /^\/v1\/audit-log$/, (_m, req, url) => {
+    const s = storeFor(req);
+    const type = url.searchParams.get("type") ?? "";
+    const actorType = url.searchParams.get("actor_type") ?? "";
+    const actorId = url.searchParams.get("actor_id") ?? "";
+    const from = url.searchParams.get("from") ?? "";
+    const to = url.searchParams.get("to") ?? "";
+    const catalog = ["apikey.created","apikey.revoked","member.invited","member.invite_revoked","member.joined","member.role_changed","member.removed","project.created","project.updated","domain.created","domain.updated","domain.deleted","domain.provider_changed","inbound_source.created","inbound_source.updated","inbound_source.deleted","inbound_source.token_rotated","webhook_endpoint.created","webhook_endpoint.updated","webhook_endpoint.deleted","webhook_endpoint.secret_rotated","provider.created","provider.updated","provider.deleted","settings.retention_changed","settings.tracking_changed","settings.rate_limits_changed","settings.alert_thresholds_changed"];
+    const namespaces = [...new Set(catalog.map((t) => t.split(".")[0]))];
+    const validType = type === "" || (type.endsWith(".*") ? namespaces.includes(type.slice(0, -2)) : catalog.includes(type));
+    if (!validType || (actorType !== "" && actorType !== "user" && actorType !== "api_key") || (from && Number.isNaN(Date.parse(from))) || (to && Number.isNaN(Date.parse(to))) || (from && to && from > to)) {
+      throw new HttpError(400, "invalid_filter", "That audit filter is not valid.");
+    }
+    const matchType = (t: string) => type === "" || (type.endsWith(".*") ? t.startsWith(type.slice(0, -1)) : t === type);
+    const rows = s.auditLog.filter((e) =>
+      matchType(e.type) &&
+      (actorType === "" || (actorType === "user" ? !!e.actor_user_id : !!e.actor_api_key_id)) &&
+      (actorId === "" || e.actor_user_id === actorId || e.actor_api_key_id === actorId) &&
+      (!from || e.created_at >= from) &&
+      (!to || e.created_at <= to));
+    rows.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+    return [200, page(rows, url)];
   }],
   ["GET", /^\/v1\/events\/([\w-]+)$/, ([, id = ""], req) => {
     const s = storeFor(req);
@@ -2592,6 +2632,12 @@ const routes: Route[] = [
       revoked_at: null,
     };
     s.apiKeys.unshift(key);
+    s.auditLog.push({
+      id: newId("ev_"), type: "apikey.created", subject_type: "api_key", subject_id: key.id,
+      created_at: key.created_at, detail: null,
+      actor_api_key_id: null, actor_api_key_name: null, actor_user_id: me.user.id, actor_user_name: me.user.name,
+      actor_ip: "198.51.100.23", data: { name: key.name, mode: key.mode, scopes: key.scopes },
+    });
     return [201, { ...key, key: secret }];
   }],
   ["DELETE", /^\/v1\/api-keys\/([\w-]+)$/, ([, id = ""], req) => {
@@ -2599,6 +2645,12 @@ const routes: Route[] = [
     const key = s.apiKeys.find((k) => k.id === id && k.revoked_at == null);
     if (!key) throw new HttpError(404, "not_found", `No active API key with id ${id}.`);
     key.revoked_at = iso(Date.now());
+    s.auditLog.push({
+      id: newId("ev_"), type: "apikey.revoked", subject_type: "api_key", subject_id: key.id,
+      created_at: key.revoked_at, detail: null,
+      actor_api_key_id: null, actor_api_key_name: null, actor_user_id: me.user.id, actor_user_name: me.user.name,
+      actor_ip: "198.51.100.23", data: { name: key.name },
+    });
     return [204, "", "text/plain"];
   }],
   ["DELETE", /^\/v1\/domains\/([\w-]+)$/, ([, id = ""], req) => {

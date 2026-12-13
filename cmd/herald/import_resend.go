@@ -28,7 +28,7 @@ type resendDomain struct {
 }
 
 type domainCreator interface {
-	CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string) (store.Domain, error)
+	CreateDomain(ctx context.Context, projectID, name string, provider, providerID, region *string, privateEncrypted []byte, publicKey *string, actors ...store.EventActor) (store.Domain, error)
 }
 
 // fetchResendDomains reads the domain list from a Resend account API.

@@ -281,7 +281,7 @@ func generateDKIM(key secret.Key) ([]byte, string, error) {
 // providers, then the store insert. name must already be normalized and
 // validated by the caller's own rules; providerName is the resolved provider
 // and providerID its selected provider row, if any (nil for instance sends).
-func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerName string, providerID *string, region *string) (store.Domain, *requestError) {
+func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerName string, providerID *string, region *string, actor store.EventActor) (store.Domain, *requestError) {
 	if providerName == "" {
 		return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "The instance outbound provider is not configured."}
 	}
@@ -295,7 +295,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 		sealed = generated
 		publicKey = &public
 	}
-	d, err := h.store.CreateDomain(ctx, projectID, name, &providerName, providerID, region, sealed, publicKey)
+	d, err := h.store.CreateDomain(ctx, projectID, name, &providerName, providerID, region, sealed, publicKey, actor)
 	if errors.Is(err, store.ErrExists) {
 		return store.Domain{}, &requestError{status: http.StatusConflict, code: "domain_exists", msg: "That domain is already registered in this project."}
 	}
@@ -392,13 +392,13 @@ func (h *handlers) createDomain(c *gin.Context) {
 	if selected != nil {
 		selectedID = &selected.ID
 	}
-	d, rerr := h.insertDomain(c.Request.Context(), projectID, req.Name, providerName, selectedID, region)
+	d, rerr := h.insertDomain(c.Request.Context(), projectID, req.Name, providerName, selectedID, region, actorOf(c))
 	if rerr != nil {
 		fail(c, rerr.status, rerr.code, rerr.msg)
 		return
 	}
 	if len(chain) > 0 {
-		updated, err := h.store.SetDomainProviderChain(c.Request.Context(), projectID, d.ID, chain)
+		updated, err := h.store.SetDomainProviderChain(c.Request.Context(), projectID, d.ID, chain, actorOf(c))
 		if err != nil {
 			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not save the domain's provider chain. Try again shortly.")
 			return
@@ -578,9 +578,9 @@ func (h *handlers) updateDomain(c *gin.Context) {
 				sealed = generated
 				publicKey = &public
 			}
-			updated, err = h.store.SetDomainProvider(ctx, projectID, domainID, providerID, providerType, region, sealed, publicKey, effectiveChain)
+			updated, err = h.store.SetDomainProvider(ctx, projectID, domainID, providerID, providerType, region, sealed, publicKey, effectiveChain, actorOf(c))
 		} else {
-			updated, err = h.store.SetDomainProviderChain(ctx, projectID, domainID, chain)
+			updated, err = h.store.SetDomainProviderChain(ctx, projectID, domainID, chain, actorOf(c))
 		}
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
@@ -603,7 +603,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			fail(c, http.StatusBadRequest, "invalid_domain_switches", "A domain must send or receive mail: turn at least one of sending and receiving on.")
 			return
 		}
-		updated, err = h.store.UpdateDomainFlags(ctx, projectID, domainID, sending, receiving)
+		updated, err = h.store.UpdateDomainFlags(ctx, projectID, domainID, sending, receiving, actorOf(c))
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 			return
@@ -614,7 +614,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 		}
 	}
 	if req.MtaStsMode != nil {
-		updated, err = h.store.SetDomainMtaStsMode(ctx, projectID, domainID, *req.MtaStsMode)
+		updated, err = h.store.SetDomainMtaStsMode(ctx, projectID, domainID, *req.MtaStsMode, actorOf(c))
 		if errors.Is(err, store.ErrNotFound) {
 			fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 			return
@@ -704,7 +704,7 @@ func (h *handlers) verifyDomain(c *gin.Context) {
 }
 
 func (h *handlers) deleteDomain(c *gin.Context) {
-	err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"))
+	err := h.store.DeleteDomain(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
 		fail(c, http.StatusNotFound, "not_found", "There is no domain with that id in this project.")
 		return

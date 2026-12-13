@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Dvorinka/herald/internal/apikey"
+	"github.com/Dvorinka/herald/internal/store"
 	"github.com/Dvorinka/herald/internal/testdb"
 )
 
@@ -144,7 +145,7 @@ func TestEventActorSnapshotsAcceptanceAndCancel(t *testing.T) {
 	assertKeyActor(t, findEvent(t, eventsForSubject(t, r, firstPlain, laterID), "email.canceled"), batchKey.ID, "Batch sender")
 
 	// Revoked keys still resolve their name at read time.
-	if err := d.Store.RevokeAPIKey(ctx, project.ID, batchKey.ID); err != nil {
+	if err := d.Store.RevokeAPIKey(ctx, project.ID, batchKey.ID, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	assertKeyActor(t, findEvent(t, eventsForSubject(t, r, firstPlain, batch.Data[0].ID), "email.queued"), batchKey.ID, "Batch sender")

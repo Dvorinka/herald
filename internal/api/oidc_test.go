@@ -1,0 +1,400 @@
+package api
+
+import (
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/store"
+	"github.com/Dvorinka/herald/internal/testdb"
+)
+
+const testOIDCClientID = "herald-test"
+const testOIDCSecret = "test-client-secret"
+
+// fakeIssuer is a minimal OIDC provider for tests: discovery, JWKS, and a
+// token endpoint that checks the PKCE verifier against the challenge the
+// login redirect carried, then mints an RS256 id_token from claims the
+// test overrides.
+type fakeIssuer struct {
+	srv    *httptest.Server
+	key    *rsa.PrivateKey
+	kid    string
+	nonce  string
+	chal   string
+	signOK bool // false: sign with an unrelated key (bad-signature case)
+
+	overrides  map[string]any
+	tokenCalls int
+	lastForm   url.Values
+}
+
+func newFakeIssuer(t *testing.T) *fakeIssuer {
+	t.Helper()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeIssuer{key: key, kid: "test-key-1", signOK: true}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"issuer":"` + f.srv.URL + `","authorization_endpoint":"` + f.srv.URL + `/authorize","token_endpoint":"` + f.srv.URL + `/token","jwks_uri":"` + f.srv.URL + `/jwks"}`))
+	})
+	mux.HandleFunc("/jwks", func(w http.ResponseWriter, r *http.Request) {
+		pub := f.key.PublicKey
+		eBytes := big.NewInt(int64(pub.E)).Bytes()
+		doc, _ := json.Marshal(map[string]any{"keys": []map[string]any{{
+			"kid": f.kid, "kty": "RSA", "alg": "RS256", "use": "sig",
+			"n": base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
+			"e": base64.RawURLEncoding.EncodeToString(eBytes),
+		}}})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(doc)
+	})
+	mux.HandleFunc("/token", func(w http.ResponseWriter, r *http.Request) {
+		f.tokenCalls++
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad form", http.StatusBadRequest)
+			return
+		}
+		f.lastForm = r.Form
+		if r.Form.Get("client_secret") != testOIDCSecret {
+			http.Error(w, "bad secret", http.StatusBadRequest)
+			return
+		}
+		if r.Form.Get("grant_type") != "authorization_code" {
+			http.Error(w, "bad grant", http.StatusBadRequest)
+			return
+		}
+		verifier := r.Form.Get("code_verifier")
+		sum := sha256.Sum256([]byte(verifier))
+		if verifier == "" || base64.RawURLEncoding.EncodeToString(sum[:]) != f.chal {
+			http.Error(w, "bad verifier", http.StatusBadRequest)
+			return
+		}
+		claims := map[string]any{
+			"iss":            f.srv.URL,
+			"aud":            testOIDCClientID,
+			"sub":            "subject-1",
+			"exp":            time.Now().Add(5 * time.Minute).Unix(),
+			"iat":            time.Now().Unix(),
+			"nonce":          f.nonce,
+			"email":          "new@example.com",
+			"email_verified": true,
+			"name":           "New Person",
+		}
+		for k, v := range f.overrides {
+			if v == nil {
+				delete(claims, k)
+			} else {
+				claims[k] = v
+			}
+		}
+		tok := f.mint(t, claims)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id_token":"` + tok + `","token_type":"Bearer"}`))
+	})
+	f.srv = httptest.NewServer(mux)
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+func (f *fakeIssuer) mint(t *testing.T, claims map[string]any) string {
+	t.Helper()
+	head, _ := json.Marshal(map[string]any{"alg": "RS256", "typ": "JWT", "kid": f.kid})
+	payload, _ := json.Marshal(claims)
+	input := base64.RawURLEncoding.EncodeToString(head) + "." + base64.RawURLEncoding.EncodeToString(payload)
+	sum := sha256.Sum256([]byte(input))
+	signKey := f.key
+	if !f.signOK {
+		other, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		signKey = other
+	}
+	sig, err := rsa.SignPKCS1v15(rand.Reader, signKey, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+}
+
+func oidcDeps(t *testing.T, f *fakeIssuer) (Deps, http.Handler) {
+	t.Helper()
+	d := deps(testdb.New(t))
+	d.OIDC = oidc.Config{
+		Issuer:       f.srv.URL,
+		ClientID:     testOIDCClientID,
+		ClientSecret: testOIDCSecret,
+		RedirectURI:  "http://herald.test/v1/auth/oidc/callback",
+	}
+	return d, New(d)
+}
+
+// startOIDCLogin drives GET login and returns the parsed authorize URL and
+// the flow cookies herald planted, wired into the fake issuer.
+func startOIDCLogin(t *testing.T, r http.Handler, f *fakeIssuer, path string) (*url.URL, []*http.Cookie) {
+	t.Helper()
+	req := httptest.NewRequest("GET", path, nil)
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("oidc login: %d %s", rec.Code, rec.Body)
+	}
+	loc := rec.Header().Get("Location")
+	u, err := url.Parse(loc)
+	if err != nil {
+		t.Fatalf("oidc login Location %q: %v", loc, err)
+	}
+	if u.Scheme+"://"+u.Host != f.srv.URL {
+		t.Fatalf("oidc login redirect %q, want issuer %s", loc, f.srv.URL)
+	}
+	q := u.Query()
+	f.nonce = q.Get("nonce")
+	f.chal = q.Get("code_challenge")
+	return u, rec.Result().Cookies()
+}
+
+func doOIDCCallback(t *testing.T, r http.Handler, cookies []*http.Cookie, state string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest("GET", "/v1/auth/oidc/callback?code=test-code&state="+url.QueryEscape(state), nil)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+	return rec
+}
+
+func assertOIDCRefused(t *testing.T, rec *httptest.ResponseRecorder) {
+	t.Helper()
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/login?error=oidc_failed" {
+		t.Fatalf("callback refusal: %d Location %q, want 302 /login?error=oidc_failed (body %s)", rec.Code, rec.Header().Get("Location"), rec.Body)
+	}
+	if s := sessionCookie(t, rec); s != "" {
+		t.Fatalf("refused callback still set a session cookie %q", s)
+	}
+}
+
+func TestOIDCDisabledConfigAndLogin404(t *testing.T) {
+	r := New(deps(testdb.New(t))) // zero OIDC config: disabled
+
+	rec, out, _ := doJSON(t, r, "GET", "/v1/auth/oidc/config", "", nil)
+	if rec.Code != http.StatusOK || out["enabled"] != false {
+		t.Fatalf("oidc config (disabled): %d %v, want 200 enabled=false", rec.Code, out)
+	}
+	if rec, _, eb := doJSON(t, r, "GET", "/v1/auth/oidc/login", "", nil); rec.Code != http.StatusNotFound || eb.Error.Code != "not_found" {
+		t.Fatalf("oidc login (disabled): %d %s, want 404 not_found", rec.Code, rec.Body)
+	}
+	req := httptest.NewRequest("GET", "/v1/auth/oidc/callback?code=x&state=y", nil)
+	rec2 := httptest.NewRecorder()
+	r.ServeHTTP(rec2, req)
+	if rec2.Code != http.StatusNotFound {
+		t.Fatalf("oidc callback (disabled): %d %s, want 404", rec2.Code, rec2.Body)
+	}
+}
+
+func TestOIDCLoginRedirectsWithPKCE(t *testing.T) {
+	f := newFakeIssuer(t)
+	_, r := oidcDeps(t, f)
+
+	rec, out, _ := doJSON(t, r, "GET", "/v1/auth/oidc/config", "", nil)
+	if rec.Code != http.StatusOK || out["enabled"] != true {
+		t.Fatalf("oidc config (enabled): %d %v, want 200 enabled=true", rec.Code, out)
+	}
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login?next=/p/acme/emails")
+	q := u.Query()
+	if q.Get("response_type") != "code" || q.Get("client_id") != testOIDCClientID {
+		t.Fatalf("authorize params: %v", q)
+	}
+	if q.Get("redirect_uri") != "http://herald.test/v1/auth/oidc/callback" {
+		t.Fatalf("redirect_uri: %q", q.Get("redirect_uri"))
+	}
+	if q.Get("state") == "" || q.Get("nonce") == "" || q.Get("code_challenge") == "" {
+		t.Fatalf("authorize missing state/nonce/challenge: %v", q)
+	}
+	if q.Get("code_challenge_method") != "S256" {
+		t.Fatalf("code_challenge_method: %q, want S256", q.Get("code_challenge_method"))
+	}
+	if !strings.Contains(q.Get("scope"), "openid") {
+		t.Fatalf("scope: %q", q.Get("scope"))
+	}
+	for _, name := range []string{oidcStateCookie, oidcNonceCookie, oidcVerifierCookie} {
+		found := false
+		for _, ck := range cookies {
+			if ck.Name == name {
+				found = true
+				if !ck.HttpOnly || ck.Value == "" {
+					t.Fatalf("flow cookie %s: HttpOnly=%v value=%q", name, ck.HttpOnly, ck.Value)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("login did not set flow cookie %s (cookies %v)", name, cookies)
+		}
+	}
+}
+
+func TestOIDCCallbackCreatesUserAndSession(t *testing.T) {
+	f := newFakeIssuer(t)
+	d, r := oidcDeps(t, f)
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login?next=/p/acme/emails")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/p/acme/emails" {
+		t.Fatalf("callback: %d Location %q (body %s)", rec.Code, rec.Header().Get("Location"), rec.Body)
+	}
+	// The token exchange carried the PKCE verifier matching the challenge.
+	verifier := f.lastForm.Get("code_verifier")
+	sum := sha256.Sum256([]byte(verifier))
+	if verifier == "" || base64.RawURLEncoding.EncodeToString(sum[:]) != u.Query().Get("code_challenge") {
+		t.Fatalf("PKCE verifier %q does not match challenge %q", verifier, u.Query().Get("code_challenge"))
+	}
+	if f.lastForm.Get("redirect_uri") != "http://herald.test/v1/auth/oidc/callback" {
+		t.Fatalf("token redirect_uri: %q", f.lastForm.Get("redirect_uri"))
+	}
+
+	sess := sessionCookie(t, rec)
+	csrf := csrfCookie(t, rec)
+	if sess == "" || csrf == "" {
+		t.Fatalf("callback cookies: session %q csrf %q", sess, csrf)
+	}
+	meRec, me, _ := doSession(t, r, "GET", "/v1/me", sess, csrf, nil)
+	if meRec.Code != http.StatusOK {
+		t.Fatalf("me after oidc sign-in: %d %s", meRec.Code, meRec.Body)
+	}
+	user, _ := me["user"].(map[string]any)
+	if user["email"] != "new@example.com" || user["name"] != "New Person" {
+		t.Fatalf("oidc user: %v", user)
+	}
+	// The created account has no usable local password.
+	stored, err := d.Store.UserByEmail(context.Background(), "new@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.PasswordHash == "" || checkPassword("password123456", stored.PasswordHash) {
+		t.Fatal("oidc-created user has a usable password hash")
+	}
+	if user["id"] != stored.ID {
+		t.Fatal("session user is not the created user")
+	}
+}
+
+func TestOIDCCallbackLinksExistingUser(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"email": "sam@example.com", "name": "Sam Ortiz"}
+	d, r := oidcDeps(t, f)
+
+	boot, me, _ := doJSON(t, r, "POST", "/v1/auth/bootstrap", testBootstrapBody, nil)
+	if boot.Code != http.StatusCreated {
+		t.Fatalf("bootstrap: %d %s", boot.Code, boot.Body)
+	}
+	bootID := me["user"].(map[string]any)["id"]
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("callback link: %d Location %q", rec.Code, rec.Header().Get("Location"))
+	}
+	sess, csrf := sessionCookie(t, rec), csrfCookie(t, rec)
+	meRec, me2, _ := doSession(t, r, "GET", "/v1/me", sess, csrf, nil)
+	if meRec.Code != http.StatusOK || me2["user"].(map[string]any)["id"] != bootID {
+		t.Fatalf("linked me: %d %s (want bootstrap user %v)", meRec.Code, meRec.Body, bootID)
+	}
+	// Still exactly one account for that email: linking, not duplicating.
+	u2, err := d.Store.UserByEmail(context.Background(), "sam@example.com")
+	if err != nil || u2.ID != bootID {
+		t.Fatalf("linked store user: %+v err %v", u2, err)
+	}
+}
+
+func TestOIDCCallbackRejectsUnverifiedEmail(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"email_verified": false}
+	d, r := oidcDeps(t, f)
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+	if _, err := d.Store.UserByEmail(context.Background(), "new@example.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unverified email created/found a user: err %v", err)
+	}
+}
+
+func TestOIDCCallbackRejectsBadSignature(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.signOK = false
+	d, r := oidcDeps(t, f)
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+	if _, err := d.Store.UserByEmail(context.Background(), "new@example.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("bad-signature token created a user: err %v", err)
+	}
+}
+
+func TestOIDCCallbackRejectsWrongAudience(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"aud": "someone-else"}
+	d, r := oidcDeps(t, f)
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+	if _, err := d.Store.UserByEmail(context.Background(), "new@example.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("wrong-audience token created a user: err %v", err)
+	}
+}
+
+func TestOIDCCallbackRejectsWrongIssuer(t *testing.T) {
+	f := newFakeIssuer(t)
+	f.overrides = map[string]any{"iss": "https://evil.example"}
+	d, r := oidcDeps(t, f)
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	assertOIDCRefused(t, rec)
+	if _, err := d.Store.UserByEmail(context.Background(), "new@example.com"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("wrong-issuer token created a user: err %v", err)
+	}
+}
+
+func TestOIDCCallbackRejectsStateMismatch(t *testing.T) {
+	f := newFakeIssuer(t)
+	_, r := oidcDeps(t, f)
+
+	_, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login")
+	rec := doOIDCCallback(t, r, cookies, "forged-state")
+	assertOIDCRefused(t, rec)
+	if f.tokenCalls != 0 {
+		t.Fatalf("state mismatch still reached the token endpoint (%d calls)", f.tokenCalls)
+	}
+}
+
+func TestOIDCCallbackRejectsBadNext(t *testing.T) {
+	f := newFakeIssuer(t)
+	_, r := oidcDeps(t, f)
+
+	u, cookies := startOIDCLogin(t, r, f, "/v1/auth/oidc/login?next=https://evil.example/phish")
+	rec := doOIDCCallback(t, r, cookies, u.Query().Get("state"))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/" {
+		t.Fatalf("off-origin next: %d Location %q, want /", rec.Code, rec.Header().Get("Location"))
+	}
+}

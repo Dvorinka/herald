@@ -24,7 +24,7 @@ func TestSweeperSkipsWhenAnotherReplicaHoldsTheLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}); err != nil {
+	if _, err := st.SetRetention(ctx, p.ID, store.Retention{InboundDays: 0, OutboundDays: 0}, store.EventActor{}); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte("Subject: hi\r\n\r\nbody")

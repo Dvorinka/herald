@@ -116,7 +116,10 @@ Return-Path: <sender@example.com>
 ...raw RFC822, persisted before this endpoint returns 202...
 ```
 
-Full contract: [docs/api.md](docs/api.md).
+Full contract: [docs/api.md](docs/api.md). The documentation site —
+guides, the API reference generated from the OpenAPI contract, and
+recipes — builds into `docs-site/dist` with `just docs-build` for any
+static host; see [docs/site/README.md](docs/site/README.md).
 
 ## Docs
 

@@ -44,6 +44,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/auth/oidc/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whether instance SSO (OIDC) sign-in is configured
+         * @description Public discovery for the login page: reports only whether the operator configured an OIDC issuer (`HERALD_OIDC_ISSUER` with the client id and secret, all from the environment). It never returns the issuer URL, client id, or any secret. The dashboard shows its "Sign in with SSO" button only when `enabled` is true. Always answers 200: a disabled instance is a normal state, not an error.
+         */
+        get: operations["getOIDCConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/oidc/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Start SSO sign-in at the configured OIDC issuer
+         * @description Starts the OIDC authorization-code flow with PKCE (S256): herald redirects the browser to the issuer's authorization endpoint with a fresh `state`, `nonce`, and PKCE challenge, kept in short-lived HttpOnly cookies (`herald_oidc_state`, `herald_oidc_nonce`, `herald_oidc_verifier`, 10 minutes). The optional `next` query keeps a same-origin post-sign-in destination (the dashboard validates it the same way as the login form's `next`). When SSO is not configured this answers `404 not_found` and sets no cookies.
+         */
+        get: operations["startOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/auth/oidc/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Finish SSO sign-in and start the dashboard session
+         * @description The issuer redirects the browser back here with `code` and `state`. Herald exchanges the code (with the PKCE verifier), verifies the returned ID token against the issuer's JWKS (RS256 signature, issuer, audience, expiry, and the `nonce` from login), and only then starts a session with the same `herald_session` / `herald_csrf` cookies as `POST /v1/auth/login`. Account linking matches on the token's verified email (`email_verified` must be true): an existing user with that email signs in as themselves; otherwise a new user is created from the profile claims (name when present). An unverified or missing email never links or creates an account. Every failure — expired or mismatched state, bad signature, wrong issuer or audience, unverified email — fails closed with a redirect to `/login?error=oidc_failed` and no session; the reason is logged server-side, never put in the redirect. When SSO is not configured this answers `404 not_found`. The flow is browser-only: it sets cookies and redirects, it does not return JSON on success.
+         */
+        get: operations["finishOIDCLogin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/auth/logout": {
         parameters: {
             query?: never;
@@ -764,6 +824,26 @@ export interface paths {
          * @description Records an app event (`user.signed_up`, `invoice.overdue`, …) on a contact's timeline and evaluates enabled triggers. Identify the contact by `contact_id` or by `email_address` (created on first sight, with `properties` merged in). Matching triggers queue their template send immediately, or after `delay_seconds` when set, and are counted in `triggered`. Event names are dotted lowercase identifiers and may not use herald's reserved system prefixes (`email.`, `inbound.`, `contact.`, `broadcast.`, `webhook.`, `domain.`).
          */
         post: operations["ingestEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/audit-log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Audit log — every admin action in this project, newest first
+         * @description The admin-action slice of the project event log, newest first and cursor-paginated. Requires the `admin` scope. Covers API key creation and revocation, member invites, role changes and removals, project creation and updates, domain creation, updates, deletions and provider changes, inbound source changes and token rotations, webhook endpoint changes and secret rotations, provider changes, and settings changes (retention, tracking, rate limits, alert thresholds). Each row carries who acted (a dashboard user or an API key, with names resolved at read time), the peer IP the request arrived from (`actor_ip`; the TCP peer, never a forwarded header), the target, and the recorded change in `data`. Rows written before actor capture existed keep null actor fields. Audit rows live in the immutable event log and are not removed by body retention: the retention sweeper nulls message bodies only and never deletes events. Deleting a project deletes its audit log with it.
+         */
+        get: operations["listAuditLog"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -3088,6 +3168,11 @@ export interface components {
             /** @description Current six-digit authenticator code, or one unused recovery code, required when the account has TOTP enabled. */
             totp_code?: string;
         };
+        /** @description Public SSO availability for the login page. Carries no issuer URL, client id, or secret: those stay operator-only environment values. */
+        OIDCConfig: {
+            /** @description True when the operator configured instance OIDC sign-in (`HERALD_OIDC_ISSUER`, `HERALD_OIDC_CLIENT_ID`, `HERALD_OIDC_CLIENT_SECRET`). */
+            enabled: boolean;
+        };
         Me: {
             user: {
                 id: string;
@@ -3309,7 +3394,7 @@ export interface components {
             suppressed: number;
         };
         StatsGroup: {
-            /** @description Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`. */
+            /** @description Group key — a sender domain for `group_by=domain`, an exact tag pair `key=value` for `group_by=tag`, or a provider kind (`ses`, `smtp`, ...) for `group_by=provider`, a template or topic name (or id) for `group_by=template`/`group_by=topic`. */
             key: string;
             totals: components["schemas"]["StatsCounts"];
             /** @description Inbound messages in the range for this group; zero in tag and provider groups */
@@ -4275,7 +4360,7 @@ export interface components {
             id: string;
             type: components["schemas"]["EventType"];
             /** @enum {string} */
-            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user";
+            subject_type: "email" | "inbound" | "domain" | "webhook_endpoint" | "contact" | "broadcast" | "project_invite" | "user" | "api_key" | "project" | "inbound_source" | "provider";
             subject_id: string;
             /** Format: date-time */
             created_at: string;
@@ -4291,9 +4376,41 @@ export interface components {
             actor_user_id?: string | null;
             /** @description Display name of that user, resolved at read time. Null whenever actor_user_id is null. */
             actor_user_name?: string | null;
+            /** @description Peer IP of the request that performed the action this event records (the TCP peer herald accepted the connection from; forwarded headers are never trusted for this fact), snapshotted when the event was written. Null for system events and rows stored before this field existed. */
+            actor_ip?: string | null;
         };
         EventList: {
             data: components["schemas"]["Event"][];
+            next_cursor: string | null;
+        };
+        AuditLogEntry: {
+            id: string;
+            /** @description The admin-action event type: `apikey.created`, `member.invited`, `domain.provider_changed`, `settings.retention_changed`, and the rest of the audit catalog. */
+            type: string;
+            /** @enum {string} */
+            subject_type: "api_key" | "project_invite" | "user" | "project" | "domain" | "inbound_source" | "webhook_endpoint" | "provider";
+            subject_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** @description One plain sentence on what happened, when the row carries one. */
+            detail?: string | null;
+            /** @description Id of the API key that performed the action, or null for user and system rows. */
+            actor_api_key_id?: string | null;
+            /** @description Display name of that API key, resolved at read time; it survives revocation. */
+            actor_api_key_name?: string | null;
+            /** @description Id of the dashboard user that performed the action, or null for API-key and system rows. */
+            actor_user_id?: string | null;
+            /** @description Display name of that user, resolved at read time. */
+            actor_user_name?: string | null;
+            /** @description Peer IP the acting request arrived from, or null for system rows and rows stored before this field existed. */
+            actor_ip?: string | null;
+            /** @description The recorded change: target names and the new values (key name and scopes, member email and role, domain name and provider, settings windows). Secrets, tokens and credentials never enter this object. */
+            data?: {
+                [key: string]: unknown;
+            };
+        };
+        AuditLogList: {
+            data: components["schemas"]["AuditLogEntry"][];
             next_cursor: string | null;
         };
         /** @enum {string} */
@@ -5419,6 +5536,95 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getOIDCConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description SSO availability on this instance */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OIDCConfig"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    startOIDCLogin: {
+        parameters: {
+            query?: {
+                /** @description Same-origin path to land on after sign-in; anything off-origin or pointing back at an auth page falls back to `/`. */
+                next?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Redirect to the issuer authorization endpoint */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SSO is not configured on this instance (`not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    finishOIDCLogin: {
+        parameters: {
+            query?: {
+                /** @description Authorization code from the issuer. */
+                code?: string;
+                /** @description State issued by `GET /v1/auth/oidc/login`. */
+                state?: string;
+                /** @description Issuer-reported error, when the user or issuer declined. */
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed in: redirect to the validated `next` destination (`/` by default). Failed: redirect to `/login?error=oidc_failed`. */
+            302: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description SSO is not configured on this instance (`not_found`) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     logout: {
         parameters: {
             query?: never;
@@ -6473,8 +6679,8 @@ export interface operations {
                 domain?: string;
                 /** @description Exact tag pair encoded as `key=value`; the first `=` separates the key from the value. Only email counts carry tags, so `received` is zero while a tag filter is set. */
                 tag?: string;
-                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. `provider` groups email counts by the provider kind the send was handed to (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a provider (suppressed, test-mode, or still queued) counts in no group, and `received` is zero in provider groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
-                group_by?: "domain" | "tag" | "provider";
+                /** @description Break the range totals down into per-key groups (`groups` in the response, sorted by key; `buckets` always stay ungrouped). `domain` groups email counts by sender domain and `received` by inbound envelope sender domain, like the `domain` filter. `tag` groups by exact tag pair `key=value`; an email with several tags counts in each of its groups, and `received` is zero in tag groups. `provider` groups email counts by the provider kind the send was handed to (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a provider (suppressed, test-mode, or still queued) counts in no group, and `received` is zero in provider groups. `template` groups by the sending template's name (or its id when the template was deleted), and `topic` by the topic name (or id when deleted); emails sent without one count in no group, and `received` is zero in template/topic groups. An email whose sender has no domain, or an inbound message with an empty envelope sender, counts in the totals but in no group. Combines with `domain` and `tag` filters. */
+                group_by?: "domain" | "tag" | "provider" | "template" | "topic";
             };
             header?: {
                 /** @description Project slug, for sessions that can open several projects. */
@@ -6918,7 +7124,7 @@ export interface operations {
                 /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
                 cursor?: components["parameters"]["Cursor"];
                 subject_id?: string;
-                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`) that is not in the catalog is a 400 `invalid_filter`. */
+                /** @description Only events of this type; a `prefix.*` value matches every type under the prefix, like the webhook endpoint event filters (for example `email.*`). An exact type under a reserved system prefix (`email.`, `inbound.`, `domain.`, `webhook.`, `contact.`, `broadcast.`, `member.`, `apikey.`, `project.`, `inbound_source.`, `webhook_endpoint.`, `provider.`, `settings.`) that is not in the catalog is a 400 `invalid_filter`. */
                 type?: string;
             };
             header?: {
@@ -6965,6 +7171,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["IngestEventResult"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    listAuditLog: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The `next_cursor` of the previous page. An unknown cursor is a 400 `invalid_cursor`. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Only audit events of this type; a `prefix.*` value matches every type under the prefix (for example `member.*` or `settings.*`). A type outside the audit catalog is a 400 `invalid_filter`. */
+                type?: string;
+                /** @description Only rows acted on by this kind of actor. */
+                actor_type?: "user" | "api_key";
+                /** @description Only rows acted on by this user id or API key id (scoped by `actor_type` when both are sent). */
+                actor_id?: string;
+                /** @description Only rows at or after this RFC 3339 timestamp. */
+                from?: string;
+                /** @description Only rows at or before this RFC 3339 timestamp. */
+                to?: string;
+            };
+            header?: {
+                /** @description Project slug, for sessions that can open several projects. */
+                "Herald-Project"?: components["parameters"]["Project"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogList"];
                 };
             };
             default: components["responses"]["Error"];

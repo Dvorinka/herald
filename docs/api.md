@@ -91,6 +91,36 @@ mutating session-authenticated call sends the CSRF cookie's value back in the
 `X-Herald-CSRF` header, and herald accepts it only when it matches the CSRF
 token bound to that session. Passwords are stored only as Argon2id hashes.
 
+### SSO via OIDC (v1.0)
+
+An operator may additionally configure instance-level SSO with
+`HERALD_OIDC_ISSUER`, `HERALD_OIDC_CLIENT_ID` and
+`HERALD_OIDC_CLIENT_SECRET` — all three together, or SSO stays disabled;
+the secret is environment-only and never returned by any route. The issuer
+must be HTTPS (plain HTTP only for a loopback issuer in dev). Register the
+redirect URI `{HERALD_PUBLIC_URL}/v1/auth/oidc/callback` at the issuer
+(with no public URL it is derived per request).
+
+- `GET /v1/auth/oidc/config` — public, answers only `{enabled}` so the
+  login page can show its "Sign in with SSO" button just when configured.
+- `GET /v1/auth/oidc/login` — starts the authorization-code flow with
+  PKCE (S256): redirects to the issuer with fresh `state`/`nonce` kept in
+  short-lived HttpOnly cookies. `404 not_found` when SSO is disabled.
+- `GET /v1/auth/oidc/callback` — exchanges the code, verifies the ID
+  token against the issuer's JWKS (RS256 signature, issuer, audience,
+  expiry, nonce), then starts the ordinary dashboard session and
+  redirects to the validated `next` (or `/`). Linking matches on the
+  token's **verified** email only (`email_verified` must be true): an
+  existing user with that email signs in as themselves, otherwise a new
+  user is created from the profile claims (name when present, no usable
+  local password). Every failure — bad state, signature, issuer,
+  audience, or unverified email — fails closed to
+  `/login?error=oidc_failed` with no session, and the reason stays in the
+  server log. SSO sign-in is not gated by local TOTP: the issuer is the
+  factor. Sign-ins are logged as one structured `oidc sign-in` line
+  (user id and peer IP): the audit catalog is project-scoped and a
+  sign-in has no project yet, so there is no audit event row.
+
 ### Members and invites (v0.2)
 
 Project membership is managed from a signed-in dashboard session only —
@@ -641,6 +671,9 @@ event when it is written (email acceptance, suppression drops at acceptance
 and scheduled-email cancellation), the names resolve at read time and survive
 key revocation, and system events — worker claims and outcomes, provider
 feedback — carry nulls rather than an identity derived from the subject.
+Rows written by a request also carry `actor_ip`: the peer IP that request
+arrived from (the TCP peer, never a forwarded header), snapshotted at
+insert time.
 
 ### `GET /v1/events/{id}`
 
@@ -677,6 +710,34 @@ deep links past the newest list page — the dashboard command palette jumps
 an `ev_` id straight to the Event log inspector. An event id unknown to
 the project returns `404`.
 
+### `GET /v1/audit-log?type=&actor_type=&actor_id=&from=&to=&limit=&cursor=`
+
+The audit log (`admin` scope, v1.0): the admin-action slice of the same
+event log, newest first, cursor-paginated. Every admin-scoped mutation
+records exactly one row in the same transaction as the change: `apikey.created`
+/ `apikey.revoked`, `member.invited` / `member.invite_revoked` /
+`member.joined` / `member.role_changed` / `member.removed`,
+`project.created` / `project.updated`, `domain.created` / `domain.updated` /
+`domain.deleted` / `domain.provider_changed` (the last also covers
+provider-chain edits), `inbound_source.created` / `.updated` / `.deleted` /
+`.token_rotated`, `webhook_endpoint.created` / `.updated` / `.deleted` /
+`.secret_rotated`, `provider.created` / `.updated` / `.deleted`, and
+`settings.retention_changed` / `.tracking_changed` / `.rate_limits_changed` /
+`.alert_thresholds_changed`. Each row carries the actor (dashboard user or
+API key, ids and read-time names), `actor_ip` (the request's peer IP), the
+target (`subject_type`/`subject_id`), and `data` with the recorded change
+(names, new values). Secrets, tokens and credentials never enter `data`.
+Filters: `type` (exact or `prefix.*`, closed to the audit catalog — anything
+else is `400 invalid_filter`), `actor_type` (`user` or `api_key`),
+`actor_id`, and `from`/`to` RFC 3339 bounds (both inclusive). Rows stored
+before actor capture keep null actor fields. Retention: audit rows are
+events, and the retention sweeper nulls message bodies only — it never
+deletes events — so the audit log is kept until the project is deleted
+(deleting a project deletes its log with it; the single exception is that
+no `project.deleted` row can outlive its project, so a deletion's only
+record is the request access log). The Settings screen's Audit tab pages
+this endpoint with action and actor filters.
+
 ### `GET /v1/events/:id/deliveries`
 
 The webhook deliveries one event caused, across every endpoint it fanned out
@@ -690,7 +751,8 @@ the Retention tab reads and patches `GET`/`PATCH /v1/settings/retention`
 overrides with `GET`/`PUT /v1/projects/{slug}/rate-limits` (`admin` scope;
 an empty field is the instance default, `0` disables that bucket, and
 non-admin roles see a note instead of the form), and the Audit tab pages
-`GET /v1/events` newest first with the `type` filter.
+`GET /v1/audit-log` (`admin` scope) newest first with action-type and actor
+filters; other roles see an admin-only note.
 
 ## Instance
 
@@ -730,7 +792,7 @@ not fire a second one. The response also carries the dashboard alert thresholds
 
 ## Stats
 
-### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider`
+### `GET /v1/stats?range=24h|7d|30d&domain=&tag=&group_by=domain|tag|provider|template|topic`
 
 Project-scoped sending outcomes aggregated from the immutable event log for the
 dashboard overview. `24h` returns 24 UTC hourly buckets ending with the current
@@ -763,7 +825,10 @@ subjects first — and `received` is zero in tag groups.
 `group_by=provider` keys by the provider kind the send was handed to
 (`emails.provider`, e.g. `ses` or `smtp`); an email never handed to a
 provider (suppressed, test-mode, or still queued) counts in no group, and
-`received` is zero in provider groups. An email whose sender
+`received` is zero in provider groups. `group_by=template` keys by the
+sending template's name (or its id when the template was deleted) and
+`group_by=topic` by the topic name (or id when deleted); `received` is zero
+in those groups too. An email whose sender
 has no domain, or an inbound message with an empty envelope sender, counts
 in the totals but in no group. Any other `group_by` value is
 `400 invalid_filter`.
