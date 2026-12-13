@@ -40,6 +40,7 @@ export interface ProviderForm {
   apiKey: string;
   signingKey: string;
   domain: string;
+  projectId: string;
   webhookUsername: string;
   webhookPassword: string;
   apiToken: string;
@@ -54,7 +55,7 @@ export interface ProviderForm {
 
 export const emptyProviderForm: ProviderForm = {
   name: "", type: "ses", region: "", accessKeyId: "", secretAccessKey: "",
-  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", webhookUsername: "", webhookPassword: "", apiToken: "", accountId: "",
+  serverToken: "", messageStream: "", apiKey: "", signingKey: "", domain: "", projectId: "", webhookUsername: "", webhookPassword: "", apiToken: "", accountId: "",
   host: "", port: "587", security: "starttls", username: "", password: "", helo: "",
 };
 
@@ -64,7 +65,7 @@ export function routingSummary(p: Provider): string {
   if (p.type === "postmark") return p.host ? `Postmark API (${p.host})` : "Postmark API";
   if (p.type === "mailgun") return p.host ? `Mailgun API (${p.host})` : "Mailgun API";
   if (p.type === "brevo") return p.host ? `Brevo API (${p.host})` : "Brevo API";
-  if (p.type === "cloudflare") return p.host ? `Cloudflare API (${p.host})` : "Cloudflare API";
+  if (p.type === "scaleway") return p.host ? `Scaleway TEM (${p.host})` : "Scaleway TEM";
   return `${p.host ?? "?"}:${p.port ?? 587} (${p.security ?? "starttls"})`;
 }
 
@@ -106,10 +107,11 @@ export function createProviderBody(f: ProviderForm): Schemas["CreateProviderRequ
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
   }
-  if (f.type === "cloudflare") {
-    // SAFETY: port/security are required by the generated type but ignored for cloudflare by the API.
+  if (f.type === "scaleway") {
+    // SAFETY: port/security are required by the generated type but ignored for scaleway by the API.
     return {
-      name, type: "cloudflare", api_token: f.apiToken, account_id: f.accountId.trim(), port: 587, security: "starttls",
+      name, type: "scaleway", api_key: f.apiKey, project_id: f.projectId.trim(), port: 587, security: "starttls",
+      ...(f.region.trim() !== "" ? { region: f.region.trim() } : {}),
       ...(f.webhookUsername !== "" && f.webhookPassword !== "" ? { webhook_username: f.webhookUsername, webhook_password: f.webhookPassword } : {}),
       ...(f.host.trim() !== "" ? { host: f.host.trim() } : {}),
     };
@@ -146,9 +148,10 @@ export function updateProviderBody(p: Provider, f: ProviderForm): Schemas["Updat
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
-  } else if (p.type === "cloudflare") {
-    if (f.apiToken !== "") out.api_token = f.apiToken;
-    if (f.accountId.trim() !== "") out.account_id = f.accountId.trim();
+  } else if (p.type === "scaleway") {
+    if (f.apiKey !== "") out.api_key = f.apiKey;
+    if (f.projectId.trim() !== "") out.project_id = f.projectId.trim();
+    if (f.region.trim() !== "" && f.region.trim() !== (p.region ?? "")) out.region = f.region.trim();
     if (f.webhookUsername !== "") out.webhook_username = f.webhookUsername;
     if (f.webhookPassword !== "") out.webhook_password = f.webhookPassword;
     if (f.host.trim() !== "" && f.host.trim() !== (p.host ?? "")) out.host = f.host.trim();
@@ -314,8 +317,8 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
     ? form.region.trim() !== "" && form.accessKeyId.trim() !== "" && form.secretAccessKey.trim() !== ""
     : form.type === "postmark"
       ? form.serverToken.trim() !== ""
-      : form.type === "cloudflare"
-        ? form.apiToken.trim() !== "" && form.accountId.trim() !== ""
+      : form.type === "scaleway"
+        ? form.apiKey.trim() !== "" && form.projectId.trim() !== ""
         : form.type === "mailgun" || form.type === "brevo"
         ? form.apiKey.trim() !== ""
         : form.type === "direct"
@@ -342,7 +345,7 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
           ) : (
             <div className="field">
               <span className="field-label">Type</span>
-              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "cloudflare", label: "Cloudflare" }]} />
+              <Seg label="Provider type" value={form.type} onChange={(type) => set({ type })} options={[{ value: "ses", label: "SES" }, { value: "smtp", label: "SMTP" }, { value: "postmark", label: "Postmark" }, { value: "mailgun", label: "Mailgun" }, { value: "brevo", label: "Brevo" }, { value: "scaleway", label: "Scaleway" }]} />
             </div>
           )}
           {form.type === "ses" ? (
@@ -405,18 +408,21 @@ function ProviderDialog({ provider, open, onClose }: { provider: Provider | null
                 <Input id="provider-webhook-password" type="password" autoComplete="new-password" value={form.webhookPassword} onChange={(e) => set({ webhookPassword: e.target.value })} data-testid="provider-webhook-password" />
               </Field>
             </>
-          ) : form.type === "cloudflare" ? (
+          ) : form.type === "scaleway" ? (
             <>
-              <Field id="provider-api-token" label="API token" help={credHelp}>
-                <Input id="provider-api-token" type="password" required={!editing} autoComplete="new-password" value={form.apiToken} onChange={(e) => set({ apiToken: e.target.value })} data-testid="provider-api-token" />
+              <Field id="provider-api-key" label="Secret key (IAM)" help={credHelp}>
+                <Input id="provider-api-key" type="password" required={!editing} autoComplete="new-password" value={form.apiKey} onChange={(e) => set({ apiKey: e.target.value })} data-testid="provider-api-key" />
               </Field>
-              <Field id="provider-account-id" label="Account ID" help={editing ? credHelp : "The Cloudflare account the API token is scoped to."}>
-                <Input id="provider-account-id" required={!editing} maxLength={128} value={form.accountId} onChange={(e) => set({ accountId: e.target.value })} data-testid="provider-account-id" />
+              <Field id="provider-project-id" label="Project ID" help={credHelp}>
+                <Input id="provider-project-id" required={!editing} maxLength={128} value={form.projectId} onChange={(e) => set({ projectId: e.target.value })} data-testid="provider-project-id" />
               </Field>
-              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.cloudflare.com/client/v4.">
-                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.cloudflare.com/client/v4" data-testid="provider-host" />
+              <Field id="provider-region" label="Region (optional)" help="Blank uses fr-par, the TEM region.">
+                <Input id="provider-region" maxLength={64} value={form.region} onChange={(e) => set({ region: e.target.value })} placeholder="fr-par" data-testid="provider-region" />
               </Field>
-              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Cloudflare event webhook."}>
+              <Field id="provider-host" label="API base URL (optional)" help="Blank uses api.scaleway.com.">
+                <Input id="provider-host" maxLength={253} value={form.host} onChange={(e) => set({ host: e.target.value })} placeholder="https://api.scaleway.com/transactional-email/v1alpha1" data-testid="provider-host" />
+              </Field>
+              <Field id="provider-webhook-username" label="Webhook username (optional)" help={editing ? credHelp : "Set both fields to require HTTP Basic Auth on the Scaleway TEM event webhook (via Scaleway Topics)."}>
                 <Input id="provider-webhook-username" autoComplete="off" value={form.webhookUsername} onChange={(e) => set({ webhookUsername: e.target.value })} data-testid="provider-webhook-username" />
               </Field>
               <Field id="provider-webhook-password" label="Webhook password (optional)" help={credHelp}>
