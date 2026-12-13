@@ -32,6 +32,7 @@ type Worker struct {
 	secretKey    secret.Key
 	bounceDomain string
 	publicURL    string
+	directHELO   string
 	interval     time.Duration
 	health       *providerHealth
 	tracer       trace.Tracer
@@ -39,6 +40,12 @@ type Worker struct {
 
 // WorkerOption customizes a Worker at construction.
 type WorkerOption func(*Worker)
+
+// WithDirectHELO sets the fallback EHLO name for direct-delivery
+// provider rows that carry no HELO of their own (the row's helo wins).
+func WithDirectHELO(helo string) WorkerOption {
+	return func(w *Worker) { w.directHELO = helo }
+}
 
 // WithTracerProvider traces each claimed email's send (see ProcessOnce).
 // A nil provider leaves the no-op tracer in place, which is also the
@@ -347,6 +354,32 @@ func (w *Worker) buildProvider(row store.Provider) (provider.Provider, error) {
 			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
 		}
 		return p, nil
+	case "scaleway":
+		baseURL := ""
+		if row.Host != nil {
+			baseURL = strings.TrimSpace(*row.Host)
+		}
+		region := ""
+		if row.Region != nil {
+			region = strings.TrimSpace(*row.Region)
+		}
+		p, err := provider.NewScaleway(provider.ScalewayConfig{
+			APIKey: creds.APIKey, ProjectID: creds.ProjectID, Region: region, BaseURL: baseURL,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
+	case "direct":
+		helo := w.directHELO
+		if row.HELO != nil && *row.HELO != "" {
+			helo = *row.HELO
+		}
+		p, err := provider.NewDirect(provider.DirectConfig{HELO: helo})
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", errProviderUnusable, err)
+		}
+		return p, nil
 	default:
 		return nil, fmt.Errorf("%w: unknown provider type %q", errProviderUnusable, row.Type)
 	}
@@ -356,7 +389,7 @@ func (w *Worker) signIfDomain(ctx context.Context, e store.Email, raw []byte, re
 	// SES signs with Easy DKIM itself and Postmark/Mailgun/Brevo sign with
 	// the sender domain's DKIM configured there; herald never adds a
 	// second signature for any of them.
-	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") {
+	if strings.EqualFold(resolved.name, "ses") || strings.EqualFold(resolved.name, "postmark") || strings.EqualFold(resolved.name, "mailgun") || strings.EqualFold(resolved.name, "brevo") || strings.EqualFold(resolved.name, "scaleway") {
 		return raw, nil
 	}
 	d := resolved.domain

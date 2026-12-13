@@ -3106,7 +3106,7 @@ paths:
         domain, empty derives it from the sender address), `signing_key`
         (optional Mailgun webhook signing key) and `host` (optional
         Mailgun API base-URL override, for example an EU endpoint) are
-        optional. For `brevo`, `api_key` is required;
+        optional. For `brevo`, `api_key` is required; for `scaleway`, `api_key` (IAM secret key) and `project_id` are required and `region` defaults to `fr-par`;
         `webhook_username`/`webhook_password` (optional HTTP Basic Auth
         pair for the Brevo event webhook) and `host` (optional Brevo API
         base-URL override, for example a test fake) are optional. Secret
@@ -3233,7 +3233,7 @@ paths:
         stored; SES providers use the SES SMTP interface with the
         SigV4-derived password; Postmark providers call `GET /server` with
         the stored server token; Mailgun providers call `GET /v3/domains` with
-        the stored API key; Brevo providers call `GET /v3/account` with the
+        the stored API key; Scaleway providers call the TEM domains list with the stored key; Brevo providers call `GET /v3/account` with the
         stored API key), then quits without sending mail.
         The probe outcome is a normal result, like domain verification:
         `200` with `ok: false` and a `detail` naming the failure (dial,
@@ -3398,6 +3398,64 @@ paths:
             schema:
               type: object
               description: A Brevo transactional webhook payload (`event`, `email`, `message-id`, `uuid`, `tag`/`tags`, event fields).
+      responses:
+        "200":
+          description: The event was accepted (or safely ignored).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: ok }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/providers/scaleway/webhook/{id}:
+    post:
+      tags: [providers]
+      operationId: postScalewayWebhook
+      summary: Scaleway delivery-event webhook for one provider row
+      description: |
+        The endpoint a Scaleway transactional webhook points at for one
+        `scaleway` provider row; `{id}` is the herald provider row id. It is
+        not called with an API key or session. When the provider row
+        stores `webhook_username`/`webhook_password`, requests must carry
+        matching HTTP Basic Auth; without them the unguessable provider
+        row id in the path is the only credential, so configuring Basic
+        Auth is recommended where the sender supports it (TEM webhooks
+        deliver through Scaleway Topics, so a forwarding hop can present
+        the Basic Auth pair). `type` values `email_delivered`,
+        `email_dropped`/`email_mailbox_not_found`, `email_deferred`,
+        `email_blocklisted` and `email_spam` (the bare aliases
+        `hard_bounce`, `soft_bounce`, `spam`/`complaint`, `opened` and
+        `clicked` are also accepted tolerantly) map onto
+        `email.delivered`, `email.bounced` (hard/soft/block class),
+        `email.complained`, `email.opened` and `email.clicked`,
+        correlated by the herald email id echoed in the
+        `X-Herald-Email-Id` entry of `email_headers` or by Scaleway
+        `email_id` (the `message_id` the send returned); hard bounces and
+        complained recipients are suppressed through the same feedback
+        path as SES. A repeated Scaleway event (same event `id` when
+        present, else the same Scaleway email id) does not apply twice.
+        Events for unknown emails or other projects are accepted and
+        ignored, and unknown event types are ignored safely.
+      x-herald-since: v0.5
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+          description: The herald `scaleway` provider row id.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A Scaleway TEM webhook payload (`type`, `email_to`, `email_id`, `id`, `email_headers`, event fields).
       responses:
         "200":
           description: The event was accepted (or safely ignored).
@@ -6802,7 +6860,7 @@ components:
           pattern: "^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$"
         provider:
           type: string
-          enum: [ses, smtp, postmark, mailgun, brevo]
+          enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway]
           description: The provider type. Without `provider_id` it must match the instance's configured outbound provider (the v0.1 rule); with `provider_id` it must match that provider's type.
         provider_id:
           type: string
@@ -6863,7 +6921,7 @@ components:
 
     ProviderType:
       type: string
-      enum: [ses, smtp, postmark, mailgun, brevo]
+      enum: [ses, smtp, postmark, mailgun, sendgrid, brevo, direct, scaleway]
 
     Provider:
       type: object
@@ -6973,19 +7031,23 @@ components:
         webhook_username:
           type: string
           maxLength: 512
-          description: Postmark and brevo only. Optional HTTP Basic Auth username for the provider event webhook (`/v1/providers/postmark/webhook/{id}` or `/v1/providers/brevo/webhook/{id}`); must be sent together with `webhook_password`. Write-only; stored encrypted, never returned.
+          description: Postmark, brevo and scaleway only. Optional HTTP Basic Auth username for the provider event webhook (`/v1/providers/postmark/webhook/{id}`, `/v1/providers/brevo/webhook/{id}` or `/v1/providers/scaleway/webhook/{id}`); must be sent together with `webhook_password`. Write-only; stored encrypted, never returned.
         webhook_password:
           type: string
           maxLength: 512
-          description: Postmark and brevo only. Optional HTTP Basic Auth password for the provider event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned.
+          description: Postmark, brevo and scaleway only. Optional HTTP Basic Auth password for the provider event webhook; must be sent together with `webhook_username`. Write-only; stored encrypted, never returned.
         api_key:
           type: string
           maxLength: 512
-          description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`) and for `brevo` (the Brevo transactional API key, sent as the `api-key` header). Write-only; stored encrypted, never returned.
+          description: Required for `mailgun` (the Mailgun API key, sent as the password of HTTP Basic Auth with user `api`), for `brevo` (the Brevo transactional API key, sent as the `api-key` header) and for `scaleway` (the Scaleway IAM secret key, sent as `X-Auth-Token`). Write-only; stored encrypted, never returned.
         signing_key:
           type: string
           maxLength: 512
           description: Mailgun only. Optional webhook signing key; when stored, `/v1/providers/mailgun/webhook/{id}` requires a valid Mailgun signature. Write-only; stored encrypted, never returned.
+        project_id:
+          type: string
+          maxLength: 128
+          description: Required for `scaleway` (the Scaleway project ID billed for TEM sends). Write-only; stored encrypted, never returned.
         domain:
           type: string
           maxLength: 253
@@ -6993,7 +7055,7 @@ components:
         host:
           type: string
           maxLength: 253
-          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun` and `brevo`, an optional API base-URL override (for example an EU endpoint or a test fake).
+          description: Required for `smtp` (the relay host). Ignored for `ses`. For `postmark`, `mailgun`, `brevo` and `scaleway`, an optional API base-URL override (for example an EU endpoint or a test fake).
         port:
           type: integer
           minimum: 1
@@ -7016,7 +7078,7 @@ components:
         helo:
           type: string
           maxLength: 255
-          description: SMTP only.
+          description: SMTP and direct only. For direct, the EHLO name presented to recipient MX servers; omitted uses the instance HERALD_DIRECT_HELO.
 
     UpdateProviderRequest:
       type: object
@@ -7027,12 +7089,13 @@ components:
         region: { type: string, maxLength: 64 }
         server_token: { type: string, maxLength: 512, description: Postmark only. Write-only replacement; an empty value is refused (a postmark provider needs a token) }
         message_stream: { type: string, maxLength: 128, description: Postmark only. Message stream slug; an empty value clears it back to the default stream }
-        webhook_username: { type: string, maxLength: 512, description: Postmark and brevo only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
-        webhook_password: { type: string, maxLength: 512, description: Postmark and brevo only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
-        api_key: { type: string, maxLength: 512, description: Mailgun and brevo only. Write-only replacement; an empty value is refused (a mailgun or brevo provider needs an API key) }
+        webhook_username: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth username replacement; empty clears it (both webhook fields must be set or both empty) }
+        webhook_password: { type: string, maxLength: 512, description: Postmark, brevo and scaleway only. Write-only Basic Auth password replacement; empty clears it (both webhook fields must be set or both empty) }
+        api_key: { type: string, maxLength: 512, description: Mailgun, brevo and scaleway only. Write-only replacement; an empty value is refused (a mailgun, brevo or scaleway provider needs an API key) }
         signing_key: { type: string, maxLength: 512, description: Mailgun only. Write-only replacement; an empty value clears it (the webhook then relies on the provider row id alone) }
+        project_id: { type: string, maxLength: 128, description: Scaleway only. Write-only replacement; an empty value is refused (a scaleway provider needs a project_id) }
         domain: { type: string, maxLength: 253, description: Mailgun only. Sending domain for the API path; an empty value clears it back to deriving from the sender address }
-        host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun/Brevo API base-URL override }
+        host: { type: string, maxLength: 253, description: SMTP relay host, or Postmark/Mailgun/Brevo/Scaleway API base-URL override }
         access_key_id: { type: string, maxLength: 512, description: Write-only replacement }
         secret_access_key: { type: string, maxLength: 512, description: Write-only replacement }
         port: { type: integer, minimum: 1, maximum: 65535 }

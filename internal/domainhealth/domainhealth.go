@@ -35,6 +35,14 @@ var (
 	ipBlocklistZones     = []string{"zen.spamhaus.org"}
 )
 
+// DomainBlocklistZones and IPBlocklistZones expose the zones above so
+// other preflight paths (herald doctor direct) query the same lists
+// instead of maintaining a second copy.
+var (
+	DomainBlocklistZones = domainBlocklistZones
+	IPBlocklistZones     = ipBlocklistZones
+)
+
 // maxBlocklistIPs caps the IPs expanded per domain so a domain with many
 // A/MX addresses cannot fan out unbounded DNSBL queries.
 const maxBlocklistIPs = 16
