@@ -213,6 +213,10 @@ func New(d Deps) *gin.Engine {
 	// Auth pair when set, are the credentials.
 	r.POST("/v1/providers/brevo/webhook/:id", h.brevoWebhook)
 
+	// Scaleway TEM events arrive the same way: the provider row id in
+	// the path, plus the row's optional HTTP Basic Auth pair when set.
+	r.POST("/v1/providers/scaleway/webhook/:id", h.scalewayWebhook)
+
 	// The Resend compatibility surface speaks Resend's request/response
 	// shapes over the same store paths. Same apiKey auth, same scopes —
 	// dashboard sessions are not accepted here.
