@@ -1805,10 +1805,12 @@ function seedSms(store: ProjectStore) {
     id: newId("sms_"), sender_id: SMS_TWILIO_ID, to: "+420 777 000 111", body: "Your invoice is ready",
     status: "sent", attempts: 1, provider_message_id: "SM_mock_001", last_error: null,
     created_at: iso(T0 - 2 * HOUR), updated_at: iso(T0 - 2 * HOUR), sent_at: iso(T0 - 2 * HOUR + 8_000),
+    delivered_at: null,
     ...over,
   });
   store.smsMessages.push(
     msg({ id: "sms_2xK9fQ7mRw4k", body: "Your invoice INV-2026-0142 is ready", status: "sent", provider_message_id: "SM8f2xK9mock", created_at: iso(T0 - 3 * HOUR), updated_at: iso(T0 - 3 * HOUR), sent_at: iso(T0 - 3 * HOUR + 5_000) }),
+    msg({ id: "sms_7DeliveredM1", body: "Your invoice INV-2026-0142 is ready", status: "delivered", provider_message_id: "SM7DeliveredMock", created_at: iso(T0 - 4 * HOUR), updated_at: iso(T0 - 4 * HOUR + 125_000), sent_at: iso(T0 - 4 * HOUR + 5_000), delivered_at: iso(T0 - 4 * HOUR + 125_000) }),
     msg({ id: "sms_3QueuedMock1", sender_id: SMS_ANDROID_ID, body: "Delivery code 482 913", status: "queued", attempts: 0, provider_message_id: null, sent_at: null, created_at: iso(T0 - 6 * MIN), updated_at: iso(T0 - 6 * MIN) }),
     msg({ id: "sms_4FailedMock1", body: "Your appointment is tomorrow at 9:00", status: "failed", attempts: 3, provider_message_id: null, last_error: "Twilio 21211: the destination number is invalid", sent_at: null, created_at: iso(T0 - 26 * HOUR), updated_at: iso(T0 - 25 * HOUR) }),
     msg({ id: "sms_5SendingMock1", sender_id: SMS_ANDROID_ID, body: "Gate code changed to 5519", status: "sending", attempts: 1, provider_message_id: null, sent_at: null, created_at: iso(T0 - 90_000), updated_at: iso(T0 - 60_000) }),

@@ -1730,4 +1730,15 @@ test("create an android SMS sender, see its token once, and send an SMS through 
 
   await page.getByTestId("sms-inbound-facet-opt_in").click();
   await expect(page.getByTestId("sms-inbound-row").filter({ hasText: "START" })).toContainText("Opted in");
+
+  // Delivery receipt + resend: the seeded delivered message shows its
+  // Delivered timeline step, and Send again queues a copy we land on.
+  await page.goto(`${P}/sms/sms_7DeliveredM1`);
+  await expect(page.getByTestId("sms-timeline")).toContainText("Delivered");
+  await expect(page.getByTestId("sms-facts")).toContainText("Delivered at");
+  await page.getByTestId("sms-resend").click();
+  await page.getByTestId("sms-resend-confirm").click();
+  await expect(page.getByTestId("sms-body-text")).toContainText("Your invoice INV-2026-0142 is ready");
+  await expect(page).not.toHaveURL(/sms_7DeliveredM1$/);
+  await expect(page.getByTestId("sms-resend")).toBeVisible();
 });

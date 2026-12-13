@@ -555,6 +555,9 @@ func smsMessageJSON(m store.SMSMessage) gin.H {
 	if m.SentAt != nil {
 		out["sent_at"] = m.SentAt
 	}
+	if m.DeliveredAt != nil {
+		out["delivered_at"] = m.DeliveredAt
+	}
 	if len(m.Metadata) > 0 {
 		var meta any
 		if json.Unmarshal(m.Metadata, &meta) == nil {
@@ -728,6 +731,133 @@ func (h *handlers) getSMSMessage(c *gin.Context) {
 	c.JSON(http.StatusOK, smsMessageJSON(m))
 }
 
+// resendSMSMessage queues a new message copied from a stored one
+// (to/body/sender/metadata, with metadata.resend_of naming the source),
+// through the same send path as POST /v1/sms/messages: suppression
+// pre-check, sender assignment, actor-recorded queue event. Only
+// finished messages resend (sent/delivered/failed — emails resend any
+// stored body, but an in-flight SMS resend would double-send while the
+// original may still land; suppressed/canceled were never sent by
+// choice, so they answer 409 sms_not_resendable). An Idempotency-Key
+// header dedupes a repeated resend.
+func (h *handlers) resendSMSMessage(c *gin.Context) {
+	ctx := c.Request.Context()
+	projectID := keyOf(c).ProjectID
+	src, err := h.store.GetSMSMessage(ctx, projectID, c.Param("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		fail(c, http.StatusNotFound, "sms_not_found", "No such SMS message in this project.")
+		return
+	}
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS message. Try again shortly.")
+		return
+	}
+	switch src.Status {
+	case "sent", "delivered", "failed":
+	default:
+		fail(c, http.StatusConflict, "sms_not_resendable", "Only a sent, delivered or failed SMS message can be resent.")
+		return
+	}
+	meta := map[string]any{}
+	_ = json.Unmarshal(src.Metadata, &meta)
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	meta["resend_of"] = src.ID
+	metadata, merr := json.Marshal(meta)
+	if merr != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not copy the SMS message. Try again shortly.")
+		return
+	}
+	idemKey := c.GetHeader("Idempotency-Key")
+	if utf8.RuneCountInString(idemKey) > 255 {
+		fail(c, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key may be at most 255 characters.")
+		return
+	}
+	senderStr := ""
+	if src.SenderID != nil {
+		senderStr = *src.SenderID
+	}
+	hash := smsBodyHash(src.ToNumber, src.Body, senderStr, metadata)
+	if idemKey != "" {
+		if existing, found, ferr := h.store.FindIdempotentSMS(ctx, projectID, idemKey, hash); ferr != nil {
+			if errors.Is(ferr, store.ErrIdempotencyConflict) {
+				fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+				return
+			}
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check the idempotency key. Try again shortly.")
+			return
+		} else if found {
+			c.JSON(http.StatusOK, smsMessageJSON(existing))
+			return
+		}
+	}
+	suppressed := false
+	hits, err := h.store.SuppressedAddresses(ctx, projectID, []string{src.ToNumber})
+	if err != nil {
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not check suppressions. Try again shortly.")
+		return
+	}
+	if sup, hit := hits[src.ToNumber]; hit && sup.Type == "sms" {
+		suppressed = true
+	}
+	var senderID *string
+	assignFirst := func() bool {
+		snd, ferr := h.store.FirstEnabledSMSSender(ctx, projectID)
+		if errors.Is(ferr, store.ErrNotFound) {
+			fail(c, http.StatusBadRequest, "no_sms_sender", "This project has no enabled SMS sender; create one at POST /v1/sms/senders first.")
+			return false
+		}
+		if ferr != nil {
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not assign an SMS sender. Try again shortly.")
+			return false
+		}
+		senderID = &snd.ID
+		return true
+	}
+	if src.SenderID != nil {
+		snd, ferr := h.store.GetSMSSender(ctx, projectID, *src.SenderID)
+		switch {
+		case errors.Is(ferr, store.ErrNotFound):
+			// Sender deleted after the original send (its history rows
+			// normally null sender_id; a racing delete lands here):
+			// fall back to the default assignment, like a fresh send.
+			if !suppressed && !assignFirst() {
+				return
+			}
+		case ferr != nil:
+			fail(c, http.StatusServiceUnavailable, "unavailable", "Could not read the SMS sender. Try again shortly.")
+			return
+		case !snd.Enabled && !suppressed:
+			fail(c, http.StatusBadRequest, "invalid_request", "That SMS sender is disabled.")
+			return
+		default:
+			senderID = &snd.ID
+		}
+	} else if !suppressed && !assignFirst() {
+		return
+	}
+	created, duplicate, err := h.store.CreateSMSMessage(ctx, store.CreateSMSInput{
+		ProjectID: projectID, SenderID: senderID, ToNumber: src.ToNumber, Body: src.Body,
+		IdempotencyKey: idemKey, IdempotencyHash: hash, Metadata: metadata,
+		Suppressed: suppressed, Actor: actorOf(c),
+	})
+	if errors.Is(err, store.ErrIdempotencyConflict) {
+		fail(c, http.StatusConflict, "idempotency_conflict", "That Idempotency-Key was already used with a different payload.")
+		return
+	}
+	if err != nil {
+		h.log.ErrorContext(ctx, "resend sms message", "error", err, "request_id", c.GetString(ctxRequestID))
+		fail(c, http.StatusServiceUnavailable, "unavailable", "Could not queue the SMS. Try again shortly.")
+		return
+	}
+	status := http.StatusCreated
+	if duplicate {
+		status = http.StatusOK
+	}
+	c.JSON(status, smsMessageJSON(created))
+}
+
 func (h *handlers) cancelSMSMessage(c *gin.Context) {
 	m, err := h.store.CancelSMSMessage(c.Request.Context(), keyOf(c).ProjectID, c.Param("id"), actorOf(c))
 	if errors.Is(err, store.ErrNotFound) {
@@ -893,6 +1023,7 @@ func (h *handlers) registerSMSRoutes(v1 *gin.RouterGroup) {
 	v1.GET("/sms/messages", need(apikey.SMSRead), h.listSMSMessages)
 	v1.GET("/sms/messages/:id", need(apikey.SMSRead), h.getSMSMessage)
 	v1.POST("/sms/messages/:id/cancel", need(apikey.SMSSend), h.cancelSMSMessage)
+	v1.POST("/sms/messages/:id/resend", need(apikey.SMSSend), h.resendSMSMessage)
 	v1.GET("/sms/inbound", need(apikey.SMSRead), h.listSMSInbound)
 	v1.GET("/sms/inbound/:id", need(apikey.SMSRead), h.getSMSInbound)
 	v1.POST("/sms/senders", need(apikey.SMSAdmin), h.createSMSSender)

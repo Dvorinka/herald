@@ -82,7 +82,9 @@ export const SMS_STATUSES: { value: SmsMessageStatus; label: string }[] = [
   { value: "queued", label: "Queued" },
   { value: "sending", label: "Sending" },
   { value: "sent", label: "Sent" },
+  { value: "delivered", label: "Delivered" },
   { value: "failed", label: "Failed" },
+  { value: "suppressed", label: "Suppressed" },
   { value: "canceled", label: "Cancelled" },
 ];
 

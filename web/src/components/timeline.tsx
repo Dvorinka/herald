@@ -35,6 +35,7 @@ const SUMMARY: Record<Ev["type"], [summary: string, status: string]> = {
   "webhook.endpoint_disabled": ["Endpoint switched off after continuous failure", "disabled"],
   "sms.queued": ["SMS accepted from the API", "queued"],
   "sms.sent": ["SMS handed off / sent by device", "sent"],
+  "sms.delivered": ["SMS delivered by the carrier", "delivered"],
   "sms.failed": ["SMS send failed", "failed"],
   "sms.suppressed": ["SMS not sent: the number is suppressed", "suppressed"],
   "sms.canceled": ["SMS canceled before send", "canceled"],
