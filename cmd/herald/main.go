@@ -46,6 +46,8 @@ import (
 	"github.com/Dvorinka/herald/internal/netguard"
 	"github.com/Dvorinka/herald/internal/outbox"
 	mailprovider "github.com/Dvorinka/herald/internal/provider"
+	"github.com/Dvorinka/herald/internal/pushprovider"
+	"github.com/Dvorinka/herald/internal/pushworker"
 	"github.com/Dvorinka/herald/internal/retention"
 	"github.com/Dvorinka/herald/internal/secret"
 	"github.com/Dvorinka/herald/internal/smsworker"
@@ -362,6 +364,9 @@ type background struct {
 	publicURL       string
 	directHELO      string
 	inboundMaxBytes int64
+	vapid           pushprovider.Config
+	// pushClient rides the SSRF guard for subscription endpoints.
+	pushClient *http.Client
 	// tracerProvider is nil unless tracing is configured (see
 	// setupTracing); the workers treat nil as their no-op tracer.
 	tracerProvider trace.TracerProvider
@@ -384,14 +389,15 @@ func setupBackground(cfg config, pool *pgxpool.Pool) (background, error) {
 	if err != nil {
 		return background{}, err
 	}
-	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, inboundMaxBytes: cfg.inboundMaxBytes}, nil
+	pushClient := guard.HTTPClient(15 * time.Second)
+	return background{store: store.New(pool, store.WithBlobStore(blobs)), secret: key, provider: provider, guard: guard, bounceDomain: cfg.bounceDomain, publicURL: cfg.publicURL, directHELO: cfg.directHELO, inboundMaxBytes: cfg.inboundMaxBytes, vapid: vapidConfigFrom(cfg), pushClient: pushClient}, nil
 }
 
 // backgroundLoops is how many background goroutines start runs:
 // outbox, webhook dispatcher, retention sweeper, broadcast fan-out,
 // the threshold alert evaluator, the daily domain health checker and
 // the IMAP mailbox poller. The instance health endpoint reports it.
-const backgroundLoops = 8
+const backgroundLoops = 9
 
 func (b background) start(ctx context.Context, log *slog.Logger) {
 	go outbox.NewWorker(b.store, b.provider, log, b.secret, b.bounceDomain, b.publicURL, outbox.WithDirectHELO(b.directHELO), outbox.WithTracerProvider(b.tracerProvider)).Run(ctx)
@@ -413,6 +419,7 @@ func (b background) start(ctx context.Context, log *slog.Logger) {
 	}
 	go poller.Run(ctx)
 	go smsworker.New(b.store, b.secret, log).Run(ctx)
+	go pushworker.New(b.store, b.secret, b.vapid, log, pushworker.WithHTTPClient(b.pushClient)).Run(ctx)
 }
 
 // worker runs only the background loops — outbox drain, webhook
@@ -482,7 +489,7 @@ func serve(ctx context.Context, cfg config, log *slog.Logger, pool *pgxpool.Pool
 	}
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg)}),
+		Handler:           api.New(api.Deps{Log: log, DB: pool, Store: b.store, SecretKey: b.secret, InboundMaxBytes: cfg.inboundMaxBytes, WebhookGuard: b.guard, AttachmentGuard: b.guard, OutboundProvider: providerName, SESTopicARN: cfg.sesTopicARN, SoftBounceThreshold: cfg.softBounceThreshold, BounceDomain: cfg.bounceDomain, RateLimitKeyPerMinute: cfg.rateLimitKeyPerMinute, RateLimitProjectPerMinute: cfg.rateLimitProjectPerMinute, SecureCookies: cfg.secureCookies, Version: version, WorkersRunning: workersRunning, WorkersTotal: backgroundLoops, TrustedProxies: cfg.trustedProxies, PublicURL: cfg.publicURL, TracerProvider: tp, OIDC: oidcConfigFrom(cfg), VAPID: vapidConfigFrom(cfg)}),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       2 * time.Minute,
 	}

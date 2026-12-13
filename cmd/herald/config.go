@@ -11,6 +11,7 @@ import (
 
 	"github.com/Dvorinka/herald/internal/bounce"
 	"github.com/Dvorinka/herald/internal/oidc"
+	"github.com/Dvorinka/herald/internal/pushprovider"
 	"github.com/Dvorinka/herald/internal/telemetry"
 )
 
@@ -81,6 +82,10 @@ type config struct {
 // environment config. The redirect URI is the public URL's callback path
 // when a public URL is set (register exactly that URI at the issuer);
 // empty leaves the handler to derive it per request.
+func vapidConfigFrom(c config) pushprovider.Config {
+	return pushprovider.Config{PublicKey: c.vapidPublicKey, PrivateKey: c.vapidPrivateKey, Subject: c.vapidSubject}
+}
+
 func oidcConfigFrom(c config) oidc.Config {
 	cfg := oidc.Config{Issuer: c.oidcIssuer, ClientID: c.oidcClientID, ClientSecret: c.oidcClientSecret}
 	if c.publicURL != "" {
@@ -271,8 +276,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	// VAPID is all-or-none like OIDC: a half-configured push channel would
 	// silently drop notifications. Both unset disables push entirely (the
-	// API answers push_not_configured; subscriptions can still register?
-	// No: see internal/api/push.go - sends are refused, reads still work).
+	// API answers push_not_configured on sends; reads still work).
 	if (c.vapidPublicKey == "") != (c.vapidPrivateKey == "") {
 		return config{}, errors.New("HERALD_VAPID_PUBLIC_KEY and HERALD_VAPID_PRIVATE_KEY must be set together (or both unset to disable push)")
 	}
