@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"net"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/Dvorinka/herald/internal/dnscheck"
@@ -61,9 +62,25 @@ type BlocklistResolver struct {
 	LookupA  func(context.Context, string) ([]net.IP, error)
 }
 
+// Option customizes a Checker.
+type Option func(*Checker)
+
+// WithConcurrency bounds how many domains one pass checks at once.
+// 1 restores the sequential pass. Default 8: each domain's work is
+// independent DNS lookups + its own state/history writes, so a slow
+// resolver on one domain no longer serialises the whole daily pass.
+func WithConcurrency(n int) Option {
+	return func(c *Checker) {
+		if n > 0 {
+			c.concurrency = n
+		}
+	}
+}
+
 type Checker struct {
 	store            *store.Store
 	log              *slog.Logger
+	concurrency      int
 	interval         time.Duration
 	instanceProvider string
 	lookupTXT        func(context.Context, string) ([]string, error)
@@ -77,7 +94,7 @@ type Checker struct {
 // New builds a checker. A nil lookupTXT or nil BlocklistResolver funcs
 // use the system resolver; tests inject fakes so no external network is
 // touched.
-func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error), br BlocklistResolver) *Checker {
+func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT func(context.Context, string) ([]string, error), br BlocklistResolver, opts ...Option) *Checker {
 	if lookupTXT == nil {
 		lookupTXT = dnscheck.LookupTXT
 	}
@@ -90,9 +107,10 @@ func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT f
 	if br.LookupA == nil {
 		br.LookupA = dnscheck.LookupIP
 	}
-	return &Checker{
+	c := &Checker{
 		store:            st,
 		log:              log,
+		concurrency:      8,
 		interval:         defaultInterval,
 		instanceProvider: instanceProvider,
 		lookupTXT:        lookupTXT,
@@ -102,6 +120,10 @@ func New(st *store.Store, log *slog.Logger, instanceProvider string, lookupTXT f
 		lookupTimeout:    defaultLookupTimeout,
 		now:              time.Now,
 	}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 // Run checks once at startup (catching up after downtime), then daily,
@@ -150,7 +172,25 @@ func (c *Checker) CheckOnce(ctx context.Context, now time.Time) error {
 	if err != nil {
 		return err
 	}
+	sem := make(chan struct{}, c.concurrency)
+	var wg sync.WaitGroup
 	for _, d := range domains {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(d store.Domain) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			c.checkDomain(ctx, d, now)
+		}(d)
+	}
+	wg.Wait()
+	return nil
+}
+
+// checkDomain runs the DNS-drift and blocklist checks for one domain and
+// appends its history snapshot.
+func (c *Checker) checkDomain(ctx context.Context, d store.Domain, now time.Time) {
+	{
 		found, required, lookupFailed := dnscheck.CheckRequired(ctx, d, c.instanceProvider, c.lookupTXT)
 		drift := d.DNSDrift
 		dnsOK := false
@@ -189,7 +229,6 @@ func (c *Checker) CheckOnce(ctx context.Context, now time.Time) error {
 			}
 		}
 	}
-	return nil
 }
 
 // checkBlocklist runs one domain's DNSBL pass and persists its result. A

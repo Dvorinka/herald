@@ -3,9 +3,11 @@ package domainhealth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -311,5 +313,60 @@ func TestCheckOnceWritesHealthHistorySnapshots(t *testing.T) {
 	}
 	if !gotDomain.DNSDrift {
 		t.Fatal("drift state not updated when history write failed")
+	}
+}
+
+func TestCheckOnceRunsDomainsConcurrently(t *testing.T) {
+	pool := testdb.New(t)
+	ctx := context.Background()
+	st := store.New(pool)
+	p, _, _, err := st.CreateProject(ctx, "acme", "Acme Inc", []apikey.Scope{apikey.Admin})
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicKey := "test-public-key"
+	const n = 6
+	for i := range n {
+		d, err := st.CreateDomain(ctx, p.ID, fmt.Sprintf("m%d.acme.test", i), nil, nil, nil, []byte("sealed"), &publicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkDomainChecked(ctx, d.ID, "verified"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var inflight, maxInflight atomic.Int32
+	lookup := func(_ context.Context, host string) ([]string, error) {
+		cur := inflight.Add(1)
+		for {
+			m := maxInflight.Load()
+			if cur <= m || maxInflight.CompareAndSwap(m, cur) {
+				break
+			}
+		}
+		defer inflight.Add(-1)
+		time.Sleep(100 * time.Millisecond)
+		switch host {
+		case "m0.acme.test", "m1.acme.test", "m2.acme.test", "m3.acme.test", "m4.acme.test", "m5.acme.test":
+			return []string{"v=spf1 mx ~all"}, nil
+		default:
+			return []string{"v=DKIM1; k=rsa; p=test-public-key"}, nil
+		}
+	}
+	br := BlocklistResolver{
+		LookupIP: func(_ context.Context, _ string) ([]net.IP, error) { return nil, &net.DNSError{IsNotFound: true} },
+		LookupMX: func(_ context.Context, _ string) ([]*net.MX, error) { return nil, &net.DNSError{IsNotFound: true} },
+		LookupA:  func(_ context.Context, _ string) ([]net.IP, error) { return nil, &net.DNSError{IsNotFound: true} },
+	}
+	c := New(st, slog.New(slog.NewTextHandler(io.Discard, nil)), "", lookup, br)
+	start := time.Now()
+	if err := c.CheckOnce(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 900*time.Millisecond {
+		t.Fatalf("pass took %v for %d slow domains; want concurrent (sequential would be >1.2s)", elapsed, n)
+	}
+	if got := maxInflight.Load(); got < 3 {
+		t.Fatalf("max inflight TXT lookups = %d, want >=3", got)
 	}
 }
