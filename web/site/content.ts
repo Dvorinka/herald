@@ -82,7 +82,7 @@ export const SCENARIOS: Scenario[] = [
 ];
 
 /** Plain facts under the hero. */
-export const FACTS = ["One Go binary and PostgreSQL", "MIT, written clean-room", "OpenAPI first", "No telemetry"];
+export const FACTS = ["One Go binary and PostgreSQL", "MIT, written clean-room", "OpenAPI first", "No telemetry", "English + Czech, WCAG 2.2 AA", "Resend-compatible /resend/*"];
 
 export const SEND_CURL = `curl https://herald.example.com/v1/emails \\
   -H "Authorization: Bearer hk_live_..." \\

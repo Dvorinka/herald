@@ -92,7 +92,7 @@ export function Hero() {
         <div className="hero-text">
           <a className="status-pill rise" style={after(0)} href={doc("ROADMAP.md")}>
             <span className="beacon" aria-hidden="true" />
-            Pre-alpha: v0.1 is being built in the open
+            v1.0 is shipped - send, receive, audiences and SMS, self-hosted
           </a>
           <h1 id="hero-title">
             <span className="h1-line">Email you run yourself.</span> <span className="h1-line dim">Every step announced.</span>

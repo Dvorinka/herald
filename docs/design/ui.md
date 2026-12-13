@@ -1,6 +1,6 @@
 # Dashboard UI proposal
 
-Status: **proposal**, for review before v0.2 implementation starts. This
+Status: **shipped (v0.2+)** - the implemented information architecture; §5 proposals and §7 gaps are historical where the app has since shipped them. Per-screen release labels below are the original plan. This
 document describes the information architecture, every screen area in ROADMAP
 §6, the critical flows, and the proposals that go beyond the roadmap. The
 visual language is in [system.md](system.md). A clickable static prototype is

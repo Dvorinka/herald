@@ -1,6 +1,6 @@
 # First send, end to end
 
-> **Status note:** this is the v0.2 operator walkthrough. Every curl below was
+> **Status note:** this is the operator walkthrough (written for v0.2, still accurate at v1.0; server-side resend is `POST /v1/emails/{id}/resend`). Every curl below was
 > run against a local binary on a scratch database with a local SMTP sink; the
 > one step that cannot be executed locally is real DNS verification of a real
 > domain, and this guide says so where it happens instead of pretending.

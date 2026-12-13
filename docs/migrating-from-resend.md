@@ -23,8 +23,8 @@ exactly as for a hand-created domain. For the `smtp` provider herald
 generates a fresh DKIM keypair per imported domain; DNS records therefore
 differ from your Resend ones and must be published fresh.
 
-Audience/contacts are **not** imported: herald's audience layer is v0.3 and
-has no table yet. Export contacts from Resend and re-import them then.
+Audience/contacts are **not** imported by `herald import resend` (domains only): herald's audience layer shipped in v0.3 (contacts, topics, segments). Export
+contacts from Resend and re-import them through `POST /v1/contacts/import`.
 
 ## 2. DNS cut-over
 

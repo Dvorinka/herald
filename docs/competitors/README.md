@@ -89,11 +89,10 @@ These are table stakes. Herald needs each one, or a clear reason not to.
 
 ## Where herald is behind, honestly
 
-- **Nothing sends yet.** Herald is pre-alpha; every rival ships today.
+- **Self-hosted only, and newer.** Herald ships at v1.0 (see ROADMAP) but has no hosted cloud and a fraction of the rivals' user base.
 - **There is no hosted option.** Each rival has a cloud with a free tier.
   Herald's free tier means running it yourself.
-- **Not yet built:** marketing (v0.3), a visual editor (not planned), MCP
-  (v0.5) and SDKs (v0.2).
+- **Not built:** a visual editor and workflow builder (not planned - see ROADMAP). Marketing/audiences shipped in v0.3, MCP in v0.5, SDKs in v0.2.
 - **Nobody knows the name.** The rivals have 5k-star repos (Plunk, useSend)
   or large companies behind them (Resend, Cloudflare).
 

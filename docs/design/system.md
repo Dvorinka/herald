@@ -1,6 +1,6 @@
 # Dashboard design system
 
-Status: **proposal** for the v0.2 dashboard. It covers the visual language, the
+Status: **shipped** - the system the v0.2+ React dashboard in `web/` is built from (kept current per ROADMAP §6). It covers the visual language, the
 tokens, and the components the React app is built from. The screens themselves
 are in [ui.md](ui.md). A working static prototype is in
 [prototype/](prototype/index.html), and renders are in [screens/](screens/).
