@@ -108,19 +108,24 @@ func startSMTPTestServer(t *testing.T, opts smtpTestServerOptions) *smtpTestServ
 	}
 	s := &smtpTestServer{
 		port: port, rootCAs: roots,
-		commands: make(chan string, 32), auths: make(chan string, 2),
-		data: make(chan string, 1), errs: make(chan error, 2),
+		commands: make(chan string, 256), auths: make(chan string, 16),
+		data: make(chan string, 16), errs: make(chan error, 2),
 	}
 	go s.serve(ln, cert, opts)
 	return s
 }
 
 func (s *smtpTestServer) serve(ln net.Listener, cert tls.Certificate, opts smtpTestServerOptions) {
-	conn, err := ln.Accept()
-	if err != nil {
-		s.errs <- err
-		return
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		s.handle(conn, cert, opts)
 	}
+}
+
+func (s *smtpTestServer) handle(conn net.Conn, cert tls.Certificate, opts smtpTestServerOptions) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
 	tlsActive := false
@@ -431,6 +436,44 @@ func TestSMTPTestConnectionUnreachable(t *testing.T) {
 	}
 	if err := p.TestConnection(context.Background()); err == nil {
 		t.Fatal("connection test to a closed port succeeded")
+	}
+}
+
+func TestSMTPSendsReusePooledConnection(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{username: "mail-user", password: "mail-pass"})
+	p := smtpClient(t, srv, "none", "mail-user", "mail-pass")
+	for i := 0; i < 3; i++ {
+		if _, err := p.Send(context.Background(), testMessage()); err != nil {
+			t.Fatalf("send %d: %v", i, err)
+		}
+	}
+	commands := commandsSeen(srv)
+	if got := countPrefix(commands, "EHLO"); got != 1 {
+		t.Fatalf("EHLO count=%d, want 1 pooled connection for 3 sends: %#v", got, commands)
+	}
+	if got := countPrefix(commands, "AUTH PLAIN"); got != 1 {
+		t.Fatalf("AUTH count=%d, want 1: %#v", got, commands)
+	}
+	if got := countPrefix(commands, "MAIL FROM:"); got != 3 {
+		t.Fatalf("MAIL count=%d, want 3: %#v", got, commands)
+	}
+}
+
+func TestSMTPFailedSendDiscardsConnection(t *testing.T) {
+	srv := startSMTPTestServer(t, smtpTestServerOptions{dataReply: "552 rejected"})
+	p := smtpClient(t, srv, "none", "", "")
+	if _, err := p.Send(context.Background(), testMessage()); err == nil {
+		t.Fatal("expected DATA rejection")
+	}
+	commandsSeen(srv)
+	// The rejected send's connection must not be pooled: the next send
+	// dials anew (a second EHLO) rather than reusing the tainted session.
+	if _, err := p.Send(context.Background(), testMessage()); err == nil {
+		t.Fatal("expected second DATA rejection on the fresh connection")
+	}
+	commands := commandsSeen(srv)
+	if got := countPrefix(commands, "EHLO"); got != 1 {
+		t.Fatalf("second send EHLO count=%d, want 1 fresh connection: %#v", got, commands)
 	}
 }
 

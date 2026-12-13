@@ -502,6 +502,17 @@ is stricter than a 2-physical-core host, so a future tick needs
 either a measured pass on real 2-core hardware or a re-run pinned
 to two physical cores — not this run re-read more optimistically.
 
+**Follow-up (2026-12-13): SMTP connection reuse.** The `smtp` provider
+opened a fresh connection per message — dial, EHLO, STARTTLS and AUTH
+PLAIN on every send. It now pools up to 8 idle connections per provider
+instance: a send whose DATA completes with 250 returns its connection
+to the pool and the next send starts a fresh MAIL transaction on it;
+any failure closes the connection instead of pooling a session in an
+unknown state. Covered by `internal/provider` tests (one EHLO/AUTH for
+three sends; a rejected DATA discards the connection). The §7.4 item
+stays unticked until a constrained re-run measures the outbound number
+against 100/s.
+
 ## Limitations
 
 - **Bigger machine than the target spec** for the original runs:
