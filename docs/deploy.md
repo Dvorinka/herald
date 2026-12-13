@@ -20,6 +20,24 @@ secrets plumbing differ. All of them share these steps:
 Never commit real values for these variables; see `.env.example` for the
 full, always-current list.
 
+## Install the binary (recommended)
+
+```sh
+# Linux/macOS — installs herald (dashboard embedded) to ~/.local/bin or $PREFIX/bin
+curl -fsSL https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.sh | sh
+```
+```powershell
+# Windows — installs to %LOCALAPPDATA%\Programs\herald and adds it to your user PATH
+irm https://raw.githubusercontent.com/Dvorinka/herald/main/scripts/install.ps1 | iex
+```
+
+Both verify the download against the release `checksums.txt` when published
+and accept a version pin (`HERALD_VERSION=vX.Y.Z`, or `--version vX.Y.Z`).
+Asset naming and the Windows-build note: [packaging.md](packaging.md).
+The installer installs only the binary — Postgres is still required
+(provision it per step 1 above, or use the Compose stack below) — then run
+`herald migrate up` and `herald init <slug>` as in the shared steps.
+
 ## Docker Compose (single VM)
 
 The reference stack in the repo root (`docker-compose.yml`) runs Postgres,
@@ -176,7 +194,8 @@ service's shell in the dashboard.
 
 ## Bare VM with systemd
 
-Build on the VM (Go 1.22+) or copy a released binary to `/usr/local/bin/herald`,
+Build on the VM (Go 1.22+), copy a released binary to `/usr/local/bin/herald`,
+or run the install script above with `PREFIX=/usr/local` (via `sudo env` if needed),
 create a locked-down user and env file, install the unit shipped in this
 repo, and let Postgres be local or managed:
 
