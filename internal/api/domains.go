@@ -87,7 +87,7 @@ var domainName = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-
 // dkimSelector is the stored selector only when herald holds the signing
 // key; SES-managed domains store the same default but sign in AWS.
 func dkimSelector(d store.Domain) *string {
-	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailgun") || strings.EqualFold(strings.TrimSpace(*d.Provider), "brevo") || strings.EqualFold(strings.TrimSpace(*d.Provider), "scaleway")) {
+	if d.Provider != nil && (strings.EqualFold(strings.TrimSpace(*d.Provider), "ses") || strings.EqualFold(strings.TrimSpace(*d.Provider), "postmark") || strings.EqualFold(strings.TrimSpace(*d.Provider), "mailgun") || strings.EqualFold(strings.TrimSpace(*d.Provider), "brevo") || strings.EqualFold(strings.TrimSpace(*d.Provider), "scaleway") || strings.EqualFold(strings.TrimSpace(*d.Provider), "sesv2") || strings.EqualFold(strings.TrimSpace(*d.Provider), "cloudflare")) {
 		return nil
 	}
 	if strings.TrimSpace(d.DKIMSelector) == "" {
@@ -163,13 +163,19 @@ func domainInstructions(d store.Domain, instanceProvider string) []string {
 			"Mailgun signs accepted mail with the domain's Mailgun DKIM; herald does not add a DKIM signature for Mailgun.",
 		}
 	}
+	if domainProvider(d, instanceProvider) == "cloudflare" {
+		return []string{
+			fmt.Sprintf("Onboard the %s sending domain in Cloudflare Email Service and publish the SPF and DKIM records Cloudflare shows for it (on the cf-bounce subdomain). herald cannot know Cloudflare's DKIM selector through the send API, so it stores no DKIM key for Cloudflare domains.", d.Name),
+			"Cloudflare signs accepted mail with the domain's Cloudflare DKIM; herald does not add a DKIM signature for Cloudflare.",
+		}
+	}
 	if domainProvider(d, instanceProvider) == "postmark" {
 		return []string{
 			fmt.Sprintf("Verify the %s sender domain in Postmark and publish the SPF and DKIM records Postmark shows for it. herald cannot know Postmark's DKIM selectors or tokens through the send API, so it stores no DKIM key for Postmark domains.", d.Name),
 			"Postmark signs accepted mail with the domain's Postmark DKIM; herald does not add a DKIM signature for Postmark.",
 		}
 	}
-	if domainProvider(d, instanceProvider) != "ses" {
+	if domainProvider(d, instanceProvider) != "ses" && domainProvider(d, instanceProvider) != "sesv2" {
 		return []string{}
 	}
 	region := ""
@@ -257,7 +263,7 @@ func (h *handlers) insertDomain(ctx context.Context, projectID, name, providerNa
 	}
 	var sealed []byte
 	var publicKey *string
-	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" {
+	if providerName != "ses" && providerName != "postmark" && providerName != "mailgun" && providerName != "brevo" && providerName != "scaleway" && providerName != "sesv2" && providerName != "cloudflare" {
 		generated, public, err := generateDKIM(h.secretKey)
 		if err != nil {
 			return store.Domain{}, &requestError{status: http.StatusServiceUnavailable, code: "unavailable", msg: "Domain keys cannot be generated with this configuration."}
@@ -323,8 +329,8 @@ func (h *handlers) createDomain(c *gin.Context) {
 	}
 	if req.Provider != nil {
 		requested := strings.ToLower(strings.TrimSpace(*req.Provider))
-		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "brevo" && requested != "scaleway" {
-			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, smtp, postmark, mailgun, brevo or scaleway.")
+		if requested != "ses" && requested != "smtp" && requested != "postmark" && requested != "mailgun" && requested != "brevo" && requested != "scaleway" && requested != "sesv2" && requested != "cloudflare" {
+			fail(c, http.StatusBadRequest, "invalid_provider", "provider must be ses, sesv2, smtp, postmark, mailgun, brevo, scaleway or cloudflare.")
 			return
 		}
 		if selected != nil {
@@ -514,7 +520,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 				p := chainRows[chain[0]]
 				providerID = &p.ID
 				providerType = &p.Type
-				if p.Type == "ses" {
+				if p.Type == "ses" || p.Type == "sesv2" {
 					region = p.Region
 				}
 				effectiveChain = chain
@@ -530,7 +536,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 				}
 				providerID = &p.ID
 				providerType = &p.Type
-				if p.Type == "ses" {
+				if p.Type == "ses" || p.Type == "sesv2" {
 					region = p.Region
 				}
 			case h.outboundProvider != "":
@@ -539,7 +545,7 @@ func (h *handlers) updateDomain(c *gin.Context) {
 			}
 			var sealed []byte
 			var publicKey *string
-			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo" && *providerType != "scaleway")) && d.DKIMPrivateEncrypted == nil {
+			if (providerType == nil || (*providerType != "ses" && *providerType != "postmark" && *providerType != "mailgun" && *providerType != "brevo" && *providerType != "scaleway" && *providerType != "sesv2" && *providerType != "cloudflare")) && d.DKIMPrivateEncrypted == nil {
 				generated, public, err := generateDKIM(h.secretKey)
 				if err != nil {
 					fail(c, http.StatusServiceUnavailable, "unavailable", "Domain keys cannot be generated with this configuration.")

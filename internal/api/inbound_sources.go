@@ -17,9 +17,13 @@ import (
 const ctxInboundSource = "herald.inbound_source"
 
 type inboundSourceCredentialsRequest struct {
-	Password      *string `json:"password"`
-	APIKey        *string `json:"api_key"`
-	SigningSecret *string `json:"signing_secret"`
+	Password          *string `json:"password"`
+	OAuthClientID     *string `json:"oauth_client_id"`
+	OAuthClientSecret *string `json:"oauth_client_secret"`
+	OAuthRefreshToken *string `json:"oauth_refresh_token"`
+	OAuthProvider     *string `json:"oauth_provider"`
+	APIKey            *string `json:"api_key"`
+	SigningSecret     *string `json:"signing_secret"`
 	// SES receipt-bucket access (ses sources only).
 	AccessKeyID     *string `json:"access_key_id"`
 	SecretAccessKey *string `json:"secret_access_key"`
@@ -89,17 +93,34 @@ func tokenBearing(t string) bool {
 
 func (r *inboundSourceCredentialsRequest) credentials() (store.InboundSourceCredentials, bool) {
 	password, okPassword := srcSecret(r.Password, 512)
+	oauthID, okOAuthID := srcSecret(r.OAuthClientID, 512)
+	oauthSecret, okOAuthSecret := srcSecret(r.OAuthClientSecret, 512)
+	// Refresh tokens (notably Microsoft's) can run well past 512 chars.
+	oauthRefresh, okOAuthRefresh := srcSecret(r.OAuthRefreshToken, 4096)
+	oauthProvider, okOAuthProvider := srcSecret(r.OAuthProvider, 512)
 	apiKey, okAPIKey := srcSecret(r.APIKey, 512)
 	signing, okSigning := srcSecret(r.SigningSecret, 512)
 	access, okAccess := srcSecret(r.AccessKeyID, 512)
 	secretKey, okSecret := srcSecret(r.SecretAccessKey, 512)
 	region, okRegion := srcSecret(r.Region, 512)
-	if !okPassword || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion {
+	if !okPassword || !okOAuthID || !okOAuthSecret || !okOAuthRefresh || !okOAuthProvider || !okAPIKey || !okSigning || !okAccess || !okSecret || !okRegion {
 		return store.InboundSourceCredentials{}, false
 	}
 	creds := store.InboundSourceCredentials{}
 	if password != nil {
 		creds.Password = *password
+	}
+	if oauthID != nil {
+		creds.OAuthClientID = *oauthID
+	}
+	if oauthSecret != nil {
+		creds.OAuthClientSecret = *oauthSecret
+	}
+	if oauthRefresh != nil {
+		creds.OAuthRefreshToken = *oauthRefresh
+	}
+	if oauthProvider != nil {
+		creds.OAuthProvider = strings.ToLower(strings.TrimSpace(*oauthProvider))
 	}
 	if apiKey != nil {
 		creds.APIKey = *apiKey
@@ -145,9 +166,22 @@ func (r *inboundSourceCredentialsRequest) sesCredentials(current store.InboundSo
 	return current, true
 }
 
+// validIMAPCredentials reports whether merged imap credentials can
+// sign in: a mailbox password, or the full OAuth2 trio (a refresh
+// token without its client id/secret can never exchange).
+func validIMAPCredentials(c store.InboundSourceCredentials) bool {
+	if c.OAuthProvider != "" && c.OAuthProvider != "google" && c.OAuthProvider != "microsoft" {
+		return false
+	}
+	if c.OAuthRefreshToken != "" {
+		return c.OAuthClientID != "" && c.OAuthClientSecret != ""
+	}
+	return c.Password != ""
+}
+
 // imapCredentials merges an imap credential update onto the stored blob:
-// an omitted password keeps its current value, so a PATCH that only moves
-// the host does not blank the mailbox password.
+// an omitted field keeps its current value, so a PATCH that only moves
+// the host does not blank the mailbox password or OAuth2 credentials.
 func (r *inboundSourceCredentialsRequest) imapCredentials(current store.InboundSourceCredentials) (store.InboundSourceCredentials, bool) {
 	sent, ok := r.credentials()
 	if !ok {
@@ -155,6 +189,18 @@ func (r *inboundSourceCredentialsRequest) imapCredentials(current store.InboundS
 	}
 	if r.Password != nil {
 		current.Password = sent.Password
+	}
+	if r.OAuthClientID != nil {
+		current.OAuthClientID = sent.OAuthClientID
+	}
+	if r.OAuthClientSecret != nil {
+		current.OAuthClientSecret = sent.OAuthClientSecret
+	}
+	if r.OAuthRefreshToken != nil {
+		current.OAuthRefreshToken = sent.OAuthRefreshToken
+	}
+	if r.OAuthProvider != nil {
+		current.OAuthProvider = sent.OAuthProvider
 	}
 	return current, true
 }
@@ -181,7 +227,9 @@ func (h *handlers) inboundSourceJSON(src store.InboundSource) gin.H {
 	set := false
 	if plain, err := secret.Open(h.secretKey, src.CredentialsEncrypted); err == nil {
 		if creds, err := store.UnmarshalInboundSourceCredentials(plain); err == nil {
-			set = creds.Password != "" || creds.APIKey != "" || creds.SigningSecret != "" ||
+			set = creds.Password != "" || creds.OAuthClientID != "" || creds.OAuthClientSecret != "" ||
+				creds.OAuthRefreshToken != "" || creds.OAuthProvider != "" ||
+				creds.APIKey != "" || creds.SigningSecret != "" ||
 				creds.AccessKeyID != "" || creds.SecretAccessKey != "" || creds.Region != ""
 		}
 	}
@@ -261,12 +309,12 @@ func (h *handlers) createInboundSource(c *gin.Context) {
 	}
 	if typ == store.InboundSourceIMAP {
 		if req.Credentials == nil {
-			invalid("An imap source needs credentials.password (the mailbox or app password) to sign in.")
+			invalid("An imap source needs credentials.password (the mailbox or app password) or the OAuth2 trio oauth_client_id, oauth_client_secret and oauth_refresh_token to sign in.")
 			return
 		}
 		creds, ok := req.Credentials.imapCredentials(store.InboundSourceCredentials{})
-		if !ok || creds.Password == "" {
-			invalid("An imap source needs a non-empty credentials.password (at most 512 characters).")
+		if !ok || !validIMAPCredentials(creds) {
+			invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
 			return
 		}
 		sealed, err := h.sealInboundCredentials(creds)
@@ -463,11 +511,12 @@ func (h *handlers) updateInboundSource(c *gin.Context) {
 				return
 			}
 		} else if src.Type == store.InboundSourceIMAP {
-			// Merge onto the stored blob: an omitted password keeps its
-			// current value, so a host-only PATCH does not blank it.
+			// Merge onto the stored blob: omitted fields keep their
+			// current values, so a host-only PATCH does not blank the
+			// password or the OAuth2 credentials.
 			creds, ok = req.Credentials.imapCredentials(h.storedCredentials(src))
-			if !ok || creds.Password == "" {
-				invalid("An imap source needs a non-empty credentials.password (at most 512 characters).")
+			if !ok || !validIMAPCredentials(creds) {
+				invalid("An imap source needs a non-empty credentials.password, or oauth_client_id, oauth_client_secret and oauth_refresh_token (password/client fields at most 512 characters, refresh token at most 4096).")
 				return
 			}
 		} else {
