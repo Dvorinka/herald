@@ -51,9 +51,18 @@ type InboundSource struct {
 // InboundSourceCredentials is the plaintext inside CredentialsEncrypted.
 // Only the fields the source type needs are populated.
 type InboundSourceCredentials struct {
-	Password      string `json:"password,omitempty"`
-	APIKey        string `json:"api_key,omitempty"`
-	SigningSecret string `json:"signing_secret,omitempty"`
+	Password string `json:"password,omitempty"`
+	// OAuth2 XOAUTH2 sign-in (imap sources only). When OAuthRefreshToken
+	// is set the poller exchanges it for an access token and signs in
+	// with AUTHENTICATE XOAUTH2 instead of LOGIN; OAuthProvider picks
+	// the token endpoint ("google" or "microsoft", empty = infer from
+	// the source host). A rotated refresh token replaces this value.
+	OAuthClientID     string `json:"oauth_client_id,omitempty"`
+	OAuthClientSecret string `json:"oauth_client_secret,omitempty"`
+	OAuthRefreshToken string `json:"oauth_refresh_token,omitempty"`
+	OAuthProvider     string `json:"oauth_provider,omitempty"`
+	APIKey            string `json:"api_key,omitempty"`
+	SigningSecret     string `json:"signing_secret,omitempty"`
 	// SES receipt-bucket access (ses sources only). Region is not secret
 	// but rides in the same sealed blob so one write replaces all of it.
 	AccessKeyID     string `json:"access_key_id,omitempty"`
@@ -74,7 +83,9 @@ func UnmarshalInboundSourceCredentials(plaintext []byte) (InboundSourceCredentia
 }
 
 func (c InboundSourceCredentials) empty() bool {
-	return c.Password == "" && c.APIKey == "" && c.SigningSecret == "" &&
+	return c.Password == "" && c.OAuthClientID == "" && c.OAuthClientSecret == "" &&
+		c.OAuthRefreshToken == "" && c.OAuthProvider == "" &&
+		c.APIKey == "" && c.SigningSecret == "" &&
 		c.AccessKeyID == "" && c.SecretAccessKey == "" && c.Region == ""
 }
 
@@ -231,6 +242,22 @@ func (s *Store) UpdateInboundSourceCursor(ctx context.Context, sourceID, cursor 
 	_, err := s.db.Exec(ctx, `UPDATE inbound_sources SET cursor = $2 WHERE id = $1`, sourceID, cursor)
 	if err != nil {
 		return fmt.Errorf("update inbound source cursor: %w", err)
+	}
+	return nil
+}
+
+// UpdateInboundSourceCredentials replaces one source's sealed credential
+// blob, for a transport that rotates its own secrets in place (the imap
+// poller persisting a rotated OAuth2 refresh token). Keyed by source id
+// alone: the worker owns the refresh, the project scope was checked when
+// the source was configured.
+func (s *Store) UpdateInboundSourceCredentials(ctx context.Context, sourceID string, sealed []byte) error {
+	tag, err := s.db.Exec(ctx, `UPDATE inbound_sources SET credentials_encrypted = $2, updated_at = now() WHERE id = $1`, sourceID, sealed)
+	if err != nil {
+		return fmt.Errorf("update inbound source credentials: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrNotFound
 	}
 	return nil
 }
