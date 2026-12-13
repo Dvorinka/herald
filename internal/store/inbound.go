@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Dvorinka/herald/internal/id"
+	"github.com/Dvorinka/herald/internal/messageid"
 )
 
 type InboundMessage struct {
@@ -26,6 +27,8 @@ type InboundMessage struct {
 	Subject            *string
 	MessageID          *string
 	InReplyTo          *string
+	ReferenceIDs       []string
+	RepliedEmailID     *string
 	HeaderDate         *time.Time
 	Headers            []map[string]string
 	SizeBytes          int
@@ -55,14 +58,14 @@ type InboundMessage struct {
 }
 
 const inboundColumns = `id, project_id, status, source, envelope_recipients, mail_from, mail_to, mail_cc, subject, message_id,
-	in_reply_to, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at, blob_key,
+	in_reply_to, reference_ids, replied_email_id, header_date, headers, size_bytes, sha256, dedupe_hash, duplicate_of, parse_error, received_at, processed_at, blob_key,
 	pusher_api_key_id, pusher_ip, route_rule_id`
 
 func scanInbound(row pgx.Row) (InboundMessage, error) {
 	var m InboundMessage
 	var headersRaw []byte
 	err := row.Scan(&m.ID, &m.ProjectID, &m.Status, &m.Source, &m.EnvelopeRecipients, &m.From, &m.To, &m.Cc, &m.Subject,
-		&m.MessageID, &m.InReplyTo, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt, &m.BlobKey,
+		&m.MessageID, &m.InReplyTo, &m.ReferenceIDs, &m.RepliedEmailID, &m.HeaderDate, &headersRaw, &m.SizeBytes, &m.SHA256, &m.DedupeHash, &m.DuplicateOf, &m.ParseError, &m.ReceivedAt, &m.ProcessedAt, &m.BlobKey,
 		&m.PusherAPIKeyID, &m.PusherIP, &m.RouteRuleID)
 	if err != nil {
 		return InboundMessage{}, err
@@ -75,6 +78,9 @@ func scanInbound(row pgx.Row) (InboundMessage, error) {
 	}
 	if m.Cc == nil {
 		m.Cc = []string{}
+	}
+	if m.ReferenceIDs == nil {
+		m.ReferenceIDs = []string{}
 	}
 	m.Headers = []map[string]string{}
 	if len(headersRaw) > 0 {
@@ -298,15 +304,16 @@ func (s *Store) inboundEquivalentID(ctx context.Context, projectID string, dedup
 }
 
 type InboundParsed struct {
-	From       *string
-	To         []string
-	Cc         []string
-	Subject    *string
-	MessageID  *string
-	InReplyTo  *string
-	HeaderDate *time.Time
-	Headers    []map[string]string
-	ParseError *string
+	From         *string
+	To           []string
+	Cc           []string
+	Subject      *string
+	MessageID    *string
+	InReplyTo    *string
+	ReferenceIDs []string
+	HeaderDate   *time.Time
+	Headers      []map[string]string
+	ParseError   *string
 }
 
 func normalizedParsed(parsed InboundParsed) InboundParsed {
@@ -316,7 +323,62 @@ func normalizedParsed(parsed InboundParsed) InboundParsed {
 	if parsed.Cc == nil {
 		parsed.Cc = []string{}
 	}
+	if parsed.ReferenceIDs == nil {
+		parsed.ReferenceIDs = []string{}
+	}
 	return parsed
+}
+
+func replyReferenceCandidates(parsed InboundParsed) []string {
+	values := []string{}
+	if parsed.InReplyTo != nil {
+		values = append(values, *parsed.InReplyTo)
+	}
+	values = append(values, parsed.ReferenceIDs...)
+	return messageid.Extract(values...)
+}
+
+func findRepliedEmailTx(ctx context.Context, tx pgx.Tx, projectID string, parsed InboundParsed) (string, error) {
+	candidates := replyReferenceCandidates(parsed)
+	if len(candidates) == 0 {
+		return "", nil
+	}
+	var emailID string
+	err := tx.QueryRow(ctx, `
+		SELECT e.id
+		FROM unnest($2::text[]) WITH ORDINALITY AS candidate(message_id, ord)
+		JOIN emails e ON e.project_id = $1 AND e.message_id = candidate.message_id
+		ORDER BY candidate.ord
+		LIMIT 1`, projectID, candidates).Scan(&emailID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("match inbound reply references: %w", err)
+	}
+	return emailID, nil
+}
+
+// ListInboundReplies returns distinct inbound messages linked to one outbound
+// email, oldest first in conversation order.
+func (s *Store) ListInboundReplies(ctx context.Context, projectID, emailID string) ([]InboundMessage, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT `+inboundColumns+` FROM inbound_messages
+		WHERE project_id = $1 AND replied_email_id = $2
+		ORDER BY received_at ASC, id ASC`, projectID, emailID)
+	if err != nil {
+		return nil, fmt.Errorf("list inbound replies: %w", err)
+	}
+	defer rows.Close()
+	out := []InboundMessage{}
+	for rows.Next() {
+		m, err := scanInbound(rows)
+		if err != nil {
+			return nil, fmt.Errorf("scan inbound reply: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }
 
 // CompleteInboundParse records the parse result after the raw commit. A parse
@@ -340,7 +402,8 @@ func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, pars
 	}
 	var projectID, source, previous string
 	var envelope []string
-	err = tx.QueryRow(ctx, `SELECT project_id, source, status, envelope_recipients FROM inbound_messages WHERE id = $1 FOR UPDATE`, messageID).Scan(&projectID, &source, &previous, &envelope)
+	var priorRepliedEmailID *string
+	err = tx.QueryRow(ctx, `SELECT project_id, source, status, envelope_recipients, replied_email_id FROM inbound_messages WHERE id = $1 FOR UPDATE`, messageID).Scan(&projectID, &source, &previous, &envelope, &priorRepliedEmailID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrNotFound
 	}
@@ -358,13 +421,37 @@ func (s *Store) CompleteInboundParse(ctx context.Context, messageID string, pars
 			status = "dropped"
 		}
 	}
+	repliedEmailID := ""
+	if parsed.ParseError == nil {
+		repliedEmailID, err = findRepliedEmailTx(ctx, tx, projectID, parsed)
+		if err != nil {
+			return err
+		}
+	}
+	var repliedValue any
+	if repliedEmailID != "" {
+		repliedValue = repliedEmailID
+	}
 	if _, err := tx.Exec(ctx, `
 		UPDATE inbound_messages SET status = $2, mail_from = $3, mail_to = $4, mail_cc = $5, subject = $6, message_id = $7,
-			in_reply_to = $8, header_date = $9, headers = $10, parse_error = $11, processed_at = now(), route_rule_id = $12
+			in_reply_to = $8, reference_ids = $9, replied_email_id = $10, header_date = $11, headers = $12, parse_error = $13, processed_at = now(), route_rule_id = $14
 		WHERE id = $1`,
-		messageID, status, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError, routeRuleID,
+		messageID, status, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.ReferenceIDs, repliedValue, parsed.HeaderDate, string(headersRaw), parsed.ParseError, routeRuleID,
 	); err != nil {
 		return fmt.Errorf("complete inbound parse: %w", err)
+	}
+	if status != "dropped" && repliedEmailID != "" && (priorRepliedEmailID == nil || *priorRepliedEmailID != repliedEmailID) {
+		data := map[string]any{"detail": "An inbound reply was linked to this outbound email", "inbound_id": messageID, "source": source}
+		if parsed.From != nil {
+			data["from"] = *parsed.From
+		}
+		ev, err := insertEventTx(ctx, tx, projectID, "email.replied", "email", repliedEmailID, data)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE emails SET last_event_at = $2 WHERE id = $1`, repliedEmailID, ev.CreatedAt); err != nil {
+			return err
+		}
 	}
 	if status != "dropped" && previous != status {
 		typ := "inbound.received"
@@ -394,9 +481,9 @@ func (s *Store) CompleteDuplicateParse(ctx context.Context, messageID string, pa
 	headersRaw, _ := json.Marshal(parsed.Headers)
 	tag, err := s.db.Exec(ctx, `
 		UPDATE inbound_messages SET mail_from = $2, mail_to = $3, mail_cc = $4, subject = $5, message_id = $6,
-			in_reply_to = $7, header_date = $8, headers = $9, parse_error = $10, processed_at = now()
+			in_reply_to = $7, reference_ids = $8, header_date = $9, headers = $10, parse_error = $11, processed_at = now()
 		WHERE id = $1 AND status = 'duplicate'`,
-		messageID, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
+		messageID, parsed.From, parsed.To, parsed.Cc, parsed.Subject, parsed.MessageID, parsed.InReplyTo, parsed.ReferenceIDs, parsed.HeaderDate, string(headersRaw), parsed.ParseError,
 	)
 	if err != nil {
 		return fmt.Errorf("complete duplicate inbound parse: %w", err)

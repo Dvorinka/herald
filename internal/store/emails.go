@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Dvorinka/herald/internal/id"
+	"github.com/Dvorinka/herald/internal/messageid"
 )
 
 type Recipient struct {
@@ -29,6 +30,7 @@ type Attachment struct {
 
 type Email struct {
 	ID                string
+	MessageID         string
 	ProjectID         string
 	Status            string
 	Mode              string
@@ -129,7 +131,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 	var e Email
 	var headersRaw, tagsRaw, varsRaw []byte
 	err := row.Scan(
-		&e.ID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
+		&e.ID, &e.MessageID, &e.ProjectID, &e.Status, &e.Sender, &e.Subject, &e.HTML, &e.Text, &e.ReplyTo,
 		&headersRaw, &tagsRaw, &e.Provider, &e.ProviderMessageID, &e.Attempts, &e.NextAttemptAt,
 		&e.ScheduledAt, &e.LastError, &e.CreatedAt, &e.UpdatedAt, &e.SentAt, &e.LastEventAt,
 		&e.TemplateID, &e.TemplateVersion, &varsRaw, &e.APIKeyID, &e.Mode, &e.TopicID,
@@ -158,7 +160,7 @@ func scanEmail(row pgx.Row) (Email, error) {
 	return e, nil
 }
 
-const emailColumns = `id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
+const emailColumns = `id, message_id, project_id, status, sender, subject, html, text, reply_to, headers, tags,
 	provider, provider_message_id, attempts, next_attempt_at, scheduled_at, last_error,
 	created_at, updated_at, sent_at, last_event_at, template_id, template_version, variables, api_key_id, mode, topic_id`
 
@@ -285,8 +287,9 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	if len(in.To)+len(in.CC)+len(in.BCC) == 0 {
 		status = "suppressed"
 	}
+	emailID := id.New("em")
 	e := Email{
-		ID: id.New("em"), ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
+		ID: emailID, MessageID: messageid.New(emailID, in.Sender), ProjectID: in.ProjectID, Status: status, Mode: mode, Sender: in.Sender, Subject: in.Subject,
 		HTML: in.HTML, Text: in.Text, ReplyTo: in.ReplyTo, Headers: in.Headers, Tags: in.Tags,
 		ScheduledAt: in.ScheduledAt, RawMIME: in.RawMIME,
 	}
@@ -308,10 +311,10 @@ func (s *Store) createEmailTx(ctx context.Context, tx pgx.Tx, in CreateEmailInpu
 	tagsRaw, _ := json.Marshal(e.Tags)
 	varsRaw, _ := json.Marshal(e.Variables)
 	err := tx.QueryRow(ctx, `
-		INSERT INTO emails (id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+		INSERT INTO emails (id, message_id, project_id, status, sender, subject, html, text, reply_to, headers, tags, scheduled_at, template_id, template_version, variables, api_key_id, mode, topic_id, raw_mime)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 		RETURNING created_at, updated_at, next_attempt_at`,
-		e.ID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
+		e.ID, e.MessageID, e.ProjectID, e.Status, e.Sender, e.Subject, e.HTML, e.Text, e.ReplyTo, string(headersRaw), string(tagsRaw), e.ScheduledAt, e.TemplateID, e.TemplateVersion, string(varsRaw), e.APIKeyID, e.Mode, e.TopicID, e.RawMIME,
 	).Scan(&e.CreatedAt, &e.UpdatedAt, &e.NextAttemptAt)
 	if err != nil {
 		return Email{}, false, fmt.Errorf("insert email: %w", err)
