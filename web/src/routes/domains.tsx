@@ -63,7 +63,7 @@ export function verifyCopy(d: Domain, records: Rec[]): VerifyCopy {
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Mailgun sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
       : d.provider === "postmark" && d.sending
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the Postmark sender-domain setup below before sending. Most hosts publish within minutes, some take up to a day.`
-      : d.provider === "ses" && d.sending
+      : (d.provider === "ses" || d.provider === "sesv2") && d.sending
       ? `Add ${left.length === 1 ? "it" : "them"} at your DNS host. This completes herald's local DNS check; finish the SES identity and Easy DKIM steps below before sending. Most hosts publish within minutes, some take up to a day.`
       : `Add ${left.length === 1 ? "it" : "them"} at your DNS host. ${goal} as soon as all ${n} resolve. Most hosts publish within minutes, some take up to a day.`,
   };

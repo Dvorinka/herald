@@ -40,7 +40,7 @@ func Records(d store.Domain, instanceProvider string) []Record {
 	spf := "v=spf1 mx ~all"
 	providerManagedDKIM := Provider(d, instanceProvider) == "ses" || Provider(d, instanceProvider) == "postmark" || Provider(d, instanceProvider) == "mailgun" || Provider(d, instanceProvider) == "brevo" || Provider(d, instanceProvider) == "scaleway" || Provider(d, instanceProvider) == "sendgrid"
 	switch Provider(d, instanceProvider) {
-	case "ses":
+	case "ses", "sesv2":
 		spf = "v=spf1 include:amazonses.com ~all"
 	case "postmark":
 		spf = "v=spf1 include:spf.postmarkapp.com ~all"

@@ -10,6 +10,7 @@ import { confirmMatches, deleteBlock, slugValid } from "./projects";
 import { emailJourney } from "./email";
 import { inboundJourney } from "./inbound-message";
 import {
+  cooldownLabel,
   createInboundSourceBody,
   createProviderBody,
   emptyInboundSourceForm,
@@ -164,6 +165,12 @@ describe("providers", () => {
     expect(body).not.toHaveProperty("helo");
   });
 
+  it("renders a cooldown remainder in seconds under a minute, minutes above", () => {
+    expect(cooldownLabel(45)).toBe("45s left");
+    expect(cooldownLabel(240)).toBe("4m left");
+    expect(cooldownLabel(61)).toBe("2m left");
+  });
+
   it("builds partial updates: changed fields only, blank credentials keep the stored ones", () => {
     if (!smtp) throw new Error("pinned smtp provider missing");
     const form = { ...emptyProviderForm, name: smtp.name, type: "smtp" as const, host: "new-relay.example.net", port: "587", security: smtp.security ?? "starttls" };
@@ -296,6 +303,12 @@ describe("providers", () => {
     expect(body).not.toHaveProperty("username");
     expect(body).not.toHaveProperty("password");
     expect(body).not.toHaveProperty("helo");
+  });
+
+  it("renders a cooldown remainder in seconds under a minute, minutes above", () => {
+    expect(cooldownLabel(45)).toBe("45s left");
+    expect(cooldownLabel(240)).toBe("4m left");
+    expect(cooldownLabel(61)).toBe("2m left");
   });
 
   it("builds partial updates: changed fields only, blank credentials keep the stored ones", () => {
