@@ -583,11 +583,11 @@ function endpointFields(v: unknown, partial: boolean): S["UpdateWebhookEndpointR
   return out;
 }
 
-type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string };
+type ProviderCreds = { access_key_id?: string; secret_access_key?: string; username?: string; password?: string; server_token?: string; message_stream?: string; webhook_username?: string; webhook_password?: string; api_key?: string; signing_key?: string; domain?: string; project_id?: string ; api_token?: string; account_id?: string };
 
 function providerOut(s: ProjectStore, p: S["Provider"]): S["Provider"] {
   const c = s.providerCreds.get(p.id);
-  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password || c?.api_key || c?.signing_key || c?.project_id) };
+  return { ...p, credentials_set: Boolean(c?.access_key_id || c?.secret_access_key || c?.username || c?.password || c?.server_token || c?.webhook_password || c?.api_key || c?.signing_key || c?.project_id || c?.api_token || c?.account_id) };
 }
 
 function strField(v: object, k: string): string | undefined {
@@ -695,6 +695,24 @@ function parseProvider(v: unknown, existing: S["Provider"] | undefined): ParsedP
       throw new HttpError(400, "invalid_request", "A brevo provider needs api_key; webhook_username and webhook_password must be sent together.");
     }
 
+  } else if (kind === "cloudflare") {
+    const apiToken = opt("api_token", 512, "api_token must be at most 512 characters.");
+    const accountId = opt("account_id", 128, "account_id must be at most 128 characters.");
+    const whUser = opt("webhook_username", 512, "webhook_username must be at most 512 characters.");
+    const whPass = opt("webhook_password", 512, "webhook_password must be at most 512 characters.");
+    if (apiToken !== undefined) out.creds.api_token = apiToken;
+    if (accountId !== undefined) out.creds.account_id = accountId.trim();
+    if (whUser !== undefined) out.creds.webhook_username = whUser;
+    if (whPass !== undefined) out.creds.webhook_password = whPass;
+    const host = strField(v, "host");
+    if (host !== undefined) {
+      const trimmed = host.trim();
+      if ([...trimmed].length > 253 || /[ \t\r\n]/.test(trimmed)) throw new HttpError(400, "invalid_request", "host must be a Cloudflare API base URL without spaces.");
+      out.host = trimmed;
+    }
+    if (!partial && ((apiToken ?? "").trim() === "" || (accountId ?? "").trim() === "" || /[ \t\r\n/]/.test(accountId ?? "") || Boolean(whUser) !== Boolean(whPass))) {
+      throw new HttpError(400, "invalid_request", "A cloudflare provider needs api_token and account_id; webhook_username and webhook_password must be sent together.");
+    }
   } else if (kind === "scaleway") {
     const apiKey = opt("api_key", 512, "api_key must be at most 512 characters.");
     const whUser = opt("webhook_username", 512, "webhook_username must be at most 512 characters.");
