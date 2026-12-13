@@ -779,6 +779,73 @@ func likeContains(s string) string {
 	return "%" + r.Replace(s) + "%"
 }
 
+func emailMode(mode string) string {
+	if mode != "test" {
+		return "live"
+	}
+	return "test"
+}
+
+// emailStatuses lists every status the emails CHECK constraint allows (the
+// test-mode migration widened it last). CountEmailsByStatus probes one
+// capped count per entry on the unfiltered path; a migration that adds a
+// status must add it here too.
+var emailStatuses = []string{
+	"scheduled", "queued", "sending", "sent", "delayed", "delivered",
+	"bounced", "complained", "failed", "suppressed", "canceled", "test",
+}
+
+// qFallsBackToScan reports whether q cannot use the trigram candidate
+// UNION and must keep the legacy per-row predicate: fewer than three
+// characters extract no trigram, and a quote, backslash or control
+// character is escaped in the JSON text the tags prefilter searches, so a
+// tag value containing q would not be a substring of it. The legacy
+// predicate is exact for every q; it is only slower.
+func qFallsBackToScan(q string) bool {
+	if len([]rune(q)) < 3 {
+		return true
+	}
+	for _, r := range q {
+		if r == '"' || r == '\\' || r < 0x20 {
+			return true
+		}
+	}
+	return false
+}
+
+// emailQUnion reports whether the q candidate UNION (one trigram-indexed
+// branch per searched column, deduped by UNION) is cheaper than the legacy
+// OR predicate for this q. A capped per-branch probe decides: if any
+// branch alone reaches the cap the matches are dense, the ordered PK walk
+// behind the legacy predicate finds a page faster than materialising the
+// candidate set, and the legacy shape wins. The probe only chooses the
+// access path; both shapes return exactly the legacy matches.
+func (s *Store) emailQUnion(ctx context.Context, projectID, mode, q string) bool {
+	if qFallsBackToScan(q) {
+		return false
+	}
+	pattern := likeContains(q)
+	var counts [6]int
+	err := s.db.QueryRow(ctx, `
+		SELECT
+			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND sender ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
+			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND subject ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
+			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND provider_message_id ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
+			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND length($3) > 6 AND id ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
+			(SELECT count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND tags::text ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t),
+			(SELECT count(*) FROM (SELECT 1 FROM email_recipients r JOIN emails e ON e.id = r.email_id WHERE e.project_id = $1 AND e.mode = $2 AND r.address ILIKE $3 LIMIT `+fmt.Sprint(StatusCountCap)+`) t)`,
+		projectID, mode, pattern).Scan(&counts[0], &counts[1], &counts[2], &counts[3], &counts[4], &counts[5])
+	if err != nil {
+		return false // the real query below surfaces any database error
+	}
+	for _, c := range counts {
+		if c >= StatusCountCap {
+			return false
+		}
+	}
+	return true
+}
+
 // CancelScheduledEmail moves a scheduled email to canceled in one transaction,
 // locking the row so a worker claim racing the cancel either wins first (then
 // this returns ErrNotCancellable) or sees canceled and never claims it.
@@ -823,15 +890,14 @@ const StatusCountCap = 10001
 
 // emailListWhere builds the shared list filter clause. Cursor and limit are
 // list-only concerns handled by ListEmails; includeStatus=false serves the
-// facet counts, which respect every filter except status itself.
-func emailListWhere(projectID string, filter EmailFilter, includeStatus bool) (string, []any) {
+// facet counts, which respect every filter except status itself. unionQ
+// selects the trigram candidate-UNION q shape (see emailQUnion); the
+// branches reference $1/$2 because project and mode are always the first
+// two args.
+func emailListWhere(projectID string, filter EmailFilter, includeStatus, unionQ bool) (string, []any) {
 	args := []any{projectID}
 	where := "project_id = $1"
-	mode := filter.Mode
-	if mode != "test" {
-		mode = "live"
-	}
-	args = append(args, mode)
+	args = append(args, emailMode(filter.Mode))
 	where += fmt.Sprintf(" AND mode = $%d", len(args))
 	if includeStatus && filter.Status != "" {
 		args = append(args, filter.Status)
@@ -878,11 +944,32 @@ func emailListWhere(projectID string, filter EmailFilter, includeStatus bool) (s
 	if filter.Q != "" {
 		args = append(args, likeContains(filter.Q))
 		n := len(args)
-		where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR (length($%d) > 6 AND id ILIKE $%d) OR EXISTS (
-			SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
-		) OR EXISTS (
-			SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
-		))`, n, n, n, n, n, n, n)
+		if unionQ {
+			// One trigram-indexed branch per searched column, deduped by
+			// UNION, so the planner bitmap-scans candidates instead of
+			// walking the PK and filtering every row. The tags branch
+			// prefilters on tags::text (a superset of "some tag value
+			// contains q" for q without JSON-escaped characters, see
+			// qFallsBackToScan) and rechecks with the exact EXISTS, so
+			// key names still never match. The recipients branch is the
+			// legacy EXISTS rewritten as an uncorrelated IN.
+			where += fmt.Sprintf(` AND id IN (
+				SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND sender ILIKE $%d
+				UNION SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND subject ILIKE $%d
+				UNION SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND provider_message_id ILIKE $%d
+				UNION SELECT id FROM emails WHERE project_id = $1 AND mode = $2 AND length($%d) > 6 AND id ILIKE $%d
+				UNION SELECT id FROM emails e2 WHERE e2.project_id = $1 AND e2.mode = $2 AND e2.tags::text ILIKE $%d AND EXISTS (
+					SELECT 1 FROM jsonb_each_text(e2.tags) kv WHERE kv.value ILIKE $%d
+				)
+				UNION SELECT r.email_id FROM email_recipients r JOIN emails e3 ON e3.id = r.email_id WHERE e3.project_id = $1 AND e3.mode = $2 AND r.address ILIKE $%d
+			)`, n, n, n, n, n, n, n, n)
+		} else {
+			where += fmt.Sprintf(` AND (sender ILIKE $%d OR subject ILIKE $%d OR provider_message_id ILIKE $%d OR (length($%d) > 6 AND id ILIKE $%d) OR EXISTS (
+				SELECT 1 FROM jsonb_each_text(emails.tags) kv WHERE kv.value ILIKE $%d
+			) OR EXISTS (
+				SELECT 1 FROM email_recipients r WHERE r.email_id = emails.id AND r.address ILIKE $%d
+			))`, n, n, n, n, n, n, n)
+		}
 	}
 	return where, args
 }
@@ -890,7 +977,20 @@ func emailListWhere(projectID string, filter EmailFilter, includeStatus bool) (s
 // CountEmailsByStatus counts emails per status under the same filters as
 // ListEmails except status, cursor and limit. Counts cap at StatusCountCap.
 func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filter EmailFilter) (map[string]int, error) {
-	where, args := emailListWhere(projectID, filter, false)
+	if filter.Q == "" && filter.TagKey == "" && filter.To == "" && filter.From == "" &&
+		filter.Domain == "" && filter.Provider == "" && filter.Subject == "" && filter.ID == "" &&
+		filter.After == nil && filter.Before == nil {
+		// The common dashboard shape (first page, deep cursor, status
+		// toggle): one capped index-only probe per status over the
+		// covering (project_id, mode, status) index. Each probe stops
+		// at the cap, so the whole facet costs O(statuses x cap) index
+		// tuples at any table size instead of one linear scan. With
+		// any other filter the grouped query below keeps the planner
+		// free to use the filter's own access path.
+		return s.countEmailsByStatusCapped(ctx, projectID, emailMode(filter.Mode))
+	}
+	unionQ := filter.Q != "" && s.emailQUnion(ctx, projectID, emailMode(filter.Mode), filter.Q)
+	where, args := emailListWhere(projectID, filter, false, unionQ)
 	rows, err := s.db.Query(ctx, fmt.Sprintf(
 		`SELECT status, LEAST(COUNT(*), %d) FROM emails WHERE %s GROUP BY status`, StatusCountCap, where), args...)
 	if err != nil {
@@ -909,6 +1009,38 @@ func (s *Store) CountEmailsByStatus(ctx context.Context, projectID string, filte
 	return out, rows.Err()
 }
 
+// countEmailsByStatusCapped is the unfiltered facet: one capped count per
+// status (emailStatuses), each stopping at StatusCountCap rows through the
+// covering index. Zero-count statuses are omitted, matching GROUP BY.
+func (s *Store) countEmailsByStatusCapped(ctx context.Context, projectID, mode string) (map[string]int, error) {
+	args := []any{projectID, mode}
+	var sb strings.Builder
+	for i, status := range emailStatuses {
+		args = append(args, status)
+		if i > 0 {
+			sb.WriteString("\nUNION ALL ")
+		}
+		fmt.Fprintf(&sb, "SELECT $%d::text AS status, count(*) AS count FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = $2 AND status = $%d LIMIT %d) capped", len(args), len(args), StatusCountCap)
+	}
+	rows, err := s.db.Query(ctx, sb.String(), args...)
+	if err != nil {
+		return nil, fmt.Errorf("count emails by status: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var status string
+		var count int64
+		if err := rows.Scan(&status, &count); err != nil {
+			return nil, fmt.Errorf("scan email status count: %w", err)
+		}
+		if count > 0 {
+			out[status] = int(count)
+		}
+	}
+	return out, rows.Err()
+}
+
 // ListEmails pages newest first. Q is intentionally simple search over
 // sender, subject, recipient, tag values, herald id and provider message id;
 // it is not a search engine.
@@ -917,7 +1049,8 @@ func (s *Store) ListEmails(ctx context.Context, projectID string, filter EmailFi
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	where, args := emailListWhere(projectID, filter, true)
+	unionQ := filter.Q != "" && s.emailQUnion(ctx, projectID, emailMode(filter.Mode), filter.Q)
+	where, args := emailListWhere(projectID, filter, true, unionQ)
 	if filter.Cursor != "" {
 		var exists bool
 		if err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM emails WHERE project_id = $1 AND id = $2)`, projectID, filter.Cursor).Scan(&exists); err != nil {

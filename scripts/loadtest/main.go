@@ -1063,7 +1063,9 @@ func printPlans(ctx context.Context, pool *pgxpool.Pool, projectID, deepCursor s
 	plans := []struct{ name, q string }{
 		{"first-page", `SELECT id FROM emails WHERE project_id = $1 AND mode = 'live' ORDER BY id DESC LIMIT 51`},
 		{"deep-cursor", `SELECT id FROM emails WHERE project_id = $1 AND mode = 'live' AND id < $2 ORDER BY id DESC LIMIT 51`},
-		{"status-counts", `SELECT status, LEAST(COUNT(*), 10001) FROM emails WHERE project_id = $1 AND mode = 'live' GROUP BY status`},
+		// The production unfiltered facet is one capped probe per status
+		// (CountEmailsByStatus); show the 'sent' probe as the shape.
+		{"status-counts", `SELECT 'sent' AS status, count(*) FROM (SELECT 1 FROM emails WHERE project_id = $1 AND mode = 'live' AND status = 'sent' LIMIT 10001) capped`},
 		{"search-q", `SELECT id FROM emails WHERE project_id = $1 AND mode = 'live' AND (subject ILIKE $2 OR sender ILIKE $2) ORDER BY id DESC LIMIT 51`},
 	}
 	for _, p := range plans {
